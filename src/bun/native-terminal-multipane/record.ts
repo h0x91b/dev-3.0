@@ -19,7 +19,8 @@
  * migrated in place.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import { MAIN_HALF_MANUAL, MAIN_HALF_PENDING, isMainHalfArrangement, isNativeMainHalfApplied, type NativeMainHalfBaseline } from "../../shared/main-half-layout";
 import { listPaneIds, restoreSplitTree, serializeSplitTree, type SplitTree } from "../../shared/split-tree";
 import { isValidSessionId } from "../native-terminal-registry/paths";
@@ -163,12 +164,24 @@ export function isBoundTo(coordinatorId: string, record: NativeMultipaneRecord):
 }
 
 export function readMultipaneRecord(coordinatorId: string): NativeMultipaneRecord | null {
-	let record: NativeMultipaneRecord | null;
 	try {
-		record = parseMultipaneRecord(readFileSync(coordinatorRecordFile(coordinatorId), "utf8"));
+		return ownMultipaneRecord(coordinatorId, readFileSync(coordinatorRecordFile(coordinatorId), "utf8"));
 	} catch {
 		return null;
 	}
+}
+
+/** {@link readMultipaneRecord} for a poller: the file is read off this thread. */
+export async function readMultipaneRecordAsync(coordinatorId: string): Promise<NativeMultipaneRecord | null> {
+	try {
+		return ownMultipaneRecord(coordinatorId, await readFile(coordinatorRecordFile(coordinatorId), "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+function ownMultipaneRecord(coordinatorId: string, text: string): NativeMultipaneRecord | null {
+	const record = parseMultipaneRecord(text);
 	return record && isBoundTo(coordinatorId, record) ? record : null;
 }
 
@@ -267,9 +280,9 @@ export function pruneCoordinatorDir(coordinatorId: string): void {
 }
 
 /** Every discoverable coordinator id, sorted; unreadable entries are skipped. */
-export function listCoordinatorIds(): string[] {
+export async function listCoordinatorIds(): Promise<string[]> {
 	try {
-		return readdirSync(multipaneRootDir(), { withFileTypes: true })
+		return (await readdir(multipaneRootDir(), { withFileTypes: true }))
 			.filter((entry) => entry.isDirectory() && isValidCoordinatorId(entry.name))
 			.map((entry) => entry.name)
 			.sort((a, b) => a.localeCompare(b));

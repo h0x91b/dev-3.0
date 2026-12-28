@@ -436,6 +436,8 @@ export interface GlobalSettings {
 	 * Means nothing while auto-approval is off.
 	 */
 	agentLaunchLimitMinutes?: number;
+	/** A job given to a coordinator dev3 opened starts without the launch dialog. Undefined ⇒ the dialog, from the second job on. */
+	startJobsAtOnce?: boolean;
 	/** When false, a same-task request closes without asking; a request from another task always asks. Undefined ⇒ ask. */
 	confirmExtraAgentClose?: boolean;
 	/** Where the CPU and disk readouts turn yellow / red. Sparse: absent keys use the defaults. */

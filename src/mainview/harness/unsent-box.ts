@@ -5,7 +5,8 @@ import { stashKept } from "./composer-stash";
 export interface UnsentBox<T> {
 	get: (key: UnsentKey) => T | undefined;
 	set: (key: UnsentKey, value: T) => void;
-	delete: (key: UnsentKey) => void;
+	/** `saved`: its words are on their way elsewhere; the disk lets go once they arrived, and they come back when they did not. */
+	delete: (key: UnsentKey, saved?: Promise<boolean>) => void;
 	/** Tests only. */
 	clear: () => void;
 }
@@ -32,10 +33,18 @@ export function unsentBox<T extends object>(kind: string, words: (value: T) => s
 			else forgetUnsent(key);
 			onChange?.();
 		},
-		delete: (key) => {
+		delete: (key, saved) => {
+			const was = held.get(key);
 			held.delete(key);
-			forgetUnsent(key);
 			onChange?.();
+			if (!saved) return forgetUnsent(key);
+			void saved.then((ok) => {
+				if (held.has(key)) return;
+				if (ok) return forgetUnsent(key);
+				if (!was) return;
+				held.set(key, was);
+				onChange?.();
+			});
 		},
 		clear: () => held.clear(),
 	};

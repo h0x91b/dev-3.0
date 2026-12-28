@@ -342,6 +342,8 @@ const settings = {
 	"settings.agentLaunchLimit": "Iniciar mesmo com você ocupado",
 	"settings.agentLaunchLimitDesc": "Por mais ocupado que você esteja, um pedido de lançamento nunca espera mais do que isto, contado desde que o agente pediu. Depois o dev3 inicia a tarefa sem abrir uma janela e mostra um aviso. Uma janela em que você já tocou continua sendo sua. Se o tempo acima for maior, vale ele; se estiver desligado, este limite também não vale.",
 	"settings.agentLaunchLimitOff": "Desligado: esperar enquanto eu estiver ocupado",
+	"settings.startJobsAtOnce": "Começar na hora os trabalhos do coordenador",
+	"settings.startJobsAtOnceDesc": "Um trabalho que você dá ao coordenador da primeira tela começa sem a janela de início. Com isto desligado, a partir do segundo trabalho a janela aparece por 10 segundos para você escolher o modelo e o quanto ele pensa.",
 	"settings.confirmExtraAgentClose": "Confirmar o encerramento de agentes extras",
 	"settings.confirmExtraAgentCloseDesc": "Pergunta antes de um agente encerrar a sessão de um agente extra. Desativar pula a janela apenas para pedidos da mesma tarefa (um agente se encerrando, ou o agente principal da tarefa); um pedido de outra tarefa ainda pergunta.",
 	"settings.autoApproveHours": "horas",

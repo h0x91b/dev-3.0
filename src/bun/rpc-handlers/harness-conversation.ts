@@ -62,6 +62,7 @@ import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harnes
 import { previewHarnessAutoAccount } from "../harness/auto-account";
 import { usageSink } from "../harness/usage-readings";
 import { loadSettingsSync } from "../settings";
+import { settingsInMemory } from "../settings-memory";
 import { DEV3_HOME } from "../paths";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
 import { liveStorage } from "../project-storage-live";
@@ -71,6 +72,7 @@ import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { deliveryOf, trackDelivery } from "../harness-deliveries";
 import { wakeIfHibernated } from "./tmux-pty/task-state";
 import { isScratchPlaceholderDescription } from "../board-operations/task-metadata";
+import { firstWords } from "../first-words";
 
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
 export function harnessTaskTakesMessages(task: Task): boolean {
@@ -253,7 +255,7 @@ const defaultDeps: ConversationDeps = {
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
 	usageSink: (accountId) => usageSink(accountId, {
-		tracking: () => loadSettingsSync().agentRateLimitTracking !== false,
+		tracking: () => settingsInMemory().agentRateLimitTracking !== false,
 		changed: () => {
 			getPushMessage()?.("harnessUsageChanged", { accountId });
 			pushDev3AgentLimits();
@@ -772,10 +774,10 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		return typeof params.id === "string" ? conversations.queuedMessage(project, task, params.id) : null;
 	},
-	async takeQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string }) {
+	async takeQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string; keep?: true }) {
 		const { project, task } = await harnessTask(params);
 		if (typeof params.id !== "string") throw new Error("Name the queued message");
-		return conversations.takeQueued(project, task, params.id);
+		return conversations.takeQueued(project, task, params.id, params.keep === true);
 	},
 	async recallHarnessSteer(params: { projectId: string; taskId: string; id: string }) {
 		const { project, task } = await harnessTask(params);
@@ -783,13 +785,13 @@ export const harnessConversationHandlers = {
 		return conversations.recallSteer(project, task, params.id);
 	},
 	async listRecalledHarnessSteers(params: { projectId: string; taskId: string }) {
-		const { task } = await harnessTask(params);
-		return conversations.recalledWaiting(task);
+		const { project, task } = await harnessTask(params);
+		return conversations.recalledWaiting(project, task);
 	},
 	async releaseRecalledHarnessSteer(params: { projectId: string; taskId: string; id: string }) {
-		const { task } = await harnessTask(params);
+		const { project, task } = await harnessTask(params);
 		if (typeof params.id !== "string") throw new Error("Name the recalled steer to release");
-		conversations.releaseRecalled(task, params.id);
+		conversations.releaseRecalled(project, task, params.id);
 		return { released: true as const };
 	},
 	async updateQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string; text: string }) {
@@ -990,7 +992,7 @@ export const harnessConversationHandlers = {
 		if (!harnessTaskTakesMessages(task) || task.draft) throw new Error(`A dev3 task in ${task.status} cannot be restarted`);
 		assertTaskWorkspacePresent(project, task.worktreePath, task);
 		// A scratch task restarts empty, as it launched (review 2585 W2).
-		await conversations.restart(project, task, task.quietStart || isScratchPlaceholderDescription(task.description) ? "" : task.description);
+		await conversations.restart(project, task, isScratchPlaceholderDescription(task.description) ? "" : await firstWords(task));
 		return data.getTask(project, task.id);
 	},
 	async compactHarnessConversation(params: { projectId: string; taskId: string; instructions: string; sendId?: string; draft?: UnsentSend }) {

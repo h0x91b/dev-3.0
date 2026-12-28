@@ -33,6 +33,7 @@ import { initStreamerMode } from "./streamer-mode";
 import { buildChannelTitlePrefix } from "../shared/update-channel";
 import RootErrorBoundary from "./components/RootErrorBoundary";
 import MobilePortraitGate from "./components/MobilePortraitGate";
+import { isBenignError } from "./benign-errors";
 import { recordError, recordRejection } from "./diagnostics";
 import { startPlugins } from "./plugins/runtime";
 import { BUILTIN_PLUGINS } from "./builtin-plugins";
@@ -43,6 +44,7 @@ import { TaskMarkersProvider } from "./task-markers/TaskMarkers";
 // the console (invisible on a phone with no devtools), feed them into the
 // in-UI diagnostics store so the user can actually SEE and report them.
 window.addEventListener("error", (event) => {
+	if (isBenignError(event.message)) return;
 	console.error("[RENDERER UNCAUGHT ERROR]", {
 		message: event.message,
 		filename: event.filename,

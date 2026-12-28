@@ -89,7 +89,7 @@ import { ChatSearch, type OpenChatSearch } from "../harness/ChatSearch";
 import type { ReviewComment } from "../../shared/review";
 import { DEFAULT_PRIORITY, type SharedMediaLists } from "../../shared/types";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
-import type { CoordinatorJob } from "../../shared/coordinator-jobs";
+import { type CoordinatorJob, JOB_ROLE } from "../../shared/coordinator-jobs";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 import { chatTextScaleStyle, useChatTextScale } from "../harness/chat-text-size";
 import { useTranscriptScroll } from "../harness/transcript-scroll";
@@ -102,7 +102,7 @@ import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useAnswerWords, useQuestionActions } from "../harness/question-answer";
 import { useHarnessSignIn } from "../harness/use-harness-sign-in";
-import { CoordinatorIntro, JobCard, useCoordinatorJobs } from "../harness/JobCard";
+import { JobCard, useCoordinatorJobs } from "../harness/JobCard";
 import { WorkQuestion } from "../harness/WorkQuestion";
 import { PaymentQuestionCard } from "../harness/PaymentQuestionCard";
 import { SubagentKindProposalCard } from "../harness/SubagentKindProposalCard";
@@ -168,7 +168,10 @@ const TRAFFIC_TONE = {
 function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePart; projectId: string; taskId: string }) {
 	const t = useT();
 	const { from } = part;
-	const role = from.kind === "task" ? from.role : undefined;
+	// Its card and the coordinator's own words say this already, so the message itself stays closed.
+	const fromJob = from.kind === "task" && from.role === JOB_ROLE;
+	const role = from.kind === "task" && !fromJob ? from.role : undefined;
+	const [open, setOpen] = useState(false);
 	const roleKey = role ? ROLE_LABEL_KEYS[role] : undefined;
 	const tone = TRAFFIC_TONE[trafficSpeaker(part)];
 	return (
@@ -185,11 +188,12 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 				</span>
 				{from.kind === "task" && from.title && <span className="min-w-0 truncate font-medium">{from.title}</span>}
 				{role && <span className={`shrink-0 rounded-full px-1.5 py-px text-dense font-semibold uppercase tracking-wide ${tone.pill}`}>{roleKey ? t(roleKey) : role}</span>}
+				{fromJob && <button type="button" aria-expanded={open} className={`ms-auto shrink-0 font-medium hover:underline ${TOUCH_TARGET}`} onClick={() => setOpen(!open)}>{t(open ? "jobCard.hideMessage" : "jobCard.showMessage")}</button>}
 			</h3>
 			{part.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty"><TaskRefText text={part.subject} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>}
-			<p className="mt-1 whitespace-pre-wrap break-words font-mono text-chat text-fg-2">
+			{(!fromJob || open) && <p className="mt-1 whitespace-pre-wrap break-words font-mono text-chat text-fg-2">
 				<TaskRefText text={part.body} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
-			</p>
+			</p>}
 		</article>
 	);
 }
@@ -1792,17 +1796,15 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		if (!account || !failure) return navigate({ screen: "settings", section: "accounts" });
 		jobSignIn.open(account, { startWith: { provider: failure.provider, method: failure.credential }, onSucceeded: () => {} });
 	};
-	const firstDone = jobs.find((job) => job.state === "done")?.taskId;
 	const jobCard = (job: CoordinatorJob) => (
-		<Fragment key={`job:${job.taskId}`}>
-			<JobCard job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} onAccounts={() => mendAccount(job)} />
-			{job.taskId === firstDone && <WorkQuestion />}
-		</Fragment>
+		<JobCard key={`job:${job.taskId}`} job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} onAccounts={() => mendAccount(job)} />
 	);
 	// A job's card stands where it was given, between the messages around it; one older than this page is on that page.
-	const jobRows = messages.map((message, index) => jobs.filter((job) => job.at < message.at && (index === 0 ? !hasOlder : job.at >= messages[index - 1].at)).map(jobCard));
-	const latestJobs = hasNewer ? [] : jobs.filter((job) => messages.length === 0 || job.at >= messages[messages.length - 1].at).map(jobCard);
-	const opensWithJob = !hasOlder && jobs.length > 0 && (messages.length === 0 || jobs[0].at < messages[0].at);
+	// dev3 starts a ready example before the words reach this chat: its card still stands below them.
+	const jobAt = ({ at }: CoordinatorJob) => (!hasOlder && messages[0]?.role === "user" && at < messages[0].at ? messages[0].at : at);
+	const jobRows = messages.map((message, index) => jobs.filter((job) => jobAt(job) < message.at && (index === 0 ? !hasOlder : jobAt(job) >= messages[index - 1].at)).map(jobCard));
+	const latestJobs = hasNewer ? [] : jobs.filter((job) => messages.length === 0 || jobAt(job) >= messages[messages.length - 1].at);
+	const startedInTurn = (job: CoordinatorJob) => !!live?.startedAt && (job.at >= live.startedAt || (messages.length === 0 && !hasOlder));
 	const streamRows = groupTopics(messages, gapRows.map((row, index) => (jobRows[index].length ? <Fragment key={`jobs:${messages[index].id}`}>{jobRows[index]}{row}</Fragment> : row)));
 	const showLivePrompt = livePrompt !== null && !liveFolded && !quietLive;
 	const livePromptTime = showLivePrompt ? timeOf(live?.startedAt) : null;
@@ -1876,13 +1878,14 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 								<ConversationHandoff handoff={handoff} onToggle={rest} />
 							)}
 							{chat?.continuationError && <p role="alert" className="text-sm text-danger">{t("harness.continuationFailed")}</p>}
-							{opensWithJob && <CoordinatorIntro folder={jobs[0].folder} />}
 							{streamRows}
-							{latestJobs}
+							{latestJobs.filter((job) => !startedInTurn(job)).map(jobCard)}
 							{preview && <UserMessage {...timeOf(preview.at)} text={preview.text} parts={preview.parts} imageCount={preview.images} projectId={projectId} taskId={taskId} />}
 							{livePrompt && showLivePrompt && onlyDiscussions(livePrompt.parts) && <DiscussionTrace {...livePromptTime} parts={livePrompt.parts} topics={topics} has={discussions.has} onShow={discussions.show} />}
 							{livePrompt && showLivePrompt && !onlyDiscussions(livePrompt.parts) && <UserMessage {...livePromptTime} text={livePrompt.prompt} parts={livePrompt.parts} sentImages={sentImagesOf(taskId, livePrompt.runId)} imageCount={livePrompt.images} pendingRun={livePrompt.runId} projectId={projectId} taskId={taskId} />}
 							{liveRows}
+							{latestJobs.filter(startedInTurn).map(jobCard)}
+							{!live && latestJobs.length === 0 && jobs.some((job) => job.state === "done") && <WorkQuestion />}
 							{!hasNewer && liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} projectId={projectId} taskId={taskId} /></StreamRow>}
 							{!hasNewer && untold.map((part) => (
 								<StreamRow key={part.subagent.subagentId} glyph="subagent">

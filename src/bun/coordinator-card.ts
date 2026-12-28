@@ -1,5 +1,5 @@
 /**
- * The card of a coordinator that sleeps while its jobs run. Its own turns move it; between them it shows what its jobs
+ * The card of a coordinator whose jobs run. Its own turns move it; between them it shows what its jobs
  * need of the user, so it never says "Has Questions" with no question. Also lets a job that waits its turn begin.
  */
 import { isDev3Variant } from "../shared/dev3-agent";
@@ -20,7 +20,7 @@ const statusNow = (task: Task): TaskStatus => waitingStatus(task)?.status ?? tas
 export function statusFromJobs(jobs: readonly Task[]): TaskStatus | null {
 	if (jobs.length === 0) return null;
 	const statuses = jobs.map(statusNow);
-	if (jobs.some((job, index) => statuses[index] === "user-questions" || (statuses[index] === "todo" && !job.coordinatorJobWaits))) return "user-questions";
+	if (jobs.some((job, index) => statuses[index] === "user-questions" || (statuses[index] === "todo" && !!job.preparationError))) return "user-questions";
 	return statuses.includes("in-progress") ? "in-progress" : "review-by-user";
 }
 
@@ -45,6 +45,7 @@ export async function jobsMoved(ids: { projectId: string; taskId: string }): Pro
 			if (next) await (await import("./coordinator-jobs")).startJob({ projectId: project.id, taskId: next.id });
 		}
 		await placeCoordinator(project, task.coordinatorJob ? parentTaskIdOf(task) : task.id);
+		if (task.coordinatorJob) await (await import("./coordinator-jobs")).bringResult(project, task);
 	} catch (error) {
 		log.warn("A coordinator's card did not follow its jobs", { taskId: ids.taskId.slice(0, 8), error: String(error) });
 	}

@@ -342,6 +342,8 @@ const settings = {
 	"settings.agentLaunchLimit": "Iniciar aunque estés ocupado",
 	"settings.agentLaunchLimitDesc": "Por muy ocupado que estés, una solicitud de inicio nunca espera más que esto desde que el agente la hizo. Después dev3 la inicia sin abrir un diálogo y muestra un aviso. Un diálogo que ya has tocado sigue siendo tuyo. Si el tiempo de arriba es mayor, se aplica ese; si está desactivado, este límite tampoco se aplica.",
 	"settings.agentLaunchLimitOff": "Desactivado: esperar mientras esté ocupado",
+	"settings.startJobsAtOnce": "Empezar enseguida los trabajos del coordinador",
+	"settings.startJobsAtOnceDesc": "Un trabajo que le das al coordinador de la primera pantalla empieza sin la ventana de inicio. Si está desactivado, desde el segundo trabajo la ventana aparece 10 segundos para que elijas el modelo y cuánto razona.",
 	"settings.confirmExtraAgentClose": "Confirmar el cierre de agentes adicionales",
 	"settings.confirmExtraAgentCloseDesc": "Preguntar antes de que un agente cierre la sesión de un agente adicional. Al desactivarlo, el diálogo se omite solo para solicitudes de la misma tarea (un agente que se cierra a sí mismo o el agente principal de la tarea); una solicitud de otra tarea sigue preguntando.",
 	"settings.autoApproveHours": "horas",

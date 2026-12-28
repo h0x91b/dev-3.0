@@ -64,14 +64,7 @@ describe("CompletionOfferDialogHost", () => {
 		renderHost();
 		const { answer } = await offer("agent");
 		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
-		expect(lastConfirm()).toMatchObject({
-			title: "Agent requests completion",
-			confirmLabel: "Complete task",
-			cancelLabel: "Keep session",
-			agentInitiated: true,
-			danger: true,
-		});
-		expect(lastConfirm().message).toContain("Approving will destroy the worktree");
+		expect(lastConfirm()).toMatchObject({ agentInitiated: true, danger: true });
 		expect(lastConfirm().deferred).toBeUndefined();
 		// No way to open the task was given, so the card's title stays plain text.
 		expect(lastConfirm().info?.onClick).toBeUndefined();

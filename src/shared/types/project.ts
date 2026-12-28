@@ -315,8 +315,6 @@ export interface Project {
 	 * need not be a git repository. Absent means ON. See {@link hasGitWorkflow}.
 	 */
 	gitWorkflow?: boolean;
-	/** dev3 Agent tasks here start in Ask, the coordinator too: the first start sets it on a plain folder, where dev3 keeps no older version of a file. */
-	askBeforeChanges?: boolean;
 	/**
 	 * `"project"` keeps this project's board data and NEW task dirs under
 	 * `<path>/.dev3/` instead of `~/.dev3.0` (see `src/shared/project-storage.ts`).
@@ -346,6 +344,10 @@ export function taskUsesWorktree(
 ): boolean {
 	return hasGitWorkflow(project) || (project.kind !== "virtual" && task.ownWorktree === true);
 }
+
+/** It works in a folder of the user's own, so ending it deletes nothing. A managed folder goes with its task. */
+export const inUsersFolder = (project: Pick<Project, "kind" | "gitWorkflow">, task: Pick<Task, "ownWorktree">): boolean =>
+	project.kind !== "virtual" && !taskUsesWorktree(project, task);
 
 /** Which lifecycle protocol a task's agent gets: its own worktree, or a project folder other tasks share. */
 export type ProtocolMode = "worktree" | "shared-folder";

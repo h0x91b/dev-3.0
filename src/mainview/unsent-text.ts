@@ -206,14 +206,15 @@ export function settleOutgoing(key: UnsentKey): void {
 	if (slot) delete slot.sendId;
 }
 
-/** Writes a box that still waits for its pause. */
-export async function flushUnsent(key: UnsentKey): Promise<void> {
+/** Writes a box that still waits for its pause. False when its text could not be saved. */
+export async function flushUnsent(key: UnsentKey): Promise<boolean> {
 	const slot = slots.get(key);
 	if (slot?.saving) await slot.saving;
-	if (!slot?.dirty || slot.failed) return;
+	if (!slot?.dirty || slot.failed) return !slot?.failed;
 	if (slot.timer) clearTimeout(slot.timer);
 	slot.timer = null;
 	await save(key, slot);
+	return !slot.failed;
 }
 export async function flushUnsentText(): Promise<void> {
 	await Promise.all([...slots.keys()].map(flushUnsent));

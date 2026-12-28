@@ -40,4 +40,6 @@ export { InMemoryAuthStorageBackend } from "../../../node_modules/@earendil-work
 export { refreshStoredOAuthCredential } from "../../../node_modules/@earendil-works/pi-ai/dist/auth/resolve.js";
 export { resetOpenAICodexWebSocketDebugStats } from "../../../node_modules/@earendil-works/pi-ai/dist/api/openai-codex-responses.js";
 export { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+// A turn wraps the session's stream to choose the cache lifetime; unmarked, pi would resolve a summary's sign-in itself (`hour-cache.ts`).
+export { markRuntimeStreamFunction } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js";
 export { isVirtualModel } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/virtual-models.js";

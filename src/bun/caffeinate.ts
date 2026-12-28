@@ -10,7 +10,7 @@
  */
 
 import { spawn, spawnSync } from "./spawn";
-import { loadSettingsSync } from "./settings";
+import { settingsInMemory } from "./settings-memory";
 import { createLogger } from "./logger";
 
 const log = createLogger("caffeinate");
@@ -91,7 +91,7 @@ export function isCaffeinateAvailable(): boolean {
  * when a sleep inhibit tool is available, false otherwise.
  */
 export function isPreventSleepEnabled(): boolean {
-	const settings = loadSettingsSync();
+	const settings = settingsInMemory();
 	if (settings.preventSleepWhileRunning !== undefined) {
 		return settings.preventSleepWhileRunning;
 	}

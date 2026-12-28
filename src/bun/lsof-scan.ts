@@ -10,7 +10,7 @@
  */
 import { spawn } from "./spawn";
 import { createLogger } from "./logger";
-import { runBounded } from "./tmux/bounded-spawn";
+import { runBoundedRead } from "./tmux/bounded-spawn";
 
 const log = createLogger("lsof-scan");
 
@@ -32,10 +32,10 @@ export interface LsofResult {
 export async function runLsof(args: string[], timeoutMs: number, signal?: AbortSignal): Promise<LsofResult | null> {
 	const cmd = ["lsof", ...args];
 	const processGroup = process.platform !== "win32";
-	let outcome: Awaited<ReturnType<typeof runBounded>>;
+	let outcome: Awaited<ReturnType<typeof runBoundedRead>>;
 	try {
-		const proc = spawn(cmd, { stdout: "pipe", stderr: "pipe", detached: processGroup });
-		outcome = await runBounded(proc, { timeoutMs, signal, processGroup });
+		outcome = await runBoundedRead(cmd, { detached: processGroup }, { timeoutMs, signal, processGroup }, () =>
+			spawn(cmd, { stdout: "pipe", stderr: "pipe", detached: processGroup }));
 	} catch {
 		return null;
 	}

@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { ReviewComment } from "../../shared/review";
 import { useT } from "../i18n";
+import { useCommentText } from "./review-drafts";
 
 const ICON = "'JetBrainsMono Nerd Font Mono'";
 
@@ -14,7 +15,8 @@ export interface ReviewThreadViewProps {
 	editingCommentId: string | null;
 	onStartEdit: (commentId: string) => void;
 	onCancelEdit: () => void;
-	onSaveEdit: (commentId: string, body: string) => void;
+	/** Resolves to whether the task record took it. */
+	onSaveEdit: (commentId: string, body: string) => Promise<boolean> | undefined;
 	onDeleteComment: (commentId: string) => void;
 	onSendComment: (commentId: string) => void;
 	/** Clears the resolved mark the agent set; replaces `Send` on a resolved bubble so the budget stays at three. */
@@ -47,23 +49,6 @@ export function ReviewThreadView({
 	onReplyComment,
 }: ReviewThreadViewProps) {
 	const t = useT();
-	const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-	const focusedEditCommentIdRef = useRef<string | null>(null);
-	const [editingCommentDraft, setEditingCommentDraft] = useState("");
-
-	useEffect(() => {
-		if (!editingCommentId) {
-			focusedEditCommentIdRef.current = null;
-			return;
-		}
-		if (focusedEditCommentIdRef.current === editingCommentId) return;
-		const textarea = editTextareaRef.current;
-		if (!textarea) return;
-		textarea.focus();
-		const end = textarea.value.length;
-		textarea.setSelectionRange(end, end);
-		focusedEditCommentIdRef.current = editingCommentId;
-	}, [editingCommentId]);
 
 	return (
 		<div
@@ -84,35 +69,12 @@ export function ReviewThreadView({
 						data-resolved={resolved ? "true" : undefined}
 						className={`dev3-inline-comment__bubble scroll-mt-24 rounded-lg border px-3 py-2 ${resolved ? "border-success/40 bg-success/5" : "border-edge bg-raised"}`}
 					>
-						{editingCommentId === comment.id ? (
-							<div className="space-y-2">
-								<textarea
-									ref={editTextareaRef}
-									value={editingCommentDraft}
-									onChange={(event) => setEditingCommentDraft(event.target.value)}
-									rows={3}
-									className="dev3-inline-comment__textarea w-full resize-y rounded-lg border border-edge bg-base px-3 py-2 text-sm text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-edge-active focus:bg-elevated"
-								/>
-								<div className="flex items-center justify-end gap-2">
-									<button
-										type="button"
-										onClick={onCancelEdit}
-										className="dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-8 items-center justify-center secondary-lift rounded-md border px-3 text-xs font-semibold text-fg-2 transition-colors"
-									>
-										{t("infoPanel.diffCommentCancel")}
-									</button>
-									<button
-										type="button"
-										onClick={() => onSaveEdit(comment.id, editingCommentDraft)}
-										disabled={!editingCommentDraft.trim()}
-										aria-label={t("infoPanel.diffReviewSave")}
-										className="dev3-inline-comment__button dev3-inline-comment__button--primary inline-flex h-8 items-center justify-center rounded-md border border-accent bg-accent-fill px-3 text-xs font-semibold text-white transition-colors hover:bg-accent-fill-hover disabled:cursor-not-allowed disabled:border-edge disabled:bg-base disabled:text-fg-muted"
-									>
-										{t("infoPanel.diffReviewSave")}
-									</button>
-								</div>
-							</div>
-						) : (
+						<EditableBody
+							comment={comment}
+							editing={editingCommentId === comment.id}
+							onCancel={onCancelEdit}
+							onSave={(body) => onSaveEdit(comment.id, body)}
+						>
 							<div className="space-y-2">
 								{/* Wraps: in a narrow panel the action row drops under the text instead of squeezing it to one letter per line. */}
 								<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
@@ -158,10 +120,7 @@ export function ReviewThreadView({
 										)}
 										<button
 											type="button"
-											onClick={() => {
-												setEditingCommentDraft(comment.body);
-												onStartEdit(comment.id);
-											}}
+											onClick={() => onStartEdit(comment.id)}
 											aria-label={t("infoPanel.diffReviewEdit")}
 											className="inline-flex h-7 items-center justify-center secondary-lift rounded-md border px-2 text-micro font-semibold text-fg-2 transition-colors"
 										>
@@ -191,15 +150,70 @@ export function ReviewThreadView({
 								))}
 								{onReplyComment && !resolved && Boolean(comment.sentAt || comment.replies?.length) && (
 									<ReviewReplyField
+										commentId={comment.id}
 										mode={comment.replies?.[comment.replies.length - 1]?.author === "agent" ? "reply" : "addition"}
 										onSubmit={(body) => onReplyComment(comment.id, body)}
 									/>
 								)}
 							</div>
-						)}
+						</EditableBody>
 					</div>
 				);
 			})}
+		</div>
+	);
+}
+
+/** The bubble, or its text being edited: on the user's click, and again after a restart that cut the edit off. */
+function EditableBody({ comment, editing, onCancel, onSave, children }: { comment: ReviewComment; editing: boolean; onCancel: () => void; onSave: (body: string) => Promise<boolean> | undefined; children: ReactNode }) {
+	const unsaved = useCommentText("edit", comment.id);
+	if (!editing && unsaved.text === null) return children;
+	return <EditField comment={comment} focus={editing} unsaved={unsaved} onCancel={onCancel} onSave={onSave} />;
+}
+
+function EditField({ comment, focus, unsaved, onCancel, onSave }: { comment: ReviewComment; focus: boolean; unsaved: ReturnType<typeof useCommentText>; onCancel: () => void; onSave: (body: string) => Promise<boolean> | undefined }) {
+	const t = useT();
+	const ref = useRef<HTMLTextAreaElement | null>(null);
+	const [value, setValue] = useState(unsaved.text ?? comment.body);
+	useEffect(() => {
+		const textarea = ref.current;
+		if (!focus || !textarea) return;
+		textarea.focus();
+		textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+	}, [focus]);
+	return (
+		<div className="space-y-2">
+			<textarea
+				ref={ref}
+				value={value}
+				onChange={(event) => {
+					setValue(event.target.value);
+					unsaved.type(event.target.value);
+				}}
+				rows={3}
+				className="dev3-inline-comment__textarea w-full resize-y rounded-lg border border-edge bg-base px-3 py-2 text-sm text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-edge-active focus:bg-elevated"
+			/>
+			<div className="flex items-center justify-end gap-2">
+				<button
+					type="button"
+					onClick={() => {
+						unsaved.close();
+						onCancel();
+					}}
+					className="dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-8 items-center justify-center secondary-lift rounded-md border px-3 text-xs font-semibold text-fg-2 transition-colors"
+				>
+					{t("infoPanel.diffCommentCancel")}
+				</button>
+				<button
+					type="button"
+					onClick={() => unsaved.close(onSave(value))}
+					disabled={!value.trim()}
+					aria-label={t("infoPanel.diffReviewSave")}
+					className="dev3-inline-comment__button dev3-inline-comment__button--primary inline-flex h-8 items-center justify-center rounded-md border border-accent bg-accent-fill px-3 text-xs font-semibold text-white transition-colors hover:bg-accent-fill-hover disabled:cursor-not-allowed disabled:border-edge disabled:bg-base disabled:text-fg-muted"
+				>
+					{t("infoPanel.diffReviewSave")}
+				</button>
+			</div>
 		</div>
 	);
 }
@@ -209,9 +223,10 @@ export function ReviewThreadView({
  * the last word, `addition` otherwise. An unsent comment is edited instead.
  * Not a bubble action: the three-action budget stays intact.
  */
-function ReviewReplyField({ mode, onSubmit }: { mode: "reply" | "addition"; onSubmit: (body: string) => Promise<boolean> }) {
+function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mode: "reply" | "addition"; onSubmit: (body: string) => Promise<boolean> }) {
 	const t = useT();
-	const [value, setValue] = useState("");
+	const unsent = useCommentText("reply", commentId);
+	const [value, setValue] = useState(unsent.text ?? "");
 	const [sending, setSending] = useState(false);
 	const trimmed = value.trim();
 	const placeholder = mode === "reply" ? t("infoPanel.diffReviewReplyPlaceholder") : t("infoPanel.diffReviewAdditionPlaceholder");
@@ -220,7 +235,11 @@ function ReviewReplyField({ mode, onSubmit }: { mode: "reply" | "addition"; onSu
 		if (!trimmed || sending) return;
 		setSending(true);
 		onSubmit(trimmed)
-			.then((sent) => { if (sent) setValue(""); })
+			.then((sent) => {
+				if (!sent) return;
+				setValue("");
+				unsent.close();
+			})
 			.finally(() => setSending(false));
 	};
 
@@ -235,7 +254,10 @@ function ReviewReplyField({ mode, onSubmit }: { mode: "reply" | "addition"; onSu
 		>
 			<textarea
 				value={value}
-				onChange={(event) => setValue(event.target.value)}
+				onChange={(event) => {
+					setValue(event.target.value);
+					unsent.type(event.target.value || null);
+				}}
 				onKeyDown={(event) => {
 					if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
 						event.preventDefault();

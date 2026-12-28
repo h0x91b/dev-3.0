@@ -1,4 +1,4 @@
-import type { HarnessSubagentUsage, HarnessTurnPhase, HarnessTurnStats, HarnessUsage } from "../../shared/harness-conversation";
+import type { HarnessSubagentUsage, HarnessTokens, HarnessTurnPhase, HarnessTurnStats, HarnessUsage } from "../../shared/harness-conversation";
 
 /** How often a running turn's numbers go out at most; a model call's go out at once. */
 export const TURN_STATS_PUSH_MS = 250;
@@ -8,6 +8,7 @@ interface ReplyUsage {
 	output?: unknown;
 	cacheRead?: unknown;
 	cacheWrite?: unknown;
+	cacheWrite1h?: unknown;
 	cost?: { total?: unknown };
 }
 
@@ -26,7 +27,7 @@ export class TurnStatsTracker {
 	private modelCalls = 0;
 	private toolCalls = 0;
 	private failedToolCalls = 0;
-	private readonly tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	private readonly tokens: HarnessTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 	private subagentTokens = 0;
 	private cost = 0;
 	private priced = false;
@@ -47,7 +48,7 @@ export class TurnStatsTracker {
 	reply(message: unknown): void {
 		const { usage, provider } = (message ?? {}) as { usage?: ReplyUsage; provider?: unknown };
 		if (!usage) return;
-		const parts = { input: count(usage.input), output: count(usage.output), cacheRead: count(usage.cacheRead), cacheWrite: count(usage.cacheWrite) };
+		const parts: HarnessTokens = { input: count(usage.input), output: count(usage.output), cacheRead: count(usage.cacheRead), cacheWrite: count(usage.cacheWrite), cacheWrite1h: count(usage.cacheWrite1h) };
 		if (parts.input + parts.output + parts.cacheRead + parts.cacheWrite === 0) return;
 		this.modelCalls++;
 		this.add(parts);
@@ -119,16 +120,19 @@ export class TurnStatsTracker {
 		const keys = ["input", "output", "cacheRead", "cacheWrite"] as const;
 		// A total that shrank means the reads are of different sessions or branches: the events are all there is.
 		if (keys.some((key) => now.tokens[key] < before.tokens[key])) return events;
-		const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+		const tokens: HarnessTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 		for (const key of keys) tokens[key] = now.tokens[key] - before.tokens[key];
+		const hour = (now.tokens.cacheWrite1h ?? 0) - (before.tokens.cacheWrite1h ?? 0);
+		if (hour > 0) tokens.cacheWrite1h = hour;
 		return { tokens, costUsd: now.costUsd === null ? null : Math.max(0, now.costUsd - (before.costUsd ?? 0)) };
 	}
 
-	private add(parts: { input: number; output: number; cacheRead: number; cacheWrite: number }): void {
+	private add(parts: HarnessTokens): void {
 		this.tokens.input += parts.input;
 		this.tokens.output += parts.output;
 		this.tokens.cacheRead += parts.cacheRead;
 		this.tokens.cacheWrite += parts.cacheWrite;
+		if (parts.cacheWrite1h) this.tokens.cacheWrite1h = (this.tokens.cacheWrite1h ?? 0) + parts.cacheWrite1h;
 	}
 }
 

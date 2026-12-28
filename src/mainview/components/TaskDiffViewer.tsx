@@ -1,5 +1,5 @@
 import { structuredPatch } from "diff";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ReactElement, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ReactElement, type ReactNode } from "react";
 import type { NavigationGuard } from "../navigation-guard";
 import type {
 	PRReviewThread,
@@ -32,6 +32,7 @@ import type { TaskInlineDiffRequest } from "./task-inline-diff";
 import { extractReviewSnippet, getReviewFilePath, parseDiffHunkLines, type DiffSideKey } from "./diff-hunks";
 import { buildReviewPrompt, describeReviewAnchor, type ReviewAnchor, type ReviewComment, type ReviewDiffLineAnchor, type ReviewPromptEntry } from "../../shared/review";
 import { ReviewComposer } from "../review/ReviewComposer";
+import { ReviewOwner, useReviewDraft } from "../review/review-drafts";
 import { ReviewThreadView } from "../review/ReviewThreadView";
 import { byConversation, useReviewSend } from "../review/useReviewSend";
 import { useTaskReview } from "../review/useTaskReview";
@@ -262,18 +263,18 @@ interface TaskDiffFileSectionProps {
 		startLine: number;
 		endLine: number;
 		body: string;
-	}) => void;
+	}) => Promise<boolean> | undefined;
 	onAddAndSendComment: (params: {
 		fileId: string;
 		side: InlineCommentSideKey;
 		startLine: number;
 		endLine: number;
 		body: string;
-	}) => void;
+	}) => Promise<boolean> | undefined;
 	editingCommentId: string | null;
 	onStartEditComment: (commentId: string) => void;
 	onCancelEditComment: () => void;
-	onSaveEditComment: (commentId: string, body: string) => void;
+	onSaveEditComment: (commentId: string, body: string) => Promise<boolean> | undefined;
 	onDeleteComment: (commentId: string) => void;
 	onReopenComment: (commentId: string) => void;
 	onReplyComment: (commentId: string, body: string) => Promise<boolean>;
@@ -391,6 +392,19 @@ interface DiffSearchCacheEntry {
 	/** Unified order, blank lines kept: split row pairing counts them. */
 	lines: DiffSearchLineCandidate[];
 	byMode: Partial<Record<DiffViewMode, DiffSearchLineCandidate[]>>;
+}
+
+/** The lines a comment being written is about, with the text of the last one: an agent may move them meanwhile. */
+interface DraftLines { side: InlineCommentSideKey; startLine: number; endLine: number; text?: string }
+
+const sideLines = (file: TaskDiffFile, side: InlineCommentSideKey): string[] => ((side === "oldFile" ? file.oldContent : file.newContent) ?? "").split("\n");
+
+/** The draft at its own line again: the nearest one that says the same. When none does, the old number stays. */
+function followLine<T extends DraftLines>(file: TaskDiffFile, place: T): T {
+	const lines = sideLines(file, place.side);
+	if (place.text === undefined || lines[place.endLine - 1] === place.text) return place;
+	const moved = lines.flatMap((line, index) => (line === place.text ? [index + 1 - place.endLine] : [])).sort((a, b) => Math.abs(a) - Math.abs(b))[0];
+	return moved === undefined ? place : { ...place, startLine: Math.max(1, place.startLine + moved), endLine: place.endLine + moved };
 }
 
 const diffSearchCache = new WeakMap<TaskDiffFile, DiffSearchCacheEntry>();
@@ -834,7 +848,7 @@ function MarkdownPreviewReview({
 	editingCommentId: string | null;
 	onStartEditComment: (commentId: string) => void;
 	onCancelEditComment: () => void;
-	onSaveEditComment: (commentId: string, body: string) => void;
+	onSaveEditComment: (commentId: string, body: string) => Promise<boolean> | undefined;
 	onDeleteComment: (commentId: string) => void;
 	onReopenComment: (commentId: string) => void;
 	onReplyComment: (commentId: string, body: string) => Promise<boolean>;
@@ -845,7 +859,7 @@ function MarkdownPreviewReview({
 	const t = useT();
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const [selection, setSelection] = useState<MarkdownPreviewSelection | null>(null);
-	const [composerAnchor, setComposerAnchor] = useState<MarkdownPreviewSelection | null>(null);
+	const draft = useReviewDraft<MarkdownPreviewSelection & DraftLines>(useContext(ReviewOwner), `md:${file.id}`);
 	const commentedLines = useMemo(() => commentedLinesBySide(comments), [comments]);
 	const threads = useMemo(() => collectMarkdownPreviewThreads(comments), [comments]);
 	const documentSide = getMarkdownPreviewSide(file);
@@ -872,16 +886,12 @@ function MarkdownPreviewReview({
 		return () => document.removeEventListener("selectionchange", readSelection);
 	}, []);
 
-	// A file whose preview is toggled off and on again must not resurrect a stale
-	// composer for a range the user can no longer see.
-	useEffect(() => {
-		setComposerAnchor(null);
-		setSelection(null);
-	}, [file.id]);
+	useEffect(() => setSelection(null), [file.id]);
 
-	const active = composerAnchor;
-	const closeComposer = () => {
-		setComposerAnchor(null);
+	const active = useMemo(() => draft.place && followLine(file, draft.place), [file, draft.place]);
+	const comment = (at: MarkdownPreviewSelection) => draft.open({ ...at, text: sideLines(file, at.side)[at.endLine - 1] });
+	const closeComposer = (saved?: Promise<boolean>) => {
+		draft.close(saved);
 		setSelection(null);
 		window.getSelection()?.removeAllRanges();
 	};
@@ -928,9 +938,9 @@ function MarkdownPreviewReview({
 						// Held on mousedown: the click itself would clear the selection first.
 						onMouseDown={(event) => {
 							event.preventDefault();
-							setComposerAnchor(selection);
+							comment(selection);
 						}}
-						onClick={() => setComposerAnchor(selection)}
+						onClick={() => comment(selection)}
 						style={{ top: `${selection.top + 6}px`, left: `${selection.left}px` }}
 						className="absolute z-10 inline-flex h-8 items-center gap-1.5 rounded-md border border-edge bg-overlay px-2.5 text-xs font-semibold text-fg shadow-lg transition-colors hover:border-edge-active hover:bg-overlay-hover"
 					>
@@ -951,27 +961,28 @@ function MarkdownPreviewReview({
 						className="absolute left-0 z-10 w-[min(34rem,100%)] overflow-hidden rounded-lg border border-edge glass-float shadow-2xl"
 					>
 						<ReviewComposer
+							key={draft.id}
 							anchorLabel={`${file.displayPath} · ${formatInlineCommentLineLabel(t, active.side, active.startLine, active.endLine)}`}
-							onCancel={closeComposer}
+							initialValue={draft.body}
+							onTextChange={draft.type}
+							onCancel={() => closeComposer()}
 							onSubmit={(body) => {
-								onAddComment({
+								closeComposer(onAddComment({
 									fileId: file.id,
 									side: active.side,
 									startLine: active.startLine,
 									endLine: active.endLine,
 									body,
-								});
-								closeComposer();
+								}));
 							}}
 							onSubmitAndSend={(body) => {
-								onAddAndSendComment({
+								closeComposer(onAddAndSendComment({
 									fileId: file.id,
 									side: active.side,
 									startLine: active.startLine,
 									endLine: active.endLine,
 									body,
-								});
-								closeComposer();
+								}));
 							}}
 						/>
 					</div>
@@ -1394,6 +1405,7 @@ function TaskDiffFileSection({
 	const widgetHookRef = useRef<{ getReadonlyState: () => { setWidget: (arg: { side?: number; lineNumber?: number }) => void } } | null>(null);
 	const gutterDragRef = useRef<{ side: InlineCommentSideKey; sideNum: number; anchor: number; current: number } | null>(null);
 	const [pendingRange, setPendingRange] = useState<{ side: InlineCommentSideKey; startLine: number; endLine: number } | null>(null);
+	const draft = useReviewDraft<DraftLines>(useContext(ReviewOwner), `diff:${file.id}`);
 
 	const clearRangeHighlight = useCallback(() => {
 		dragHostRef.current
@@ -1673,6 +1685,16 @@ function TaskDiffFileSection({
 	// removed blocks red); pure adds/deletes have nothing to compare against.
 	const mdRichDiffBlocks = useMarkdownDiffBlocks(file.oldContent, file.newContent);
 	const mdDiffBlocks = isMarkdownRichDiffFile(file) ? mdRichDiffBlocks : null;
+	// An unfinished comment opens at its lines again: after a restart, and after the diff was drawn anew.
+	const draftPlace = draft.place;
+	useEffect(() => {
+		if (!draftPlace || !diffFile || showMdPreview) return;
+		const { side, startLine, endLine } = followLine(file, draftPlace);
+		if (startLine !== endLine) setPendingRange({ side, startLine, endLine });
+		widgetHookRef.current?.getReadonlyState().setWidget({ side: side === "oldFile" ? diffLib.SplitSide.old : diffLib.SplitSide.new, lineNumber: endLine });
+		// Only what redraws the diff, never the draft's own typing.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [diffFile, diffRenderKey, expanded, showMdPreview, draft.revision]);
 	// Images the document references live next to it in the worktree; without a
 	// worktree (project diff) there is nothing on disk to point at.
 	const mdImageBaseDir = worktreePath ? copiedFilePath.slice(0, copiedFilePath.lastIndexOf("/")) : null;
@@ -1923,34 +1945,36 @@ function TaskDiffFileSection({
 							const sideKey = getInlineCommentSideKey(side, diffLib.SplitSide);
 							const isPendingRange = pendingRange?.side === sideKey && pendingRange.endLine === lineNumber;
 							const startLine = isPendingRange ? pendingRange.startLine : lineNumber;
-							const closeComposer = () => {
+							const closeComposer = (saved?: Promise<boolean>) => {
+								draft.close(saved);
 								onClose();
 								setPendingRange(null);
 								clearRangeHighlight();
 							};
 							return (
 								<ReviewComposer
+									key={`${draft.id}:${sideKey}:${lineNumber}`}
 									anchorLabel={`${file.displayPath} · ${formatInlineCommentLineLabel(t, sideKey, startLine, lineNumber)}`}
-									onCancel={closeComposer}
+									initialValue={draft.body}
+									onTextChange={(body) => draft.write({ side: sideKey, startLine, endLine: lineNumber, text: sideLines(file, sideKey)[lineNumber - 1] }, body)}
+									onCancel={() => closeComposer()}
 									onSubmit={(body) => {
-										onAddComment({
+										closeComposer(onAddComment({
 											fileId: file.id,
 											side: sideKey,
 											startLine,
 											endLine: lineNumber,
 											body,
-										});
-										closeComposer();
+										}));
 									}}
 									onSubmitAndSend={(body) => {
-										onAddAndSendComment({
+										closeComposer(onAddAndSendComment({
 											fileId: file.id,
 											side: sideKey,
 											startLine,
 											endLine: lineNumber,
 											body,
-										});
-										closeComposer();
+										}));
 									}}
 								/>
 							);
@@ -2579,8 +2603,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 			createdAt: new Date().toISOString(),
 			anchor: { kind: "diff-line", fileId, filePath: file ? getReviewFilePath(file) : fileId, side, startLine: lo, endLine: hi },
 		};
-		review.add(nextComment);
-		return nextComment.id;
+		return { id: nextComment.id, saved: review.add(nextComment) };
 	}
 
 	/**
@@ -2596,10 +2619,11 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 		body: string;
 	}) {
 		const file = visibleFiles.find((item) => item.id === params.fileId);
-		const commentId = addInlineComment(params);
-		if (!file || !commentId) {
+		const added = addInlineComment(params);
+		if (!file || !added) {
 			return;
 		}
+		const commentId = added.id;
 		const lo = Math.min(params.startLine, params.endLine);
 		const hi = Math.max(params.startLine, params.endLine);
 		const entry: InlineReviewExportEntry = {
@@ -2639,6 +2663,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 					return next;
 				});
 			});
+		return added.saved;
 	}
 
 	function toggleThreadExport(threadId: string) {
@@ -3145,8 +3170,8 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 			return;
 		}
 
-		review.update(commentId, trimmedBody);
 		cancelEditingComment();
+		return review.update(commentId, trimmedBody);
 	}
 
 	function deleteInlineComment(commentId: string) {
@@ -4342,10 +4367,12 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 				)}
 
 				{!error && !isBusy && payload && diffLib && viewMode && visibleFiles.length > 0 && (
+					<ReviewOwner value={task.id}>
 					<div ref={sectionsRootRef} className="space-y-5">
 						{orderedVisibleFiles.map((file, index) => (
 							<TaskDiffFileSection
-								key={file.id}
+								// The same file of another task is another diff, with its own open comment.
+								key={`${task.id}:${file.id}`}
 								file={file}
 								worktreePath={task.opsWorktree ? task.worktreePath : task.attachedRepo ?? task.worktreePath}
 								diffLib={diffLib}
@@ -4358,7 +4385,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 								eager={index < EAGER_FILE_COUNT}
 								expanded={expandedFiles[file.id] ?? true}
 								isRead={readFiles[file.id] ?? false}
-								onAddComment={addInlineComment}
+								onAddComment={(params) => addInlineComment(params)?.saved}
 							onAddAndSendComment={addAndSendInlineComment}
 								editingCommentId={editingCommentId}
 								onStartEditComment={startEditingComment}
@@ -4393,6 +4420,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 							/>
 						))}
 					</div>
+					</ReviewOwner>
 				)}
 
 				{!error && !isBusy && payload && visibleSkippedFiles.length > 0 && (

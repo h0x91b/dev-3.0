@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import type { Project, Task, TaskDiffResponse } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
 import { waitForTicks } from "../../test-utils/wait-for-ticks";
-import TaskDiffViewer, {} from "../TaskDiffViewer";
+import { _resetReviewDrafts } from "../../review/review-drafts";
+import TaskDiffViewer from "../TaskDiffViewer";
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -474,6 +475,7 @@ describe("TaskDiffViewer", () => {
 	let scrollIntoViewMock: ReturnType<typeof vi.fn>;
 
 	beforeEach(() => {
+		_resetReviewDrafts();
 		vi.clearAllMocks();
 		vi.mocked(api.request.getTaskDiff).mockImplementation(async ({ mode }) => ({
 			...diffPayload,
@@ -687,6 +689,33 @@ describe("TaskDiffViewer", () => {
 		});
 		await screen.findByText("commit two");
 		expect(screen.queryByText("commit one")).not.toBeInTheDocument();
+	});
+
+	it("keeps a comment being written with its own task when the same file of another task comes on screen", async () => {
+		const user = userEvent.setup();
+		const view = (shown: Task) => (
+			<I18nProvider>
+				<TaskDiffViewer task={shown} project={project} request={{ mode: "branch", compareRef: "origin/main", compareLabel: "origin/main" }} onBack={vi.fn()} />
+			</I18nProvider>
+		);
+		const box = () => screen.queryByPlaceholderText<HTMLTextAreaElement>("Leave a comment...")?.value;
+		const open = async () => {
+			await screen.findAllByTestId("mock-diff");
+			await user.click(within(document.querySelector('[data-file-id="src/app.ts"]') as HTMLElement).getByRole("button", { name: "Open inline comment composer" }));
+		};
+		const other = { ...task, id: "another-task" };
+		const { rerender } = render(view(task));
+		await open();
+		await fillText(user, screen.getByPlaceholderText("Leave a comment..."), "for the first task");
+		rerender(view(other));
+		await waitFor(() => expect(box()).toBeUndefined());
+		await open();
+		expect(box()).toBe("");
+		await fillText(user, screen.getByPlaceholderText("Leave a comment..."), "for the other task");
+		rerender(view(task));
+		await waitFor(() => expect(box()).toBe("for the first task"));
+		rerender(view(other));
+		await waitFor(() => expect(box()).toBe("for the other task"));
 	});
 
 	it("manages inline review comments from the sidebar and copies compact xml", async () => {
@@ -1188,6 +1217,7 @@ describe("TaskDiffViewer — GitHub PR review layer", () => {
 	}
 
 	beforeEach(() => {
+		_resetReviewDrafts();
 		vi.clearAllMocks();
 		vi.mocked(api.request.getTaskDiff).mockImplementation(async ({ mode }) => ({
 			...diffPayload,

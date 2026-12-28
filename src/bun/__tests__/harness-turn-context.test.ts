@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project, Task } from "../../shared/types";
+import { COORDINATOR_PROMPT, type Project, type Task } from "../../shared/types";
 
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
 vi.mock("../user-profile-store", () => ({ loadTurnProfile: vi.fn(async () => ({ section: "", topics: [] })) }));
@@ -83,6 +83,18 @@ describe("a dev3 harness turn's context", () => {
 			setOwnHarnessEnabled(true);
 			expect(await protocolOf({ taskType: "coordinator", harnessChats: [chat, { ...chat, id: "c2" }], primaryChatId: "c2" }, "c1")).toBe(plain);
 			for (const taskType of [undefined, "pr-review", "board-cleanup"]) expect(await protocolOf({ agentId: "builtin-dev3", taskType })).toBe(plain);
+		});
+
+		// The conversation holds the brief only until a compaction or a move to another chat drops it.
+		it("carry the whole brief in force on every turn, however the task became a coordinator", async () => {
+			const coordinator = { agentId: "builtin-dev3", taskType: "coordinator", description: "Lead the release" };
+			const text = await protocolOf(coordinator);
+			expect(text).toContain(COORDINATOR_PROMPT);
+			expect(text.split("== PRIORITY ==")).toHaveLength(2);
+			vi.mocked(data.getProject).mockResolvedValue({ ...project, coordinatorPrompt: "Mine." });
+			const own = await protocolOf(coordinator);
+			expect(own).toContain("Mine.");
+			expect(own).not.toContain("== PRIORITY ==");
 		});
 	});
 });

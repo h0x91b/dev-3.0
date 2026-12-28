@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import TaskImageViewer from "../TaskImageViewer";
 import { I18nProvider } from "../../i18n";
+import { _resetReviewDrafts } from "../../review/review-drafts";
 import { setShortcutOverrides } from "../../keymap-store";
 import type { SharedImage } from "../../../shared/types";
 
@@ -22,6 +23,7 @@ let resizeCallbacks: (() => void)[] = [];
 const resized = () => act(() => resizeCallbacks.forEach((callback) => callback()));
 
 beforeEach(() => {
+	_resetReviewDrafts();
 	localStorage.removeItem("dev3-media-annotate");
 	resizeCallbacks = [];
 	HTMLElement.prototype.setPointerCapture = () => {};

@@ -1,4 +1,3 @@
-import type { GivenJob } from "./coordinator-jobs";
 import type { Project } from "./types";
 
 /** The AI a first job would run on. `dev3`: an account of dev3 Agent. `cli`: an agent found on this computer, signed in. */
@@ -21,4 +20,5 @@ export type PickedFolder =
 /** The files of the sample folder, in the order of their texts. */
 export const SAMPLE_OFFERS = ["offer-alder.txt", "offer-birch.txt", "offer-cedar.txt"] as const;
 
-export type FirstJobStart = { ok: true; project: Project; given: GivenJob } | { ok: false; error: string };
+/** `taskId`: the coordinator's chat, or the job's own where no coordinator can run. */
+export type FirstJobStart = { ok: true; project: Project; taskId: string } | { ok: false; error: string };

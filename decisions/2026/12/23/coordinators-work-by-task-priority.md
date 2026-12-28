@@ -1,5 +1,7 @@
 # Coordinators work by task priority, from one text in the brief and the native system prompt
 
+> Added to on 2026-12-28 by `decisions/2026/12/28/a-real-coordinator-from-the-first-screen.md`: the whole brief is now in the native system prompt on every turn, so the priority rules are no longer added on their own.
+
 ## Context
 The user asked for every shipped coordinator prompt to follow task priority: urgent tasks first, through production, with follow-up that gets closer as priority rises. The brief only said that priority is the user's call, and its reminder rule and the reply command dev3 prints for a coordinator both suggested a fixed 1h.
 

@@ -316,7 +316,7 @@ const recallKey = (taskId: string, id: string) => `${taskId}\u0000${id}`;
 const recallingOf = (taskId: string) => new Set([...recalls.keys()].filter((key) => key.startsWith(`${taskId}\u0000`)).map((key) => key.slice(taskId.length + 1)));
 
 /**
- * Puts recalled steer `id` in its task's box once, and only then releases it on the host; with the task off screen it
+ * Puts recalled steer `id` in its task's box once, and releases it on the host once that box is saved; with the task off screen it
  * stays on the host until the task shows (or the release is lost), and a second hand-back only releases again.
  */
 function landRecalled(projectId: string, taskId: string, id: string, message: HarnessQueuedMessage): boolean {
@@ -328,10 +328,15 @@ function landRecalled(projectId: string, taskId: string, id: string, message: Ha
 		landedRecalls.add(key);
 	}
 	unsettledRecalls.delete(taskId);
-	void Promise.resolve()
-		.then(() => api.request.releaseRecalledHarnessSteer({ projectId, taskId, id }))
-		.catch(() => {});
+	releaseSaved(projectId, taskId, id);
 	return true;
+}
+
+/** The host drops its copy of a message taken back only once the box that holds it is on disk. */
+function releaseSaved(projectId: string, taskId: string, id: string): void {
+	void Promise.all([draftKey(taskId), recalledKey(taskId)].map(flushUnsent))
+		.then((saved) => (saved.every(Boolean) ? api.request.releaseRecalledHarnessSteer({ projectId, taskId, id }) : undefined))
+		.catch(() => {});
 }
 
 /** Takes back what the host still holds for the task on screen: a recall whose answer the wire lost, a reload, a reconnect. */
@@ -1546,11 +1551,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		pulling.current = true;
 		setError(null);
 		try {
-			const message = await api.request.takeQueuedHarnessMessage({ projectId, taskId, id });
+			const message = await api.request.takeQueuedHarnessMessage({ projectId, taskId, id, keep: true });
+			landedRecalls.add(recallKey(taskId, id));
 			const back = trayOf(message);
 			updateText(message.text);
 			updateImages([...back.images, ...imagesRef.current]);
 			updatePastes([...back.pastes, ...pastesRef.current]);
+			releaseSaved(projectId, taskId, id);
 			requestAnimationFrame(() => returnToBox(message.text.length));
 		} catch (err) {
 			setError(t("harness.queueUpdateFailed", { error: String((err as Error)?.message ?? err) }));

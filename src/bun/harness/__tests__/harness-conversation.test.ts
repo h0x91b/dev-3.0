@@ -1446,6 +1446,21 @@ describe("taking a pending steer back for editing", () => {
 		expect(requests).toHaveLength(1);
 		expect(pushes.some((push) => push.kind === "steer-delivered")).toBe(false);
 	});
+
+	it("a message taken back outlives dev3 until a view has saved it", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const steer = steerId(await conversations.steer(project, task, "typed"));
+		const { id: queued } = conversations.queue(project, task, "waiting");
+		await conversations.recallSteer(project, task, steer);
+		conversations.takeQueued(project, task, queued, true);
+		const { conversations: next } = service();
+		expect(next.recalledWaiting(project, task).map(({ id, message }) => [id, message.text])).toEqual([[steer, "typed"], [queued, "waiting"]]);
+		for (const id of [steer, queued]) next.releaseRecalled(project, task, id);
+		expect(next.recalledWaiting(project, task)).toEqual([]);
+		release();
+		await ended(1);
+	});
 });
 
 describe("switching a conversation's account", () => {
@@ -1671,21 +1686,18 @@ it("lets the agent describe its own task only where every command asks, and only
 	}
 });
 
-// It skips the launch question, so only the user's own words of this turn may start one, and only where the job asks.
-it("starts a job without a question only at the user's word, once, and never where nothing asks", async () => {
-	for (const [configId, offered] of [["dev3-ask-changes", true], [DEV3_MODE_NEVER_ASK, false]] as const) {
-		const started: string[] = [];
-		const { conversations } = service({ turnContext: async () => ({ startsJobs: true }), startJob: async (_ids, { job }) => (started.push(job), { ok: true, text: "" }) });
-		const start = (words: string, job = "Write to each supplier") => topicTo({ action: "start-job", toolCallId: "c", order: { words, job } });
-		await conversations.send(project, { ...task, configId }, "Good. Now write to each supplier");
-		expect(await start("delete the old offers")).toMatchObject({ ok: false });
-		expect(await start("now write to each supplier")).toMatchObject({ ok: offered });
-		expect(await start("now write to each supplier")).toMatchObject({ ok: false });
-		expect(started).toEqual(offered ? ["Write to each supplier"] : []);
-		release();
-		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "turn-ended")).toBe(true));
-		pushes.length = 0;
-	}
+// It skips the launch question, so only the user's own words of this turn may start one.
+it("starts a job without a question only at the user's word, and once", async () => {
+	const started: string[] = [];
+	const { conversations } = service({ turnContext: async () => ({ startsJobs: true }), startJob: async (_ids, { job }) => (started.push(job), { ok: true, text: "" }) });
+	const start = (words: string, job = "Write to each supplier") => topicTo({ action: "start-job", toolCallId: "c", order: { words, job } });
+	await conversations.send(project, { ...task, configId: DEV3_MODE_NEVER_ASK }, "Good. Now write to each supplier");
+	expect(await start("delete the old offers")).toMatchObject({ ok: false });
+	expect(await start("now write to each supplier")).toMatchObject({ ok: true });
+	expect(await start("now write to each supplier")).toMatchObject({ ok: false });
+	expect(started).toEqual(["Write to each supplier"]);
+	release();
+	await vi.waitFor(() => expect(pushes.some((push) => push.kind === "turn-ended")).toBe(true));
 });
 
 describe("a coordinator's topics", () => {

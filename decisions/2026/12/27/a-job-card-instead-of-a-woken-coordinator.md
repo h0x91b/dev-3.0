@@ -1,5 +1,7 @@
 # A job the user gives in plain words is a card in its coordinator's chat, and wakes no model
 
+> Superseded in part on 2026-12-28 by `decisions/2026/12/28/a-real-coordinator-from-the-first-screen.md`: the coordinator gets a real first message, starts the job itself and tells its result. The card stays.
+
 ## Context
 
 The first screen for newcomers ends in one sentence: what he wants done. The user decided that this opens a coordinator for the folder, with that sentence as its first job. As coordinators work today, that costs model calls before anything happens, a launch dialog, and a second chat to get lost in. A coordinator makes 3 model calls for one message from a task (median of 1,748 stored turns).

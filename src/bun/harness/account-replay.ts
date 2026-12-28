@@ -1,3 +1,4 @@
+import { rewriteContext } from "./context-rewrite";
 import type { ExtensionFactory } from "./turn";
 
 type Block = { type?: string; [key: string]: unknown };
@@ -34,7 +35,5 @@ export function stripForeignReplay<T extends Message>(messages: readonly T[], be
 
 /** Applies {@link stripForeignReplay} to every model call of the turn. */
 export function accountReplayContext(before: number): ExtensionFactory {
-	return (pi) => {
-		pi.on("context", (event) => ({ messages: stripForeignReplay(event.messages as Message[], before) as typeof event.messages }));
-	};
+	return (pi) => rewriteContext(pi, (messages) => stripForeignReplay(messages as Message[], before) as typeof messages);
 }

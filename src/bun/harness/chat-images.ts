@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { CHAT_IMAGE_REF, chatImageLabel } from "../../shared/harness-chat-images";
 import { type HarnessPromptImage, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
+import { rewriteContext } from "./context-rewrite";
 import { checkPromptImages } from "./prompt-images";
 import { readRemovedImages, removedImageReason } from "./removed-images";
 import { goneImageOf, readStoredImage, STORED_IMAGES_DIR, storedImageOf } from "./stored-images";
@@ -48,9 +49,7 @@ export function withImageNames<T>(messages: readonly T[]): T[] {
 
 /** Before `imageRefusalContext`: an image the chat's own model cannot take keeps its name, so it can still be delegated. */
 export function chatImageNames(): ExtensionFactory {
-	return (pi) => {
-		pi.on("context", (event) => ({ messages: withImageNames(event.messages) }));
-	};
+	return (pi) => rewriteContext(pi, withImageNames);
 }
 
 /** The named images from the chat's active branch, in the order asked for, or why the subagent cannot get them. */

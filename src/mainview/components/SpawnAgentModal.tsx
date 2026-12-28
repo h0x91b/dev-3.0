@@ -4,7 +4,7 @@ import { focusHarnessChat } from "../harness/chat-selection";
 import { requestComposerEntry } from "../harness/composer-entry-focus";
 import { harnessConversationKey } from "../../shared/harness-chats";
 import { DEV3_AGENT_ID, isDev3Variant, withoutDev3Agent } from "../../shared/dev3-agent";
-import { dev3SwitchStart, migrationDev3Start } from "../../shared/coordinator-launch";
+import { dev3Start, dev3SwitchStart } from "../../shared/coordinator-launch";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import type { HandoffPreview, HandoffSourceOption, TaskHandoffOptions } from "../../shared/conversation-handoff-model";
 import { CONVERSATION_SOURCE_LABELS } from "../../shared/conversation-import-model";
@@ -136,7 +136,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			setGlobalSettings(gs);
 			if (migrate) {
 				setAgentId(DEV3_AGENT_ID);
-				const start = migrationDev3Start(gs, isCoordinatorTask(task), task.foreignCode || task.taskType === "pr-review");
+				const start = dev3Start(gs, { coordinator: isCoordinatorTask(task), foreignCode: task.foreignCode });
 				setConfigId(start.configId);
 				setAccountId(start.accountId);
 				return;

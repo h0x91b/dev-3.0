@@ -19,6 +19,7 @@ import { markCurrentPreparationTree, reportCurrentPreparationStage } from "./pre
 import { GIT_MISSING_ERROR } from "../shared/types";
 import { gitInstalled } from "./git-binary";
 import { spawn } from "./spawn";
+import { readsStartInThread, StartLostError, startRead } from "./spawn-thread";
 import { programCrumb, traceJob } from "./stall-breadcrumbs";
 import { DEV3_HOME } from "./paths";
 import { listDiffSnapshots, readDiffSnapshot, writeDiffSnapshot } from "./diff-snapshots";
@@ -127,6 +128,11 @@ function defaultTimeoutFor(cmd: string[]): number | undefined {
 	return cmd[0] === "git" && sub && READ_PROBE_SUBCOMMANDS.has(sub) ? gitProbeTimeoutMs : undefined;
 }
 
+/** Verbs with no writing form. `symbolic-ref` is not here: with a second argument it moves HEAD. */
+const THREAD_READS = new Set(["status", "rev-parse", "rev-list", "merge-base"]);
+
+const onlyReads = (cmd: string[]): boolean => cmd[0] === "git" && THREAD_READS.has(gitSubcommand(cmd) ?? "");
+
 export type GitRunResult = { ok: boolean; stdout: string; stderr: string; timedOut?: true };
 
 // Windows has neither process groups nor negative-pid kill.
@@ -195,17 +201,19 @@ export async function run(
 	// The same "no" as from a git that failed, which every caller handles already.
 	if (finalCmd[0] === "git" && !gitInstalled()) return { ok: false, stdout: "", stderr: GIT_MISSING_ERROR };
 	log.debug("Executing git command", { cwd, command: finalCmd });
-	const proc = spawn(finalCmd, {
-		cwd,
-		stdout: "pipe",
-		stderr: "pipe",
-		env: opts?.env,
-		detached: OWN_PROCESS_GROUP,
-	});
-	// A cancel kills what git spawned too: a killed `worktree add` alone left its `reset --hard` checking out.
-	markCurrentPreparationTree(proc.pid);
+	const how = { cwd, env: opts?.env, detached: OWN_PROCESS_GROUP };
+	const read = readsStartInThread() && onlyReads(finalCmd) ? startRead(finalCmd, how) : null;
+	const proc = read ?? spawn(finalCmd, { ...how, stdout: "pipe", stderr: "pipe" });
+	let over = false;
+	let untrackProbe = () => {};
+	const began = (pid: number | undefined) => {
+		// A cancel kills what git spawned too: a killed `worktree add` alone left its `reset --hard` checking out.
+		markCurrentPreparationTree(pid);
+		if (!over && defaultTimeoutFor(finalCmd)) untrackProbe = trackProbeGroup(pid);
+	};
+	if (read) void read.started.then(began);
+	else began(proc.pid);
 	void traceJob(programCrumb(finalCmd), () => proc.exited).catch(() => {});
-	const untrackProbe = defaultTimeoutFor(finalCmd) ? trackProbeGroup(proc.pid) : () => {};
 	// Start draining stdout/stderr immediately, BEFORE awaiting exit. Otherwise a
 	// command whose output exceeds the OS pipe buffer (~64KB) blocks on write with
 	// nobody reading — proc.exited never resolves and we deadlock (commands without
@@ -224,7 +232,11 @@ export async function run(
 		: { code: await proc.exited, timedOut: false as const };
 	if (timeoutId) clearTimeout(timeoutId);
 	if (outcome.timedOut) await killProcessGroup(proc);
+	over = true;
 	untrackProbe();
+	// The same as from `spawn` when nothing was started. A lost thread says nothing about the repository, like a timeout.
+	const lost = read?.failure instanceof StartLostError;
+	if (read?.failure && !lost) throw read.failure;
 	// On timeout the killed process closes its pipes, so the readers resolve with
 	// whatever partial output arrived; bound the wait just in case.
 	const [stdout, stderr] = outcome.timedOut
@@ -233,8 +245,8 @@ export async function run(
 			settleWithin(stderrPromise, PROCESS_CLEANUP_GRACE_MS, ""),
 		])
 		: await Promise.all([stdoutPromise, stderrPromise]);
-	const failure = outcome.timedOut ? `timed out after ${timeoutMs}ms` : stderr.trim();
-	const result = { ok: outcome.code === 0, stdout: stdout.trim(), stderr: failure, ...(outcome.timedOut ? { timedOut: true as const } : {}) };
+	const failure = outcome.timedOut ? `timed out after ${timeoutMs}ms` : lost ? read!.failure!.message : stderr.trim();
+	const result = { ok: outcome.code === 0, stdout: stdout.trim(), stderr: failure, ...(outcome.timedOut || lost ? { timedOut: true as const } : {}) };
 	if (!result.ok && !isExpectedNo(finalCmd, outcome.code, stderr)) {
 		log.warn("Git command failed", {
 			command: finalCmd,

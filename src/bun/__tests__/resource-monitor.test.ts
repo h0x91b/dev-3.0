@@ -60,8 +60,8 @@ vi.mock("../process-facts", () => ({
 }));
 
 const nativeRecords = vi.hoisted(() => ({
-	listTaskIds: vi.fn((): string[] => []),
-	readPanes: vi.fn((_taskId: string): Array<{ hostPid: number; shellPid: number; command: string[] }> => []),
+	listTaskIds: vi.fn(async (): Promise<string[]> => []),
+	readPanes: vi.fn(async (_taskId: string): Promise<Array<{ hostPid: number; shellPid: number; command: string[] }>> => []),
 }));
 
 // Partial mock: stub only getAllSessionPanePids; let collectProcessInfo run through its real
@@ -128,7 +128,7 @@ describe("resource-monitor poller", () => {
 		mockSpawn.mockReset();
 		mockGetAllSessionPanePids.mockReset();
 		mockProbe.mockReset();
-		nativeRecords.listTaskIds.mockReset().mockReturnValue([]);
+		nativeRecords.listTaskIds.mockReset().mockResolvedValue([]);
 		setNativePaneRecordsReader(nativeRecords);
 		// Default: no platform snapshot, so the existing per-task expectations
 		// below are unaffected by the memory widget's tick.

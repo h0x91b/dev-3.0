@@ -12,6 +12,22 @@ vi.mock("../paths", () => ({
 	DEV3_HOME: TEST_HOME,
 }));
 
+/** Runs once between the first read of a file and what the caller makes of it. */
+const afterRead = vi.hoisted(() => ({ once: null as (() => void) | null }));
+vi.mock("node:fs/promises", async (original) => {
+	const actual = await original<typeof import("node:fs/promises")>();
+	const readFile = async (...args: Parameters<typeof actual.readFile>) => {
+		try {
+			return await actual.readFile(...args);
+		} finally {
+			const act = afterRead.once;
+			afterRead.once = null;
+			act?.();
+		}
+	};
+	return { ...actual, readFile, default: { ...actual, readFile } };
+});
+
 const agent = (id: string, bedrock: object) => ({ id, name: id, baseCommand: "claude", configurations: [], llmProvider: "bedrock", providerConfig: { bedrock } });
 vi.mock("../agents", () => ({
 	getAllAgents: async () => [agent("a", { profiles: [{ name: "og", awsProfile: "og" }], defaultProfile: "og" }), agent("bare", { profiles: [] })],
@@ -67,12 +83,7 @@ describe("saveSettings", () => {
 
 	it("does not overwrite settings created after the missing-file check", async () => {
 		const winner = makeSettings({ simplifiedMode: false, personalHiddenControls: ["bug-hunters"], simplifiedModeSource: "existing" });
-		vi.spyOn(Bun, "file").mockImplementationOnce(() => ({
-			exists: async () => {
-				writeFileSync(settingsPath, JSON.stringify(winner));
-				return false;
-			},
-		}) as ReturnType<typeof Bun.file>);
+		afterRead.once = () => writeFileSync(settingsPath, JSON.stringify(winner));
 		const loaded = await loadSettings();
 		expect(loaded.simplifiedMode).toBe(false);
 		expect(loaded.personalHiddenControls).toEqual(["builtin:session.bug-hunters", "bug-hunters"]);
@@ -209,6 +220,7 @@ describe("saveSettings", () => {
 			localNetworkAccess: false,
 			agentLaunchAutoApproveMinutes: 2,
 			agentLaunchLimitMinutes: 0,
+			startJobsAtOnce: true,
 			confirmExtraAgentClose: false,
 			resourceLevels: { cpuBusyWarnPercent: 70, diskCriticalGb: 10 },
 			autoHibernateMinutes: 60,

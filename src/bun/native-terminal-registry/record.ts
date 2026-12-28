@@ -27,6 +27,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withOwnedSessionState, type SessionStateLockOptions } from "./session-lock";
 import {
@@ -226,6 +227,15 @@ export function parseRecord(text: string): NativeSessionRecord | null {
 export function readRecord(sessionId: string): NativeSessionRecord | null {
 	try {
 		return parseRecord(readFileSync(recordFile(sessionId), "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+/** {@link readRecord} for a poller: the file is read off this thread. */
+export async function readRecordAsync(sessionId: string): Promise<NativeSessionRecord | null> {
+	try {
+		return parseRecord(await readFile(recordFile(sessionId), "utf8"));
 	} catch {
 		return null;
 	}

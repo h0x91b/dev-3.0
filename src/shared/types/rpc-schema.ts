@@ -481,9 +481,9 @@ export type AppRPCSchema = {
 				params: { name: string; texts: string[] };
 				response: PickedFolder;
 			};
-			/** Adds the folder and runs the job below its coordinator. */
+			/** Adds the folder and gives the words to its coordinator. `work`: a ready example that names a job, so dev3 starts it itself. */
 			startFirstJob: {
-				params: { path: string; ask: string; coordinatorTitle: string };
+				params: { path: string; ask: string; coordinatorTitle: string; work: boolean };
 				response: FirstJobStart;
 			};
 			/** Create (or re-open) the throwaway sandbox repo dev3 owns, under `~/.dev3.0/sandbox`. */
@@ -1337,9 +1337,9 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; id: string };
 				response: HarnessQueuedMessage | null;
 			};
-			/** Takes the user's own queued message out (Delete, or back into the composer) and returns it; throws once it went. */
+			/** Takes the user's own queued message out and returns it; throws once it went. `keep`: back into the composer, so the host hands it back until it is released, like a recalled steer. */
 			takeQueuedHarnessMessage: {
-				params: { taskId: string; projectId: string; id: string };
+				params: { taskId: string; projectId: string; id: string; keep?: true };
 				response: HarnessQueuedMessage;
 			};
 			/** Takes the user's pending steer back for editing, only while the agent can never see it; idempotent per steer. */
@@ -1347,12 +1347,12 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; id: string };
 				response: HarnessSteerRecall;
 			};
-			/** Recalled steers no view has released yet: a view that lost a recall's answer takes them back from here. */
+			/** Messages taken back that no view has released yet: a view that lost the answer, or a restarted dev3's, takes them from here. */
 			listRecalledHarnessSteers: {
 				params: { taskId: string; projectId: string };
 				response: { id: string; message: HarnessQueuedMessage }[];
 			};
-			/** The view holds that recalled steer in its box now: the host stops handing it back. */
+			/** The box that holds that message is on disk now: the host stops handing it back. */
 			releaseRecalledHarnessSteer: {
 				params: { taskId: string; projectId: string; id: string };
 				response: { released: true };

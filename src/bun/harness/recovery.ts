@@ -6,7 +6,7 @@ import type { HarnessPromptImage, HarnessRecovery, HarnessTranscriptMessage } fr
 import { type InboxLogRecord, readInboxLog } from "./inbox";
 import { splitRecordedPrompt } from "./user-parts";
 import { pidAlive } from "./lock";
-import { sameSession } from "./continuation";
+import { sameSession, sessionStamp } from "./continuation";
 import { composePrompt } from "./prompt-pastes";
 import { type ContinuationPoint, latestRun, type LedgerRecord, pendingApproval, returnedSteers, type RunDecision, type TurnCheckpoint } from "./ledger";
 import { MAX_HELD_WAIT_MS, MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure, permanentFailure } from "./retry";
@@ -100,6 +100,12 @@ function knownTurn(dir: string, inbox: string[], steers: string[], point: Pick<C
 	return true;
 }
 
+/** Where a turn stands whose messages are stored and which no model has read. */
+function unreadPoint(sessionFile: string | null | undefined, user: UserMessage | undefined, checkpoint: TurnCheckpoint | undefined): ContinuationPoint | undefined {
+	const file = sessionStamp(sessionFile ?? undefined);
+	return file && user && checkpoint?.worktree ? { entryId: user.id, leaf: user.id, file, worktree: checkpoint.worktree } : undefined;
+}
+
 /**
  * What the newest run was to tell the agent about its parked batch, while the session does not hold it. A batch the user
  * approved may have run before the crash: it is never run again, and the agent hears that nobody knows.
@@ -175,13 +181,15 @@ export function recoveryFor(dir: string, records: readonly LedgerRecord[], messa
 	const due = waitingUntil ?? Math.max(last?.due ?? 0, Date.now() + retryDelay(retries));
 	// A partial reply is never a manual Retry. Only dev3 itself, at boot or once the worker died, can claim a verified model boundary.
 	const { boundary, pulse } = run;
-	const noted = boundary?.point;
 	const idle = Date.now() - Math.max(since, pulse ? Date.parse(pulse) : since, boundary ? Date.parse(boundary.at) : since);
 	// What the dead worker never took waits in the queue again.
 	const taken = [...(start.before?.steers ?? []), ...steers.filter((id) => !end?.steersUndelivered?.includes(id))];
+	// A message came before the model's first word: the session holds them all and no reply, so it starts from there.
+	const unread = !boundary && !marked("partial") && !start.continuation && recent.every((m) => m.role === "user") && !!taken.length ? unreadPoint(sessionFile, user, checkpoint) : undefined;
+	const from = boundary?.point ?? unread;
 	// A steer the model had not answered yet has no point of its own.
-	const point = noted?.steers?.some((id, index) => id !== taken[index]) ? undefined : noted && { ...noted, ...(taken.length ? { steers: taken } : {}) };
-	const continuation = sessionFile && (orphan || workerLost) && !needsUser && (marked("partial") || start.continuation) && !run.stalled &&
+	const point = from?.steers?.some((id, index) => id !== taken[index]) ? undefined : from && { ...from, ...(taken.length ? { steers: taken } : {}) };
+	const continuation = sessionFile && (orphan || workerLost) && !needsUser && (marked("partial") || start.continuation || unread) && !run.stalled &&
 		point && sameSession(sessionFile, point.file) && (!user || user.id === point.entryId) &&
 		knownTurn(dir, start.before?.inbox ?? start.inbox ?? [], taken, point, recent) ? point : undefined;
 	const automatic = (!!continuation || repeatable) && idle >= 0 && (idle <= RECOVERY_WINDOW_MS || (!!start.goesOn && (orphan || workerLost))) && !!input && !hungTwice && !(run.stalled && last?.state === "blocked") && !marked("shutdown") && (orphan || workerLost || reason === "provider") &&

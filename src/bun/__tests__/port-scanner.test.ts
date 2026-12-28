@@ -204,16 +204,16 @@ describe("poller", () => {
 });
 
 describe("native task panes", () => {
-	const listTaskIds = vi.fn((): string[] => []);
-	const readPanes = vi.fn((_taskId: string): Array<{ hostPid: number; shellPid: number; command: string[] }> => []);
+	const listTaskIds = vi.fn(async (): Promise<string[]> => []);
+	const readPanes = vi.fn(async (_taskId: string): Promise<Array<{ hostPid: number; shellPid: number; command: string[] }>> => []);
 
 	function records(panes: Array<{ host: number; shell: number; command?: string[] }>) {
-		readPanes.mockReturnValue(panes.map((p) => ({ hostPid: p.host, shellPid: p.shell, command: p.command ?? ["zsh"] })));
+		readPanes.mockResolvedValue(panes.map((p) => ({ hostPid: p.host, shellPid: p.shell, command: p.command ?? ["zsh"] })));
 	}
 
 	beforeEach(() => {
-		listTaskIds.mockReset().mockReturnValue([]);
-		readPanes.mockReset().mockReturnValue([]);
+		listTaskIds.mockReset().mockResolvedValue([]);
+		readPanes.mockReset().mockResolvedValue([]);
 		setNativePaneRecordsReader({ listTaskIds, readPanes });
 	});
 
@@ -235,7 +235,7 @@ describe("native task panes", () => {
 
 		it("keeps a native task's ports and tunnels when the process table comes back empty", async () => {
 			const id = "empty000-aaaa-bbbb-cccc-ddddeeeeffff";
-			listTaskIds.mockReturnValue([id]);
+			listTaskIds.mockResolvedValue([id]);
 			records([{ host: 10, shell: 11 }]);
 			routeSpawnByArgv({ ps: NATIVE_PS, lsof: NATIVE_LSOF });
 			const push = vi.fn();

@@ -7,6 +7,7 @@ import { useAdoptions } from "../unsent-text";
 import { unsentBox } from "./unsent-box";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { ReviewComposer } from "../review/ReviewComposer";
+import { ReviewOwner } from "../review/review-drafts";
 import { ReviewThreadView } from "../review/ReviewThreadView";
 import { useReviewSend } from "../review/useReviewSend";
 import { useTaskReview } from "../review/useTaskReview";
@@ -86,9 +87,10 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 	const pendingRef = useRef<string | null>(null);
 	pendingRef.current = pending;
 	const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
-	const close = useCallback(() => {
-		drafts.delete(draftKey(taskId));
+	const close = useCallback((saved?: Promise<boolean>) => {
+		drafts.delete(draftKey(taskId), saved);
 		setPending(null);
+		void saved?.then((ok) => { if (!ok) setPending(drafts.get(draftKey(taskId))?.excerpt ?? null); });
 		composerInput.current?.focus();
 	}, [composerInput, taskId]);
 
@@ -113,8 +115,7 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 		if (excerpt === null || excerpt.length > REVIEW_CHAT_EXCERPT_LIMIT) return;
 		pendingRef.current = null;
 		const comment: ReviewComment = { id: crypto.randomUUID(), body, createdAt: new Date().toISOString(), anchor: { kind: "chat-text", excerpt }, conversation: taskId };
-		void review.add(comment);
-		close();
+		close(review.add(comment));
 		if (andSend) send.sendOne(comment);
 	};
 
@@ -157,14 +158,15 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 								context={<ReplyQuote text={pending} />}
 								initialValue={drafts.get(draftKey(taskId))?.body}
 								onTextChange={keepDraftBody}
-								onCancel={close}
+								onCancel={() => close()}
 								onSubmit={(body) => submit(body, false)}
 								onSubmitAndSend={(body) => submit(body, true)}
 							/>
 						</div>
 					)}
 					{unsent.map((comment) => (
-						<div key={comment.id} data-testid="reply-comment-thread">
+						<ReviewOwner key={comment.id} value={owner}>
+						<div data-testid="reply-comment-thread">
 							<ReviewThreadView
 								comments={[comment]}
 								label={t("harness.replyCommentQuoteLabel")}
@@ -175,8 +177,8 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 								onCancelEdit={() => setEditingCommentId(null)}
 								onSaveEdit={(id, body) => {
 									const trimmed = body.trim();
-									if (trimmed) void review.update(id, trimmed);
 									setEditingCommentId(null);
+									return trimmed ? review.update(id, trimmed) : undefined;
 								}}
 								onDeleteComment={(id) => {
 									void review.remove(id);
@@ -189,6 +191,7 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 								sendingCommentIds={send.sendingCommentIds}
 							/>
 						</div>
+						</ReviewOwner>
 					))}
 				</div>
 			</div>

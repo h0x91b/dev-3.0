@@ -12,8 +12,9 @@
  * and ../lsof-scan.
  */
 import type { spawn } from "../spawn";
+import { readsStartInThread, startRead, type ReadOptions, type ReadProcess } from "../spawn-thread";
 
-type SpawnedProcess = ReturnType<typeof spawn>;
+type SpawnedProcess = ReturnType<typeof spawn> | ReadProcess;
 
 /** How long a stopped child gets to die politely, then to be reaped after KILL. */
 const TERM_GRACE_MS = 500;
@@ -103,9 +104,11 @@ export async function runBounded(proc: SpawnedProcess, bounds?: SpawnBounds): Pr
 		resolveStopped = resolve;
 	});
 	let stopping = false;
-	const groupId = bounds?.processGroup && proc.pid > 0 ? proc.pid : null;
+	// Asked at the stop: a process that starts in a thread has its pid later.
+	const group = (): number | null => (bounds?.processGroup && proc.pid && proc.pid > 0 ? proc.pid : null);
 	const signalChild = (signal: NodeJS.Signals): void => {
 		try {
+			const groupId = group();
 			if (groupId !== null) process.kill(-groupId, signal);
 			else proc.kill(signal);
 		} catch {
@@ -119,7 +122,7 @@ export async function runBounded(proc: SpawnedProcess, bounds?: SpawnBounds): Pr
 		// outlived the TERMed leader is swept with KILL either way.
 		signalChild("SIGTERM");
 		if (await settled(proc.exited, TERM_GRACE_MS)) {
-			if (groupId !== null) signalChild("SIGKILL");
+			if (group() !== null) signalChild("SIGKILL");
 			return resolveStopped(true);
 		}
 		signalChild("SIGKILL");
@@ -149,4 +152,16 @@ export async function runBounded(proc: SpawnedProcess, bounds?: SpawnBounds): Pr
 		if (timer !== undefined) clearTimeout(timer);
 		bounds?.signal?.removeEventListener("abort", onAbort);
 	}
+}
+
+/**
+ * {@link runBounded} for a command that only reads: it starts in a thread where that is on, otherwise through
+ * `direct`. Rejects when nothing was started, or when nobody can say how it ended.
+ */
+export async function runBoundedRead(cmd: string[], opts: ReadOptions, bounds: SpawnBounds, direct: () => SpawnedProcess): Promise<BoundedOutcome> {
+	if (!readsStartInThread()) return await runBounded(direct(), bounds);
+	const proc = startRead(cmd, opts);
+	const outcome = await runBounded(proc, bounds);
+	if (proc.failure) throw proc.failure;
+	return outcome;
 }

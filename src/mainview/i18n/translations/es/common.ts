@@ -58,7 +58,7 @@ const common = {
 	"app.selfCompletionAgentEnabled": "Otro agente permitió que esta tarea se complete sola sin preguntarte.",
 	"app.selfCompletionAgentDisabled": "Otro agente retiró a esta tarea el permiso para completarse sola.",
 	"app.agentCompletionTitle": "El agente solicita completar la tarea",
-	"app.agentCompletionMessage": "El agente de IA que trabaja en esta tarea informa que ha terminado por completo y pide marcarla como completada.\n\nAl aprobar se destruirán el worktree y la sesión de terminal.",
+	"app.agentCompletionMessage": "El agente de IA que trabaja en esta tarea informa que ha terminado por completo y pide marcarla como completada.\n\nSi apruebas, dev3 elimina la copia del proyecto propia de la tarea (su worktree) y cierra su sesión. Los cambios que no se fusionaron ni se subieron se pierden. El trabajo fusionado y la conversación se conservan.",
 	"app.agentCompletionMessageFolder": "El agente de IA que trabaja en esta tarea informa que ha terminado por completo y pide marcarla como completada.\n\nAl aprobar se cierra la sesión de terminal. La carpeta de trabajo y sus archivos se conservan.",
 	"app.agentCompletionIntro": "El agente de IA que trabaja en esta tarea informa que ha terminado por completo y pide marcarla como completada.",
 	"app.agentCompletionConfirm": "Completar tarea",
@@ -67,7 +67,7 @@ const common = {
 	"app.agentCompletionTitleFromBoard": "{board} #{seq} pide completar {targetBoard} #{target}",
 	"app.agentCompletionIntroFromTask": "La solicitud viene de la tarea #{seq} \"{title}\" del mismo tablero, no del agente propio de esta tarea.",
 	"app.agentCompletionIntroFromBoard": "La solicitud viene de la tarea #{seq} \"{title}\" del tablero {board}, no del agente propio de esta tarea.",
-	"app.agentCompletionEffect": "Al aprobar se destruirán el worktree y la sesión de terminal.",
+	"app.agentCompletionEffect": "Si apruebas, dev3 elimina la copia del proyecto propia de la tarea (su worktree) y cierra su sesión. Los cambios que no se fusionaron ni se subieron se pierden. El trabajo fusionado y la conversación se conservan.",
 	"app.agentCompletionEffectFolder": "Al aprobar se cierra la sesión de terminal. La carpeta de trabajo y sus archivos se conservan.",
 	"app.approvalTargetNotRunning": "Esta tarea no está en ejecución.",
 	"app.approvalNothingToDestroy": "Al aprobar solo se mueve la tarjeta. Esta tarea no tiene worktree ni sesión de terminal, así que no se elimina nada.",
@@ -109,6 +109,10 @@ const common = {
 	"agentLaunch.spawnWindow": "Se abrirá en una pestaña aparte: {name}",
 	"agentLaunch.spawnJoinsDev3": "Se abrirá en una pestaña de terminal junto a dev3 Agent, que sigue siendo el principal.",
 	"agentLaunch.title": "El agente quiere iniciar esta tarea",
+	"agentLaunch.titleJob": "¿Empezar este trabajo?",
+	"agentLaunch.jobHint": "Aquí puedes elegir el modelo y cuánto razona.",
+	"agentLaunch.jobsAtOnce": "Empezar enseguida a partir de ahora",
+	"agentLaunch.notNow": "Ahora no",
 	"agentLaunch.titleScratch": "El agente pide una tarea scratch",
 	"agentLaunch.requestedBy": "Solicitado por la tarea #{seq} — {title}",
 	"agentLaunch.requestedBySender": "Solicitado por el remitente externo {label} ({id})",
@@ -632,6 +636,7 @@ const common = {
 	"sidebar.unknownProject": "Proyecto desconocido",
 	// Readiness-tier headers (built-in tiers; custom columns keep their own name)
 	"sidebar.tier.needsYou": "Te necesitan",
+	"sidebar.tier.working": "Trabajando",
 	"sidebar.tier.waiting": "Esperando",
 	// Compact per-card status labels (statuses merge within a tier, so each card names its kind)
 

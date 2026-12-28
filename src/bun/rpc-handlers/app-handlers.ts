@@ -518,16 +518,16 @@ async function addProjectImpl(
 }
 
 /** The first start's one button: the folder joins dev3 only now, then the job runs. A second try finds the folder already there. */
-async function startFirstJob(params: { path: string; ask: string; coordinatorTitle: string }): Promise<FirstJobStart> {
+async function startFirstJob(params: { path: string; ask: string; coordinatorTitle: string; work: boolean }): Promise<FirstJobStart> {
 	const folder = await inspectPickedFolder(params.path);
 	if (!folder.ok) return { ok: false, error: `This folder cannot be used: ${folder.reason}` };
 	const added = await addProjectImpl({ path: params.path, ...(folder.kind === "folder" ? { gitWorkflow: false } : {}) });
 	if (!added.ok) return { ok: false, error: added.error };
-	const project = folder.kind === "folder" ? { ...added.project, ...await data.updateProject(added.project.id, { askBeforeChanges: true }) } : added.project;
+	const { project } = added;
 	try {
-		const given = await (await import("../coordinator-jobs")).giveJob({ projectId: project.id, ask: params.ask, coordinatorTitle: params.coordinatorTitle });
+		const { taskId } = await (await import("../coordinator-jobs")).askCoordinator({ projectId: project.id, ask: params.ask, coordinatorTitle: params.coordinatorTitle, work: params.work });
 		await userProfileHandlers.editUserProfile({ edit: { type: "askWork" } }).catch((error: unknown) => log.warn("The first result will not ask what they work on", { error: String(error) }));
-		return { ok: true, project, given };
+		return { ok: true, project, taskId };
 	} catch (error) {
 		log.error("The first job did not start", { projectId: project.id, error: String(error) });
 		return { ok: false, error: error instanceof Error ? error.message : String(error) };
