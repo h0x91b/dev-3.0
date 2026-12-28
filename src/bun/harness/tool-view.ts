@@ -3,7 +3,7 @@
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
 import { type HarnessSubagentRole, isSubagentRole, type OwnSubagentRef } from "../../shared/harness-subagent-roles";
-import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON, visibleSummary } from "./approvals";
+import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, RULES_FIRST_REASON, TOOL_REPLACED_REASON, visibleSummary } from "./approvals";
 import { OFFER_TOOL } from "../../shared/message-offers";
 import { IMAGE_GEN_TOOL, parseImageGenResult } from "../../shared/image-gen";
 import { PERMISSION_TOOL } from "../../shared/permission-requests";
@@ -12,7 +12,7 @@ import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentStart, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_BATCH_REASON } from "./ask-user";
 import { CANCELLED_TOOL_REASON, USER_ABORTED_DETAIL } from "./tool-abort";
-import { RULES_HELD_NOTE } from "./rules-on-time";
+import { isRulesHold } from "./rules-on-time";
 
 /** Results dev3's own extensions give a call they held back. */
 const NOT_RUN_REASONS: ReadonlySet<string> = new Set([
@@ -24,6 +24,7 @@ const NOT_RUN_REASONS: ReadonlySet<string> = new Set([
 	DENIED_BATCH_REASON,
 	CHANGED_AFTER_APPROVAL_REASON,
 	NEVER_ASKED_REASON,
+	RULES_FIRST_REASON,
 	TOOL_REPLACED_REASON,
 ]);
 
@@ -169,7 +170,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 	const userAborted = isError && details?.[USER_ABORTED_DETAIL] === true;
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
-	const notRun = isError && (NOT_RUN_REASONS.has(text) || text.endsWith(RULES_HELD_NOTE));
+	const notRun = isError && (NOT_RUN_REASONS.has(text) || isRulesHold(text));
 	const isSubagent = toolName === SUBAGENT_TOOL;
 	const subagent = isSubagent ? subagentSummary(details, entryId) : undefined;
 	const subagentStarted = isSubagent && !isError ? subagentStart(details) : undefined;

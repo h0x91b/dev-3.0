@@ -1,1 +1,1 @@
-A dev3 Agent call held back once so the agent reads the rules first now shows as "not run" in a calm style, not as a red failure. Nothing changes for the agent: it still gets the rules and can make the call again.
+A dev3 Agent call that dev3 holds back once, so the agent reads the rules first, now shows as "not run" in grey instead of a red failure, and so does any call held beside it. The agent still gets the same rules and can make the call again.
