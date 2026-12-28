@@ -27,7 +27,7 @@ import { dev3CliExecutable } from "../../task-pane-runs";
 import { resolveOperationalProjectConfig } from "../settings-config";
 import { rootProjectFor } from "../../ops-worktree";
 import { isDev3Variant } from "../../../shared/dev3-agent";
-import { dev3RunPid, dev3RunRunning, listDev3Runs, startDev3Run, stopDev3Run } from "../../dev3-task-runs";
+import { dev3RunPid, dev3RunRunning, dev3RunsKeepColour, listDev3Runs, startDev3Run, stopDev3Run } from "../../dev3-task-runs";
 
 export const devViewerPaneIds = new Map<string, string>();
 
@@ -933,6 +933,7 @@ async function startOneDevServer(
 		tmuxDetachCommand,
 		exitCodePath,
 		headless: ctx.headless,
+		forceColour: ctx.headless && dev3RunsKeepColour(),
 	});
 	// A restart must never see the previous run's code.
 	rmSync(exitCodePath, { force: true });

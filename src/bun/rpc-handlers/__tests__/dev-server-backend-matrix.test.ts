@@ -131,6 +131,7 @@ vi.mock("../../native-task-panes", () => ({
 
 const runs = vi.hoisted(() => ({ live: new Map<string, number>() }));
 const dev3Runs = vi.hoisted(() => ({
+	dev3RunsKeepColour: () => true,
 	startDev3Run: vi.fn(async (start: { name: string }) => {
 		runs.live.set(start.name, 900);
 		return {};

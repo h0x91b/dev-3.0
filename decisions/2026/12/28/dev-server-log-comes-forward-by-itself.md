@@ -16,7 +16,7 @@ A dev3 Agent task runs its dev servers headless (`2026/12/12/dev3-task-runs.md`)
 
 - Reads are still a poll, not a push: a new line takes up to about half a second plus the log writer.
 - The log writer still rewrites the file when it passes 32 MB; a reader past its end starts from the new tail.
-- The log is plain text. Colours need a second, coloured copy.
+- The log file is plain text. Its colours come from a second file: `dev-server-log-colours-in-a-second-file.md`.
 
 ## Alternatives considered
 

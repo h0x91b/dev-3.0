@@ -52,10 +52,12 @@ export interface DevServerLogWriterOptions {
 	maxBytes?: number;
 	/** What a trim keeps. */
 	keepBytes?: number;
+	/** Leave colours and text styles in: the copy the Output tab draws. */
+	keepStyles?: boolean;
 }
 
 export class DevServerLogWriter {
-	private readonly filter = new DevServerLogFilter();
+	private readonly filter: DevServerLogFilter;
 	private readonly decoder = new TextDecoder("utf8");
 	private readonly maxBytes: number;
 	private readonly keepBytes: number;
@@ -64,6 +66,7 @@ export class DevServerLogWriter {
 	private closed = false;
 
 	constructor(private readonly path: string, opts: DevServerLogWriterOptions = {}) {
+		this.filter = new DevServerLogFilter(opts.keepStyles);
 		this.maxBytes = opts.maxBytes ?? DEV_SERVER_LOG_MAX_BYTES;
 		this.keepBytes = opts.keepBytes ?? DEV_SERVER_LOG_KEEP_BYTES;
 	}
