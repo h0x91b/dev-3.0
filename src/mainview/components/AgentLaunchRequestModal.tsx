@@ -120,6 +120,9 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// decide how urgent the new task is.
 	const [priority, setPriority] = useState<TaskPriority>(request.draft?.priority ?? request.defaultPriority);
 	const [launching, setLaunching] = useState(false);
+	const { job } = request;
+	const [jobsAtOnce, setJobsAtOnce] = useState(false);
+	const acceptRef = useRef<HTMLButtonElement>(null);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 
 	// Over a flapping remote socket either read can reject; a one-shot load would
@@ -335,6 +338,10 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [dev3Blocked]);
 	const notReady = agentNotInstalled || waitsForSettings || dev3Blocked;
+	// The user asked for this job: Enter starts it. Any other launch keeps the focus on Decline.
+	useEffect(() => {
+		if (job && !waitsForSettings) acceptRef.current?.focus();
+	}, [job, waitsForSettings]);
 	const canAddVariants = !request.spawn && request.canAddVariants && globalSettings != null;
 	const pressFeedback = reducedMotion
 		? "transition-colors"
@@ -344,7 +351,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 		if (agentNotInstalled || dev3Blocked) return;
 		setLaunching(true);
 		const resumeChoice = request.resume && resumeAccount !== undefined ? { variants: [], resumeAccountId: resumeAccount } : undefined;
-		onRespond(true, noAgentChoice ? resumeChoice : { variants, ...(request.spawn ? {} : { priority }) });
+		onRespond(true, noAgentChoice ? resumeChoice : { variants, ...(request.spawn ? {} : { priority }), ...(job && jobsAtOnce ? { startJobsAtOnce: true } : {}) });
 	}
 
 	// The backdrop deliberately does not dismiss: a CLI is blocked on this answer,
@@ -390,7 +397,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 					</div>
 
 					<h2 id="agent-launch-title" className="text-fg text-lg font-semibold">
-						{sessionAction?.kind === "hibernate" ? t("agentLaunch.titleHibernate")
+						{job ? t("agentLaunch.titleJob")
+							: sessionAction?.kind === "hibernate" ? t("agentLaunch.titleHibernate")
 							: sessionAction?.kind === "wake-shell" ? t("agentLaunch.titleWakeShell")
 							: sessionAction?.kind === "wake-dev3" ? t("agentLaunch.titleWakeDev3")
 							: sessionAction?.kind === "close-agent" ? t("agentLaunch.titleCloseAgent")
@@ -398,7 +406,9 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							: request.resume ? t("agentLaunch.titleResume") : request.spawn ? t("agentLaunch.titleSpawn") : request.scratch ? t("agentLaunch.titleScratch") : t("agentLaunch.title")}
 					</h2>
 
-					<p className={`text-fg-2 text-sm leading-relaxed ${requesterMask}`}>
+					{job?.first && <p className="text-fg-2 text-sm text-pretty" data-testid="agent-launch-job-hint">{t("agentLaunch.jobHint")}</p>}
+					{job?.behind && <p className="text-fg-2 text-sm text-pretty">{t("jobCard.behindAny")}</p>}
+					{!job && <p className={`text-fg-2 text-sm leading-relaxed ${requesterMask}`}>
 						{request.requesterSender
 							? t("agentLaunch.requestedBySender", {
 								label: request.requesterSender.label,
@@ -414,7 +424,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 									? { seq: request.requesterSeq, projectId: request.requesterProjectId, taskId: request.requesterTaskId, hint: t("taskRef.openBehindDialog") }
 									: null,
 							})}
-					</p>
+					</p>}
 
 					{request.reason && <ApprovalReasonNote reason={request.reason} projectId={request.projectId} requesterProjectId={request.requesterProjectId} />}
 					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} projectId={request.projectId} />}
@@ -614,6 +624,13 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						</>
 					)}
 
+					{job && (
+						<label className="flex w-fit items-center gap-2 text-fg-2 text-sm cursor-pointer max-sm:min-h-[44px]">
+							<input type="checkbox" checked={jobsAtOnce} disabled={launching} onChange={(e) => setJobsAtOnce(e.target.checked)} className="h-4 w-4 rounded accent-accent" data-testid="agent-launch-jobs-at-once" />
+							{t("agentLaunch.jobsAtOnce")}
+						</label>
+					)}
+
 					{agentNotInstalled && selectedAgent && (
 						<div id={NOT_INSTALLED_ID} className="p-3 rounded-lg bg-warning/10 border border-warning/20">
 							<p className="text-warning-strong text-xs font-medium mb-1">
@@ -653,16 +670,17 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 					)}
 					<button
 						type="button"
-						autoFocus
+						autoFocus={!job}
 						onClick={() => onRespond(false)}
 						disabled={launching}
 						className={`px-4 py-2 text-sm whitespace-nowrap rounded-lg text-fg-2 hover:text-fg hover:bg-overlay-hover disabled:opacity-50 ${pressFeedback}`}
 					>
-						{t("agentLaunch.decline")}
+						{t(job ? "agentLaunch.notNow" : "agentLaunch.decline")}
 					</button>
 					{/* Not-installed keeps the button focusable (aria-disabled) so its
 					    reason is announced; only the in-flight case is natively disabled. */}
 					<button
+						ref={acceptRef}
 						type="button"
 						data-testid="agent-launch-accept"
 						onClick={handleLaunch}

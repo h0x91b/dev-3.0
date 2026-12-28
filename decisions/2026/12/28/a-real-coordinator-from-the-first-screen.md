@@ -1,5 +1,7 @@
 # The first screen's Start wakes a real coordinator with the user's own words
 
+> Changed in part the same day by `launch-dialog-from-the-second-job.md`: from the second job on a launch dialog follows, and a ready example that names work is started by dev3, not by the model.
+
 ## Context
 
 Start used to open a coordinator that never had a turn: dev3 drew the job's card and called no model (`2026/12/27/a-job-card-instead-of-a-woken-coordinator.md`). On his first walk the user found that this window is not a coordinator: nobody answers in it. He asked for a real one, on the account just connected, told everything that was typed.

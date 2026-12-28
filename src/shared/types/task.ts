@@ -8,6 +8,7 @@ import type { TaskStatus } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { TaskType } from "./task-type";
 import type { Project } from "./project";
+import type { LaunchVariant } from "./agent-launch";
 import type { LaunchAfter, ScheduledLaunch } from "./agent-launch";
 import type { ScheduledMessage, TaskMessageDraft } from "./scheduled-messages";
 import type { KeepAliveState } from "./keep-alive";
@@ -433,6 +434,8 @@ export interface Task {
 	coordinatorJob?: boolean;
 	/** This job waits in To Do for another one that works in the same folder. Additive. */
 	coordinatorJobWaits?: boolean;
+	/** What the user picked for this job in the launch dialog, kept while it waits or fails to start. Additive. */
+	coordinatorJobLaunch?: LaunchVariant;
 	/** dev3 opened this coordinator from its first screen with the user's own words: its brief goes in the system prompt. Additive, set at creation. */
 	quietStart?: boolean;
 	/**

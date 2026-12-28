@@ -20,7 +20,7 @@ const statusNow = (task: Task): TaskStatus => waitingStatus(task)?.status ?? tas
 export function statusFromJobs(jobs: readonly Task[]): TaskStatus | null {
 	if (jobs.length === 0) return null;
 	const statuses = jobs.map(statusNow);
-	if (jobs.some((job, index) => statuses[index] === "user-questions" || (statuses[index] === "todo" && !job.coordinatorJobWaits))) return "user-questions";
+	if (jobs.some((job, index) => statuses[index] === "user-questions" || (statuses[index] === "todo" && !!job.preparationError))) return "user-questions";
 	return statuses.includes("in-progress") ? "in-progress" : "review-by-user";
 }
 

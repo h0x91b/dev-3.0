@@ -345,6 +345,10 @@ export function taskUsesWorktree(
 	return hasGitWorkflow(project) || (project.kind !== "virtual" && task.ownWorktree === true);
 }
 
+/** It works in a folder of the user's own, so ending it deletes nothing. A managed folder goes with its task. */
+export const inUsersFolder = (project: Pick<Project, "kind" | "gitWorkflow">, task: Pick<Task, "ownWorktree">): boolean =>
+	project.kind !== "virtual" && !taskUsesWorktree(project, task);
+
 /** Which lifecycle protocol a task's agent gets: its own worktree, or a project folder other tasks share. */
 export type ProtocolMode = "worktree" | "shared-folder";
 

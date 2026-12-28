@@ -452,6 +452,7 @@ function App() {
 	const agentRequestTurn = useUnsolicitedDialogTurn(viewerHoldsDialogs ? null : pendingAgentRequest?.requestId ?? null, !confirmBusy, false, {
 		boundedWait: pendingAgentRequest !== undefined && !("env" in pendingAgentRequest),
 		boundFrom: pendingAgentRequest?.arrivedAt,
+		justAsked: pendingAgentRequest !== undefined && !("env" in pendingAgentRequest) && !!pendingAgentRequest.job,
 	});
 	const agentRequestOnScreen = !confirmBusy && agentRequestTurn ? pendingAgentRequest : undefined;
 	// Queued but not drawn: while the user's typing is what keeps them off screen,

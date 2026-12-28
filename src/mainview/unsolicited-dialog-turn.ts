@@ -198,13 +198,14 @@ export function useHoldUnsolicitedDialogs(active: boolean): void {
  * free turn at once, as the single dialog it replaces did (the merged-branch list).
  * `boundedWait` shortens the quiet it waits for the longer it has waited ({@link msUntilTurn}):
  * for launch requests, whose agent blocks on the answer and which nothing destroys. `boundFrom`
- * is when the request arrived, which its absolute bound counts from (default: now).
+ * is when the request arrived, which its absolute bound counts from (default: now). `justAsked`: the user
+ * sent the words it is about a moment ago, so it needs the short pause only.
  */
 export function useUnsolicitedDialogTurn(
 	id: string | null,
 	enabled = true,
 	holdsQueue = false,
-	{ waitForQuiet = true, boundedWait = false, boundFrom }: { waitForQuiet?: boolean; boundedWait?: boolean; boundFrom?: number } = {},
+	{ waitForQuiet = true, boundedWait = false, boundFrom, justAsked = false }: { waitForQuiet?: boolean; boundedWait?: boolean; boundFrom?: number; justAsked?: boolean } = {},
 ): boolean {
 	const [granted, setGranted] = useState<string | null>(null);
 	const enabledRef = useRef(enabled);
@@ -217,7 +218,7 @@ export function useUnsolicitedDialogTurn(
 		// The wait belongs to this showing of `id`: kept across re-renders, restarted if `id` comes back later.
 		if (owner !== id && !waiters.has(id)) {
 			const startedAt = Date.now();
-			waiters.set(id, { since: startedAt, boundFrom: boundFrom ?? startedAt, bounded: boundedWait, waitsForQuiet: waitForQuiet });
+			waiters.set(id, { since: justAsked ? startedAt - idleMs : startedAt, boundFrom: boundFrom ?? startedAt, bounded: boundedWait, waitsForQuiet: waitForQuiet });
 			syncHostOptionPoll();
 		}
 		let timer: ReturnType<typeof setTimeout> | undefined;

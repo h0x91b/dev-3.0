@@ -2,7 +2,7 @@ import { type ApprovalQueuePosition, approvalBatchField, soundBatchField } from 
 import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus } from "../../shared/types";
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
-import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchTimes, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
+import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchTimes, coordinatorJobLaunchTimes, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, inUsersFolder, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
 import { coordinatorDev3Default, coordinatorStartDefault, dev3Start } from "../../shared/coordinator-launch";
 import { withoutHiddenLogin } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
@@ -17,7 +17,8 @@ import { harnessTaskDataDir } from "../../shared/project-storage";
 import { primaryChat } from "../harness-sender";
 import { DEV3_HOME } from "../paths";
 import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentApprovalPending, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
-import type { AgentLaunchChoice, LaunchVariant } from "../../shared/types";
+import type { AgentLaunchChoice, AgentLaunchRequest, LaunchVariant } from "../../shared/types";
+import { JOB_CLOSES_ITSELF } from "../first-coordinator";
 import { coordinatorStartsOnDev3 } from "../coordinator-dev3-readiness";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { deliverLaunchHandoff } from "../agent-launch-handoff";
@@ -216,6 +217,10 @@ export async function requestDestructiveApproval(
 		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, ...soundBatchField(params) });
 		await announceClosedWithoutDialog(params, forced);
 		return { approved: true, task: forced };
+	}
+	if (kind === "complete" && params.attachOnly !== true && ACTIVE_STATUSES.includes(task.status)) {
+		const closed = await closeJobInUsersFolder(project, task, params);
+		if (closed) return { approved: true, task: closed };
 	}
 	const userAsked = kind === "complete" ? normalizeApprovalReason(params.userAsked) : null;
 	if (kind === "complete" && params.attachOnly !== true && params.sourceTaskId === task.id && !runEnded(task.status)
@@ -514,6 +519,23 @@ async function coordinatorStart(task: Task): Promise<LaunchVariant | null> {
 	return coordinatorStartDefault(agents, settings, usable, task);
 }
 
+/** The dialog of a job the user asked its coordinator for. Null: he chose not to start it now. */
+export async function askJobLaunch(opts: { project: Project; task: Task; coordinator: Task; suggested: LaunchVariant; job: NonNullable<AgentLaunchRequest["job"]> }): Promise<AgentLaunchChoice | null> {
+	const { project, task, coordinator, suggested, job } = opts;
+	const answer = await askLaunchApproval({ project, task, suggested, job, targetStatus: "in-progress", defaultPriority: task.priority ?? DEFAULT_PRIORITY, requester: { taskId: coordinator.id, seq: coordinator.seq, title: getTaskTitle(coordinator), projectId: project.id } });
+	if (!answer.approved) return null;
+	if (answer.limitPassed) noticeLaunchLimitPassed(project, task, "started");
+	return answer.launch ?? { variants: [suggested] };
+}
+
+/** A job in the user's own folder closes by itself once its answer is delivered: nothing there would be deleted, so nobody is asked. Null: ask as usual. */
+async function closeJobInUsersFolder(project: Project, task: Task, params: Record<string, unknown>): Promise<Task | null> {
+	const own = params.sourceTaskId === task.id;
+	if (!task.coordinatorJob || !inUsersFolder(project, task) || (!own && task.status !== "review-by-user")) return null;
+	if (own && isDev3Variant(task)) throw new Error(JOB_CLOSES_ITSELF);
+	return moveTask({ taskId: task.id, projectId: project.id, newStatus: "completed", ...soundBatchField(params) });
+}
+
 /** Show the launch dialog and wait for the user's answer (or the unwatched auto-approval). */
 async function askLaunchApproval(opts: {
 	project: Project;
@@ -525,6 +547,7 @@ async function askLaunchApproval(opts: {
 	reason?: ApprovalReason;
 	openDependencies?: ResolvedDependency[];
 	queuePosition?: ApprovalQueuePosition;
+	job?: AgentLaunchRequest["job"];
 }) {
 	const { project, task, targetStatus, requester, suggested, defaultPriority } = opts;
 	const push = getPushMessage();
@@ -536,7 +559,8 @@ async function askLaunchApproval(opts: {
 	// pinning the requesting agent to a dead socket. The completion dialog
 	// deliberately does not do this — it destroys a worktree.
 	const askerProjectId = isExternalSenderRequester(requester) ? undefined : await resolveRequesterProjectId(requester);
-	const launchTimes = agentLaunchTimes(await loadSettings());
+	const settings = await loadSettings();
+	const launchTimes = opts.job ? coordinatorJobLaunchTimes(settings) : agentLaunchTimes(settings);
 	const joining = getAgentRequestState("launch", task.id).state === "pending";
 	const subject = buildTaskDialogSubject(task, project);
 	const asker = isExternalSenderRequester(requester)
@@ -572,7 +596,8 @@ async function askLaunchApproval(opts: {
 		subject,
 		defaultPriority,
 		...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { taskThinkingLevel: task.harnessThinkingLevel } : {}),
-		canAddVariants: canSpawnAsVariants(task),
+		canAddVariants: !opts.job && canSpawnAsVariants(task),
+		...(opts.job ? { job: opts.job } : {}),
 		autoApproveAt,
 		...(suggested ? { suggested } : {}),
 		...(opts.reason ? { reason: opts.reason } : {}),

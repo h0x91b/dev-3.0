@@ -485,6 +485,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		(minutes: number) => persistSettingChange({ agentLaunchLimitMinutes: minutes }),
 		[persistSettingChange],
 	);
+	const handleStartJobsAtOnceToggle = useCallback((enabled: boolean) => persistSettingChange({ startJobsAtOnce: enabled }), [persistSettingChange]);
 	const handleConfirmExtraAgentCloseToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange({ confirmExtraAgentClose: enabled });
@@ -1207,6 +1208,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleAgentLaunchAutoApproveChange,
 		handleAgentLaunchLimitChange,
 		handleConfirmExtraAgentCloseToggle,
+		handleStartJobsAtOnceToggle,
 		handleAgentTrafficToggle,
 		handleArtifactTemplateChange,
 		handleArtifactTemplatePathChange,

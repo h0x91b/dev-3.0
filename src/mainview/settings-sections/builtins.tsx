@@ -65,6 +65,7 @@ function BuiltinBehaviorSection() {
 			onPrOriginTaskLinkToggle={s.handlePrOriginTaskLinkToggle}
 			onAgentLaunchAutoApproveChange={s.handleAgentLaunchAutoApproveChange}
 			onAgentLaunchLimitChange={s.handleAgentLaunchLimitChange}
+			onStartJobsAtOnceToggle={s.handleStartJobsAtOnceToggle}
 			onConfirmExtraAgentCloseToggle={s.handleConfirmExtraAgentCloseToggle}
 			onAutoHibernateChange={s.handleAutoHibernateChange}
 			onAutoHibernateConfirmChange={s.handleAutoHibernateConfirmChange}

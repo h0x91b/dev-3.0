@@ -42,6 +42,8 @@ export interface AgentLaunchChoice {
 	priority?: TaskPriority;
 	/** Resume requests only: the Claude account to resume on. undefined keeps each pane's saved one; null is the system login. */
 	resumeAccountId?: string | null;
+	/** Coordinator jobs only: later ones start without this dialog. */
+	startJobsAtOnce?: true;
 }
 
 /** A one-shot deferred launch persisted on a `todo` task. See {@link Task.scheduledLaunch}. */
@@ -239,6 +241,8 @@ export interface AgentLaunchRequest {
 	draft?: AgentLaunchChoice;
 	/** Seqs of the dependencies of this task that are still open; the dialog warns and the user decides. */
 	openDependencies?: number[];
+	/** A job the user just asked its coordinator for: a short countdown, and "Not now" leaves it on its card. */
+	job?: { first?: true; behind?: true };
 	requestId: string;
 	taskId: string;
 	projectId: string;
@@ -336,6 +340,13 @@ function launchDelayMs(minutes: number): number {
 	const ms = Math.round(minutes * 60_000);
 	return Math.min(AGENT_LAUNCH_AUTO_APPROVE_MAX_MS, Math.max(AGENT_LAUNCH_AUTO_APPROVE_MIN_MS, ms));
 }
+
+/** The countdown of a job the user just asked for himself: his words are the yes, the dialog only lets him choose. */
+const COORDINATOR_JOB_LAUNCH_SECONDS = 10;
+
+/** Its own countdown whatever Settings gives other launches; the limit for a busy user stays theirs. */
+export const coordinatorJobLaunchTimes = (settings: Pick<GlobalSettings, "agentLaunchLimitMinutes">) =>
+	agentLaunchTimes({ agentLaunchLimitMinutes: settings.agentLaunchLimitMinutes, agentLaunchAutoApproveMinutes: COORDINATOR_JOB_LAUNCH_SECONDS / 60 });
 
 /** Split a stored minutes value into the hours/minutes/seconds the picker shows. */
 export function splitAutoApproveHms(minutes: number): AutoApproveHms {

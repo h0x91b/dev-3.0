@@ -42,6 +42,7 @@ function renderSection(
 				onPrOriginTaskLinkToggle={onPrOriginTaskLinkToggle}
 				onAgentLaunchAutoApproveChange={vi.fn()}
 				onAgentLaunchLimitChange={vi.fn()}
+				onStartJobsAtOnceToggle={vi.fn()}
 				onConfirmExtraAgentCloseToggle={onConfirmExtraAgentCloseToggle}
 				onAutoHibernateChange={onAutoHibernateChange}
 				onAutoHibernateConfirmChange={onAutoHibernateConfirmChange}

@@ -342,6 +342,8 @@ const settings = {
 	"settings.agentLaunchLimit": "Start a waiting launch even while you are busy",
 	"settings.agentLaunchLimitDesc": "However busy you are, a launch request never waits longer than this, counted from the moment the agent asked. dev3 then starts it without opening a dialog and shows a notice. A dialog you have already touched stays yours. If the time above is longer, it applies instead; if it is off, so is this limit.",
 	"settings.agentLaunchLimitOff": "Off: wait while I am busy",
+	"settings.startJobsAtOnce": "Start a coordinator’s jobs right away",
+	"settings.startJobsAtOnceDesc": "A job you give the coordinator from the first screen starts without the launch window. When this is off, the window shows for 10 seconds from the second job on, so you can choose the model and how hard it thinks.",
 	"settings.confirmExtraAgentClose": "Confirm closing extra agents",
 	"settings.confirmExtraAgentCloseDesc": "Ask before an agent ends an extra agent's session. Turning it off skips the dialog only for requests from the same task (an agent closing itself, or the task's main agent); a request from another task still asks.",
 	"settings.autoApproveHours": "hours",
