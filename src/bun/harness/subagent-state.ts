@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { HarnessSubagentPart } from "../../shared/harness-conversation";
 import { readProviderFailure } from "../../shared/harness-provider-failure";
 import { inboxLedgerState } from "./inbox";
-import { currentConversation, type LedgerRecord, returnedSteers } from "./ledger";
+import { currentConversation, type LedgerRecord, steerReturned } from "./ledger";
 import { DEV3_INSTANCE, pidAlive } from "./lock";
 import { SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
 import { sessionHolds } from "./questions";
@@ -159,12 +159,13 @@ export function subagentNoticesOf(records: readonly LedgerRecord[], runId: strin
 export function lostNotice(current: readonly LedgerRecord[]): (notice: string) => boolean {
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of current) if (record.type === "run-end") ends.set(record.runId, record);
+	const returned = steerReturned(current);
 	const takers = new Map<string, string[]>();
 	const take = (notice: string, runId: string) => takers.set(notice, [...(takers.get(notice) ?? []), runId]);
 	for (const record of current) {
 		if (record.type === "run-start" && ends.get(record.runId)?.promptSent !== false) {
 			for (const notice of [...(record.inbox ?? []), ...(record.told ?? [])]) take(notice, record.runId);
-		} else if (record.type === "steer" && !ends.get(record.runId)?.steersUndelivered?.includes(record.inbox) && !returnedSteers(current, record.runId).includes(record.inbox)) take(record.inbox, record.runId);
+		} else if (record.type === "steer" && !ends.get(record.runId)?.steersUndelivered?.includes(record.inbox) && !returned(record.runId, record.inbox)) take(record.inbox, record.runId);
 	}
 	const failed = (runId: string) => {
 		const end = ends.get(runId);
