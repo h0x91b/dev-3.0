@@ -9,6 +9,13 @@ import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
+const step = (text: string) => console.log(`[smoke-mesh] ${Math.round(performance.now())} ms: ${text}`);
+// A hung child must fail the run with its last step on the screen, not eat the job's whole time.
+setTimeout(() => {
+	console.error("[smoke-mesh] hung");
+	process.exit(1);
+}, 180_000);
+
 const home = mkdtempSync(join(tmpdir(), "dev3-mesh-smoke-"));
 process.env.DEV3_HOME = home;
 
@@ -23,8 +30,11 @@ assert.ok(files, "no sidecar: run bun scripts/build-mesh-sidecar.ts first");
 const runtime = resolve(import.meta.dir, `../node_modules/bare-runtime-${process.platform}-${process.arch}/bin`, basename(files.runtime));
 if (process.platform !== "win32") chmodSync(runtime, 0o755);
 const dht = Bun.spawn([runtime, "scripts/mesh-testnet.js"], { cwd: resolve(import.meta.dir, ".."), stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+step("waiting for the test network");
 const { value } = await dht.stdout.getReader().read();
 const bootstrap = JSON.parse(new TextDecoder().decode(value));
+
+step(`test network at ${JSON.stringify(bootstrap)}`);
 
 const groupSecret = randomBytes(32);
 const device = (name: string, helpNetwork: boolean) => {
@@ -60,26 +70,32 @@ try {
 	a.mesh.start();
 	b.mesh.start();
 	const met = await until("both connected", () => sees(a, b) && sees(b, a));
+	step(`met in ${met} ms`);
 	assert.equal(await a.mesh.send(b.id, { text: "hello from Alpha" }), "delivered");
 	assert.equal(await b.mesh.send(a.id, { text: "hello from Beta" }), "delivered");
 	assert.deepEqual([a.heard, b.heard], [[{ text: "hello from Beta" }], [{ text: "hello from Alpha" }]]);
 	const latency = await a.mesh.ping(b.id);
 	assert.ok(latency !== null);
 
+	step("killing the sidecar of Alpha");
 	const killed = a.transport.pid as number;
 	process.kill(killed, "SIGKILL");
 	await until("Alpha notices its dead sidecar", () => !sees(a, b));
 	const back = await until("connected again", () => a.transport.pid !== killed && sees(a, b) && sees(b, a));
 	assert.equal(await a.mesh.send(b.id, { text: "again" }), "delivered");
 
+	step("stopping both");
 	const pids = [a.transport.pid, b.transport.pid] as number[];
 	await Promise.all([a.mesh.stop(), b.mesh.stop()]);
 	await until("no sidecar left", () => !pids.some(alive), 10_000);
 	console.log(`[smoke-mesh] ok on ${process.platform}-${process.arch}: met in ${met} ms, ping ${latency} ms, back ${back} ms after a killed sidecar`);
+} catch (error) {
+	console.error("[smoke-mesh] failed", error, a.mesh.getNetwork(), a.mesh.getDevices(), b.mesh.getNetwork(), b.mesh.getDevices());
+	process.exitCode = 1;
 } finally {
 	await Promise.all([a.mesh.stop(), b.mesh.stop()]);
-	dht.stdin.end();
+	dht.kill("SIGKILL");
 	await dht.exited;
 	rmSync(home, { recursive: true, force: true });
 }
-process.exit(0);
+process.exit(process.exitCode ?? 0);
