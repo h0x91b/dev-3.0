@@ -431,7 +431,6 @@ const kanban = {
 	"launch.retryTitle": "Nueva variante",
 	"launch.agent": "Agente",
 	"launch.config": "Configuración",
-	"launch.harness": "Harness",
 	"launch.model": "Modelo",
 	"launch.modelAgentDefault": "Predeterminado del agente",
 	"launch.modelSectionBuiltin": "Con tu suscripción",

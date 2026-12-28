@@ -4,19 +4,23 @@ import type { ClaudeFolderSwitchImpact } from "../../../shared/claude-folder-not
 import type { TFunction } from "../../i18n";
 import { usesProjectClaudeConfigDir, withProjectClaudeConfigDir } from "../../../shared/agent-env-defaults";
 import { EnvVarsEditor } from "../project-settings/EnvVarsEditor";
+import HelpSpot from "../HelpSpot";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
 import SettingsToggle from "./SettingsToggle";
 import { api } from "../../rpc";
 import { confirm } from "../../confirm";
 
-export default function AgentEnvDefaultsSection({
+/** Settings → Agents: what dev3 Agent and the terminal agents share. */
+export default function SharedAgentSettingsSection({
 	t,
 	globalSettings,
+	onRateLimitTrackingToggle,
 	onChange,
 }: {
 	t: TFunction;
 	globalSettings: GlobalSettings;
+	onRateLimitTrackingToggle: (enabled: boolean) => void;
 	onChange: (env: Record<string, string> | undefined) => void;
 }) {
 	// Saved on blur, like the other free-text settings: one write per edit, not per keystroke.
@@ -53,7 +57,7 @@ export default function AgentEnvDefaultsSection({
 		try {
 			impact = await api.request.claudeFolderSwitchImpact({ enabled });
 		} catch (err) {
-			console.warn("[AgentEnvDefaultsSection] claudeFolderSwitchImpact failed:", err);
+			console.warn("[SharedAgentSettingsSection] claudeFolderSwitchImpact failed:", err);
 			return true;
 		}
 		if (impact.taskCount === 0) return true;
@@ -64,24 +68,36 @@ export default function AgentEnvDefaultsSection({
 		});
 	}
 
+	const tracking = globalSettings.agentRateLimitTracking !== false;
 	return (
-		<>
-		<SettingsSection title={t("settings.projectClaudeFolder")}>
-			<SettingsEntry anchor="project-claude-folder">
-				<div>
-					<p className="text-fg-3 text-sm mb-3">{t("settings.projectClaudeFolderDesc")}</p>
-					<SettingsToggle
-						checked={projectFolder}
-						ariaLabel={t("settings.projectClaudeFolder")}
-						onLabel={t("settings.on")}
-						offLabel={t("settings.off")}
-						onToggle={() => void toggleProjectFolder()}
-					/>
+		<SettingsSection prominent title={t("settings.sharedByAgents")} description={t("settings.sharedByAgentsDesc")}>
+			<SettingsEntry anchor="rate-limit-tracking">
+				<div className="mb-2 flex items-center gap-1.5">
+					<p className="text-fg text-sm font-semibold">{t("settings.rateLimitTracking")}</p>
+					<HelpSpot topicId="settings.rate-limits" />
 				</div>
+				<p className="text-fg-3 text-sm mb-3">{t("settings.rateLimitTrackingDesc")}</p>
+				<SettingsToggle
+					checked={tracking}
+					ariaLabel={t("settings.rateLimitTracking")}
+					onLabel={t("settings.on")}
+					offLabel={t("settings.off")}
+					onToggle={() => onRateLimitTrackingToggle(!tracking)}
+				/>
 			</SettingsEntry>
-		</SettingsSection>
-		<SettingsSection title={t("settings.agentEnvDefaults")}>
+			<SettingsEntry anchor="project-claude-folder">
+				<p className="text-fg text-sm font-semibold mb-2">{t("settings.projectClaudeFolder")}</p>
+				<p className="text-fg-3 text-sm mb-3">{t("settings.projectClaudeFolderDesc")}</p>
+				<SettingsToggle
+					checked={projectFolder}
+					ariaLabel={t("settings.projectClaudeFolder")}
+					onLabel={t("settings.on")}
+					offLabel={t("settings.off")}
+					onToggle={() => void toggleProjectFolder()}
+				/>
+			</SettingsEntry>
 			<SettingsEntry anchor="agent-env-defaults">
+				<p className="text-fg text-sm font-semibold mb-2">{t("settings.agentEnvDefaults")}</p>
 				<div onBlur={commit}>
 					<EnvVarsEditor
 						env={globalSettings.agentEnvDefaults}
@@ -94,6 +110,5 @@ export default function AgentEnvDefaultsSection({
 				</div>
 			</SettingsEntry>
 		</SettingsSection>
-		</>
 	);
 }

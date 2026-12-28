@@ -5,7 +5,7 @@ import { HarnessIcon } from "./HarnessIcon";
 import { openMcpSettings } from "./mcp-settings";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 
-/** The model menu's way to Settings → Extensions → MCP servers. It counts them when the menu opens, never before. */
+/** The model menu's way to the MCP servers on dev3 Agent's page in Settings. It counts them when the menu opens, never before. */
 export function McpSettingsRow({ opens }: { opens: number }) {
 	const t = useT();
 	const [counts, setCounts] = useState<{ on: number; changed: number } | null>(null);

@@ -4,40 +4,18 @@ import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
 import SettingsToggle from "./SettingsToggle";
 
-export default function AgentRateLimitSettingsSection({
-	t,
-	globalSettings,
-	onToggle,
-	onShowAccountToggle,
-	onHideUsageToggle,
-}: {
+/** What dev3 adds to Claude Code's own status line. */
+export default function ClaudeStatusLineSection({ t, globalSettings, onShowAccountToggle, onHideUsageToggle }: {
 	t: TFunction;
 	globalSettings: GlobalSettings;
-	onToggle: (enabled: boolean) => void;
 	onShowAccountToggle: (enabled: boolean) => void;
 	onHideUsageToggle: (enabled: boolean) => void;
 }) {
 	const tracking = globalSettings.agentRateLimitTracking !== false;
 	return (
-		<SettingsSection title={t("settings.rateLimitTracking")} helpTopicId="settings.rate-limits">
-			<SettingsEntry anchor="rate-limit-tracking">
-				<div>
-					<p className="text-fg-3 text-sm mb-3">
-						{t("settings.rateLimitTrackingDesc")}
-					</p>
-					<SettingsToggle
-						checked={tracking}
-						ariaLabel={t("settings.rateLimitTracking")}
-						onLabel={t("settings.on")}
-						offLabel={t("settings.off")}
-						onToggle={() =>
-							onToggle(globalSettings.agentRateLimitTracking === false)
-						}
-					/>
-				</div>
-			</SettingsEntry>
+		<SettingsSection prominent title={t("settings.claudeStatusLine")}>
 			<SettingsEntry anchor="rate-limit-statusline-account">
-				<div className="mt-6">
+				<div>
 					<p className="block text-fg text-sm font-semibold mb-2">
 						{t("settings.statusLineShowAccount")}
 					</p>
@@ -55,7 +33,7 @@ export default function AgentRateLimitSettingsSection({
 				</div>
 			</SettingsEntry>
 			<SettingsEntry anchor="rate-limit-statusline-hide">
-				<div className="mt-6">
+				<div>
 					<p className="block text-fg text-sm font-semibold mb-2">
 						{t("settings.statusLineHideUsage")}
 					</p>

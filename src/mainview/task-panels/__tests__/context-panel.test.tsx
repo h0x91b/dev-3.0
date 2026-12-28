@@ -204,7 +204,7 @@ describe("ContextPanel, what the next message carries", () => {
 		window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpen);
 		for (const name of ["Approve: new, in Settings", "Review: moved, in Settings", "Import: notes, in Settings"]) fireEvent.click(screen.getByRole("button", { name }));
 		window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpen);
-		expect(opened).toEqual(Array(3).fill({ section: "extensions", anchor: "harness-mcp-servers" }));
+		expect(opened).toEqual(Array(3).fill({ section: "agents", anchor: "harness-mcp-servers" }));
 		expect(request.changeHarnessContext).not.toHaveBeenCalled();
 	});
 

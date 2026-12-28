@@ -531,7 +531,7 @@ function LaunchVariantsModal({
 						<div className={PICKER_HEADER_CONTAINER_CLASS}>
 							<div className={`${pickerLabelsHeaderClass(true)} text-xs text-fg-3 mb-1`}>
 								<span>{t("launch.favorites")}</span>
-								<span>{t("launch.harness")}</span>
+								<span>{t("launch.agent")}</span>
 								<span>{t("launch.model")}</span>
 								<span>{t("launch.mode")}</span>
 							</div>

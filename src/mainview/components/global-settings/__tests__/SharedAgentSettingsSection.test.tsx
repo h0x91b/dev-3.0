@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { GlobalSettings } from "../../../../shared/types";
-import AgentEnvDefaultsSection from "../AgentEnvDefaultsSection";
+import SharedAgentSettingsSection from "../SharedAgentSettingsSection";
 
 vi.mock("../../../i18n", () => ({ useT: () => (key: string) => key }));
 
@@ -20,11 +20,11 @@ beforeEach(() => {
 
 function renderSection(settings: Partial<GlobalSettings> = {}) {
 	const onChange = vi.fn();
-	render(<AgentEnvDefaultsSection t={t} globalSettings={settings as GlobalSettings} onChange={onChange} />);
+	render(<SharedAgentSettingsSection t={t} globalSettings={settings as GlobalSettings} onRateLimitTrackingToggle={vi.fn()} onChange={onChange} />);
 	return { onChange, textarea: screen.getByRole("textbox", { name: "settings.agentEnvDefaults" }) };
 }
 
-describe("AgentEnvDefaultsSection", () => {
+describe("SharedAgentSettingsSection", () => {
 	it("saves the parsed defaults once, on blur", () => {
 		const { onChange, textarea } = renderSection();
 		fireEvent.change(textarea, { target: { value: "CLAUDE_CONFIG_DIR={home}/.claude-projects/{projectName}" } });

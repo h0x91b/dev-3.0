@@ -1,4 +1,4 @@
-/** A Claude Code plugin dev3 can install for the user from Settings → Agents. */
+/** A Claude Code plugin dev3 can install for the user from Settings → Agents → Claude. */
 export interface ClaudeMod {
 	id: string;
 	/** `plugin@marketplace`, as `claude plugin` names it. */

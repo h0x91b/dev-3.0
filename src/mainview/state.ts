@@ -20,7 +20,7 @@ export type { LegacySettingsSectionId, SettingsCategoryId } from "./settings-reg
  *  are normalized by GlobalSettings using the registry map. */
 export const OPEN_SETTINGS_SECTION_EVENT = "dev3:openSettingsSection";
 
-/** One preset a deep-link wants opened and scrolled to in Settings → Agents.
+/** One preset a deep-link wants opened and scrolled to on its agent's page in Settings → Agents.
  *  A section alone lands the user on a screen and leaves them to find the row. */
 export interface SettingsPresetTarget {
 	agentId: string;
@@ -31,7 +31,10 @@ export interface SettingsPresetTarget {
  *  object form exists for callers that know exactly which record they mean. */
 export type OpenSettingsSectionDetail =
 	| SettingsSectionId
-	| { section: SettingsSectionId; anchor?: SettingsEntryAnchor; preset?: SettingsPresetTarget };
+	| { section: SettingsSectionId; agent?: string; anchor?: SettingsEntryAnchor; preset?: SettingsPresetTarget };
+
+/** The Agents page itself, with no agent open. */
+export const AGENTS_SETTINGS_ROUTE = { screen: "settings", section: "agents" } as const;
 
 /**
  * The diff viewer is a full-bleed surface that replaces the task workspace, so
@@ -51,7 +54,8 @@ export type Route =
 	| { screen: "project-terminal"; projectId: string }
 	| { screen: "task"; projectId: string; spaceId?: string; taskId: string; openUnresolvedComments?: boolean; diff?: TaskInlineDiffRequest }
 	| { screen: "project-settings"; projectId: string; tab?: "global" | "project" | "worktree" | "automations"; worktreeTaskId?: string }
-	| { screen: "settings"; section?: SettingsSectionId; anchor?: SettingsEntryAnchor; preset?: SettingsPresetTarget }
+	/** `agent` opens that agent's page inside Agents; `settingsLocation` says which page a route shows. */
+	| { screen: "settings"; section?: SettingsSectionId; agent?: string; anchor?: SettingsEntryAnchor; preset?: SettingsPresetTarget }
 	| { screen: "changelog" }
 	| { screen: "stats" }
 	| { screen: "sessions"; scopeProjectId?: string }

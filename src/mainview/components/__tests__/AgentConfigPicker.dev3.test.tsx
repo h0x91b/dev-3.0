@@ -92,7 +92,7 @@ describe("AgentConfigPicker — dev3", () => {
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" onAccountChange={onAccountChange} />);
 		await screen.findByText("“Work”");
 
-		await user.click(screen.getByLabelText("Harness"));
+		await user.click(screen.getByLabelText("Agent"));
 		await user.click(await screen.findByText("Gemini"));
 
 		expect(onAccountChange).toHaveBeenCalledWith(undefined);

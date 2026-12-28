@@ -63,7 +63,11 @@ function errorText(err: unknown): string {
  * see it read-only, except that they may switch extensions off (D12); the host
  * refuses the rest on its own, this only keeps the controls honest.
  */
-export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
+export default function ExtensionsSettingsSection({ t, onOpenMcpServers }: {
+	t: TFunction;
+	/** Leads to the MCP servers on dev3 Agent's page; absent while dev3 Agent is off. */
+	onOpenMcpServers?: () => void;
+}) {
 	const remote = isRemote();
 	const runtime = useSyncExternalStore(subscribePlugins, getPluginsSnapshot);
 	const [overview, setOverview] = useState<ExtensionsOverview | null>(runtime.overview);
@@ -250,6 +254,14 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 					</div>
 				</SettingsEntry>
 			</SettingsSection>
+
+			{onOpenMcpServers && (
+				<SettingsSection title={t("harness.mcp.title")} description={t("extensions.mcpMoved")}>
+					<button type="button" onClick={onOpenMcpServers} data-testid="extensions-open-mcp" className="text-accent hover:text-accent-emphasis text-sm font-medium underline underline-offset-2">
+						{t("extensions.mcpOpen")}
+					</button>
+				</SettingsSection>
+			)}
 
 			{consent && (
 				<ExtensionConsentModal

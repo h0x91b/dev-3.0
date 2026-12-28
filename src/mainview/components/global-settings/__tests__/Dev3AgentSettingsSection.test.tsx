@@ -4,7 +4,7 @@ import Dev3AgentSettingsSection from "../Dev3AgentSettingsSection";
 import type { GlobalSettings } from "../../../../shared/types";
 import { I18nProvider } from "../../../i18n";
 
-vi.mock("../../../rpc", () => ({ api: { request: { getHarnessImageGen: async () => null, getHarnessSubagentRoles: async () => ({ shared: {}, chat: {}, providers: [] }), listHarnessAccounts: async () => ({ accounts: [], defaultId: null }) } } }));
+vi.mock("../../../rpc", () => ({ api: { request: { getHarnessImageGen: async () => null, listHarnessMcpServers: async () => ({ servers: [], baseEnv: [] }), discoverHarnessMcpServers: async () => ({ found: [], unreadable: [] }), getHarnessSubagentRoles: async () => ({ shared: {}, chat: {}, providers: [] }), listHarnessAccounts: async () => ({ accounts: [], defaultId: null }) } } }));
 
 const identityT = Object.assign((key: string) => key, {
 	plural: (key: string, count: number) => key + (count === 1 ? "_one" : "_other"),
@@ -19,7 +19,7 @@ const baseSettings: GlobalSettings = {
 
 function renderSection(settings: Partial<GlobalSettings>, onChange = vi.fn(), onAutoCopy = vi.fn()) {
 	const view = render(
-		<Dev3AgentSettingsSection t={identityT as never} globalSettings={{ ...baseSettings, ...settings }} onResponseStyleChange={onChange} onAutoCopyToggle={onAutoCopy} onCoordinatorQuestionsChange={vi.fn()} />,
+		<Dev3AgentSettingsSection t={identityT as never} globalSettings={{ ...baseSettings, ...settings }} onResponseStyleChange={onChange} onAutoCopyToggle={onAutoCopy} onCoordinatorQuestionsChange={vi.fn()} onOpenAccounts={vi.fn()} />,
 		{ wrapper: I18nProvider },
 	);
 	return { onChange, onAutoCopy, ...view };
