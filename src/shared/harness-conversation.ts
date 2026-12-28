@@ -104,7 +104,7 @@ export interface HarnessSubagentStart {
 }
 
 /** `setup`: dev3 finds who runs it. `choosing`: it has not started and waits for the user to say who does. `approval`: it runs, and one of its calls waits for the user. */
-export type HarnessSubagentState = "setup" | "choosing" | "queued" | "running" | "approval" | "stopping";
+export type HarnessSubagentState = "setup" | "choosing" | "queued" | "running" | "approval" | "aws-sign-in" | "stopping";
 
 /** A subagent that has not finished, as the area above the composer lists it. */
 export interface HarnessActiveSubagent extends HarnessSubagentStart {

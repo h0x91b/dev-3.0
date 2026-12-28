@@ -5,6 +5,7 @@ import { plainRefs } from "../../shared/task-refs";
 import { TaskRefText } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { ActiveCommandRow } from "./BackgroundCommands";
+import { SubagentAwsSignIn } from "./AwsSignIn";
 import { useDockTabIcon } from "../task-panels/dock-store";
 import { HARNESS_COLUMN } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
@@ -16,7 +17,7 @@ import { activeSubagentItem, SubagentDetail } from "./SubagentCard";
 import { RouteSummary, ROLE_NAME } from "./subagent-roles";
 import { SUBAGENT_STATE } from "./subagent-words";
 
-const STATE_TONE = { setup: "text-fg-3", choosing: "text-warning-strong", queued: "text-fg-3", running: "text-fg-2", approval: "text-warning-strong", stopping: "text-fg-3" } as const;
+const STATE_TONE = { setup: "text-fg-3", choosing: "text-warning-strong", queued: "text-fg-3", running: "text-fg-2", approval: "text-warning-strong", "aws-sign-in": "text-warning-strong", stopping: "text-fg-3" } as const;
 
 function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: HarnessActiveSubagent; projectId: string; taskId: string; open: boolean; onToggle: () => void }) {
 	const t = useT();
@@ -44,7 +45,7 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 						<span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>
 						{route && <RouteSummary route={route} className="min-w-0 truncate text-fg-3 [@container(min-width:34rem)]:order-3 [@container(min-width:34rem)]:max-w-[45%] [@container(min-width:34rem)]:text-xs" />}
 						{route && <span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>}
-						<span className={`${state === "choosing" ? "min-w-0" : "shrink-0"} truncate [@container(min-width:34rem)]:order-4 [@container(min-width:34rem)]:text-xs ${STATE_TONE[state]}`} data-testid="harness-active-state">
+						<span className={`${state === "choosing" || state === "aws-sign-in" ? "min-w-0" : "shrink-0"} truncate [@container(min-width:34rem)]:order-4 [@container(min-width:34rem)]:text-xs ${STATE_TONE[state]}`} data-testid="harness-active-state">
 							{t(elsewhere ? "harnessSubagent.elsewhere" : SUBAGENT_STATE[state])}
 						</span>
 					</span>
@@ -65,6 +66,9 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 				</button>
 				{!elsewhere && <StopSubagentButton projectId={projectId} taskId={taskId} subagentId={subagentId} label={label} stopping={state === "stopping"} compact />}
 			</div>
+			{state === "aws-sign-in" && !elsewhere && (
+				<div className="px-2 pb-2"><SubagentAwsSignIn projectId={projectId} taskId={taskId} runId={subagentId} /></div>
+			)}
 			{shown && (
 				<div className="flex min-w-0 flex-col gap-3 px-3 pb-3 pt-1 text-sm" data-testid="harness-active-body">
 					<SubagentDetail {...item} fill={false} />

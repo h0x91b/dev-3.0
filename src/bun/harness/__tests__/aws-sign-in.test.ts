@@ -69,6 +69,29 @@ describe("signing in to AWS for chats whose session ended", () => {
 		expect(host.state("other", "run-c")).toMatchObject({ phase: "running" });
 	});
 
+	it("keeps siblings and the parent waiting independently, and resumes only the right session after cancel and device sign-in", async () => {
+		const resumed: string[] = [];
+		const { host, started } = signIns({ resume: async (target) => { resumed.push(target.subagent ? target.runId : `chat:${target.runId}`); return true; } });
+		const parent = chat("same-task");
+		const child = { ...parent, runId: "child-one", subagent: true as const };
+		const sibling = { ...child, runId: "child-two" };
+		await host.sessionEnded(parent, "other", false);
+		await host.sessionEnded(child, "role", false);
+		expect(started[1].command).toEqual(["/bin/aws", "sso", "login", "--profile", "bedrock"]);
+		host.cancel("role");
+		await host.sessionEnded(sibling, "bedrock", false);
+		expect(started).toHaveLength(2);
+		expect(started[1].killed).toBe(true);
+		await host.start(child, "role", false);
+		expect(started[2].command).toEqual(["/bin/aws", "sso", "login", "--profile", "bedrock", "--no-browser", "--use-device-code"]);
+		started[2].print(DEVICE);
+		await vi.waitFor(() => expect(host.state("bedrock", child.runId)).toMatchObject({ onHost: false, code: "ABCD-EFGH" }));
+		started[2].end(0);
+		await vi.waitFor(() => expect(resumed).toEqual(["child-one", "child-two"]));
+		started[0].end(0);
+		await vi.waitFor(() => expect(resumed).toEqual(["child-one", "child-two", `chat:${parent.runId}`]));
+	});
+
 	it("opens no window by itself for a chat that failed again, for nobody at the computer, or where dev3 has no browser", async () => {
 		const { host, started } = signIns();
 		await host.sessionEnded(chat("a"), "bedrock", true);

@@ -19,6 +19,7 @@ import { SMALL_ACTION, SMALL_ACTION_MARK } from "./small-action";
 import { SubagentStateMark } from "./SubagentStateMark";
 import { effortLabelKey } from "./effort-labels";
 import { RestartSubagentButton } from "./RestartSubagentButton";
+import { SubagentAwsSignIn } from "./AwsSignIn";
 import { StopSubagentButton } from "./StopSubagentButton";
 import { failureText, providerFailureHint } from "./provider-failure";
 import { ACCESS_NAME, ROLE_ACCESS } from "./subagent-kinds";
@@ -505,6 +506,7 @@ export const SubagentCard = memo(function SubagentCard(props: SubagentCardProps)
 			{restartable && (
 				<div className="flex min-w-0 flex-wrap items-center justify-end gap-2 px-3 pb-2.5 max-sm:gap-[12px]" data-testid="harness-subagent-failure">
 					<div className="line-clamp-3 min-w-0 flex-1 basis-48"><SubagentFailure view={view} /></div>
+					{view.summary?.failure?.session === "aws-sso" && <SubagentAwsSignIn projectId={projectId} taskId={taskId} runId={subagentId} />}
 					<RestartSubagentButton projectId={projectId} taskId={taskId} subagentId={subagentId} label={view.label} />
 				</div>
 			)}

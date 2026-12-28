@@ -1,5 +1,7 @@
 # Sign in to AWS from a dev3 Agent chat
 
+The subagent gap described below was closed by `decisions/2026/12/28/subagent-aws-sign-in.md`. The main-chat flow is unchanged.
+
 ## Context
 
 An expired AWS SSO session stopped a dev3 Agent chat on Amazon Bedrock with a general "failed" card. Terminal Claude has `awsAuthRefresh` for this (`decisions/2026/11/08/bedrock-sso-refresh-managed-settings.md`); dev3 Agent had nothing.

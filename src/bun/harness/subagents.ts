@@ -156,7 +156,7 @@ export interface HarnessSubagentCall {
 
 /** Taken on, or held until dev3 has restarted, never finished: the result comes later, as a message of its own. */
 export type HarnessSubagentReply =
-	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; state: "setup" | "choosing" | "running" | "queued" | "held"; /** Of one that is `choosing`. */ why?: string; /** The model its call named, as the account calls it. */ model?: string; run?: number; act?: "message" | "stop" }
+	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; state: "setup" | "choosing" | "running" | "queued" | "held" | "aws-sign-in"; /** Of one that is `choosing`. */ why?: string; /** The model its call named, as the account calls it. */ model?: string; run?: number; act?: "message" | "stop" }
 	| { ok: false; error: string };
 
 export type HarnessSubagentHost = (call: HarnessSubagentCall) => Promise<HarnessSubagentReply>;
@@ -419,6 +419,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				const who = `Subagent ${handle} ("${label}")`;
 				if (act) {
 					const said = act === "stop" ? `${who} is being stopped. What it has so far comes as its result.`
+						: state === "aws-sign-in" ? `${who} is waiting for the user to sign in to AWS. It reads your message when it goes on.`
 						: state === "running" ? `${who} reads your message at its next step. Its result comes as before.`
 						: state === "choosing" ? `${who} is ${CHOOSING}. It begins with your message added.`
 						: `${who} has not begun: it begins with your message added. Its result comes as before.`;
@@ -427,6 +428,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				if (state === "choosing") return { content: [{ type: "text" as const, text: `${who} is ${CHOOSING}${why ? ` (${why})` : ""}. ${WAITING_RULES} Once it runs, its result comes in a [dev3] message of its own.` }], details: { started: { ...start, choosing: true as const } } };
 				const now = state === "queued" ? `is queued: ${MAX_RUNNING_SUBAGENTS} already run, and it starts when one ends`
 					: state === "held" ? "is queued: dev3 is about to restart, and it starts once dev3 is back"
+					: state === "aws-sign-in" ? "is waiting for the user to sign in to AWS"
 					: state === "setup" ? "is starting" : "is at work";
 				return {
 					content: [{ type: "text" as const, text: `${who} ${run ? `goes on with your message and ` : ""}${now}.${runsOn ? ` It runs on ${runsOn}, as asked.` : ""} Its ${run ? "new " : ""}result will come in a [dev3] message of its own: go on with other work, or end your turn if none is left.` }],

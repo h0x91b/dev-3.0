@@ -1,4 +1,12 @@
 /** An `aws sso login` dev3 runs for a dev3 Agent chat whose AWS session ended. Decision: `decisions/2026/12/26/aws-sign-in-from-a-chat.md`. */
+export interface AwsSignInTarget {
+	projectId: string;
+	taskId: string;
+	/** The failed chat run, or the child run when `subagent` is true. */
+	runId: string;
+	subagent?: true;
+}
+
 export type AwsSignInError =
 	/** The AWS CLI is not installed on the computer dev3 runs on. */
 	| "no-cli"

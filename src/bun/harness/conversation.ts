@@ -792,7 +792,8 @@ export interface ConversationDeps {
 	/** Seconds since the last keyboard or mouse input on this computer, or null when unknown. */
 	userIdleSeconds?: () => Promise<number | null>;
 	/** A turn ended because its AWS session had; `again`: it went on from one that ended so and got no answer either. */
-	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean }) => void;
+	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean; subagent?: true }) => void;
+	forgetSubagentAwsSignIn?: (ids: TaskIds, runId: string) => void;
 	/** Overrides of how background commands run, for tests. */
 	commands?: Omit<CommandDeskDeps, "now">;
 	/** How long the ends of work beside an idle agent are collected; `END_WINDOW_MS` when omitted. */
@@ -2410,6 +2411,8 @@ export class HarnessConversations {
 			...(this.deps.imageGen && task.worktreePath ? { imageGen: this.deps.imageGen({ projectId: project.id, taskId: task.id }), worktreePath: task.worktreePath } : {}),
 			...(this.deps.terminal ? { terminal: this.deps.terminal({ projectId: project.id, taskId: task.id }) } : {}),
 			commands: this.subagentCommands(project, task),
+			...(this.deps.awsSessionEnded ? { awsSessionEnded: (run) => this.deps.awsSessionEnded?.({ projectId: project.id, taskId: task.id }, { ...run, subagent: true }) } : {}),
+			forgetAwsSignIn: (runId) => this.deps.forgetSubagentAwsSignIn?.({ projectId: project.id, taskId: task.id }, runId),
 		};
 	}
 
@@ -2420,6 +2423,14 @@ export class HarnessConversations {
 			await this.deliverNotices(project, task);
 			this.settleCard(project, task);
 		});
+	}
+
+	subagentAwsSignInAccount(project: StorageProject & { id: string }, task: ConversationTask, runId: string): string | null {
+		return this.subagents.awsSignInAccount(this.subagentChat(project, task), runId);
+	}
+
+	resumeSubagentAwsSignIn(task: ConversationTask, runId: string, accountId: string): boolean {
+		return !!task.worktreePath && this.subagents.resumeAwsSignIn(task.id, runId, accountId, task.worktreePath, task.foreignCode);
 	}
 
 	/** Whether the task goes on with no turn of its own: what runs beside it wakes the agent. */
