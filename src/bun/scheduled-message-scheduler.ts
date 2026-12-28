@@ -53,6 +53,7 @@ import {
 	replySenderOf,
 	requireReminderRoom,
 	resolveReminder,
+	returnQueued,
 	settleResolvedReminders,
 	startReplyReminder,
 	takeQueued,
@@ -667,7 +668,13 @@ async function fireReminderDigestNow(project: Project, before: Task, addressee: 
 	/** Claim first, then name exactly what was claimed: for a hand-over nobody can check again. */
 	const claimAndDeliver = async (notes: "own" | "withheld"): Promise<{ delivery: MessageDelivery; group: ScheduledMessage[] } | null> => {
 		const group = await take();
-		return group.length > 0 ? { delivery: await deliver(compose(group, notes)), group } : null;
+		if (group.length === 0) return null;
+		const delivery = await deliver(compose(group, notes));
+		// A full inbox filed nothing: they go back on disk and the next tick offers them again.
+		const waiting = group.filter((m) => waitsForRoom(m, delivery));
+		if (waiting.length > 0) await returnQueued(project, task.id, waiting);
+		const settledNow = group.filter((m) => !waiting.includes(m));
+		return settledNow.length > 0 ? { delivery, group: settledNow } : null;
 	};
 	const finish = async (group: readonly ScheduledMessage[], delivery: MessageDelivery) => {
 		const plain = compose(group, "none");
@@ -679,7 +686,7 @@ async function fireReminderDigestNow(project: Project, before: Task, addressee: 
 	// An author is a terminal agent, whatever conversation speaks for the task by now.
 	if (!pending[0]!.author && routesToHarness(task, pending[0]!.target)) {
 		const sent = await claimAndDeliver("own");
-		return sent ? finish(sent.group, sent.delivery) : nothing("resolved or cancelled");
+		return sent ? finish(sent.group, sent.delivery) : nothing("resolved, cancelled or waiting for room");
 	}
 	const digest = { ids: new Set(pending.map((m) => m.id)), at: Date.now() };
 	const settled = () => { if (heldDigests.get(key) === digest) heldDigests.delete(key); };
