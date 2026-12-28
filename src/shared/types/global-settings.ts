@@ -358,6 +358,11 @@ export interface GlobalSettings {
 	 */
 	terminalFullWidth?: boolean;
 	/**
+	 * Codex takes the whole terminal, so it folds a finished turn. Default on; `false` launches every Codex with
+	 * `--no-alt-screen`, which prints into the terminal's scrollback. Read at launch and resume.
+	 */
+	codexFullScreen?: boolean;
+	/**
 	 * A title bar above every tmux pane: its number (green while focused), a zoom
 	 * marker, and the title a program set or `folder │ command`. Costs each pane one
 	 * row, so default off. tmux backend only.

@@ -53,6 +53,15 @@ function applyCodexTheme(args: string[], codex: CodexLaunchRuntime | undefined):
 	args.push("-c", shellEscape(`tui.theme="${codex.theme}"`));
 }
 
+const SCROLLBACK_FLAG = "--no-alt-screen";
+
+/** Codex refuses a repeated flag, and a preset that names its own screen mode wins over the global setting. */
+function applyScrollback(args: string[], codex: CodexLaunchRuntime | undefined): void {
+	if (!codex?.keepScrollback) return;
+	if (args.some((arg) => arg === SCROLLBACK_FLAG || arg.includes("tui.alternate_screen"))) return;
+	args.push(SCROLLBACK_FLAG);
+}
+
 /** The permissions preset dev3 writes into the user's Codex config; it is what
  *  opens `~/.dev3.0` and the skill dirs. Codex's own default (`workspace`) does
  *  not, so an agent launched without it cannot reach the dev3 CLI at all. */
@@ -155,6 +164,7 @@ export const codexAdapter: AgentAdapter = {
 
 		applyDev3Permissions(args);
 		applyCodexTheme(args, options?.codex);
+		applyScrollback(args, options?.codex);
 		// The startup update menu would consume the Enter from dev3's launch handoff.
 		args.push("-c", UPDATE_CHECK_OVERRIDE);
 

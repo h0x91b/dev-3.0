@@ -167,6 +167,18 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 		expect(merged(edited)).toEqual(edited);
 		expect(merged([{ ...plan, name: "My plan" }])).toEqual([{ ...plan, name: "My plan" }]);
 	});
+
+	it("drops the scrollback flag from an untouched Codex preset and keeps it in one the user edited", () => {
+		const codex = DEFAULT_AGENTS.find((agent) => agent.id === "builtin-codex")!;
+		const shipped = codex.configurations.find((config) => config.id === "codex-default")!;
+		const before = { ...shipped, additionalArgs: [...shipped.additionalArgs!.slice(0, 4), "--no-alt-screen", ...shipped.additionalArgs!.slice(4)] };
+		const merged = (row: AgentConfiguration) => mergeWithDefaults([{ ...codex, configurations: [row] }])
+			.find((agent) => agent.id === "builtin-codex")!.configurations[0];
+
+		expect(merged({ ...before, name: "Mine" })).toEqual({ ...shipped, name: "Mine" });
+		const edited = { ...before, additionalArgs: [...before.additionalArgs, "--search"] };
+		expect(merged(edited)).toEqual(edited);
+	});
 });
 
 describe("ensureClaudeMcpApproved", () => {
