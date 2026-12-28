@@ -11,6 +11,7 @@ const common = {
 	"secret.run": "Использовать секрет и запустить",
 
 	// Landmark labels
+	"unsentEdit.cameBack": "Ваш несохранённый текст вернулся. Сохраните его или отмените правку.",
 	"nav.appHeader": "Заголовок приложения",
 	"nav.activeTasks": "Активные задачи",
 	// Menu bar (browser / Remote Access mode only)

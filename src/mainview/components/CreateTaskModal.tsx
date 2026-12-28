@@ -30,6 +30,7 @@ import HelpSpot from "./HelpSpot";
 import Select from "./Select";
 import MemoryPressureBanner from "./MemoryPressureBanner";
 import { PlayIcon } from "./TaskIcons";
+import { forgetUnsentEdit, openUnsentEdit, useUnsentEdit } from "../unsent-edits";
 
 /** "draft" parks the task as an unfinished draft; the rest are the launch exits. */
 type SubmitMode = "save" | "run" | "scratch" | "draft";
@@ -93,22 +94,28 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	const project = selectedProject;
 	// A form a restart cut off opens again with its words; a saved draft or a given text starts from its own.
 	const [unsent] = useState(() => (draftTask || initialText ? null : unsentTaskForm(initialProject.id)));
-	const onClose = () => {
+	const [savedDraft] = useState(() => ({ text: draftTask?.description ?? "", title: draftTask?.customTitle ?? null }));
+	const [draftEdit] = useState(() => (draftTask ? openUnsentEdit(draftTask.id, "draft", savedDraft) : null));
+	const forgetWords = () => {
 		if (unsent) forgetTaskForm(unsent.key);
+		forgetUnsentEdit(draftEdit);
+	};
+	const onClose = () => {
+		forgetWords();
 		closeForm();
 	};
 	const onCreateAndRun = createAndRun && ((task: Task, inProject: Project) => {
-		if (unsent) forgetTaskForm(unsent.key);
+		forgetWords();
 		createAndRun(task, inProject);
 	});
-	const [description, setDescription] = useState(draftTask?.description ?? (initialText || unsent?.form?.text || ""));
+	const [description, setDescription] = useState(draftEdit?.left?.text ?? draftTask?.description ?? (initialText || unsent?.form?.text || ""));
 	const [creating, setCreating] = useState(false);
 	const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>(draftTask?.labelIds ?? []);
 	const [epicId, setEpicId] = useState<string | null>(draftTask?.epicId ?? null);
 	const [priority, setPriority] = useState<TaskPriority>(draftTask?.priority ?? DEFAULT_PRIORITY);
 	const [labelPickerOpen, setLabelPickerOpen] = useState(false);
 	const [confirmDiscard, setConfirmDiscard] = useState(false);
-	const [customTitle, setCustomTitle] = useState<string | null>(draftTask?.customTitle ?? unsent?.form?.title ?? null);
+	const [customTitle, setCustomTitle] = useState<string | null>(draftEdit?.left ? draftEdit.left.title : draftTask?.customTitle ?? unsent?.form?.title ?? null);
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [selectedBranch, setSelectedBranch] = useState<string | null>(draftTask?.existingBranch ?? null);
 	// Whether the user actually touched the branch picker. The initial auto-fill of
@@ -421,6 +428,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	useEffect(() => {
 		if (unsent) keepTaskForm(unsent.key, { projectId: project.id, text: description, title: customTitle });
 	}, [unsent, project.id, description, customTitle]);
+	useUnsentEdit(draftEdit, { text: description, title: customTitle }, savedDraft);
 
 	// "Save as draft" needs at least one filled field, so the board never fills up
 	// with empty ghost cards.

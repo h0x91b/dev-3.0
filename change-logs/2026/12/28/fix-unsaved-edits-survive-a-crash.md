@@ -1,0 +1,1 @@
+If dev3 crashes or is killed while you edit a task's description, a draft, an overview, an automation, your own subagent or a project's scripts and prompts, the text you had not saved comes back when you open that editor again.

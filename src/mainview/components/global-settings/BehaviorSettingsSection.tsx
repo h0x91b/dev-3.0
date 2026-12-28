@@ -6,6 +6,7 @@ import SettingsEntry from "./SettingsEntry";
 import SettingsToggle from "./SettingsToggle";
 import ArtifactTemplateFolderField from "./ArtifactTemplateFolderField";
 import { DEFAULT_AUTO_HIBERNATE_MINUTES, MAX_AUTO_HIBERNATE_MINUTES, normalizeAutoHibernateMinutes, normalizeAutoHibernateConfirmMinutes } from "../../../shared/auto-hibernate";
+import { useSaveOnPause } from "../../hooks/useSaveOnPause";
 
 const AUTO_OPEN_IMAGES_KEY = "dev3-auto-open-shared-images";
 
@@ -234,8 +235,8 @@ export default function BehaviorSettingsSection({
 }: BehaviorSettingsSectionProps) {
 	const launchDelayMinutes = globalSettings.agentLaunchAutoApproveMinutes ?? DEFAULT_AGENT_LAUNCH_AUTO_APPROVE_MINUTES;
 	const builtinReviewPrompt = DEFAULT_PR_REVIEW_PROMPT;
-	// Edited locally and persisted on blur — a save per keystroke would rewrite
-	// settings.json on every character.
+	// Edited locally and persisted on a pause or on blur: a save per keystroke would
+	// rewrite settings.json on every character, and a restart takes what no save has.
 	const [reviewPrompt, setReviewPrompt] = useState(
 		globalSettings.reviewModePrompt ?? builtinReviewPrompt,
 	);
@@ -245,6 +246,7 @@ export default function BehaviorSettingsSection({
 		// locale, so an untouched field stays "not set".
 		onReviewModePromptChange(value.trim() === builtinReviewPrompt.trim() ? "" : value);
 	};
+	const reviewPromptSave = useSaveOnPause(commitReviewPrompt);
 	// Same shape for the coordinator preamble. Its built-in is a plain constant, not
 	// an i18n string: the rules were written in English and a translation that
 	// softens one clause changes how the agent behaves.
@@ -255,6 +257,7 @@ export default function BehaviorSettingsSection({
 	const commitCoordinatorPrompt = (value: string) => {
 		onCoordinatorPromptChange(value.trim() === COORDINATOR_PROMPT.trim() ? "" : value);
 	};
+	const coordinatorPromptSave = useSaveOnPause(commitCoordinatorPrompt);
 	// Auto-open the shared-image viewer when an agent pushes an image while you're
 	// already looking at the task. Local UI preference (like theme/task-open-mode).
 	const [autoOpenImages, setAutoOpenImages] = useState(() => {
@@ -599,8 +602,11 @@ export default function BehaviorSettingsSection({
 				<textarea
 					id="review-mode-prompt"
 					value={reviewPrompt}
-					onChange={(e) => setReviewPrompt(e.target.value)}
-					onBlur={(e) => commitReviewPrompt(e.target.value)}
+					onChange={(e) => {
+						setReviewPrompt(e.target.value);
+						reviewPromptSave.later(e.target.value);
+					}}
+					onBlur={(e) => reviewPromptSave.now(e.target.value)}
 					rows={8}
 					autoCapitalize="off"
 					autoCorrect="off"
@@ -637,8 +643,11 @@ export default function BehaviorSettingsSection({
 				<textarea
 					id="coordinator-prompt"
 					value={coordinatorPrompt}
-					onChange={(e) => setCoordinatorPrompt(e.target.value)}
-					onBlur={(e) => commitCoordinatorPrompt(e.target.value)}
+					onChange={(e) => {
+						setCoordinatorPrompt(e.target.value);
+						coordinatorPromptSave.later(e.target.value);
+					}}
+					onBlur={(e) => coordinatorPromptSave.now(e.target.value)}
 					rows={8}
 					autoCapitalize="off"
 					autoCorrect="off"
