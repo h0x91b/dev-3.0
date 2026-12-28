@@ -276,7 +276,7 @@ describe("SpawnAgentModal", () => {
 			return user;
 		}
 		const pickHarness = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-			await user.click(screen.getByRole("combobox", { name: "Harness" }));
+			await user.click(screen.getByRole("combobox", { name: "Agent" }));
 			await user.click(await screen.findByRole("option", { name }));
 		};
 		const submitChat = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -402,7 +402,7 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		expect(await screen.findByRole("heading", { name: "Migrate to dev3 Agent" })).toBeInTheDocument();
 		expect(await screen.findByRole("button", { name: "Model" })).toBeInTheDocument();
 		expect(screen.getByRole("combobox", { name: "Mode" })).toHaveTextContent("Bypass permissions");
-		expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
+		expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
 		const submit = await screen.findByRole("button", { name: "Migrate to dev3 Agent" });
 		await vi.waitFor(() => expect(submit).toBeEnabled());
 		await user.dblClick(submit);

@@ -11,7 +11,6 @@ import HarnessMcpImportModal from "./HarnessMcpImportModal";
 import HarnessMcpServerModal from "./HarnessMcpServerModal";
 import { MCP_IMPORT_APP_NAMES, mcpSourceLine, mcpTargetLine } from "./harness-mcp-lines";
 import SettingsEntry from "./SettingsEntry";
-import SettingsSection from "./SettingsSection";
 import SettingsToggle from "./SettingsToggle";
 
 const PRESS = "transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
@@ -31,7 +30,7 @@ function errorText(err: unknown): string {
 type TestState = { running: true } | { running: false; result: HarnessMcpTestResult };
 
 /**
- * Settings → Extensions → MCP servers, shown while dev3 Agent (beta) is on. Turning a server on goes through
+ * Settings → Agents → dev3 Agent → MCP servers. Turning a server on goes through
  * a consent bound to the exact definition; remote sessions may only test, switch off or remove (D12).
  * `decisions/2026/12/21/harness-mcp-servers.md`.
  */
@@ -108,8 +107,10 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 	const importable = (discovery?.found ?? []).some((server) => !server.added && !server.unsupported);
 
 	return (
-		<SettingsSection title={t("harness.mcp.title")} description={t("harness.mcp.desc")}>
+		<>
 			<SettingsEntry anchor={MCP_SETTINGS_ANCHOR}>
+				<p className="text-fg text-sm font-semibold mb-2">{t("harness.mcp.title")}</p>
+				<p className="text-fg-3 text-sm mb-3">{t("harness.mcp.desc")}</p>
 				<div className="space-y-3">
 					{servers.length === 0 ? (
 						<p className="text-fg-3 text-sm" data-testid="harness-mcp-empty">{overview ? t("harness.mcp.empty") : null}</p>
@@ -198,7 +199,7 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 					}}
 				/>
 			)}
-		</SettingsSection>
+		</>
 	);
 }
 

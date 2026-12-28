@@ -1,5 +1,7 @@
 # MCP servers in dev3 Agent chats: a consented list, never ambient config
 
+> **Note, 2026-12-28:** the list moved from Settings → Extensions to dev3 Agent's page in Settings → Agents (`decisions/2026/12/28/agents-open-from-one-list.md`). The rest holds.
+
 > **Partly superseded by `decisions/2026/12/22/harness-tool-discovery.md`:** tools are no longer declared directly, they load on demand, and the first request no longer waits for servers. Consent, launch and redaction rules here still hold.
 >
 > `decisions/2026/12/22/harness-context-choices.md` adds a switch per chat below the approval, and looks for servers in other apps when the section opens (names only) instead of on a click.

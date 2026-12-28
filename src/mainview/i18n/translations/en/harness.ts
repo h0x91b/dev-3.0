@@ -1301,7 +1301,7 @@ const harness = {
 	"harness.mcp.turnNote_other": "{count} MCP servers were not available in this turn",
 	"harness.mcp.turnPending": "{name}: still connecting when the turn ended",
 	"harness.mcp.openSettings": "Open MCP settings",
-	"harness.mcp.rowTitle": "Settings → Extensions → MCP servers",
+	"harness.mcp.rowTitle": "Settings → Agents → dev3 Agent → MCP servers",
 	"harness.mcp.rowOn": "{on} on",
 	"harness.mcp.rowOnChanged": "{on} on, {changed} changed",
 	"harness.mcp.found.choose": "Choose what to import…",

@@ -92,7 +92,7 @@ function ClaudeModRow({ t, mod }: { t: TFunction; mod: ClaudeMod }) {
 
 export default function ClaudeModsSection({ t }: { t: TFunction }) {
 	return (
-		<SettingsSection title={t("settings.claudeMods")} description={t("settings.claudeModsDesc")}>
+		<SettingsSection prominent title={t("settings.claudeMods")} description={t("settings.claudeModsDesc")}>
 			<SettingsEntry anchor="claude-mods">
 				<div className="space-y-6">
 					{CLAUDE_MODS.map((mod) => (

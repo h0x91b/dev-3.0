@@ -791,7 +791,7 @@ function AgentConfigPicker({
 				{showHarness && (
 					<div className="min-w-0">
 						<label htmlFor={`${idPrefix}-harness`} className={labelClass}>
-							{t("launch.harness")}
+							{t("launch.agent")}
 						</label>
 						<Select
 							id={`${idPrefix}-harness`}

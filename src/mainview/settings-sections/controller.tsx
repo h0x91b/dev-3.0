@@ -39,6 +39,8 @@ import { toast } from "../toast";
 import type { UpdateChannel } from "../../shared/update-channel";
 import { LOG_RETENTION_CHANGED_MESSAGE, type LogRetentionChoice } from "../../shared/log-retention";
 import type { SettingsPresetTarget } from "../state";
+import type { SettingsCategoryId, SettingsEntryAnchor } from "../settings-registry";
+import { useAgentAvailability } from "../components/global-settings/useAgentAvailability";
 import type { CoordinatorQuestions } from "../../shared/coordinator-questions";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { applySimplifyViewPreset, unapplySimplifyViewPreset } from "../hidden-controls";
@@ -67,8 +69,16 @@ interface SettingChangeOptions extends PersistOptions {
 	};
 }
 
-/** The agents page's one-shot deep-link target, owned by the page's navigation. */
-export interface SettingsPresetFocus {
+/** What the page's own navigation lends its sections. */
+export interface SettingsNavigation {
+	/** The agent whose page is open; null everywhere else. */
+	openAgentId: string | null;
+	/** Opens one agent's page as a step Back undoes. */
+	openAgent: (agentId: string) => void;
+	/** Leaves an agent's page for the list. */
+	openAgentList: () => void;
+	/** Opens another settings page, or a row on one, as a step Back undoes. */
+	openSettings: (target: { section: SettingsCategoryId; anchor?: SettingsEntryAnchor }) => void;
 	focusPreset: SettingsPresetTarget | null;
 	clearFocusPreset: () => void;
 }
@@ -77,8 +87,9 @@ export interface SettingsPresetFocus {
  * Global Settings' shared state and handlers. The page owns it once and every built-in
  * section reads it, so a save from any section sends one coherent settings object.
  */
-export function useGlobalSettingsController(focus: SettingsPresetFocus) {
+export function useGlobalSettingsController(navigation: SettingsNavigation) {
 	const t = useT();
+	const agentAvailability = useAgentAvailability();
 	const [locale, setLocale] = useLocale();
 	const injectedThemeState = getWindowInjectedThemeState();
 
@@ -1173,7 +1184,8 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	}, [t]);
 
 	return {
-		...focus,
+		...navigation,
+		agentAvailability,
 		t,
 		locale,
 		theme,
