@@ -237,7 +237,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 
 	const fieldEnds = useRef(new WeakMap<Element, number>());
 	/** The user writes in a card and it grew: if its field was wholly on screen, the card comes back whole. One they scrolled away does not call them back. */
-	const keepFieldInView = useCallback(() => {
+	const keepCardInView = useCallback(() => {
 		const view = scrollRef.current?.getBoundingClientRect().bottom ?? 0;
 		for (const [id, card] of cards.current) {
 			const input = card.querySelector("textarea");
@@ -267,7 +267,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			cancelAnimationFrame(frame);
 			frame = requestAnimationFrame(() => {
 				measure();
-				keepFieldInView();
+				keepCardInView();
 			});
 		});
 		// The rows moved in the content and kept their size: the cards go with them before it paints.
@@ -283,7 +283,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			cancelAnimationFrame(frame);
 			watch.disconnect();
 		};
-	}, [scrollRef, measure, keepFieldInView, none]);
+	}, [scrollRef, measure, keepCardInView, none]);
 	useEffect(() => () => applyStyles(new Map()), [applyStyles]);
 
 	const cardRef = (id: string) => (node: HTMLElement | null) => {

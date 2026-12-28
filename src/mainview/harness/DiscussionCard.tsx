@@ -268,7 +268,10 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, error,
 					aria-label={t("harness.discussionField")}
 					aria-describedby={error ? errorId : undefined}
 					placeholder={placeholder}
-					onChange={(event) => onChange(event.target.value)}
+					onChange={(event) => {
+						if (error) onError(null);
+						onChange(event.target.value);
+					}}
 					onKeyDown={onKeyDown}
 					className="harness-discussion-field block w-full resize-none border-0 bg-transparent py-2.5 pe-[max(3rem,48px)] ps-3 font-mono text-sm-plus text-fg !outline-none placeholder:text-fg-3"
 					data-own-size=""
