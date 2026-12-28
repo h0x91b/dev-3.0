@@ -61,7 +61,6 @@ import { ptyHttpUrl } from "../pty-server-access";
 import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harness-usage";
 import { previewHarnessAutoAccount } from "../harness/auto-account";
 import { usageSink } from "../harness/usage-readings";
-import { loadSettingsSync } from "../settings";
 import { settingsInMemory } from "../settings-memory";
 import { DEV3_HOME } from "../paths";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
@@ -300,7 +299,7 @@ const defaultDeps: ConversationDeps = {
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
 	// A chat's task keeps its owner's fields but the agent, so a chat speaks for it only as the primary one.
-	hasTopics: (task) => topicsAllowed(task as Task, isPrimaryChat(task as Task), loadSettingsSync),
+	hasTopics: (task) => topicsAllowed(task as Task, isPrimaryChat(task as Task), settingsInMemory),
 	coordinatorChat: (task) => taskWatchAllowed(task as Task, isPrimaryChat(task as Task)),
 	autonomy: (projectId) => autonomyOn(readAutonomy(), projectId),
 	describeTask: async (ids, details) => (await import("../harness-own-task")).describeOwnTask(ids, details),
