@@ -367,7 +367,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 			exposure: "model-only",
 			executionMode: "parallel",
 			description:
-				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns at once with the subagent's handle; its final answer comes later in a [dev3] message of its own, as soon as that subagent ends. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. The user's settings decide which model and account does each role. It works in the same directory, cannot ask the user, and cannot start subagents. A scout has no shell: it only reads and searches files. Commands, git or GitHub need a worker, told to change nothing when the job is only to look. With \`to\` it writes to one you started, or stops it.`,
+				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns at once with the subagent's handle; its final answer comes later in a [dev3] message of its own, as soon as that subagent ends. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. The user's settings decide which model and account does each role. It cannot ask the user and cannot start subagents. Commands, git or GitHub need a worker, told to change nothing when the job is only to look.`,
 			promptSnippet: "Delegate a self-contained task to a subagent with a clean context",
 			promptGuidelines: [
 				"When you need only the conclusion and the output on the way to it will probably pass about 10k tokens, give the work to a subagent before your first search: an audit or inventory of many files, digging in logs or transcripts, tracing something across a codebase, reading several long reports, checking many PRs or tasks. A self-contained change can go to one too. Ask for the answer with its evidence, not the raw output, and give it everything it needs in the task, since it sees none of this conversation. Do it yourself when one command answers it, or when you will edit those files.",
@@ -382,13 +382,13 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 			parameters: {
 				type: "object",
 				properties: {
-					task: { type: "string", minLength: 1, description: "The complete task, with every fact the subagent needs: it sees nothing else. With `to`: your message, or why you stop it" },
+					task: { type: "string", minLength: 1, description: "The complete task. With `to`: your message, or why you stop it" },
 					to: { type: "string", description: "Handle of a subagent you started: a running one reads `task` at its next step, a finished one goes on with it and brings a new result. Only `stop` and `timeoutMinutes` go with it" },
 					stop: { type: "boolean", description: "With `to`: end it now; what it has so far comes as its result" },
 					label: { type: "string", description: "A few words naming the task, shown to the user" },
 					role: { type: "string", minLength: 1, description: "Needed for a new one. worker: your tools and permissions, shell included; scout: reads and searches files, no shell; vision: inspects images, no shell; or the name of one of the user's own subagents, when dev3 listed some" },
-					model: { type: "string", minLength: 1, description: "Only if the user asked: the model in their words, e.g. luna-6.1" },
-					effort: { type: "string", enum: [...HARNESS_THINKING_LEVELS], description: "Only if the user asked" },
+					model: { type: "string", minLength: 1, description: "The model in the user's words, e.g. luna-6.1" },
+					effort: { type: "string", enum: [...HARNESS_THINKING_LEVELS] },
 					images: { type: "array", items: { type: "string", pattern: CHAT_IMAGE_REF.source }, maxItems: MAX_PROMPT_IMAGES, description: "Vision only: chat images by the name before each, e.g. img-0123456789ab" },
 					restartOf: { type: "string", description: "Only after the user pressed Restart: the failed subagent's handle" },
 					timeoutMinutes: { type: "number", minimum: 1, maximum: DEFAULT_SUBAGENT_LIMITS.maxWallMs / 60_000, description: "Time limit; default 20" },

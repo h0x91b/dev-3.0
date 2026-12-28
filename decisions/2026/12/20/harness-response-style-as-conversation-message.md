@@ -1,5 +1,7 @@
 # Harness response style travels as a conversation message, not system-prompt text
 
+Superseded in part on 2026-12-28 by `decisions/2026/12/28/start-text-says-each-rule-once.md`: the system prompt has no UI-blocks section any more; the style message and the pinned catalog say it.
+
 > Superseded in part on 2026-12-24 by `decisions/2026/12/24/ui-blocks-catalog-always-in-context.md`: the system prompt section no longer tells the agent to read the `dev3-ui-blocks` skill. Balanced and Rich now bring its text with them.
 
 ## Context

@@ -235,7 +235,9 @@ Write one when you **dug up something non-obvious** (root cause, why a thing is 
 \`dev3 note list\` truncates to one line, \`dev3 note show <id>\` (8-char prefix) prints the full body, and \`dev3 task show --notes --history\` explains a *neighbouring* task without its worktree.
 
 **A task keeps its 50 most recent notes** — the 51st evicts the oldest. Consolidate a long series into one.
+`;
 
+const SKILL_SAVING_TOKENS = `
 ## Saving context tokens
 
 If the full task description was already your initial prompt (most agents), run \`dev3 current --brief\` rather than \`dev3 current\`.
@@ -391,11 +393,14 @@ The outcome line distinguishes **still running** from **finished, exit code N** 
 Reading the SCREEN of a pane you did not start ("look at the error on the right") is **tmux-only today**: \`dev3 peek --pane <N>\` returns a tail on tmux, only the pane summary on native. On tmux only, layout work the user asks for (rename, swap, resize) goes through \`/dev3-tmux\`.
 `;
 
-const SKILL_SCRATCH_TASK = `
+const SKILL_SCRATCH_TASK_HARNESS = `
 ## Scratch tasks
 
 A title starting with \`Scratch — \` (e.g. \`Scratch — 14:32\`) means the user clicked "Scratch Task": no initial instruction, the \`description\` is only the placeholder. It waits in **Has Questions** on purpose: do not move it. Greet in one short line and ask what they want. Their answer IS the task description: set a real title, overview and labels, then proceed.
+`;
 
+// A dev3 Agent gets this in full as its first message (`buildHandoffMessage`).
+const SKILL_SCRATCH_TASK = `${SKILL_SCRATCH_TASK_HARNESS}
 If a peer **agent** started you instead, your first message says so, names the task, and names the directory for your reports. Your description is the brief; you own the how. Write progress and the final result as a file there and send only its absolute path plus one line on what it is, with the \`dev3 message --task seq:<N> --subject "..."\` command in that message. Questions go straight in a message.
 `;
 
@@ -410,10 +415,10 @@ Read the tail yourself; peek does not classify state. \`last output unknown\` me
 `;
 
 // A harness agent has no panes: the extra-agent and pane-handle advice is terminal-only.
-const askToLaunchHead = `
+const askToLaunchHead = (wait = "**blocks up to 10 minutes**"): string => `
 ## Asking to start another task (user approval required)
 
-You may ask the user to start another task, never launch one yourself. A move or \`--run\` **blocks up to 10 minutes** while they pick an agent and decide:
+You may ask the user to start another task, never launch one yourself. A move or \`--run\` ${wait} while they pick an agent and decide:
 
 - **An existing To Do task** → \`dev3 task move --task seq:<N> --status in-progress\`. Asks the user.
 - **After another task finishes** → \`dev3 task update --task seq:<N> --start-after seq:<M> [--until merged]\` (or on \`task create\`); it asks when it fires. Never poll.
@@ -449,13 +454,13 @@ ${lands}
 ${longMessage}${delivery}
 `;
 
-const SKILL_ASK_TO_LAUNCH = askToLaunchHead + SKILL_EXTRA_AGENT + askToLaunchMessaging(
+const SKILL_ASK_TO_LAUNCH = askToLaunchHead() + SKILL_EXTRA_AGENT + askToLaunchMessaging(
 	"- It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. No \`<reply-with>\` in a message: it cannot be answered; that says nothing about who sent it.",
 	`- Delivery waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane (~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s while the user types, at once on Enter), so a reply takes about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds. Messages arriving together become ONE turn and never corrupt a typed line.`,
 	SKILL_LONG_MESSAGE_TERMINAL,
 );
 
-const SKILL_ASK_TO_LAUNCH_HARNESS = askToLaunchHead + askToLaunchMessaging(
+const SKILL_ASK_TO_LAUNCH_HARNESS = askToLaunchHead("**can block 13+ minutes** (so no \`timeout\` under 900 seconds)") + askToLaunchMessaging(
 	"- It lands in that task's main agent. No \`<reply-with>\` in a message: it cannot be answered; that says nothing about who sent it.",
 	"- A dev3 task like yours gets it at its running turn's next step, or as a turn; a terminal agent gets it after a short quiet spell. Messages arriving together become ONE turn.",
 );
@@ -581,50 +586,29 @@ They reach you only as messages of their own: a turn that opens with "The dev3-i
 const shellNote = (family: SkillFamily): string =>
 	family === "claude" ? SKILL_CLAUDE_SHELL : family === "codex" ? SKILL_CODEX_SHELL : family === "generic" ? SKILL_CODEX_SHELL + SKILL_LONG_WAIT_SHELL : "";
 
-const skillCore = (mode: ProtocolMode): string =>
-	skillHeader(mode) + skillBugHunterIsolation(mode) + skillSessionStartChecklist(mode) + skillBranchNaming(mode) + SKILL_TITLE_GENERATION;
+// The skill itself carries the whole list, so a chat that loads it needs only what it overrides.
+const SKILL_BUG_HUNTER_HARNESS = `
+If the first user request invokes \`dev3-bug-hunter\` inside an existing dev3 task, you are a read-only helper in a task the main agent owns: that skill's limits override the session-start checklist and every lifecycle duty below, status, completion and notifications included.
+`;
+
+const skillCore = (mode: ProtocolMode, bugHunter = skillBugHunterIsolation(mode)): string =>
+	skillHeader(mode) + bugHunter + skillSessionStartChecklist(mode) + skillBranchNaming(mode) + SKILL_TITLE_GENERATION;
 
 const renderFull = (family: SkillFamily, mode: ProtocolMode, artifactsOff = false): string =>
-	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_PEEK + SKILL_DEV_SERVER_CONTROL + (artifactsOff ? SKILL_ARTIFACTS_OFF_TERMINAL : skillArtifacts(ARTIFACT_FORMAT_RULES)) + skillGetAttention("terminal", artifactsOff) + SKILL_PANES + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENTS + SKILL_PUBLIC_BUG_REPORT + shellNote(family) + SKILL_MANUAL_COMPLETION;
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_SAVING_TOKENS + SKILL_CONVERSATION_SEARCH + SKILL_PEEK + SKILL_DEV_SERVER_CONTROL + (artifactsOff ? SKILL_ARTIFACTS_OFF_TERMINAL : skillArtifacts(ARTIFACT_FORMAT_RULES)) + skillGetAttention("terminal", artifactsOff) + SKILL_PANES + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENTS + SKILL_PUBLIC_BUG_REPORT + shellNote(family) + SKILL_MANUAL_COMPLETION;
 
 // dev3's own harness: no terminal, so no panes or peek, and its turns move the card.
 function skillStatusHarness(mode: ProtocolMode): string {
 	return `
 ## Task status management
 
-You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, or no move while a subagent or a background command you wait for runs (a \`service\` is not waited for), a failure or an open \`ask_user\` question → \`user-questions\`, even while you work. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`: by default it returns at once and you go on with what does not depend on the answer; \`async: false\` waits up to 5 minutes. No answer is never permission. When **another task** needs the user's own word (a permission, a decision, an answer), never tell them to go there and type it: call \`offer_task_message\` with the exact text: its button passes it on. Until then it is not their answer. A Claude Code or Codex terminal stopped on a permission prompt: \`show_permission_requests\` instead. Custom-column moves and the \`completed\` request below stay yours.
-${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode, true)}`;
+You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, or no move while a subagent or a background command you wait for runs (a \`service\` is not waited for), a failure or an open \`ask_user\` question → \`user-questions\`, even while you work. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`. Custom-column moves (\`dev3 task move --status <id>\`; \`dev3 current --brief\` lists the columns, their ids and when to use each) and the \`completed\` request below stay yours.
+${skillCompletionRequest(mode, true)}`;
 }
 
-const SKILL_LONG_WAIT_HARNESS = `
-## Long waits
-
-A command that waits for the user's approval can block 13+ minutes: run it with no \`timeout\`, or one of at least 900 seconds.
-`;
-
-// Only dev3's harness draws these fences (src/mainview/harness/inline-blocks/, inline-charts/); the full catalogs are harness-only skills.
-export const SKILL_INLINE_UI_BLOCKS_HARNESS = `
-## Inline UI blocks
-
-You respond inside a graphical application, not a terminal: a fenced block tagged \`dev3\` holding static HTML with kit classes renders as dev3's own UI inline, and \`<media src="…" alt="what it shows" />\` in one shows a picture, video or sound. Anything off the allowlist is stripped. The tags, classes and limits are the \`dev3-ui-blocks\` skill; while the response style uses blocks, dev3 itself keeps its text in this conversation.
-
-How much to use blocks is the user's response style: a \`[dev3] Response style\` message in the conversation, the newest one applies. Until one arrives, prefer blocks for structured information and keep prose for explanations.
-`;
-
-export const SKILL_INLINE_CHARTS_HARNESS = `
-## Inline charts and diagrams
-
-Real charts and diagrams draw inline too, in the user's theme: a \`mermaid\` fence (flowchart, sequence, state, ER, Gantt…) for structure, an \`echarts\` fence holding one Apache ECharts option as JSON (no functions) for quantities. The response style says how readily to draw one; plot only values you have. A plain line or bar chart needs no more than this:
-
-\`\`\`echarts
-{"title":{"text":"What it shows, unit"},"xAxis":{"type":"category","data":["A","B","C"]},"yAxis":{"type":"value"},"series":[{"type":"line","data":[3,5,4]}]}
-\`\`\`
-
-For anything else read the \`dev3-charts\` skill, again if its text has left the conversation.
-`;
-
+/** Without what the rest of a dev3 Agent's request says: tool rules, the response style, the pinned UI-blocks catalog, the skill list. */
 const renderHarness = (mode: ProtocolMode, artifactsOff = false): string =>
-	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + (artifactsOff ? SKILL_ARTIFACTS_OFF_CHAT : skillArtifacts(ARTIFACT_CHAT_RULES)) + SKILL_INLINE_UI_BLOCKS_HARNESS + SKILL_INLINE_CHARTS_HARNESS + skillGetAttention("chat", artifactsOff) + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENTS + SKILL_PUBLIC_BUG_REPORT + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
+	skillCore(mode, SKILL_BUG_HUNTER_HARNESS) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK_HARNESS + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + (artifactsOff ? SKILL_ARTIFACTS_OFF_CHAT : skillArtifacts(ARTIFACT_CHAT_RULES)) + skillGetAttention("chat", artifactsOff) + SKILL_VENTS + SKILL_PUBLIC_BUG_REPORT + SKILL_MANUAL_COMPLETION;
 
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.

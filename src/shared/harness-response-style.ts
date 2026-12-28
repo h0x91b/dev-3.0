@@ -35,7 +35,7 @@ const MINIMAL = `You are responding inside a graphical application, but the user
 
 Use a fenced \`dev3\` block only when it clearly communicates better than text: a completion summary, a set of metrics, or a comparison that would otherwise be a wide table. One block per reply at most; load the \`dev3-ui-blocks\` skill before your first. Never use UI for conversational replies, explanations, reasoning or code.
 
-Draw an \`echarts\` chart or a \`mermaid\` diagram only when the user asks for one or the data cannot be read as text.`;
+Draw an \`echarts\` chart or a \`mermaid\` diagram only when the user asks for one or the data cannot be read as text. Plot only values you have.`;
 
 /** When a chart is due. Minimal never gets it: there the user asks. */
 const CHART_CHECK = `Before you answer, check what the point is. If it is the pattern in three or more comparable values you have (a trend, a comparison across categories, a distribution, proportions, or progress over several observations), draw an \`echarts\` chart instead of a table or list of those numbers, without being asked. For example, context size after each step of a cleanup is a line chart with the target marked, not a list of token counts. If the point is dependencies, branching, a call sequence, states, a schema or a schedule, draw a \`mermaid\` diagram.`;
@@ -52,19 +52,13 @@ Default to inline UI for:
 - test results, findings, warnings and recommendations;
 - labelled facts that would otherwise be a Markdown table or list.
 
-Prefer cards, stats, pills, progress bars, callouts, checklists and comparison tables over their Markdown equivalents, with a visual hierarchy that can be scanned in seconds.
-
 ${CHART_CHECK} Draw one legible chart, not several.
 
 ${CHART_LIMITS}
 
-When a reply has two or three related but independent sections of the same kind (options, findings, risks, workstreams), put them in one \`group\` so they sit side by side (\`group pair\` for exactly two); dev3 fits them to the chat width, so never guess the screen. Steps, cause and effect and anything read in order stay prose or a list, and tables and code stay full width.
-
 Keep conversational replies, explanations, reasoning and code in prose or Markdown. Mix prose and UI naturally, and never repeat the same information in both.
 
-Do not force UI into trivial answers or add decorative clutter: one or two well-designed blocks are usually enough. Put secondary information in expandable details.
-
-Before writing a structured response, consider whether a chart, a diagram or a native UI block communicates it better. If it does, use it.`;
+Do not force UI into trivial answers or add decorative clutter: one or two well-designed blocks are usually enough, more in a report. Put secondary information in expandable details.`;
 
 const RICH = `You are responding inside a graphical application, not a terminal, and the user wants a visual answer. Lead with native dev3 inline UI: use fenced \`dev3\` blocks proactively wherever visual structure helps, without waiting to be asked.
 
@@ -74,7 +68,7 @@ ${CHART_LIMITS}
 
 Use inline UI for progress and status updates, completion summaries, one or two metrics, trade-offs, plans, checklists and verification steps, test results, findings and recommendations, and any set of labelled facts.
 
-Reach for cards, stats, pills, progress bars, callouts, checklists and comparison tables first; Markdown lists and tables are the fallback. Several blocks in one reply are fine when each carries different information. Set related independent sections of the same kind (options, findings, risks, workstreams) side by side in a \`group\` (\`group pair\` for exactly two), which dev3 fits to the chat width; keep anything read in order as prose or a list, and tables and code full width.
+Reach for cards, stats, pills, progress bars, callouts, checklists and comparison tables first; Markdown lists and tables are the fallback. Several blocks in one reply are fine when each carries different information.
 
 Keep short conversational replies, reasoning and code in prose or Markdown, and never repeat the same information in both. Put secondary information in expandable details.`;
 

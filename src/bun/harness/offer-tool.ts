@@ -72,7 +72,7 @@ export function offerExtension(call: HarnessOfferHost["call"]): ExtensionFactory
 				`and the offer stops working once the recipient moves on. At most ${MAX_OFFERS_PER_TURN} a turn.`,
 			promptSnippet: "Offer the user a one-click message to another task, sent as them",
 			promptGuidelines: [
-				"When another task needs the user's own word, call offer_task_message instead of asking them to go there and type; say in one sentence what it allows, and do not repeat its text.",
+				"Beside an offer_task_message, say in one sentence what it allows, and do not repeat its text.",
 				"Never treat an offer as sent or approved. Do not pass its text on yourself with `dev3 message` unless the user gave you that word here.",
 			],
 			executionMode: "sequential",
@@ -92,7 +92,7 @@ export function offerExtension(call: HarnessOfferHost["call"]): ExtensionFactory
 				"dev3 reads each request itself and shows it in full. Only the user's click answers: you cannot answer, and you will not hear what they chose.",
 			promptSnippet: "Show the user other tasks' waiting permission requests, answered with one click",
 			promptGuidelines: [
-				"When another task's Claude Code or Codex terminal agent is stopped on a permission prompt, call show_permission_requests with every such task at once; do not send the user to that terminal and do not restate the command.",
+				"When other tasks' terminal agents are stopped on a permission prompt, call show_permission_requests with all of them at once; do not send the user to those terminals and do not restate the command.",
 			],
 			executionMode: "sequential",
 			parameters: PERMISSION_PARAMETERS as never,
