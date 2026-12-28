@@ -8,11 +8,12 @@ import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import BottomSheet from "./BottomSheet";
 import HeaderFlyoutPanel from "./HeaderFlyoutPanel";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
-import type { AgentRateLimitsReport } from "../../shared/rate-limits";
+import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../../shared/rate-limits";
 import {
 	RATE_LIMIT_DANGER_PERCENT,
 	RATE_LIMIT_WARN_PERCENT,
 	formatResetDelta,
+	hasReportedLimits,
 	headerPillWindows,
 	isUnlimitedRateLimitSnapshot,
 	latestRateLimitSnapshot,
@@ -21,11 +22,22 @@ import {
 } from "../../shared/rate-limits";
 import type { AgentAccountsState } from "../../shared/agent-accounts";
 import { AGENT_ACCOUNTS_CHANGED_EVENT, useClaudeLoginScope, usePinnedClaudeLogins } from "./AgentAccountIndicator";
-import { LimitMiniBars, SOURCE_NAMES, useWindowLabel } from "./rate-limit-ui";
+import { LimitMiniBars, resolveAccount, SOURCE_NAMES, useWindowLabel } from "./rate-limit-ui";
 import AgentUsagePanel from "./AgentUsagePanel";
 
 /** Panel width in px — wide enough for a "label · bar · % · reset" line. */
 const PANEL_WIDTH = 26 * 16;
+
+/** Whose figures the pill shows, once there are several to mix up: the team, or the account's name where two share a team. */
+function pillAccount(shown: AgentRateLimitSnapshot | null, all: AgentRateLimitSnapshot[], accounts: AgentAccountsState | null): string | null {
+	const accountOf = (snapshot: AgentRateLimitSnapshot) => (snapshot.source === "kimi" || snapshot.configDir ? null : resolveAccount(snapshot.source, accounts, snapshot.accountId));
+	const mine = shown && accountOf(shown);
+	if (!mine) return null;
+	const same = (other: ReturnType<typeof accountOf>) => other?.email === mine.email && other?.organization === mine.organization;
+	const others = all.filter(hasReportedLimits).map(accountOf).filter((other) => !same(other));
+	if (others.length === 0) return null;
+	return mine.organization && !others.some((other) => other?.organization === mine.organization) ? mine.organization : (mine.email ?? mine.name);
+}
 
 /**
  * Ambient agent rate-limit indicator (global header, stateful-indicators zone).
@@ -113,7 +125,8 @@ function RateLimitIndicator({
 		: unlimited
 		? `${t("rateLimits.panelTitle")}: ${SOURCE_NAMES[reading.source] ?? reading.source} ${t("rateLimits.unlimited")}`
 		: `${t("rateLimits.panelTitle")}: ${SOURCE_NAMES[reading.source] ?? reading.source}${latestLabel ? ` ${latestLabel}` : ""} ${t("rateLimits.percentUsed", { percent })}${latestReset ? `, ${t("rateLimits.resetsIn", { time: latestReset })}` : ""}`;
-	const interactiveAriaLabel = `${ariaLabel}. ${t("rateLimits.openAccounts")}`;
+	const account = pillAccount(reading, scoped.snapshots, accounts);
+	const interactiveAriaLabel = `${account ? `${account} · ` : ""}${ariaLabel}. ${t("rateLimits.openAccounts")}`;
 
 
 	const colorClasses = danger
@@ -165,6 +178,7 @@ function RateLimitIndicator({
 				    success bar (matching the ∞ chip) instead of a fake 0%. In compact
 				    mode the bars ARE the whole pill. */}
 				<LimitMiniBars windows={unlimited ? [null] : pillWindows} />
+				{!compact && account && <span className="streamer-private max-w-[7rem] truncate text-micro" data-testid="rate-limit-account">{account}</span>}
 				{!compact && !noReading && (
 					<span className="text-micro font-medium tabular-nums">
 						{unlimited ? (

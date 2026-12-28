@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentAccountIdentity, AgentAccountKind, AgentAccountsState, PinnedClaudeLogin, RoutableAccountKind } from "../../shared/agent-accounts";
-import { AUTO_ACCOUNT_ID, ROUTABLE_ACCOUNT_KINDS, managedCodexTwin, shortClaudeConfigDir } from "../../shared/agent-accounts";
+import { AUTO_ACCOUNT_ID, ROUTABLE_ACCOUNT_KINDS, managedClaudeTwin, managedCodexTwin, shortClaudeConfigDir } from "../../shared/agent-accounts";
 import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../../shared/rate-limits";
 import { findAgySnapshotByEmail, findRateLimitSnapshot, hasReportedLimits, isUnlimitedRateLimitSnapshot, newerRateLimitSnapshot } from "../../shared/rate-limits";
 import { api } from "../rpc";
@@ -97,6 +97,9 @@ function rowsForKind(
 	// second login: its readings land on the managed row and never get one of their own.
 	const codexTwin = kind === "codex" ? managedCodexTwin(accounts) : null;
 
+	// ~/.claude on a managed account's subscription is one row, named as both: its figures are the same.
+	const claudeTwin = kind === "claude" && !projectPinned ? managedClaudeTwin(accounts) : null;
+
 	// Auto is worth a row once two distinct subscription logins could be balanced.
 	if (accounts && kindState && autoRowEarned(accounts, kind)) {
 		rows.push({
@@ -117,7 +120,7 @@ function rowsForKind(
 	// unmanaged (dev3 never wrote it), so it stays informational — same rule the
 	// settings section and the launch-picker switcher follow.
 	// Inside a project whose pin is in force, the default login is never used.
-	if (kind === "claude" && !projectPinned) {
+	if (kind === "claude" && !projectPinned && !claudeTwin) {
 		const identity = resolveAccount("claude", accounts, null);
 		const snap = findRateLimitSnapshot(report, "claude", null);
 		// With no managed account there is nothing to switch between. Beside project
@@ -176,9 +179,9 @@ function rowsForKind(
 			configDir: null,
 			// agy's token file carries no plan: the plan badge comes from the matched dump.
 			account: kind === "agy" ? { ...line, planLabel: line.planLabel ?? own?.planType ?? null } : line,
-			chip: null,
+			chip: account.id === claudeTwin?.id ? labels.systemLogin : null,
 			snap: account.id === codexTwin?.id ? newerRateLimitSnapshot(own, findRateLimitSnapshot(report, kind, null)) : own,
-			isDefault: account.id === activeId,
+			isDefault: account.id === activeId || (activeId === null && account.id === claudeTwin?.id),
 			selectable: true,
 		});
 	}

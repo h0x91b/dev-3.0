@@ -26,7 +26,7 @@ import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { loadAllAccountLimits, readAllAccountLimits } from "./harness/account-limits";
-import { defaultHarnessAccountsRoot, harnessSubscriptionKeys, readHarnessAccountIds, registeredHarnessAccountIds } from "./harness/accounts";
+import { defaultHarnessAccountsRoot, readHarnessAccountIds, registeredHarnessAccountIds } from "./harness/accounts";
 import { CLAUDE_ARTIFACT_SKILL_OVERRIDES } from "../shared/artifacts-switch";
 import type { AgentRateLimitSnapshot, AgentRateLimitsReport, StatusLineSegmentMode } from "../shared/rate-limits";
 import {
@@ -42,7 +42,6 @@ import {
 	parseKimiUsage,
 	rateLimitActivityAt,
 	rateLimitLoginKey,
-	withElapsedResets,
 } from "../shared/rate-limits";
 import type { AgentSessionStats } from "../shared/session-stats";
 import { SESSION_STATS_RECENT_MS, parseClaudeSessionStats } from "../shared/session-stats";
@@ -60,7 +59,7 @@ import { withClaudeMeasurements } from "../shared/claude-usage-evidence";
 import { DEV3_HOME } from "./paths";
 import { createLogger } from "./logger";
 import { traceJob } from "./stall-breadcrumbs";
-import { joinSubscriptionUsage, type LoginUsage, noteTerminalUsage, terminalUsage } from "./subscription-usage";
+import { accountUsage, type LoginUsage, noteTerminalUsage } from "./subscription-usage";
 import { loadSettings } from "./settings";
 
 const log = createLogger("rate-limit-monitor");
@@ -623,24 +622,9 @@ async function terminalLogins(accounts: AccountsReading, pinnedDirs: ReadonlySet
 	return [...logins, ...[...left.values()].map((own) => ({ login: own, subscription: null, own }))];
 }
 
-/** The terminal logins and dev3 Agent's accounts, each with the freshest figures of its subscription. `own`: dev3 Agent's readings, at any age. */
 function joinedUsage(own: AgentRateLimitSnapshot[], accountIds: readonly string[], now: number): Required<Pick<AgentRateLimitsReport, "snapshots" | "dev3Agent">> {
-	const root = defaultHarnessAccountsRoot();
-	const read = new Set(own.map((snapshot) => rateLimitLoginKey(snapshot)));
-	const dev3: LoginUsage[] = own.map((snapshot) => ({ login: snapshot, subscription: harnessSubscriptionKeys(root, snapshot.accountId!)[snapshot.providerId!] ?? null, own: snapshot }));
-	for (const accountId of accountIds) {
-		for (const [providerId, subscription] of Object.entries(harnessSubscriptionKeys(root, accountId))) {
-			const login = { source: providerId === "anthropic" ? "claude" as const : "codex" as const, accountId, providerId };
-			if (!read.has(rateLimitLoginKey(login))) dev3.push({ login, subscription, own: null });
-		}
-	}
-	const joined = joinSubscriptionUsage([...terminalUsage(), ...dev3], now).map((snapshot) => withElapsedResets(snapshot, now));
-	const mine = new Set(dev3.map(({ login }) => rateLimitLoginKey(login)));
-	const isDev3 = (snapshot: AgentRateLimitSnapshot) => mine.has(rateLimitLoginKey(snapshot));
-	return {
-		snapshots: joined.filter((snapshot) => !isDev3(snapshot)).sort((a, b) => SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source] || rateLimitActivityAt(b) - rateLimitActivityAt(a)),
-		dev3Agent: joined.filter(isDev3),
-	};
+	const { terminal, dev3Agent } = accountUsage(own, accountIds, now, defaultHarnessAccountsRoot());
+	return { snapshots: terminal.sort((a, b) => SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source] || rateLimitActivityAt(b) - rateLimitActivityAt(a)), dev3Agent };
 }
 
 let dev3AgentPushes = 0;

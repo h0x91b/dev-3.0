@@ -18,7 +18,6 @@ import type { CodingAgent } from "../../shared/types";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import type {
 	AgentRateLimitSnapshot,
-	AgentRateLimitsReport,
 	ClaudeLoginScope,
 	RateLimitWindow,
 	SpendLimit,
@@ -35,6 +34,7 @@ import { api } from "../rpc";
 import { toast } from "../toast";
 import { useT, type TranslationKey } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
+import { useAgentRateLimitsReport } from "../hooks/useAgentRateLimitsReport";
 import { useDialogPanelPosition } from "../utils/useDialogPanelPosition";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import { useStreamerMode } from "../streamer-mode";
@@ -200,26 +200,6 @@ export function usePinnedClaudeLogins(enabled = true): PinnedClaudeLogin[] {
 		};
 	}, [enabled]);
 	return logins;
-}
-
-/** Rate-limit report, fetched lazily (popover open) + refreshed by push. */
-function useAgentRateLimits(enabled: boolean): AgentRateLimitsReport | null {
-	const [report, setReport] = useState<AgentRateLimitsReport | null>(null);
-	useEffect(() => {
-		if (!enabled) return;
-		// Promise.resolve wrapper also absorbs a synchronously-missing RPC method
-		// (plain-object api mocks in tests); rows just render without usage.
-		Promise.resolve()
-			.then(() => api.request.getAgentRateLimits())
-			.then(setReport)
-			.catch(() => {});
-		function onUpdate(e: Event) {
-			setReport((e as CustomEvent).detail as AgentRateLimitsReport);
-		}
-		window.addEventListener("rpc:agentRateLimitsUpdated", onUpdate);
-		return () => window.removeEventListener("rpc:agentRateLimitsUpdated", onUpdate);
-	}, [enabled]);
-	return enabled ? report : null;
 }
 
 /** One row's rate-limit reading, joined from the report by source + account. */
@@ -617,7 +597,7 @@ export default function AgentAccountIndicator({
 	const [anchor, setAnchor] = useState<DOMRect | null>(null);
 	const [busy, setBusy] = useState(false);
 	// Usage rings only matter while the popover is open — fetch lazily then.
-	const report = useAgentRateLimits(anchor !== null);
+	const report = useAgentRateLimitsReport(anchor !== null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const routable = allowAuto && isRoutableAccountKind(kind);
 	const autoDefault = routable && !!state && state[kind].autoDefault === true;

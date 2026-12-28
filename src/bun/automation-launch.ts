@@ -15,9 +15,9 @@ import { accountModels } from "./coordinator-dev3-readiness";
 import { type RoutedVariant, withRoutedDev3Launch } from "./dev3-launch-accounts";
 import { harnessComposerAccounts } from "./harness/accounts";
 import { previewHarnessAutoAccount } from "./harness/auto-account";
-import { harnessAccountSpentUntil } from "./harness/usage-readings";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 import { loadSettingsSync } from "./settings";
+import { harnessAccountSpentUntil } from "./subscription-usage";
 
 export class AutomationBlockedError extends Error {
 	override name = "AutomationBlockedError";

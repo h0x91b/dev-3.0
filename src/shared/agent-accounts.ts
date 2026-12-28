@@ -481,6 +481,13 @@ export function managedCodexTwin(state: AgentAccountsState | null): AgentAccount
 	return state?.codex.accounts.find((a) => a.auth !== "api" && codexLoginKey(a.identity) === key) ?? null;
 }
 
+/** The managed account on the subscription `~/.claude` is signed in to. Both ids must match: one person or one team can hold several. */
+export function managedClaudeTwin(state: AgentAccountsState | null): AgentAccount | null {
+	const system = state?.claude.systemIdentity;
+	if (!system?.accountId || !system.organizationId) return null;
+	return state?.claude.accounts.find((a) => a.auth !== "api" && !!a.identity?.organizationId && sameClaudeLogin(a.identity, system)) ?? null;
+}
+
 /** Parse the agy login file (`antigravity-oauth-token`) into an identity. Only `id_token_email` is read:
  *  the token itself never leaves this function. Null when the email is missing. */
 export function parseAgyIdentity(tokenFile: unknown): AgentAccountIdentity | null {
