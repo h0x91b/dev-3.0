@@ -3,8 +3,8 @@ import { harnessProviderName } from "../../shared/harness-accounts";
 import type { HarnessSubagentRole, RouteProblem, SubagentRoleView, SubagentRoute, SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { type TFunction, type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
-import { effortLabelKey } from "./effort-labels";
 import { useStreamerMode } from "../streamer-mode";
+import { effortLabelKey } from "./effort-labels";
 import { StoredAccountName, useStoredAccountText } from "./HarnessAccountName";
 import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 
