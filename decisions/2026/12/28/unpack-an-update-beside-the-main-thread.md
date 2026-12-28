@@ -4,7 +4,9 @@
 
 **Decision.** `patches/electrobun@1.18.1.patch` starts both with `Bun.spawn` and waits for them. The archive is unpacked to `<hash>.tar.partial` and renamed once it is whole. The rename is needed because the app can now quit during the unpack. Electrobun's own cleanup of `self-extraction` removes a leftover.
 
-**Measured** with the real `Updater.ts` against a local server, macOS arm64, 480 MB archive: longest block of the event loop 407 to 944 ms before, 2 to 11 ms after, the archive byte for byte the same. A broken download was "ready" before and is refused now. Not run on Linux and Windows.
+**Measured** with the real `Updater.ts` against a local server, macOS arm64, 480 MB archive: longest block of the event loop 407 to 944 ms before, 2 to 11 ms after, the archive byte for byte the same. A damaged download was "ready" before and is refused now. The whole in-app update, with a damaged archive, a dropped connection and a good one, was then run in the packaged app on macOS, Linux and Windows.
+
+**A cut-off archive.** `zig-zstd` exits 0 on a file that ends in the middle, so the rename alone let it through. The archive states neither its unpacked size nor a checksum, but a whole tar ends in 1024 zero bytes and a cut one does not: that is checked before the rename. The check reads the tail by explicit offsets, because `Bun.file(path).slice(-1024)` is empty.
 
 **Rejected.** An updater of our own on another thread: far more code for the same effect. Leaving it and unpacking only when idle: a forced update still freezes.
 
