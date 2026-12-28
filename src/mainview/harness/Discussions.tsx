@@ -88,8 +88,6 @@ interface LayerProps {
 	focus: { id: string; onlyIfStayed: boolean; asked: number } | null;
 	/** Changes when the user folds or opens a thread. */
 	revision: number;
-	/** Keeps the line the user reads in place while the cards move. */
-	onHold: () => void;
 	onShown: () => void;
 	onOpen: (discussion: HarnessDiscussion, open: boolean) => void;
 	onDraftClose: () => void;
@@ -101,7 +99,7 @@ interface LayerProps {
 }
 
 /** Paints the threads over the transcript: the marked words, the cards, their leaders and the folded ones' markers. */
-const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discussions, shown, draft, writable, scrollRef, textScale, focus, revision, onHold, onShown, onOpen, onDraftClose, onDraftSend, onSend, onResolve, onRemove, onRetry }: LayerProps) {
+const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discussions, shown, draft, writable, scrollRef, textScale, focus, revision, onShown, onOpen, onDraftClose, onDraftSend, onSend, onResolve, onRemove, onRetry }: LayerProps) {
 	const t = useT();
 	const [layout, setLayout] = useState<Layout>(NOWHERE);
 	/** The thread the user is in: its card keeps its place. Pointing at one only lights it up, so nothing moves under the pointer. */
@@ -237,24 +235,19 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		onShown();
 	}, [scrollRef, onShown]);
 
-	const activate = (id: string) => {
-		// Cards that make way for each other must not take the text along.
-		if (id !== activeRef.current && cards.current.size > 1) onHold();
-		setActive(id);
-	};
-
 	const fieldEnds = useRef(new WeakMap<Element, number>());
-	/** The user writes in a card and it grew: a field that was wholly on screen stays there. One they scrolled away does not call them back. */
+	/** The user writes in a card and it grew: if its field was wholly on screen, the card comes back whole. One they scrolled away does not call them back. */
 	const keepFieldInView = useCallback(() => {
 		const view = scrollRef.current?.getBoundingClientRect().bottom ?? 0;
 		for (const [id, card] of cards.current) {
 			const input = card.querySelector("textarea");
 			if (!input) continue;
 			const bottom = input.getBoundingClientRect().bottom;
-			const end = bottom - card.getBoundingClientRect().top;
+			const box = card.getBoundingClientRect();
+			const end = bottom - box.top;
 			const moved = end - (fieldEnds.current.get(card) ?? end);
 			fieldEnds.current.set(card, end);
-			if (input === document.activeElement && bottom > view && bottom - moved <= view) showCard(id);
+			if (input === document.activeElement && moved > 0 && box.bottom + 12 > view && bottom - moved <= view) showCard(id);
 		}
 	}, [scrollRef, showCard]);
 
@@ -323,11 +316,11 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 	}, [draftKey, showCard]);
 	useEffect(() => {
 		if (!focus) return;
-		const left = () => focus.onlyIfStayed && !focusStaysIn(cards.current.get(focus.id));
-		const inAnotherCard = left() && [...cards.current.values()].some((card) => card.contains(document.activeElement));
+		const hasLeft = () => focus.onlyIfStayed && !focusStaysIn(cards.current.get(focus.id));
+		const inAnotherCard = hasLeft() && [...cards.current.values()].some((card) => card.contains(document.activeElement));
 		if (!inAnotherCard) setActive(focus.id);
 		const frame = requestAnimationFrame(() => {
-			if (left()) return onShown();
+			if (hasLeft()) return onShown();
 			focusThread(focus.id);
 			showCard(focus.id);
 		});
@@ -403,7 +396,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 								writable={writable}
 								lost={placed !== undefined && placed.lines.length === 0}
 								onDraft={(text) => keepReplyDraft(taskId, discussion.id, text)}
-								onActive={() => activate(discussion.id)}
+								onActive={() => setActive(discussion.id)}
 								onFold={() => fold(discussion, false)}
 								onSend={(text) => onSend(discussion.id, text)}
 								onResolve={(resolved) => onResolve(discussion, resolved)}
@@ -430,7 +423,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 						onClick={() => fold(discussion, true)}
 						onPointerEnter={() => setPointed(discussion.id)}
 						onPointerLeave={() => setPointed(null)}
-						onFocus={() => activate(discussion.id)}
+						onFocus={() => setActive(discussion.id)}
 						style={placed?.marker ? { left: placed.marker.left, top: placed.marker.top } : { visibility: "hidden" }}
 						data-testid="harness-discussion-marker"
 						data-discussion-id={discussion.id}
@@ -445,7 +438,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			})}
 			{draftHere && (
 				<div key={NEW} className="absolute" style={box(place(NEW))} data-front={active === NEW || undefined}>
-					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onCancel={onDraftClose} onActive={() => activate(NEW)} testId="harness-discussion-new">
+					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onCancel={onDraftClose} onActive={() => setActive(NEW)} testId="harness-discussion-new">
 						<div className="shrink-0 pt-2">
 							<NewDiscussionForm key={draftKey} taskId={taskId} fieldRef={field} placeholder={t("harness.discussionPlaceholder")} onCancel={onDraftClose} onSend={onDraftSend} onReveal={() => showCard(NEW)} />
 						</div>
@@ -591,7 +584,7 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	}, [discussions, loaded, announce, t]);
 
 	const layer = (
-		<DiscussionLayer projectId={projectId} taskId={taskId} discussions={discussions} shown={shown} draft={writable && !arrived ? draft : null} writable={writable} scrollRef={scrollRef} textScale={textScale} focus={focus} revision={revision} onHold={hold} onShown={settle} onOpen={open} onDraftClose={closeDraft} onDraftSend={sendDraft} onSend={send} onResolve={resolve} onRemove={remove} onRetry={retry} />
+		<DiscussionLayer projectId={projectId} taskId={taskId} discussions={discussions} shown={shown} draft={writable && !arrived ? draft : null} writable={writable} scrollRef={scrollRef} textScale={textScale} focus={focus} revision={revision} onShown={settle} onOpen={open} onDraftClose={closeDraft} onDraftSend={sendDraft} onSend={send} onResolve={resolve} onRemove={remove} onRetry={retry} />
 	);
 	// Until the conversation is read, every thread counts as there.
 	const has = useCallback((id: string) => !known || known.some((each) => isThread(each, id)), [known]);

@@ -184,7 +184,7 @@ export function focusStaysIn(card: Element | null | undefined): boolean {
 }
 
 /** The field a discussion is written in: Enter sends where there is a keyboard, and what was typed stays after a failure. */
-export function DiscussionForm({ text, sending = false, onChange, onSend, error, onError, onCancel, onReveal, fieldRef, placeholder }: { text: string; /** A send of these words is under way, maybe one that an earlier form of this thread began. */ sending?: boolean; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; /** Why the last send failed. */ error: string | null; onError: (error: string | null) => void; onCancel?: () => void; /** Brings the whole card on screen: the user sends from it. */ onReveal: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
+export function DiscussionForm({ text, sending = false, onChange, onSend, error, onError, onCancel, onReveal, fieldRef, placeholder }: { text: string; /** A send of these words is under way, maybe one that an earlier form of this thread began. */ sending?: boolean; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; /** Why the last send failed. */ error: string | null; onError: (error: string | null) => void; onCancel?: () => void; /** Brings the card's lower end on screen: the user sends from it. */ onReveal: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
 	const t = useT();
 	const [busy, setBusy] = useState(false);
 	const inFlight = useRef(false);

@@ -306,6 +306,7 @@ describe("a discussion's card", () => {
 		request.replyHarnessDiscussion.mockImplementationOnce(() => new Promise((done) => (deliver = () => done({ ok: true }))));
 		const field = screen.getByTestId("harness-discussion-field");
 		await user.type(field, "First{Enter}");
+		expect(field).toHaveAttribute("readonly");
 		act(() => keepReplyDraft("t1", "d-1", "From another window"));
 		await act(async () => deliver());
 		await waitFor(() => expect(field).not.toHaveAttribute("readonly"));
