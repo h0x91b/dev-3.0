@@ -1,0 +1,167 @@
+import type { AgentMessageLogRow } from "../../../../shared/agent-message-log";
+import type { Task, TaskOrigin } from "../../../../shared/types";
+import { layoutTraffic } from "../nodes-layout";
+import { trafficNodes, trafficRecords } from "../traffic-model";
+
+const PROJECT = "proj-1";
+const NOW = Date.parse("2026-12-28T12:00:00.000Z");
+
+function makeTask(
+	id: string,
+	seq: number,
+	opts: { taskType?: Task["taskType"]; origin?: TaskOrigin } = {},
+): Task {
+	return {
+		id,
+		projectId: PROJECT,
+		seq,
+		title: `Task ${seq}`,
+		description: "",
+		status: "in-progress",
+		baseBranch: "main",
+		branchName: `feat/t-${seq}`,
+		worktreePath: `/tmp/wt-${seq}`,
+		groupId: null,
+		variantIndex: null,
+		agentId: null,
+		configId: null,
+		createdAt: new Date(NOW).toISOString(),
+		updatedAt: new Date(NOW).toISOString(),
+		...opts,
+	};
+}
+
+function makeRow(from: Task, to: Task, offsetMs = 0): AgentMessageLogRow {
+	return {
+		v: 1,
+		at: new Date(NOW + offsetMs).toISOString(),
+		fromTaskId: from.id,
+		fromSeq: from.seq,
+		fromTitle: from.title,
+		fromProjectId: from.projectId,
+		toTaskId: to.id,
+		toSeq: to.seq,
+		toTitle: to.title,
+		toProjectId: to.projectId,
+		kind: "immediate",
+		body: "msg",
+		bodyKind: "text",
+		status: "delivered",
+	};
+}
+
+function overlaps(
+	a: { x: number; y: number; width: number; height: number },
+	b: { x: number; y: number; width: number; height: number },
+): boolean {
+	return (
+		a.x < b.x + b.width &&
+		a.x + a.width > b.x &&
+		a.y < b.y + b.height &&
+		a.y + a.height > b.y
+	);
+}
+
+describe("layoutTraffic per-coordinator trees", () => {
+	it("places each coordinator in its own side-by-side tree by lineage and message fallback", () => {
+		const coordA = makeTask("c-a", 1, { taskType: "coordinator" });
+		const coordB = makeTask("c-b", 2, { taskType: "coordinator" });
+		const childA1 = makeTask("w-a1", 3, {
+			origin: { kind: "task", taskId: coordA.id, projectId: PROJECT },
+		});
+		const grandChildA = makeTask("w-a2", 4, {
+			origin: { kind: "task", taskId: childA1.id, projectId: PROJECT },
+		});
+		// User-created worker that only converses with coordB: falls back to message partner.
+		const workerB = makeTask("w-b1", 5, { origin: { kind: "user" } });
+
+		const rows = [
+			makeRow(coordA, childA1, 1000),
+			makeRow(childA1, grandChildA, 2000),
+			makeRow(coordB, workerB, 3000),
+		];
+		const tasks = [coordA, coordB, childA1, grandChildA, workerB];
+		const scene = layoutTraffic(trafficNodes(tasks, rows), trafficRecords(rows));
+
+		const byId = new Map(scene.placed.map((p) => [p.node.id, p]));
+		const pA = byId.get(coordA.id)!;
+		const pB = byId.get(coordB.id)!;
+		const pA1 = byId.get(childA1.id)!;
+		const pA2 = byId.get(grandChildA.id)!;
+		const pB1 = byId.get(workerB.id)!;
+
+		// Coordinators sit side by side on the top tier, not stacked vertically.
+		expect(pA.y).toBe(pB.y);
+		expect(pB.x).toBeGreaterThan(pA.x + pA.width);
+
+		// Tree A's workers sit to the left of Tree B's worker, under their own coordinator.
+		expect(Math.max(pA1.x + pA1.width, pA2.x + pA2.width)).toBeLessThan(pB1.x);
+		expect(pA1.y).toBeGreaterThan(pA.y);
+		expect(pB1.y).toBeGreaterThan(pB.y);
+
+		// No two placed cards overlap.
+		for (let i = 0; i < scene.placed.length; i++) {
+			for (let j = i + 1; j < scene.placed.length; j++) {
+				expect(overlaps(scene.placed[i], scene.placed[j])).toBe(false);
+			}
+		}
+	});
+
+	it("keeps cross-tree connecting wires routed between coordinators and across trees", () => {
+		const coordA = makeTask("c-a", 1, { taskType: "coordinator" });
+		const coordB = makeTask("c-b", 2, { taskType: "coordinator" });
+		const coordC = makeTask("c-c", 3, { taskType: "coordinator" });
+		const childA = makeTask("w-a", 4, {
+			origin: { kind: "task", taskId: coordA.id, projectId: PROJECT },
+		});
+		const childC = makeTask("w-c", 5, {
+			origin: { kind: "task", taskId: coordC.id, projectId: PROJECT },
+		});
+
+		// Cross-tree edges: coordA <-> coordC (spanning over coordB) and childA <-> coordB.
+		const rows = [
+			makeRow(coordA, childA, 1000),
+			makeRow(coordC, childC, 2000),
+			makeRow(coordA, coordC, 3000),
+			makeRow(childA, coordB, 4000),
+		];
+		const tasks = [coordA, coordB, coordC, childA, childC];
+		const scene = layoutTraffic(trafficNodes(tasks, rows), trafficRecords(rows));
+
+		// Every distinct message pair produces a routed wire.
+		expect(scene.edges).toHaveLength(4);
+		for (const edge of scene.edges) {
+			expect(edge.points.length).toBeGreaterThanOrEqual(2);
+		}
+	});
+
+	it("places standalone workers in their own cluster beside coordinator trees without overlap", () => {
+		const coordA = makeTask("c-a", 1, { taskType: "coordinator" });
+		const coordB = makeTask("c-b", 2, { taskType: "coordinator" });
+		const childA = makeTask("w-a", 3, {
+			origin: { kind: "task", taskId: coordA.id, projectId: PROJECT },
+		});
+		const childB = makeTask("w-b", 4, {
+			origin: { kind: "task", taskId: coordB.id, projectId: PROJECT },
+		});
+		const lone1 = makeTask("w-lone1", 5);
+		const lone2 = makeTask("w-lone2", 6);
+
+		const rows = [
+			makeRow(coordA, childA, 1000),
+			makeRow(coordB, childB, 2000),
+			makeRow(lone1, lone2, 3000),
+		];
+		const tasks = [coordA, coordB, childA, childB, lone1, lone2];
+		const scene = layoutTraffic(trafficNodes(tasks, rows), trafficRecords(rows));
+
+		expect(scene.placed).toHaveLength(6);
+		const byId = new Map(scene.placed.map((p) => [p.node.id, p]));
+		expect(byId.get(lone1.id)!.x).toBeGreaterThan(byId.get(childB.id)!.x + byId.get(childB.id)!.width);
+		for (let i = 0; i < scene.placed.length; i++) {
+			for (let j = i + 1; j < scene.placed.length; j++) {
+				expect(overlaps(scene.placed[i], scene.placed[j])).toBe(false);
+			}
+		}
+	});
+});

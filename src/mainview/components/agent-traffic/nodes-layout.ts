@@ -1,7 +1,8 @@
+import { taskOrigin } from "../../../shared/types";
 import type { KanbanOrder } from "./kanban-order";
 import { createTrafficRouter } from "./nodes-routing";
 import { baseBus, laneGridLines, planLanes, type LanePlan } from "./wire-lanes";
-import { fromKey, toKey, type TrafficNode, type TrafficRecord } from "./traffic-model";
+import { endpointKey, fromKey, toKey, type TrafficNode, type TrafficRecord } from "./traffic-model";
 
 /** Card footprint and the gaps between cards, in scene units (= CSS px at scale 1). */
 export const CARD_WIDTH = 300;
@@ -13,6 +14,10 @@ const COORDINATOR_HEIGHT = CARD_HEIGHT;
 const GAP_X = 52;
 const ROW_STEP = 360;
 const COORDINATOR_STEP = 340;
+/** Horizontal corridor between side-by-side coordinator trees (wide enough for cross-tree wires). */
+const TREE_GAP_X = 160;
+/** Wrap coordinator trees to a new row past this width so 5+ coordinators stay readable. */
+const MAX_TREE_ROW_WIDTH = 4400;
 /** What a node occupies on the stage. */
 function footprint(node: TrafficNode): { width: number; height: number } {
 	return node.task?.taskType === "coordinator"
@@ -121,6 +126,197 @@ function pairs(records: TrafficRecord[]): Map<string, PairState> {
 /** Cards that go in the grid, as opposed to the coordinator above it. */
 const isWorker = (node: TrafficNode) => node.task?.taskType !== "coordinator";
 
+interface CoordinatorTree {
+	coordinator: TrafficNode | null;
+	workers: TrafficNode[];
+}
+
+interface MeasuredTree extends CoordinatorTree {
+	cols: number;
+	width: number;
+	height: number;
+	workerOffsetX: number;
+	workerStartY: number;
+}
+
+interface TreeRow {
+	trees: MeasuredTree[];
+	width: number;
+	height: number;
+}
+
+function originParentKey(node: TrafficNode): string | null {
+	if (!node.task) return null;
+	const origin = taskOrigin(node.task);
+	return origin.kind === "task" ? endpointKey(origin.projectId, origin.taskId) : null;
+}
+
+/**
+ * Splits a band with 2+ coordinators into one tree per coordinator (plus an
+ * optional unassigned cluster). Lineage (`task.origin`) wins; message volume
+ * breaks ties for pre-lineage or user-created tasks.
+ */
+function partitionTrees(
+	members: TrafficNode[],
+	allByKey: Map<string, TrafficNode>,
+	state: Map<string, PairState>,
+): CoordinatorTree[] {
+	const coordinators = members.filter((node) => node.task?.taskType === "coordinator");
+	const normal = members.filter(isWorker);
+	if (coordinators.length <= 1) {
+		return coordinators.length === 0 && normal.length === 0
+			? []
+			: [{ coordinator: coordinators[0] ?? null, workers: normal }];
+	}
+
+	const coordIndex = new Map(coordinators.map((node, index) => [node.key, index]));
+	const memberKeys = new Set(members.map((node) => node.key));
+	const adj = new Map<string, Map<string, number>>();
+	for (const pair of state.values()) {
+		if (!memberKeys.has(pair.from) || !memberKeys.has(pair.to)) continue;
+		for (const [self, other] of [[pair.from, pair.to], [pair.to, pair.from]]) {
+			let map = adj.get(self);
+			if (!map) {
+				map = new Map();
+				adj.set(self, map);
+			}
+			map.set(other, (map.get(other) ?? 0) + pair.messages);
+		}
+	}
+
+	const assigned = new Map<string, number>();
+	// 1. Walk task lineage up to the nearest coordinator in this band.
+	for (const worker of normal) {
+		const visited = new Set<string>([worker.key]);
+		let parentKey = originParentKey(worker);
+		while (parentKey && !visited.has(parentKey)) {
+			visited.add(parentKey);
+			const index = coordIndex.get(parentKey);
+			if (index !== undefined) {
+				assigned.set(worker.key, index);
+				break;
+			}
+			const parent = allByKey.get(parentKey);
+			parentKey = parent ? originParentKey(parent) : null;
+		}
+	}
+
+	// 2. Direct messages to a coordinator in this band.
+	for (const worker of normal) {
+		if (assigned.has(worker.key)) continue;
+		const neighbors = adj.get(worker.key);
+		if (!neighbors) continue;
+		let bestCoord = -1;
+		let bestWeight = -1;
+		for (const [other, weight] of neighbors) {
+			const index = coordIndex.get(other);
+			if (index === undefined) continue;
+			if (weight > bestWeight || (weight === bestWeight && index < bestCoord)) {
+				bestCoord = index;
+				bestWeight = weight;
+			}
+		}
+		if (bestCoord !== -1) assigned.set(worker.key, bestCoord);
+	}
+
+	// 3. Propagate through already-assigned workers (lineage or peer messages).
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const worker of normal) {
+			if (assigned.has(worker.key)) continue;
+			const parentKey = originParentKey(worker);
+			if (parentKey && assigned.has(parentKey)) {
+				assigned.set(worker.key, assigned.get(parentKey)!);
+				changed = true;
+				continue;
+			}
+			const neighbors = adj.get(worker.key);
+			if (!neighbors) continue;
+			const weights = new Map<number, number>();
+			for (const [other, weight] of neighbors) {
+				const index = assigned.get(other);
+				if (index !== undefined) weights.set(index, (weights.get(index) ?? 0) + weight);
+			}
+			let bestCoord = -1;
+			let bestWeight = -1;
+			for (const [index, weight] of weights) {
+				if (weight > bestWeight || (weight === bestWeight && index < bestCoord)) {
+					bestCoord = index;
+					bestWeight = weight;
+				}
+			}
+			if (bestCoord !== -1) {
+				assigned.set(worker.key, bestCoord);
+				changed = true;
+			}
+		}
+	}
+
+	const trees: CoordinatorTree[] = coordinators.map((coordinator) => ({ coordinator, workers: [] }));
+	const unassigned: TrafficNode[] = [];
+	for (const worker of normal) {
+		const index = assigned.get(worker.key);
+		if (index !== undefined) trees[index].workers.push(worker);
+		else unassigned.push(worker);
+	}
+	if (unassigned.length > 0) trees.push({ coordinator: null, workers: unassigned });
+	return trees;
+}
+
+function measureBand(
+	members: TrafficNode[],
+	allByKey: Map<string, TrafficNode>,
+	state: Map<string, PairState>,
+	grouped: boolean,
+): { rows: TreeRow[]; width: number } {
+	const trees = partitionTrees(members, allByKey, state);
+	if (trees.length === 0) return { rows: [], width: 0 };
+
+	const singleTree = trees.length === 1;
+	const hasAnyCoordinator = trees.some((tree) => tree.coordinator !== null);
+	const measured: MeasuredTree[] = trees.map((tree) => {
+		const count = tree.workers.length;
+		if (singleTree) {
+			const cols = count > 24 ? 6 : 5;
+			const occupiedCols = grouped ? Math.min(cols, count) : cols;
+			const workerWidth = occupiedCols ? occupiedCols * (CARD_WIDTH + GAP_X) - GAP_X : 0;
+			const width = Math.max(workerWidth, tree.coordinator ? COORDINATOR_WIDTH : 0);
+			const workerOffsetX = grouped ? (width - workerWidth) / 2 : 0;
+			const workerStartY = tree.coordinator ? COORDINATOR_STEP : 0;
+			const rows = count ? Math.ceil(count / cols) : 0;
+			return { ...tree, cols, width, height: workerStartY + rows * ROW_STEP, workerOffsetX, workerStartY };
+		}
+		const cols = count === 0 ? 0 : count <= 3 ? count : Math.min(5, Math.ceil(Math.sqrt(count)));
+		const workerWidth = cols > 0 ? cols * (CARD_WIDTH + GAP_X) - GAP_X : 0;
+		const width = Math.max(workerWidth, tree.coordinator ? COORDINATOR_WIDTH : 0);
+		const workerOffsetX = (width - workerWidth) / 2;
+		const workerStartY = tree.coordinator || hasAnyCoordinator ? COORDINATOR_STEP : 0;
+		const rows = cols > 0 ? Math.ceil(count / cols) : 0;
+		return { ...tree, cols, width, height: workerStartY + rows * ROW_STEP, workerOffsetX, workerStartY };
+	});
+
+	const rows: TreeRow[] = [];
+	let current: MeasuredTree[] = [];
+	let currentWidth = 0;
+	let currentHeight = 0;
+	for (const tree of measured) {
+		const nextWidth = current.length === 0 ? tree.width : currentWidth + TREE_GAP_X + tree.width;
+		if (current.length > 0 && nextWidth > MAX_TREE_ROW_WIDTH) {
+			rows.push({ trees: current, width: currentWidth, height: currentHeight });
+			current = [tree];
+			currentWidth = tree.width;
+			currentHeight = tree.height;
+		} else {
+			current.push(tree);
+			currentWidth = nextWidth;
+			currentHeight = Math.max(currentHeight, tree.height);
+		}
+	}
+	if (current.length > 0) rows.push({ trees: current, width: currentWidth, height: currentHeight });
+	return { rows, width: Math.max(0, ...rows.map((row) => row.width)) };
+}
+
 /**
  * Message volume never moves a card: the order is the board's column order (when
  * `options.board` is given) and then seq, so a busy task cannot climb the stage.
@@ -209,16 +405,9 @@ export function layoutTraffic(
 		const projectActive = active.filter(node => node.projectId === projectId);
 		const projectQuiet = quiet.filter(node => node.projectId === projectId);
 		const projectParked = parked.filter(node => node.projectId === projectId);
-		const normalCount = projectActive.filter(isWorker).length;
-		const columns = normalCount > 24 ? 6 : 5;
 		const bands = [projectActive, ...(options.showQuiet ? [projectQuiet] : []), ...(options.showParked ? [projectParked] : [])];
-		const occupiedColumns = grouped
-			? Math.min(columns, Math.max(...bands.map(members => members.filter(isWorker).length)))
-			: columns;
-		const workerWidth = occupiedColumns ? occupiedColumns * (CARD_WIDTH + GAP_X) - GAP_X : 0;
-		const hasCoordinator = bands.some(members => members.some(node => node.task?.taskType === "coordinator"));
-		const gridWidth = Math.max(workerWidth, hasCoordinator ? COORDINATOR_WIDTH : 0);
-		const workerOffset = grouped ? (gridWidth - workerWidth) / 2 : 0;
+		const measuredBands = bands.map(members => measureBand(members, byKey, state, grouped));
+		const gridWidth = Math.max(0, ...measuredBands.map(measured => measured.width));
 		const offsetX = grouped ? groupX + 32 : 0;
 		const offsetY = grouped ? groupY + 96 : 0;
 		let cursorY = 0;
@@ -227,19 +416,25 @@ export function layoutTraffic(
 			place(node, offsetX + x, offsetY + y);
 			contentHeight = Math.max(contentHeight, y + footprint(node).height + 28);
 		};
-		const band = (members: TrafficNode[]) => {
-			const coordinators = members.filter(node => node.task?.taskType === "coordinator");
-			const normal = members.filter(isWorker);
-			for (const node of coordinators) {
-				add(node, (gridWidth - COORDINATOR_WIDTH) / 2, cursorY);
-				cursorY += COORDINATOR_STEP;
+		for (const measured of measuredBands) {
+			for (const row of measured.rows) {
+				let treeX = (gridWidth - row.width) / 2;
+				for (const tree of row.trees) {
+					if (tree.coordinator) {
+						add(tree.coordinator, treeX + (tree.width - COORDINATOR_WIDTH) / 2, cursorY);
+					}
+					tree.workers.forEach((node, index) => {
+						add(
+							node,
+							treeX + tree.workerOffsetX + (index % tree.cols) * (CARD_WIDTH + GAP_X),
+							cursorY + tree.workerStartY + Math.floor(index / tree.cols) * ROW_STEP,
+						);
+					});
+					treeX += tree.width + TREE_GAP_X;
+				}
+				cursorY += row.height;
 			}
-			normal.forEach((node, index) => {
-				add(node, workerOffset + (index % columns) * (CARD_WIDTH + GAP_X), cursorY + Math.floor(index / columns) * ROW_STEP);
-			});
-			cursorY += Math.ceil(normal.length / columns) * ROW_STEP;
-		};
-		for (const members of bands) band(members);
+		}
 		if (grouped) {
 			const group = { projectId, x: groupX, y: groupY, width: gridWidth + 64, height: contentHeight + 128 };
 			groups.push(group);
