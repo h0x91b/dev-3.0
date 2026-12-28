@@ -2,6 +2,7 @@ import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DevServerLogFilter } from "../../shared/dev-server-log";
 import { readDevServerLogFrom } from "../dev-server-log";
 
 describe("reading a log from where the last read ended", () => {
@@ -24,5 +25,13 @@ describe("reading a log from where the last read ended", () => {
 		// The writer trimmed the file: the old offset is past its end.
 		writeFileSync(path, "kept\n");
 		expect(readDevServerLogFrom(path, 500)).toEqual({ exists: true, text: "kept\n", offset: 5, skipped: true });
+	});
+});
+
+describe("the coloured copy of a log", () => {
+	it("keeps colours and styles only, while the plain log keeps none", () => {
+		const raw = "\u001b]0;title\u0007\u001b[2J\u001b[32mok\u001b[0m \u001b]8;;http://evil.test\u0007link\u001b]8;;\u0007\u001b[1A\u0007\n\u001b[33m10%\r20%\u001b[0m\n";
+		expect(new DevServerLogFilter(true).push(raw)).toBe("\u001b[32mok\u001b[0m link\n\u001b[33m20%\u001b[0m\n");
+		expect(new DevServerLogFilter().push(raw)).toBe("ok link\n20%\n");
 	});
 });

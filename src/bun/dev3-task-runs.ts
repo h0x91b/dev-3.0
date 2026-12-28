@@ -25,6 +25,8 @@ interface RunRecord {
 	cwd: string;
 	startedAt: string;
 	logPath: string;
+	/** A small copy of the log with its colours. Missing with a CLI too old to write one. */
+	colourLogPath?: string;
 	restarted?: boolean;
 	stoppedAt?: string;
 }
@@ -163,13 +165,18 @@ async function viewOf(taskRoot: string, record: RunRecord): Promise<Dev3RunView>
 	};
 }
 
+/** Whether a run may be told to print colours: only dev3's own sink takes them out of the plain log again. */
+export function dev3RunsKeepColour(): boolean {
+	return existsSync(dev3CliExecutable());
+}
+
 /**
  * dev3's own CLI strips and caps the log. Without it a pipe into a missing binary would kill the command with SIGPIPE
  * before it printed a line, so the output goes to the log as is instead.
  */
-function logSink(logPath: string): string {
+function logSink(logPath: string, colourLogPath: string): string {
 	const cli = dev3CliExecutable();
-	if (existsSync(cli)) return `${posixQuote(cli)} ${DEV_SERVER_LOG_SINK_VERB} ${posixQuote(logPath)}`;
+	if (dev3RunsKeepColour()) return `${posixQuote(cli)} ${DEV_SERVER_LOG_SINK_VERB} ${posixQuote(logPath)} ${posixQuote(colourLogPath)}`;
 	log.warn("dev3 CLI not found; a dev3 task run logs its output unstripped and uncapped", { cli });
 	return `cat >> ${posixQuote(logPath)}`;
 }
@@ -186,7 +193,9 @@ async function startUnlocked(start: Dev3RunStart): Promise<Dev3RunView> {
 	resetDevServerLog(start.logPath);
 	const exitFile = exitPath(start.taskRoot, start.kind, start.name);
 	rmSync(exitFile, { force: true });
-	const sink = logSink(start.logPath);
+	const colourLogPath = `${runsDir(start.taskRoot)}/${runFileKey(start.kind, start.name)}.colour.log`;
+	resetDevServerLog(colourLogPath);
+	const sink = logSink(start.logPath, colourLogPath);
 	// bash for PIPESTATUS: the command's own exit code, not the sink's.
 	const pipeline = `{ ${start.command}\n} 2>&1 </dev/null | ${sink}; printf '%s' "\${PIPESTATUS[0]}" > ${posixQuote(exitFile)}`;
 	const proc = spawn(["bash", "-c", pipeline], {
@@ -197,7 +206,7 @@ async function startUnlocked(start: Dev3RunStart): Promise<Dev3RunView> {
 		stderr: "ignore",
 		...ownProcessGroup(),
 	});
-	const record: RunRecord = { kind: start.kind, name: start.name, pid: proc.pid, cwd: start.cwd, startedAt: new Date().toISOString(), logPath: start.logPath, restarted: replaced || start.restarted === true };
+	const record: RunRecord = { kind: start.kind, name: start.name, pid: proc.pid, cwd: start.cwd, startedAt: new Date().toISOString(), logPath: start.logPath, colourLogPath, restarted: replaced || start.restarted === true };
 	writeFileSync(recordPath(start.taskRoot, start.kind, start.name), `${JSON.stringify(record)}\n`, { mode: 0o600 });
 	const key = `${start.taskRoot}\0${runFileKey(start.kind, start.name)}`;
 	const child = { pid: proc.pid, exited: false };
@@ -255,9 +264,10 @@ export async function dev3RunPid(taskRoot: string, kind: Dev3RunKind, name: stri
 export function readDev3RunLog(taskRoot: string, kind: Dev3RunKind, name: string, after: Dev3RunLogCursor | null, flood = false): Dev3RunLog {
 	const record = readRecord(recordPath(taskRoot, kind, name));
 	if (!record) return { text: "", cursor: null, reset: false, skipped: false };
-	const same = after?.startedAt === record.startedAt;
-	const chunk = readDevServerLogFrom(record.logPath, same ? after.offset : null, flood ? DEV_SERVER_LOG_FLOOD_BYTES : undefined);
-	return { text: chunk.text, cursor: { startedAt: record.startedAt, offset: chunk.offset }, reset: !!after && !same, skipped: chunk.skipped };
+	const coloured = !!record.colourLogPath && existsSync(record.colourLogPath);
+	const same = after?.startedAt === record.startedAt && after.coloured === coloured;
+	const chunk = readDevServerLogFrom(coloured ? record.colourLogPath! : record.logPath, same ? after.offset : null, flood ? DEV_SERVER_LOG_FLOOD_BYTES : undefined);
+	return { text: chunk.text, cursor: { startedAt: record.startedAt, offset: chunk.offset, coloured }, reset: !!after && !same, skipped: chunk.skipped };
 }
 
 /** Teardown: stops every run of the task, dev servers and scripts alike. */

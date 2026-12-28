@@ -21,9 +21,11 @@ export interface Dev3RunView {
 export interface Dev3RunLogCursor {
 	startedAt: string;
 	offset: number;
+	/** The offset is in the coloured copy of the log. */
+	coloured: boolean;
 }
 
-/** What a run printed since the cursor, escapes stripped. */
+/** What a run printed since the cursor: plain text, or with its colour and style codes from a coloured copy. */
 export interface Dev3RunLog {
 	text: string;
 	/** Pass it with the next read; null when the run has no record. */
