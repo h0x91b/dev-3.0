@@ -49,7 +49,7 @@ interface UserJumpOptions {
 	taskId: string;
 	paging: ReturnType<typeof useChatWindow>;
 	view: RefObject<ChatView | null>;
-	/** The view follows the newest row. */
+	/** The view is at the end of the chat, or just short of it. */
 	atEnd: boolean;
 	onFailed: (side: JumpSide) => void;
 	onLanded: (place: HTMLElement) => void;
