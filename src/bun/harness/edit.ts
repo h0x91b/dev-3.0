@@ -26,6 +26,7 @@ interface Usage {
 	output?: unknown;
 	cacheRead?: unknown;
 	cacheWrite?: unknown;
+	cacheWrite1h?: unknown;
 	totalTokens?: unknown;
 	/** `{total}` on a reply; a plain number on a subagent's run. */
 	cost?: unknown;
@@ -47,6 +48,7 @@ export interface CarriedUsage {
 	output: number;
 	cacheRead: number;
 	cacheWrite: number;
+	cacheWrite1h?: number;
 	totalTokens: number;
 	cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
 }
@@ -88,6 +90,8 @@ export function editedAwaySpend(branch: readonly EditBranchEntry[], from: number
 		bucket.usage.output += tokens.output;
 		bucket.usage.cacheRead += tokens.cacheRead;
 		bucket.usage.cacheWrite += tokens.cacheWrite;
+		const hour = count(usage.cacheWrite1h);
+		if (hour) bucket.usage.cacheWrite1h = (bucket.usage.cacheWrite1h ?? 0) + hour;
 		bucket.usage.totalTokens += count(usage.totalTokens) || tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
 		if (priced) bucket.usage.cost.total += costOf(usage.cost);
 		buckets.set(key, bucket);

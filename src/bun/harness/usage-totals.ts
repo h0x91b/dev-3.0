@@ -3,11 +3,11 @@
  * lines alone, however long the chat is. Only an edit of an earlier entry looks back, into a few bytes kept per entry
  * (`UsageHistory`); a chat whose history was let go still counts everything else.
  */
-import type { HarnessUsageLimits } from "../../shared/harness-conversation";
+import type { HarnessTokens, HarnessUsageLimits } from "../../shared/harness-conversation";
 import { tokensOf } from "./context-tokens";
 import type { SessionUsage } from "./session-usage";
 
-export type UsageRecord = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; totalTokens?: unknown; cost?: unknown };
+export type UsageRecord = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; cacheWrite1h?: unknown; totalTokens?: unknown; cost?: unknown };
 export type SubagentUsageRecord = UsageRecord & { priced?: unknown; billing?: unknown };
 
 export const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
@@ -96,7 +96,7 @@ class UsageHistory {
 export class UsageTotals {
 	/** The newest line counted. */
 	leaf: string | null = null;
-	private tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	private tokens: HarnessTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 	private costs = new Map<string, number>();
 	/** The newest reply's provider: what a tool call, a summary or a subagent spends after it goes there. */
 	private provider: string | null = null;
@@ -172,6 +172,8 @@ export class UsageTotals {
 		this.tokens.output += count(record.output);
 		this.tokens.cacheRead += count(record.cacheRead);
 		this.tokens.cacheWrite += count(record.cacheWrite);
+		const hour = count(record.cacheWrite1h);
+		if (hour) this.tokens.cacheWrite1h = (this.tokens.cacheWrite1h ?? 0) + hour;
 	}
 
 	/** With no reply before it there is no sign-in to put it on, and it is not shown. */
