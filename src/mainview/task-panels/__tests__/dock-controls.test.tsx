@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { Context } from "cordis";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
+import { harnessConversationKey } from "../../../shared/harness-chats";
 import TaskDock, { DEV3_CHAT_MIN } from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { getTaskDock, getTaskDockSide, isTaskDockHidden, openTaskPanel, resetTaskDocksForTests, setTaskDockHidden, setTaskDockSide, toggleTaskDockHiddenFor } from "../dock-store";
@@ -84,16 +85,34 @@ describe("task dock controls", () => {
 		expect(screen.getByTestId("probe-t1").dataset.presentation).toBe("docked");
 
 		fireEvent.click(screen.getByTestId("task-dock-hide"));
-		expect(isTaskDockHidden()).toBe(true);
-		expect(localStorage.getItem("dev3-task-dock-hidden")).toBe("1");
+		expect(isTaskDockHidden("t1")).toBe(true);
 		expect(screen.queryByTestId("task-dock")).toBeNull();
 		expect(screen.getByTestId("probe-t1").dataset.presentation).toBe("offscreen");
 
 		fireEvent.click(screen.getByTestId("task-dock-show"));
-		expect(isTaskDockHidden()).toBe(false);
-		expect(localStorage.getItem("dev3-task-dock-hidden")).toBeNull();
+		expect(isTaskDockHidden("t1")).toBe(false);
 		expect(screen.getByTestId("task-dock")).toBeTruthy();
 		expect(screen.getByTestId("probe-t1").dataset.presentation).toBe("docked");
+	});
+
+	it("keeps Hide per task, shared by the task's chats, across a reload", async () => {
+		setTaskDockHidden(harnessConversationKey("t1", "c1"), true);
+		expect(isTaskDockHidden("t2")).toBe(false);
+		setTaskDockHidden("t2", true);
+		openTaskPanel("t2", "ext:open");
+		expect(isTaskDockHidden("t2")).toBe(false);
+		expect(isTaskDockHidden("t1")).toBe(true);
+		expect(isTaskDockHidden(harnessConversationKey("t1", "c1"))).toBe(true);
+
+		vi.resetModules();
+		const reloaded = await import("../dock-store");
+		expect(reloaded.isTaskDockHidden("t1")).toBe(true);
+		expect(reloaded.isTaskDockHidden("t2")).toBe(false);
+
+		// The old app-wide value hides nothing.
+		localStorage.setItem("dev3-task-dock-hidden", "1");
+		vi.resetModules();
+		expect((await import("../dock-store")).isTaskDockHidden("t1")).toBe(false);
 	});
 });
 
@@ -101,7 +120,7 @@ describe("dev3 dock across pane widths", () => {
 	it("opens the drawer only for a panel the user asked for; an agent's push marks the Show rail and leaves Hide alone", () => {
 		act(() => {
 			openTaskPanel("t1", "ext:open", { activate: false });
-			setTaskDockHidden(true);
+			setTaskDockHidden("t1", true);
 		});
 		render(<Screen dev3 paneWidth={1000} />);
 		act(() => openTaskPanel("t1", "ext:addable"));
@@ -109,11 +128,11 @@ describe("dev3 dock across pane widths", () => {
 		expect(getTaskDock("t1").active).toBe("ext:addable");
 		expect(screen.getByTestId("task-dock-show-unseen")).toBeTruthy();
 		expect(screen.getByTestId("task-dock-show").getAttribute("aria-label")).toBe("Show side panels: something new");
-		expect(isTaskDockHidden()).toBe(true);
+		expect(isTaskDockHidden("t1")).toBe(true);
 
 		act(() => openTaskPanel("t1", "ext:open", { reveal: true }));
 		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(true);
-		expect(isTaskDockHidden()).toBe(true);
+		expect(isTaskDockHidden("t1")).toBe(true);
 		act(() => toggleTaskDockHiddenFor("t1"));
 		expect(screen.queryByTestId("task-dock-show-unseen")).toBeNull();
 	});
@@ -205,7 +224,7 @@ describe("toggle-side-panels shortcut", () => {
 			expect(handleSidePanelsShortcut(event, "t1", false)).toBe(true);
 		});
 		expect(event.defaultPrevented).toBe(true);
-		expect(isTaskDockHidden()).toBe(true);
+		expect(isTaskDockHidden("t1")).toBe(true);
 	});
 
 	it("lets the key through off a task, and swallows it without acting behind the quit dialog", () => {
@@ -218,6 +237,6 @@ describe("toggle-side-panels shortcut", () => {
 		const blocked = backslash({ metaKey: true });
 		expect(handleSidePanelsShortcut(blocked, "t1", true)).toBe(true);
 		expect(blocked.defaultPrevented).toBe(true);
-		expect(isTaskDockHidden()).toBe(false);
+		expect(isTaskDockHidden("t1")).toBe(false);
 	});
 });
