@@ -1669,6 +1669,23 @@ it("lets the agent describe its own task only where every command asks, and only
 	}
 });
 
+// It skips the launch question, so only the user's own words of this turn may start one, and only where the job asks.
+it("starts a job without a question only at the user's word, once, and never where nothing asks", async () => {
+	for (const [configId, offered] of [["dev3-ask-changes", true], [DEV3_MODE_NEVER_ASK, false]] as const) {
+		const started: string[] = [];
+		const { conversations } = service({ turnContext: async () => ({ startsJobs: true }), startJob: async (_ids, { job }) => (started.push(job), { ok: true, text: "" }) });
+		const start = (words: string, job = "Write to each supplier") => topicTo({ action: "start-job", toolCallId: "c", order: { words, job } });
+		await conversations.send(project, { ...task, configId }, "Good. Now write to each supplier");
+		expect(await start("delete the old offers")).toMatchObject({ ok: false });
+		expect(await start("now write to each supplier")).toMatchObject({ ok: offered });
+		expect(await start("now write to each supplier")).toMatchObject({ ok: false });
+		expect(started).toEqual(offered ? ["Write to each supplier"] : []);
+		release();
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "turn-ended")).toBe(true));
+		pushes.length = 0;
+	}
+});
+
 describe("a coordinator's topics", () => {
 	const ledger = () => readLedger(taskDir());
 	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));

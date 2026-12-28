@@ -101,6 +101,7 @@ import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
 import { useAdoptions } from "../unsent-text";
+import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import { CoordinatorIntro, JobCard, useCoordinatorJobs } from "../harness/JobCard";
 import { PaymentQuestionCard } from "../harness/PaymentQuestionCard";
 import { SubagentKindProposalCard } from "../harness/SubagentKindProposalCard";
@@ -1176,6 +1177,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	const waitingCards = useWaitingCards(projectId, taskId);
 	const taskApprovals = useTaskApprovals(projectId, taskId);
 	const jobs = useCoordinatorJobs(projectId, taskId);
+	const jobSignIn = useHarnessSignIn();
 	const seenCards = useSeenCards();
 	const awayCards = useMemo(() => waitingCards.filter(({ key }) => !seenCards.has(key)), [waitingCards, seenCards]);
 	useEffect(() => registerCardReveal(taskId, showWaitingCard), [taskId, showWaitingCard]);
@@ -1777,7 +1779,13 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	});
 	// Before the row, wherever its message shows; a folded row's loss is said by the row it is in.
 	const gapRows = messageRows.map((row, index) => (row && messages[index].gap ? <Fragment key={`gap:${messages[index].id}`}><HistoryGap />{row}</Fragment> : row));
-	const jobCard = (job: CoordinatorJob) => <JobCard key={`job:${job.taskId}`} job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} onAccounts={() => navigate({ screen: "settings", section: "accounts" })} />;
+	/** Mends the very sign-in the job failed on, without leaving its card. An account that is gone is a matter for Settings. */
+	const mendAccount = ({ accountId, failure }: CoordinatorJob) => {
+		const account = composer.accounts?.find((entry) => entry.id === accountId);
+		if (!account || !failure) return navigate({ screen: "settings", section: "accounts" });
+		jobSignIn.open(account, { startWith: { provider: failure.provider, method: failure.credential }, onSucceeded: () => {} });
+	};
+	const jobCard = (job: CoordinatorJob) => <JobCard key={`job:${job.taskId}`} job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} onAccounts={() => mendAccount(job)} />;
 	// A job's card stands where it was given, between the messages around it; one older than this page is on that page.
 	const jobRows = messages.map((message, index) => jobs.filter((job) => job.at < message.at && (index === 0 ? !hasOlder : job.at >= messages[index - 1].at)).map(jobCard));
 	const latestJobs = hasNewer ? [] : jobs.filter((job) => messages.length === 0 || job.at >= messages[messages.length - 1].at).map(jobCard);
@@ -1967,6 +1975,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				newerVersion={newerVersion}
 				questionPending={docksQuestions && openQuestions.length > 0 && running === null}
 				approvalPending={pendingApproval !== null && !pendingApproval.expired}
+				givesJobs={jobs.length > 0}
 				decisionOpen={decisionOpen}
 				lastEnd={shownEnd?.notRun && (running || recovery) ? null : shownEnd}
 				hibernated={hibernated}
@@ -1993,6 +2002,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				findRef={openSearch}
 				history={history}
 			/>
+			{jobSignIn.modal}
 		</section>
 		</HarnessAccountsContext.Provider>
 	);

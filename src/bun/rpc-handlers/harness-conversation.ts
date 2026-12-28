@@ -19,7 +19,7 @@ import type { HarnessContextChange } from "../../shared/harness-context-choices"
 import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import type { FinishedTopicsCursor, HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import { inPlainWords } from "../plain-approval";
-import type { CoordinatorJob, GivenJob } from "../../shared/coordinator-jobs";
+import type { CoordinatorJob } from "../../shared/coordinator-jobs";
 import type { TaskApproval } from "../../shared/task-approvals";
 import { byUrgency, type WaitingCard, type WaitingCardKind } from "../../shared/waiting-cards";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
@@ -301,6 +301,7 @@ const defaultDeps: ConversationDeps = {
 	coordinatorChat: (task) => taskWatchAllowed(task as Task, isPrimaryChat(task as Task)),
 	autonomy: (projectId) => autonomyOn(readAutonomy(), projectId),
 	describeTask: async (ids, details) => (await import("../harness-own-task")).describeOwnTask(ids, details),
+	startJob: async (ids, order) => (await import("../coordinator-jobs")).startAskedJob(ids, order),
 	boardTask: async ({ projectId, seq }) => {
 		// Variants of one task share its number, and its name is theirs.
 		const task = (await data.loadTasks(await data.getProject(projectId))).find((each) => each.seq === seq);
@@ -668,13 +669,10 @@ export const harnessConversationHandlers = {
 		if (!isOwnHarnessEnabled()) return null;
 		return (await import("../coordinator-jobs")).coordinatorJobs({ projectId: params.projectId, taskId: params.taskId });
 	},
-	async giveCoordinatorJob(params: { projectId: string; ask: string; coordinatorTitle: string; start: boolean }): Promise<GivenJob> {
-		return (await import("../coordinator-jobs")).giveJob(params);
-	},
 	async startCoordinatorJob(params: { projectId: string; taskId: string }): Promise<void> {
 		await (await import("../coordinator-jobs")).startJob(params);
 	},
-	async seeCoordinatorJob(params: { projectId: string; taskId: string }): Promise<void> {
+	async seeCoordinatorJob(params: { projectId: string; taskId: string; unsent: boolean }): Promise<void> {
 		await (await import("../coordinator-jobs")).seeJob(params);
 	},
 	/** Permission questions of the tasks this coordinator started; `decideHarnessApproval` for that task answers one. */

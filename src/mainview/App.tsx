@@ -101,6 +101,7 @@ import KeyboardShortcutsModal, { type ShortcutsTab } from "./components/Keyboard
 import UpdatePopoverSimulatorModal from "./components/UpdatePopoverSimulatorModal";
 import RemoteAccessDialog from "./components/RemoteAccessDialog";
 import RemoteAccessDownNotice from "./components/RemoteAccessDownNotice";
+import RemoteAccessLocalOnlyNotice from "./components/RemoteAccessLocalOnlyNotice";
 import RemoteSignIn from "./components/RemoteSignIn";
 import RemoteAccessExposedPorts from "./components/RemoteAccessExposedPorts";
 import { ConfirmHost, confirm, whenConfirmHostMounted } from "./confirm";
@@ -148,6 +149,7 @@ import HintOverlay from "./components/HintOverlay";
 import HelpOverlay from "./components/HelpOverlay";
 import TourOverlay from "./components/TourOverlay";
 import { HELP_ATTRACTOR_DISMISS_EVENT, HELP_LINK_ACTION_EVENT, type HelpLinkAction } from "./help";
+import { useFirstStartOpen } from "./components/first-start/open-store";
 import { FIRST_TASK_TOUR_ID, TOUR_START_EVENT, startTour, tourById } from "./tour";
 import { SANDBOX_FIRST_PROMPT } from "../shared/sandbox-prompts";
 import BootstrapScreen, { type BootPhase } from "./components/BootstrapScreen";
@@ -542,6 +544,10 @@ function App() {
 	// ⇧⌘/, Help menu, the ⇧⌘P palette, or a HelpCard "Explain this screen" link.
 	const [helpMode, setHelpMode] = useState(false);
 	const [invitationVisible, setInvitationVisible] = useState(false);
+	const firstStartOpen = useFirstStartOpen();
+	// The chat dev3 opened by itself for the first job: a callout there would lie over the job's own question.
+	const openTaskId = routeTaskId(state.route);
+	const onFirstCoordinator = state.currentProjectTasks.some((task) => task.id === openTaskId && task.quietStart);
 
 	// HelpCard navigation links dispatch a window event (no prop drilling from
 	// arbitrary HelpSpot hosts) — route them to the owning overlays here.
@@ -3660,6 +3666,11 @@ function App() {
 		&& tunnelWanted
 		&& remoteQR.tunnelBinaryInstalled
 		&& (tunnelStarting || remoteQR.tunnelState === "starting");
+	const localNetworkOff = remoteQR?.serverStatus?.localNetwork === "off";
+	// The public link is then the only address another device can use.
+	const noRemoteAddress = localNetworkOff
+		&& !tunnelUrlPending
+		&& remoteQR.tunnelState !== "connected";
 	const remoteCopyLabel = qrConsumed
 		? "remote.copyUrl"
 		: remoteUrlCopyState === "copying"
@@ -3694,7 +3705,7 @@ function App() {
 						updateChangelog={updateChangelog}
 						remoteAccessActive={remoteAccessActive}
 						helpDiscovered={globalSettings.helpModeDiscovered}
-						suppressHelpCallout={invitationVisible}
+						suppressHelpCallout={invitationVisible || firstStartOpen || onFirstCoordinator}
 						tourRunning={!!tour}
 						digitsFollowSpaces={followSpaces}
 					/>
@@ -3912,7 +3923,7 @@ function App() {
 					header={<h2 id="remote-access-dialog-title" className="text-fg text-lg font-semibold">{t("remote.title")}</h2>}
 					footer={remoteQR.serverStatus && !remoteQR.serverStatus.running ? undefined : (
 						<div className="flex items-center justify-center gap-2">
-							<button
+							{!noRemoteAddress && <button
 								type="button"
 								onClick={async () => {
 									if (qrConsumed || tunnelUrlPending || remoteUrlCopyState === "copying") return;
@@ -3951,7 +3962,7 @@ function App() {
 									</span>
 								)}
 								{t(remoteCopyLabel)}
-							</button>
+							</button>}
 							<button
 								type="button"
 								onClick={closeRemoteQR}
@@ -3976,6 +3987,8 @@ function App() {
 						</>
 					) : (
 					<>
+						{!noRemoteAddress && (
+						<>
 						<p className="text-fg-2 text-sm">{t("remote.subtitle")}</p>
 						<div className="flex justify-center relative">
 							{tunnelUrlPending ? (
@@ -4090,6 +4103,17 @@ function App() {
 								)}
 							</div>
 						)}
+						</>
+						)}
+
+						{localNetworkOff && (
+							<RemoteAccessLocalOnlyNotice
+								onOpenSettings={() => {
+									closeRemoteQR();
+									navigate({ screen: "settings", section: "system", anchor: "local-network-access" });
+								}}
+							/>
+						)}
 
 						{/* Tunnel toggle */}
 						<div className="bg-base rounded-lg p-3 text-left space-y-2">
@@ -4203,7 +4227,7 @@ function App() {
 										type="button"
 										data-testid="remote-stop-tunnel"
 										onClick={stopRemoteTunnel}
-										title={t("remote.stopTunnelHint")}
+										title={localNetworkOff ? undefined : t("remote.stopTunnelHint")}
 										className="ml-auto min-h-6 px-2 py-1.5 rounded-lg border border-edge text-fg-2 text-xs hover:text-fg hover:bg-elevated hover:border-edge-active transition-[color,background-color,border-color,transform] active:scale-[0.96]"
 									>
 										{t("remote.stopTunnel")}

@@ -6,6 +6,7 @@
 import { MAX_DISCUSSION_TEXT_CHARS, MAX_TOPIC_TITLE_CHARS, type TopicTurn } from "../../shared/harness-discussions";
 import type { ReportedDecision } from "./decision-tool";
 import type { OwnTaskDetails } from "./own-task-tool";
+import type { JobOrder } from "./start-job-tool";
 import type { TaskAnswer } from "./task-question-tool";
 import type { ExtensionFactory } from "./turn";
 
@@ -31,7 +32,8 @@ export type HarnessTopicCall =
 	| { action: "settle"; toolCallId: string; questionId: string; answer: string }
 	| { action: "decided"; toolCallId: string; decision: ReportedDecision }
 	| { action: "answer-task"; toolCallId: string; answer: TaskAnswer }
-	| { action: "describe"; toolCallId: string; details: OwnTaskDetails };
+	| { action: "describe"; toolCallId: string; details: OwnTaskDetails }
+	| { action: "start-job"; toolCallId: string; order: JobOrder };
 
 export type HarnessTopicReply = { ok: true; text: string } | { ok: false; error: string };
 

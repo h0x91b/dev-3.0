@@ -112,6 +112,12 @@ export interface RemoteAccessStatus {
 	running: boolean;
 	port: number;
 	failure: RemoteAccessStartFailure | null;
+	/**
+	 * Whether other devices on the local network can reach the app: the desktop app's
+	 * `localNetworkAccess` switch as really bound, or `flags` under `dev3 remote`,
+	 * where the switch has no say.
+	 */
+	localNetwork: "on" | "off" | "flags";
 }
 
 /**

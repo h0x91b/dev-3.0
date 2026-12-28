@@ -53,6 +53,7 @@ import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBu
 	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessOwnDecision, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSettledQuestion, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { FinishedTopicsCursor, HarnessDiscussion, HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
+import type { FirstJobStart, FirstStart, PickedFolder } from "../first-start";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -91,7 +92,7 @@ import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explo
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 import type { MessageOfferView } from "../message-offers";
-import type { CoordinatorJob, GivenJob } from "../coordinator-jobs";
+import type { CoordinatorJob } from "../coordinator-jobs";
 import type { TaskApproval } from "../task-approvals";
 import type { WaitingCard, WaitingCardKind } from "../waiting-cards";
 import type { PermissionCardView, PermissionDecision } from "../permission-requests";
@@ -469,6 +470,21 @@ export type AppRPCSchema = {
 				response:
 					| { ok: true; restored: number; missing: number }
 					| { ok: false; reason: "no-copy" | "invalid" | "unsupported-version" | "board-not-empty"; version?: string };
+			};
+			/** What a folder picked at the first start is; nothing is added or written. */
+			inspectPickedFolder: {
+				params: { path: string };
+				response: PickedFolder;
+			};
+			/** Writes three sample files into a new folder in the home folder, or finds the one made before. */
+			makeSampleFolder: {
+				params: { name: string; texts: string[] };
+				response: PickedFolder;
+			};
+			/** Adds the folder and runs the job below its coordinator. */
+			startFirstJob: {
+				params: { path: string; ask: string; coordinatorTitle: string };
+				response: FirstJobStart;
 			};
 			/** Create (or re-open) the throwaway sandbox repo dev3 owns, under `~/.dev3.0/sandbox`. */
 			createSandboxProject: {
@@ -1023,14 +1039,10 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string };
 				response: CoordinatorJob[] | null;
 			};
-			/** Runs `ask` as a task below the folder's coordinator, opened when there is none. `start` false leaves it to the card's Start. */
-			giveCoordinatorJob: {
-				params: { projectId: string; ask: string; coordinatorTitle: string; start: boolean };
-				response: GivenJob;
-			};
 			/** Its result is on the user's screen: it no longer calls them. */
 			seeCoordinatorJob: {
-				params: { taskId: string; projectId: string };
+				/** `unsent`: its chat holds words of theirs, so it stays open. */
+				params: { taskId: string; projectId: string; unsent: boolean };
 				response: void;
 			};
 			startCoordinatorJob: {
@@ -2067,6 +2079,14 @@ export type AppRPCSchema = {
 				response: AgentCheckResult[];
 			};
 			/** Installed AND holding credentials — what the first-run sandbox is gated on. */
+			getFirstStart: {
+				params: void;
+				response: FirstStart;
+			};
+			setFirstStartSkipped: {
+				params: { skipped: boolean };
+				response: void;
+			};
 			checkHarnessReadiness: {
 				params: void;
 				response: HarnessReadinessReport;

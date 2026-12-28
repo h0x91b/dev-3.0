@@ -26,6 +26,11 @@ export function resolveListenHost(): string {
 	return "127.0.0.1";
 }
 
+/** The desktop app's address: its `localNetworkAccess` switch can only narrow the exposure. */
+export function resolveDesktopListenHost(localNetworkAccess: boolean | undefined): string {
+	return localNetworkAccess === false ? "127.0.0.1" : resolveListenHost();
+}
+
 /** True when the server only accepts connections from this machine. */
 export function isLoopbackListen(host: string = resolveListenHost()): boolean {
 	return host === "127.0.0.1";

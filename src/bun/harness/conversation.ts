@@ -105,10 +105,11 @@ import { questionEvent } from "./question-tally";
 import { forUser, noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
-import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, namedTopic, newDiscussionId, otherTask, removedDiscussions, repliedTopics, takenTopics, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutSteerTopics } from "./discussions";
+import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, namedTopic, newDiscussionId, otherTask, removedDiscussions, repliedTopics, saidIn, takenTopics, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutSteerTopics } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
 import type { OwnTaskDetails } from "./own-task-tool";
+import type { JobOrder } from "./start-job-tool";
 import { type HarnessTopicCall, type HarnessTopicReply, NEXT_PARAMETER } from "./topic-tool";
 import { createLogger } from "../logger";
 import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
@@ -219,6 +220,10 @@ interface TaskTurn {
 	topics?: true;
 	/** It may write its task's title, note and labels through `describe_task`. */
 	ownTask?: true;
+	/** It may start a job the user asks for through `start_job`. */
+	startsJobs?: true;
+	/** What the user wrote to it, their own words only, and the jobs it started; a turn that goes on for another has that one's. */
+	heard: HeardWords;
 	/** Of work dev3 goes on with by itself: whether it began with topics. */
 	keptTopics?: boolean;
 	/** The agent ended a step with its reply in the main conversation, and nothing but discussions came after it. */
@@ -286,7 +291,9 @@ interface TaskTurn {
 	lease: Lease;
 }
 
-type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; agent?: HarnessQueueItem; notice?: true; users?: true; spend?: HarnessSpend[] };
+type HeardWords = { said: string[]; jobs: Set<string> };
+
+type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; agent?: HarnessQueueItem; notice?: true; users?: true; spend?: HarnessSpend[]; /** The user's own words in it. */ said?: string[] };
 
 export const TASK_CLOSING_ERROR = "the task is being stopped or closed. Nothing was sent. If it is still open on the board in a minute, send again; a closed task takes messages only after it is reopened";
 
@@ -494,6 +501,8 @@ function userTopicMessages(dir: string, typed: string, pastes: readonly string[]
 		return [{ ...topicWords(own.text, own.pastes, filed.composed), inbox: id, wrote: filed.edited ?? filed.at }];
 	});
 }
+
+const ownWords = (messages: readonly Omit<LedgerTopic, "id">[]): string[] => messages.flatMap((message) => (message.quoted ? [] : (message.pieces ?? [message.text])));
 
 /** The message `origin` became, read page by page as history is: the user's with its words, or the agent's with its call. */
 async function storedOrigin(file: string, origin: NonNullable<DiscussionThread["origin"]>): Promise<string | null> {
@@ -761,6 +770,8 @@ export interface ConversationDeps {
 	autonomy?: (projectId: string) => AutonomyInForce;
 	/** Writes the title, note and labels of the conversation's own task. */
 	describeTask?: (ids: TaskIds, details: OwnTaskDetails) => Promise<HarnessTopicReply>;
+	/** Starts a job below the coordinator and says what became of it. */
+	startJob?: (ids: TaskIds, order: JobOrder) => Promise<HarnessTopicReply>;
 	/** Task `seq` of the board, whatever its status. */
 	boardTask?: (about: { projectId: string; seq: number }) => Promise<{ seq: number; title: string } | null>;
 	/** The coordinator a question of this chat goes to first, and the chat's own task; null: the user is asked. */
@@ -814,6 +825,8 @@ export interface HarnessTurnContext {
 	topics?: true;
 	/** The conversation speaks for its task, so it may describe it. */
 	ownTask?: true;
+	/** A coordinator in a folder that asks before changes. */
+	startsJobs?: true;
 }
 
 type TaskIds = { projectId: string; taskId: string };
@@ -870,6 +883,8 @@ const windowLimit = (model: string, contextWindow: number) =>
 export class HarnessConversations {
 	/** The turn running or starting in this dev3, by task id. */
 	private turns = new Map<string, TaskTurn>();
+	/** By task: what the user wrote for its newest turn. */
+	private readonly heardWords = new Map<string, HeardWords>();
 	private readonly resumes = new ResumeLane();
 	/** The context list being written, by task. */
 	private readonly contextWrites = new Map<string, Promise<HarnessContextManifest | null>>();
@@ -1807,8 +1822,10 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		const levels = steer.agent || steer.notice ? undefined : levelNote(readLedger(dir), entry.profileTopics);
 		// The user's own steer only, in the same record: one pi never takes leaves no topic.
-		const own = entry.topics && message.from === "user" ? ownMessage(message) : null;
-		const topic = own ? { id: newDiscussionId(readLedger(dir), randomUUID), ...topicWords(own.text, own.pastes, message.composed), wrote: message.edited ?? message.at } : undefined;
+		const own = message.from === "user" ? ownMessage(message) : null;
+		const words = own && topicWords(own.text, own.pastes, message.composed);
+		if (words) steer.said = ownWords([words]);
+		const topic = words && entry.topics ? { id: newDiscussionId(readLedger(dir), randomUUID), ...words, wrote: message.edited ?? message.at } : undefined;
 		appendLedger(dir, { type: "steer", runId, at: new Date().toISOString(), inbox: message.id, ...(message.pieces?.length ? { prompt: message.pieces } : {}), ...(topic ? { topic } : {}), ...(levels ? { levels: levels.told } : {}) });
 		entry.steers.set(message.id, steer);
 		// A worker that no longer runs it never takes it: its run-end names it undelivered and it waits again.
@@ -3311,14 +3328,28 @@ export class HarnessConversations {
 		}
 	}
 
-	/** The running turn's `manage_topic`, `settle_question`, `report_decision` and `answer_task_question` and `describe_task` calls. */
+	/** The running turn's `manage_topic`, `settle_question`, `report_decision` and `answer_task_question` and `describe_task` and `start_job` calls. */
 	private async onTopic(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, call: HarnessTopicCall): Promise<HarnessTopicReply> {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
 		if (call.action === "describe") return entry.ownTask && this.deps.describeTask ? this.deps.describeTask({ projectId: project.id, taskId: task.id }, call.details) : { ok: false, error: "not available in this conversation" };
+		if (call.action === "start-job") return this.startJob(project, task, entry, call.order);
 		if (call.action === "answer-task") return entry.coordinator ? this.answerTask(project, task, entry, runId, call.toolCallId, call.answer) : { ok: false, error: "not available in this conversation" };
 		if (call.action === "decided") return entry.coordinator ? this.recordDecision(project, task, entry, runId, call) : { ok: false, error: "not available in this conversation" };
 		if (!entry.topics) return { ok: false, error: "not available in this conversation" };
 		return call.action === "settle" ? this.settleQuestion(project, task, entry, call.questionId, call.answer) : this.manageTopic(project, task, runId, call);
+	}
+
+	/** The user's words are the yes: without them, from another agent's message say, nothing starts. */
+	private async startJob(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, { words, job }: JobOrder): Promise<HarnessTopicReply> {
+		if (!entry.startsJobs || !this.deps.startJob) return { ok: false, error: "not available in this conversation" };
+		if (!job) return { ok: false, error: "Nothing started: say what the job is" };
+		const steered = [...entry.steers.values()].flatMap((steer) => (steer.delivered ? (steer.said ?? []) : []));
+		if (!saidIn([...entry.heard.said, ...steered], words)) {
+			return { ok: false, error: "Nothing started: those words are not in what the user wrote to you now. Quote them exactly, or ask in your reply and end the turn: an answer to ask_user does not count here" };
+		}
+		if (entry.heard.jobs.has(job)) return { ok: false, error: "That job has already started" };
+		entry.heard.jobs.add(job);
+		return this.deps.startJob({ projectId: project.id, taskId: task.id }, { words, job });
 	}
 
 	/** What the coordinator settled itself. It raises no badge and moves no card: the user reads it when they like. */
@@ -3920,7 +3951,9 @@ export class HarnessConversations {
 		const choices = readContextChoices(this.dir(project, task.id));
 		const newMessage = !compact && !approval && !options.retry && !options.goOn && !options.planned;
 		if (!inboxIds && newMessage) this.userSpoke(project, task);
-		const entry: TaskTurn = { context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed, pastes } : {}), running: new Map(), ended: new Map(), steers: new Map() };
+		const heard: HeardWords = newMessage ? { said: ownWords(userTopicMessages(this.dir(project, task.id), typed, pastes, options)), jobs: new Set() } : (this.heardWords.get(task.id) ?? { said: [], jobs: new Set() });
+		this.heardWords.set(task.id, heard);
+		const entry: TaskTurn = { heard, context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed, pastes } : {}), running: new Map(), ended: new Map(), steers: new Map() };
 		const resumed = options.retry?.runId ?? options.goOn?.runId ?? options.planned?.runId;
 		const dir = this.dir(project, task.id);
 		// Work dev3 goes on with by itself, after a planned restart, a crash or an error, keeps the rule it started with.
@@ -4243,7 +4276,8 @@ export class HarnessConversations {
 			if (extra.taskWatch) entry.coordinator = true;
 			entry.profileTopics = extra.profileTopics;
 			entry.ownTask = extra.ownTask && this.approvalsOn(task) ? true : undefined;
-			return { ...extra, topics, ownTask: entry.ownTask };
+			entry.startsJobs = extra.startsJobs && this.approvalsOn(task) ? true : undefined;
+			return { ...extra, topics, ownTask: entry.ownTask, startsJobs: entry.startsJobs };
 		});
 		// Open questions keep the card on the user while the turn works and after it ends.
 		const openNow = (): { open?: string[]; waits?: true } => {

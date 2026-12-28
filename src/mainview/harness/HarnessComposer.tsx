@@ -75,6 +75,9 @@ const textDraft = (id: string): string => drafts.get(id) ?? "";
 /** A draft's attachments that are only on disk so far: read when its chat shows. */
 const storedDrafts = new Map<string, StoredAttachments>();
 
+/** Whether this chat holds words or files the user has not sent. */
+export const hasUnsentDraft = (id: string): boolean => !!textDraft(id).trim() || attachmentDrafts.has(id) || storedDrafts.has(id);
+
 function saveDraft(id: string): void {
 	const empty = () => !textDraft(id).trim() && !attachmentDrafts.has(id) && !storedDrafts.has(id);
 	saveUnsent(draftKey(id), async () => (empty() ? afterStash(id) : toStored(draftKey(id), { text: textDraft(id), ...(attachmentDrafts.get(id) ?? NO_ATTACHMENTS) }, storedDrafts.get(id))), empty());
@@ -536,6 +539,8 @@ interface HarnessComposerProps {
 	questionPending?: boolean;
 	/** The agent's parked calls wait: a message sent now declines them (H4b-2a). */
 	approvalPending?: boolean;
+	/** A coordinator that shows its jobs as cards: the box is where the next one is given. */
+	givesJobs?: boolean;
 	/** The running turn waits for a decision of the user's. */
 	decisionOpen?: boolean;
 	/** How the last turn ended: one that never sent its prompt gives this window's message back. */
@@ -580,7 +585,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, decisionOpen = false, lastEnd = null, hibernated = false, onWake, terminalAgents = false, onMode, onModel, onAccount, onThinkingLevel, onContextBudget, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onEditResume, onSending, onBehind, dropRef, escapeRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, givesJobs = false, decisionOpen = false, lastEnd = null, hibernated = false, onWake, terminalAgents = false, onMode, onModel, onAccount, onThinkingLevel, onContextBudget, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onEditResume, onSending, onBehind, dropRef, escapeRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -1974,7 +1979,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 							aria-autocomplete="list"
 							aria-controls={suggesting ? listId : undefined}
 							aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
-							placeholder={t(questionPending ? "harness.besideQuestionPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : running && !editing ? "harness.steerPlaceholder" : hibernated ? "harness.asleepPlaceholder" : "harness.composerPlaceholder")}
+							placeholder={t(questionPending ? "harness.besideQuestionPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : running && !editing ? "harness.steerPlaceholder" : hibernated ? "harness.asleepPlaceholder" : givesJobs ? "harness.nextJobPlaceholder" : "harness.composerPlaceholder")}
 							className="relative block max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 font-mono text-base placeholder:truncate focus:shadow-none focus-visible:outline-none sm:text-chat"
 							style={chatTextScaleStyle(textScale)}
 							data-testid="harness-composer-input"

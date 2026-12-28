@@ -12,7 +12,7 @@ The first screen for newcomers ends in one sentence: what he wants done. The use
 - When the user writes to the coordinator, its prompt lists the last five jobs with their state, files and answer, quoted as information.
 - The job's description is the user's own words, so the job is led by the user: its questions reach him at once, not the coordinator's model first.
 - A job below a coordinator runs on dev3 Agent whatever the default agent is. A terminal agent's questions and answer cannot reach the card.
-- An unstarted job is a task in To Do whose card offers Start. That click is the launch approval, and it starts only tasks marked as jobs.
+- Giving a job starts it: that click is the launch approval, and the card offers Stop. There is no proposal to confirm. A job moved back to To Do offers Start, and it starts only tasks marked as jobs.
 - No coordinator possible: the job runs as a plain task on the default agent.
 
 ## Risks

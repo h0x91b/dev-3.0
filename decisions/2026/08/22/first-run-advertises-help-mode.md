@@ -94,3 +94,5 @@ Help mode stops waiting to be discovered.
 - **Suppressing the Operations project when it is the only one**, so the existing empty state
   could fire. Rejected: a project that silently vanishes reads as data loss (§10's own reasoning
   for keeping a locked sensitive project visible).
+
+> Superseded in part by `decisions/2026/12/28/first-start-in-three-steps.md`: a new install now opens on three steps to a first job, and the callout stays off them. The rest stands.

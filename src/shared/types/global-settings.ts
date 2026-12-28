@@ -98,6 +98,8 @@ export interface GlobalSettings {
 	 * with one that is signed in. Any choice removes it for good; absent on every older install.
 	 */
 	defaultAgentStock?: boolean;
+	/** They closed the three steps of the first start. */
+	firstStartSkipped?: boolean;
 	/**
 	 * The Launch dialog's default when it is dev3 (own harness), which `defaultAgentId` must never name. Read only while
 	 * Own harness is on; otherwise the launch default is `defaultAgentId`. See `launchDefault` in shared/dev3-agent.ts.
@@ -472,6 +474,11 @@ export interface GlobalSettings {
 	 * the port at all.
 	 */
 	remotePort?: number;
+	/**
+	 * Whether the desktop app listens on the local network. Only an explicit false
+	 * keeps it on loopback; absent or broken means on. `dev3 remote` ignores it.
+	 */
+	localNetworkAccess?: boolean;
 	/**
 	 * Custom text the PR review preset in the create-task popup injects into the
 	 * description. Absent/blank ⇒ the localized built-in prompt. A project can

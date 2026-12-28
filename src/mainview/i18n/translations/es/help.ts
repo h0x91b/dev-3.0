@@ -67,6 +67,9 @@ const help = {
 	"help.dashboard.opsBoard.title": "El tablero Operations",
 	"help.dashboard.opsBoard.body":
 		"Un tablero para el trabajo que no trata de un repositorio: investigación, scripts de una sola vez, notas para un agente, cualquier cosa que de otro modo no sabrías dónde archivar. Sus tareas reciben una carpeta gestionada en lugar de un worktree de git, así que por defecto no hay rama ni diff; elige un repositorio como carpeta de trabajo, o vincúlalo desde la barra Git, para ver su diff y revisarlo — todo lo demás, incluido el agente y la terminal, funciona igual que en un tablero git. Toda instalación empieza con este, y puedes añadir más.",
+	"help.dashboard.firstStart.title": "Primer inicio",
+	"help.dashboard.firstStart.body":
+		"Se ve en una instalación nueva hasta que se ejecuta un trabajo. Conecta una IA que pagas, elige una carpeta y di qué quieres: dev3 abre un coordinador para esa carpeta y ejecuta el trabajo bajo él. Omitir cierra esta pantalla, y el panel conserva el camino de vuelta.",
 	"help.dashboard.firstRun.title": "Cómo empezar",
 	"help.dashboard.firstRun.body":
 		"Se muestra hasta que agregas tu primer repositorio; después ocupa su lugar la tarjeta de estadísticas. El camino más corto: agrega un proyecto, abre su tablero, describe una tarea con palabras normales y pulsa Save & Start — eso lanza un agente de inmediato.",

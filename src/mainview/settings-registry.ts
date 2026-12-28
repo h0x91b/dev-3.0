@@ -767,6 +767,16 @@ export const SETTINGS_ENTRIES = [
 		storage: "global",
 	},
 	{
+		id: "local-network-access",
+		category: "system",
+		section: "system",
+		titleKey: "settings.localNetworkAccess",
+		descriptionKey: "settings.localNetworkAccessDesc",
+		anchor: "local-network-access",
+		globalField: "localNetworkAccess",
+		storage: "global",
+	},
+	{
 		id: "remote-tunnel",
 		category: "system",
 		section: "system",
@@ -1101,6 +1111,8 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 	"defaultLaunchAccountId",
 	// A new installation's mark that nobody chose the default agent yet; the host owns it.
 	"defaultAgentStock",
+	// The dashboard's own Skip and its way back.
+	"firstStartSkipped",
 	// The same for the Coordinator agent row, registered under coordinatorAgentId.
 	"coordinatorLaunchAgentId",
 	"coordinatorLaunchConfigId",
@@ -1162,6 +1174,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"defaultLaunchConfigId",
 	"defaultLaunchAccountId",
 	"defaultAgentStock",
+	"firstStartSkipped",
 	"taskSortOrder",
 	"updateChannel",
 	"theme",
@@ -1244,6 +1257,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"pxpipeProxyEnabled",
 	"remoteTunnel",
 	"remotePort",
+	"localNetworkAccess",
 	"favorites",
 	"keyboardShortcuts",
 	"reviewModePrompt",

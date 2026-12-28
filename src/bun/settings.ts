@@ -35,6 +35,7 @@ import { clampBeigeTone } from "../shared/beige-palette";
 import { harnessResponseStyleSetting } from "../shared/harness-response-style";
 import { coordinatorQuestions, topicsOn } from "../shared/coordinator-questions";
 import { ownHarnessOptedOut, recordOwnHarnessChoice } from "../shared/own-harness-opt-out";
+import { localNetworkOptedOut, recordLocalNetworkChoice } from "./local-network-opt-out";
 
 const log = createLogger("settings");
 
@@ -354,6 +355,7 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 			typeof d.remotePort === "number" && Number.isInteger(d.remotePort) && d.remotePort >= 1 && d.remotePort <= 65535
 				? d.remotePort
 				: undefined,
+		localNetworkAccess: typeof d.localNetworkAccess === "boolean" ? d.localNetworkAccess : undefined,
 		// Default-on beta toggle — an explicit false is the opt-out and must survive.
 		experimentalTerminalBidi:
 			typeof d.experimentalTerminalBidi === "boolean" ? d.experimentalTerminalBidi : undefined,
@@ -365,6 +367,7 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 			simplifiedMode: typeof d.simplifiedMode === "boolean" ? d.simplifiedMode : undefined,
 		}),
 		defaultAgentStock: d.defaultAgentStock === true ? true : undefined,
+		firstStartSkipped: d.firstStartSkipped === true ? true : undefined,
 		simplifiedModeSource: d.simplifiedModeSource === "fresh" ? "fresh" : "existing",
 		taskHeaderLayout: sanitizeTaskHeaderLayout(d.taskHeaderLayout),
 		// Default-on beta toggle — both booleans are stored, because an explicit
@@ -473,10 +476,12 @@ function withLaunchAccountsSidecar(raw: Record<string, unknown>): Record<string,
 	}
 }
 
-/** An older build's save drops an explicit "off" for dev3 Agent; its own file still has it. */
+/** An older build's save drops an explicit "off" for dev3 Agent or local network access; their own files still have it. */
 function withSidecars(settings: GlobalSettings): GlobalSettings {
-	const merged = withAutoExclusionsSidecar(settings);
-	return merged.experimentalOwnHarness === undefined && ownHarnessOptedOut(DEV3_HOME) ? { ...merged, experimentalOwnHarness: false } : merged;
+	const merged = { ...withAutoExclusionsSidecar(settings) };
+	if (merged.experimentalOwnHarness === undefined && ownHarnessOptedOut(DEV3_HOME)) merged.experimentalOwnHarness = false;
+	if (merged.localNetworkAccess === undefined && localNetworkOptedOut(DEV3_HOME)) merged.localNetworkAccess = false;
+	return merged;
 }
 
 export async function loadSettings(): Promise<GlobalSettings> {
@@ -539,6 +544,7 @@ export async function saveSettings(
 			renameSync(`${LAUNCH_ACCOUNTS_FILE}.tmp`, LAUNCH_ACCOUNTS_FILE);
 		}
 		recordOwnHarnessChoice(DEV3_HOME, settings.experimentalOwnHarness);
+		recordLocalNetworkChoice(DEV3_HOME, settings.localNetworkAccess);
 		// The settings.json copy stays for builds that read it but predate the sidecar.
 		const tempFile = `${SETTINGS_FILE}.tmp`;
 		// The legacy key keeps an older co-installed build's single toggle on only while both are on.

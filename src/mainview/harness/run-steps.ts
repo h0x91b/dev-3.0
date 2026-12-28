@@ -1,9 +1,9 @@
 import type { HarnessToolResult } from "../../shared/harness-conversation";
-import { SUBAGENT_TOOL } from "../../shared/harness-conversation";
+import { START_JOB_TOOL, SUBAGENT_TOOL } from "../../shared/harness-conversation";
 import { diffStat, type ToolState, toolSummary } from "./HarnessBlocks";
 
 /** What a call did, for a step's icon and for the words of "Read 3 files, searched twice". */
-export type CallKind = "edit" | "test" | "check" | "subagent" | "background" | "git" | "search" | "read" | "command" | "other";
+export type CallKind = "edit" | "test" | "check" | "subagent" | "background" | "git" | "search" | "read" | "command" | "job" | "other";
 
 export interface CallFacts {
 	name: string;
@@ -44,6 +44,7 @@ function bashKind(command: string): CallKind {
 
 export function callKind({ name, args, result }: Pick<CallFacts, "name" | "args" | "result">): CallKind {
 	if (name === SUBAGENT_TOOL) return "subagent";
+	if (name === START_JOB_TOOL) return "job";
 	if (name === "edit" || name === "write") return "edit";
 	if (name === "read") return "read";
 	if (name === "grep" || name === "find" || name === "ls") return "search";
@@ -52,7 +53,7 @@ export function callKind({ name, args, result }: Pick<CallFacts, "name" | "args"
 }
 
 /** The kind that names a step of several calls: what changed something first, plain reading last. */
-const RANK: readonly CallKind[] = ["edit", "test", "check", "subagent", "background", "git", "command", "other", "search", "read"];
+const RANK: readonly CallKind[] = ["job", "edit", "test", "check", "subagent", "background", "git", "command", "other", "search", "read"];
 export const leadKind = (calls: readonly CallFacts[]): CallKind | null => RANK.find((kind) => calls.some((call) => callKind(call) === kind)) ?? null;
 
 /**
@@ -83,6 +84,7 @@ export function callTarget({ name, args }: Pick<CallFacts, "name" | "args">): st
 	if (str(args.path) && (name === "read" || name === "edit" || name === "write")) return baseName(toolSummary(name, args));
 	if ((name === "grep" || name === "find") && str(args.pattern)) return toolSummary(name, { pattern: args.pattern });
 	if (name === "ls") return toolSummary(name, args);
+	if (name === START_JOB_TOOL && str(args.words)) return str(args.words);
 	if (name !== "bash") return name;
 	const parts = str(args.command).trim().split(/\s*(?:&&|\|\||;|\n)\s*/);
 	return toolSummary("bash", { command: parts.find((part) => part && !SETUP.test(part) && !/^\w+=\S*$/.test(part)) ?? parts[0] });
@@ -130,6 +132,6 @@ export function tally(calls: readonly CallFacts[]): { counts: Tally[]; tool: str
 	}
 	if (files.edit.size) counts.set("edit", files.edit.size);
 	if (files.read.size) counts.set("read", files.read.size);
-	const order: Tally["kind"][] = ["edit", "read", "search", "test", "check", "git", "command", "subagent", "other"];
+	const order: Tally["kind"][] = ["job", "edit", "read", "search", "test", "check", "git", "command", "subagent", "other"];
 	return { counts: order.flatMap((kind) => (counts.has(kind) ? [{ kind, count: counts.get(kind) as number }] : [])), tool: others.size === 1 ? [...others][0] : null };
 }

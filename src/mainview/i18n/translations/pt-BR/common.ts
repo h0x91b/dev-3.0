@@ -1069,6 +1069,7 @@ const common = {
 	"sessionPanel.queued_one": "{count} mensagem na fila",
 	"sessionPanel.queued_many": "{count} mensagens na fila",
 	"sessionPanel.queued_other": "{count} mensagens na fila",
+	"sessionPanel.jobFailed": "{task} parou por um erro",
 	"sessionPanel.nothingWaiting": "Nada está aguardando você",
 	"sessionPanel.loading": "Carregando…",
 	"sessionPanel.loadFailed": "Não foi possível carregar a conversa.",

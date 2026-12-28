@@ -281,13 +281,17 @@ Rules specific to this surface:
 - HelpCard is **read-only**: navigation links allowed, mutations forbidden.
 - HelpCard clamps to the viewport (`max-w-[calc(100vw-2rem)]`), honours `prefers-reduced-motion`, is keyboard-reachable (HelpSpot is a focusable button, `Enter` pins, `Esc` closes) and announced via `aria-describedby`/`role="dialog"` when pinned.
 
-#### 5.4a First run — help mode advertises itself — `Observed`
+#### 5.4a First run — three steps to a first job — `Observed`
 
 A new install is **never at zero projects** (first boot creates the Operations board), so the
-dashboard's zero-projects empty state is unreachable code. First run explains; it does not rescue.
-Evidence: [first-run-advertises-help-mode](../../decisions/2026/08/22/first-run-advertises-help-mode.md).
+dashboard's zero-projects empty state is unreachable code. First run gets the user to a result.
+Evidence: [first-start-in-three-steps](../../decisions/2026/12/28/first-start-in-three-steps.md).
 
-- The `?` earns attention **next to itself** — a dismissible callout on the header button until
+- **`FirstStartScreen` replaces the dashboard** until a first job runs: AI, folder, job, one Start. Only
+  where nobody ever added a project or a task; Skip is remembered, the strip keeps the way back. No git
+  words until a repository is picked; nothing is written before Start.
+
+- The `?` earns attention **next to itself**, never over the first start or its first job — a dismissible callout on the header button until
   closed once (`helpModeDiscovered`, one-way; `HELP_ATTRACTOR_SCREENS`). A screen's centre belongs
   to that screen's content, never to teaching.
 - Every substantial **modal carries its own help entry**: the header `?` is unreachable behind one,

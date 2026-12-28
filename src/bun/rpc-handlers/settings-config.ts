@@ -66,6 +66,8 @@ import { harnessReadinessFrom, settledStockDefault, withDev3Readiness } from "..
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { validateEnvMap } from "../../shared/env-text";
 import { gitInstalled } from "../git-binary";
+import { readFirstStart } from "../first-start";
+import type { FirstStart } from "../../shared/first-start";
 import { livesOnGitHub } from "../github-project";
 import { GIT_MISSING_ERROR, GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, isTaskWorking, normalizeProjectName, PROJECT_NAME_MAX_LENGTH, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
 
@@ -463,6 +465,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		externalApps: externalAppsToStore(params.externalApps),
 		simplifiedModeSource: stored.simplifiedModeSource,
 		defaultAgentStock: stored.defaultAgentStock && sameDefaultAgent(stored, params) ? true : undefined,
+		firstStartSkipped: stored.firstStartSkipped,
 		analyticsDistinctId: stored.analyticsDistinctId ?? params.analyticsDistinctId,
 		// The payload's own toggles win; a snapshot from before the split carries only the
 		// legacy key, so the stored toggles stand in for it rather than being reseeded.
@@ -484,6 +487,10 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		experimentalOwnHarness: typeof params.experimentalOwnHarness === "boolean"
 			? params.experimentalOwnHarness
 			: stored.experimentalOwnHarness,
+		// Same reason: a page older than the switch must not put the app back on the network.
+		localNetworkAccess: typeof params.localNetworkAccess === "boolean"
+			? params.localNetworkAccess
+			: stored.localNetworkAccess,
 	};
 	await saveSettings(next);
 	await applyOwnHarnessSetting(ownHarnessOn(next), getPushMessage());
@@ -534,6 +541,13 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		});
 	}
 	getPushMessage()?.("globalSettingsUpdated", next);
+	if ((stored.localNetworkAccess !== false) !== (next.localNetworkAccess !== false)) {
+		const { applyLocalNetworkAccess } = await import("../remote-access-server");
+		// The rebind cuts every browser connection, so this save's own answer leaves first.
+		setTimeout(() => {
+			applyLocalNetworkAccess().catch((err) => log.error("Failed to apply local network access", { error: String(err) }));
+		}, 250);
+	}
 	log.info("← saveGlobalSettings done");
 }
 
@@ -1231,6 +1245,18 @@ async function checkHarnessReadiness(): Promise<HarnessReadinessReport> {
 	return report;
 }
 
+async function getFirstStart(): Promise<FirstStart> {
+	return readFirstStart(await settleStockDefaultAgent(), checkHarnessReadiness);
+}
+
+function setFirstStartSkipped(params: { skipped: boolean }): Promise<void> {
+	return serializeSettingsWrite(async () => {
+		const next: GlobalSettings = { ...await loadSettings(), firstStartSkipped: params.skipped || undefined };
+		await saveSettings(next);
+		getPushMessage()?.("globalSettingsUpdated", next);
+	});
+}
+
 async function setAgentBinaryPath(params: { agentId: string; path: string }): Promise<void> {
 	log.info("-> setAgentBinaryPath", params);
 	if (!existsSync(params.path)) {
@@ -1367,6 +1393,8 @@ export const settingsConfigHandlers = {
 	setCustomBinaryPath,
 	checkAgentAvailability,
 	checkHarnessReadiness,
+	getFirstStart,
+	setFirstStartSkipped,
 	setAgentBinaryPath,
 	clearAgentBinaryPath,
 	setTmuxTheme,

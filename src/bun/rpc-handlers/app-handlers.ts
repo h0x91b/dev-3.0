@@ -19,6 +19,8 @@ import * as spacesData from "../spaces-data";
 import { pushSpacesUpdated } from "./spaces";
 import * as git from "../git";
 import { gitInstalled } from "../git-binary";
+import { inspectPickedFolder, makeSampleFolder } from "../first-start";
+import type { FirstJobStart } from "../../shared/first-start";
 import * as pty from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
 import { loadSettings } from "../settings";
@@ -511,6 +513,21 @@ async function addProjectImpl(
 	} catch (err) {
 		log.error("addProject failed", { error: String(err), params });
 		return { ok: false, error: String(err) };
+	}
+}
+
+/** The first start's one button: the folder joins dev3 only now, then the job runs. A second try finds the folder already there. */
+async function startFirstJob(params: { path: string; ask: string; coordinatorTitle: string }): Promise<FirstJobStart> {
+	const folder = await inspectPickedFolder(params.path);
+	if (!folder.ok) return { ok: false, error: `This folder cannot be used: ${folder.reason}` };
+	const added = await addProjectImpl({ path: params.path, ...(folder.kind === "folder" ? { gitWorkflow: false } : {}) });
+	if (!added.ok) return { ok: false, error: added.error };
+	const project = folder.kind === "folder" ? { ...added.project, ...await data.updateProject(added.project.id, { askBeforeChanges: true }) } : added.project;
+	try {
+		return { ok: true, project, given: await (await import("../coordinator-jobs")).giveJob({ projectId: project.id, ask: params.ask, coordinatorTitle: params.coordinatorTitle }) };
+	} catch (error) {
+		log.error("The first job did not start", { projectId: project.id, error: String(error) });
+		return { ok: false, error: error instanceof Error ? error.message : String(error) };
 	}
 }
 
@@ -1281,6 +1298,9 @@ export const appHandlers = {
 	listAgentSkills,
 	addProject: (params: { path: string; name?: string; gitWorkflow?: boolean; autoConfigure?: boolean; boardCopy?: boolean }) => addProjectImpl(params, { offerGitInit: true }),
 	restoreBoardCopy: (params: { projectId: string }) => restoreBoardCopy(params.projectId),
+	inspectPickedFolder: (params: { path: string }) => inspectPickedFolder(params.path),
+	makeSampleFolder,
+	startFirstJob,
 	createSandboxProject,
 	addVirtualProject,
 	cloneAndAddProject,

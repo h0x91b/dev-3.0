@@ -47,7 +47,7 @@ const TASK_BACKUPS_DIR = "tasks-backups";
 const TASK_BACKUP_RETENTION_HOURS = 72;
 // `name` is display-only: `path` is deliberately absent, so a rename never moves
 // a data dir, worktree dir or slug (AGENTS.md on-disk invariants).
-type ProjectUpdates = Partial<Pick<Project, "name" | "setupScript" | "setupScriptLaunchMode" | "devScript" | "cleanupScript" | "defaultBaseBranch" | "githubAuthHost" | "githubAuthLogin" | "clonePaths" | "extraClonePaths" | "labels" | "customColumns" | "columnOrder" | "autoReviewEnabled" | "peerReviewEnabled" | "sparseCheckoutEnabled" | "sparseCheckoutPaths" | "extraFolders" | "builtinColumnAgents" | "customStatusLabels" | "sensitive" | "autoAccountExclusions" | "gitWorkflow" | "reviewModePrompt" | "coordinatorPrompt" | "artifactTemplate" | "artifactTemplatePath" | "env" | "conversationImportOfferedAt" | "boardCopy" | "boardCopyMessages" | "storageRoot">>;
+type ProjectUpdates = Partial<Pick<Project, "name" | "setupScript" | "setupScriptLaunchMode" | "devScript" | "cleanupScript" | "defaultBaseBranch" | "githubAuthHost" | "githubAuthLogin" | "clonePaths" | "extraClonePaths" | "labels" | "customColumns" | "columnOrder" | "autoReviewEnabled" | "peerReviewEnabled" | "sparseCheckoutEnabled" | "sparseCheckoutPaths" | "extraFolders" | "builtinColumnAgents" | "customStatusLabels" | "sensitive" | "autoAccountExclusions" | "gitWorkflow" | "askBeforeChanges" | "reviewModePrompt" | "coordinatorPrompt" | "artifactTemplate" | "artifactTemplatePath" | "env" | "conversationImportOfferedAt" | "boardCopy" | "boardCopyMessages" | "storageRoot">>;
 
 type BoardChangeListener = (projectId: string | null) => void;
 const boardChangeListeners = new Set<BoardChangeListener>();
@@ -354,6 +354,11 @@ export async function backupProjectsHourly(now: Date = new Date()): Promise<void
 export async function loadProjects(): Promise<Project[]> {
 	const all = await rawLoadAllProjects();
 	return all.filter((p) => !p.deleted);
+}
+
+/** Whether anybody added a project here, removed ones included. Throws when the list cannot be read. */
+export async function everAddedProject(): Promise<boolean> {
+	return (await rawLoadAllProjects({ strict: true })).length > 0;
 }
 
 export async function saveProjects(projects: Project[]): Promise<void> {

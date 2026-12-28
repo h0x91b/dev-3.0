@@ -22,7 +22,8 @@ import type { ShellFlavor } from "../../shared/posix-shell";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { invalidateAvailableApps } from "../hooks/useAvailableApps";
 import { useDebouncedCallback } from "../hooks/useDebouncedCallback";
-import { api } from "../rpc";
+import { api, isElectrobun } from "../rpc";
+import { describeAccessPath } from "../utils/accessPath";
 import { openFolderPicker } from "../folder-picker";
 import { applyBeigeTone, applyThemeToDocument, getInitialThemeState, hostBeigeTone, readBeigeTone, saveBeigeTone, getWindowInjectedThemeState } from "../theme-bootstrap";
 import type { BeigeTone } from "../../shared/beige-palette";
@@ -737,6 +738,27 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleLocalNetworkAccessToggle = useCallback(
+		async (enabled: boolean) => {
+			// A page opened over the local network is about to cut itself off; a public-link page reconnects.
+			const path = describeAccessPath(window.location.hostname).kind;
+			if (!enabled && !isElectrobun && path !== "local" && path !== "tunnel") {
+				const ok = await confirm({
+					title: t("settings.localNetworkAccessConfirmTitle"),
+					message: t("settings.localNetworkAccessConfirmMessage"),
+					confirmLabel: t("settings.localNetworkAccessConfirmLabel"),
+					danger: true,
+				});
+				if (!ok) return;
+			}
+			persistSettingChange(
+				{ localNetworkAccess: enabled },
+				{ tracking: { setting: "local_network_access", value: enabled ? "on" : "off" } },
+			);
+		},
+		[persistSettingChange, t],
+	);
+
 	const handleDigitsFollowSpacesToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange(
@@ -1214,6 +1236,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleStatusLineShowAccountToggle,
 		handleStatusLineHideUsageToggle,
 		handleRemotePortChange,
+		handleLocalNetworkAccessToggle,
 		handleRemoteAutoFullscreenToggle,
 		handleRemoteConfirmTabCloseToggle,
 		handleRemoteSilentUpdateToggle,
