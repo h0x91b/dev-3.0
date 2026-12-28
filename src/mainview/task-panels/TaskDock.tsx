@@ -525,7 +525,7 @@ function PanelTitle({ def, taskId, title }: { def: TaskPanelDef; taskId: string;
 
 function BadgedTitle({ def, taskId, title }: { def: TaskPanelDef; taskId: string; title: string }) {
 	const t = useT();
-	const count = useSyncExternalStore(def.badge!.subscribe, () => panelBadgeCount(def, taskId));
+	const count = useSyncExternalStore(def.badge!.subscribe, () => panelBadgeCount(def, taskId, def.badge));
 	const news = useSyncExternalStore(def.badge!.subscribe, () => panelBadgeCount(def, taskId, def.badge!.dot));
 	const said = [count > 0 && badgeLabel(def.badge!, t, count), news > 0 && badgeLabel(def.badge!.dot!, t, news)].filter(Boolean).join(", ");
 	return (
@@ -559,7 +559,7 @@ function useBadgeTotal(taskId: string, panels: readonly TaskPanelDef[]): { waiti
 		return () => offs.forEach((off) => off());
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- resubscribe when the badged panels change
 	}, [key]);
-	const waiting = useSyncExternalStore(subscribe, () => badged.current.reduce((sum, def) => sum + panelBadgeCount(def, taskId), 0));
+	const waiting = useSyncExternalStore(subscribe, () => badged.current.reduce((sum, def) => sum + panelBadgeCount(def, taskId, def.badge), 0));
 	const news = useSyncExternalStore(subscribe, () =>
 		badged.current
 			.flatMap((def) => {

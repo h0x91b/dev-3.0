@@ -4,6 +4,7 @@
  * decisions/2026/12/24/coordinator-topics.md
  */
 import { MAX_DISCUSSION_TEXT_CHARS, MAX_TOPIC_ACTION_CHARS, MAX_TOPIC_TITLE_CHARS, type TopicTurn } from "../../shared/harness-discussions";
+import { keepActive } from "./active-tools";
 import type { ReportedDecision } from "./decision-tool";
 import type { OwnTaskDetails } from "./own-task-tool";
 import type { TaskAnswer } from "./task-question-tool";
@@ -12,7 +13,7 @@ import type { ExtensionFactory } from "./turn";
 export const MANAGE_TOPIC_TOOL = "manage_topic";
 export const SETTLE_QUESTION_TOOL = "settle_question";
 export const MIN_SETTLE_QUOTE_CHARS = 2;
-export const MAX_SETTLED_QUESTIONS = 8;
+export const MAX_SETTLE_IDS = 8;
 /** The host reads and appends to one ledger: silence means it is broken. */
 export const TOPIC_CALL_TIMEOUT_MS = 30_000;
 
@@ -63,7 +64,7 @@ const MANAGE_PARAMETERS = {
 			required: ["reason", "where", "todo"],
 			additionalProperties: false,
 		},
-		event: { type: "string", minLength: 1, description: "Only with action: the task_watch event it waits on, as ref#id@version (approval, open prompt, failed launch or exited agent). dev3 then closes the topic once it is over" },
+		event: { type: "string", minLength: 1, description: "Only with action: the task_watch event it waits on, as ref#id@version (open prompt, failed launch or exited agent). dev3 then closes the topic once it is over" },
 	},
 	additionalProperties: false,
 } as const;
@@ -71,7 +72,7 @@ const MANAGE_PARAMETERS = {
 const SETTLE_PARAMETERS = {
 	type: "object",
 	properties: {
-		questionIds: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: MAX_SETTLED_QUESTIONS, description: "The questionIds ask_user returned. Several only when the words clearly decide each" },
+		questionIds: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: MAX_SETTLE_IDS, description: "The questionIds ask_user returned. Several only when the words clearly decide each" },
 		answer: { type: "string", minLength: MIN_SETTLE_QUOTE_CHARS, description: "The user's exact words that decide them, copied from their message. One or two words must be their whole message, or typed in the question's topic. Several questions need at least three words" },
 	},
 	required: ["questionIds", "answer"],
@@ -85,6 +86,10 @@ export function topicExtension(host: HarnessTopicHost): ExtensionFactory {
 		return { content: [{ type: "text" as const, text: reply.text }], details: {} };
 	};
 	return (pi) => {
+		pi.on("before_agent_start", async () => {
+			keepActive(pi, MANAGE_TOPIC_TOOL, SETTLE_QUESTION_TOOL);
+			return undefined;
+		});
 		pi.registerTool({
 			name: MANAGE_TOPIC_TOOL,
 			label: "Manage a topic",
@@ -98,7 +103,8 @@ export function topicExtension(host: HarnessTopicHost): ExtensionFactory {
 				"When a message bears on open topics, file its words there with quote and next: one call per topic, each with only the words about it.",
 				"Close a topic once its matter is settled, even if the work goes on: the task was created, the choice was made, the request was withdrawn.",
 				"Use text to bring news the user waits for into its topic. Never for agents' traffic or progress.",
-				"An action only the user can take is a topic with action, plus event when task_watch shows one. A permission question of a dev3 Agent task already shows as a card in this chat, so it needs no topic; terminal prompts do. A finished or idle agent is no action. Their words grant no real approval: say where to grant it. Close it when done or withdrawn, not when seen.",
+				"An action only the user can take is a topic with action, plus event when task_watch shows one. Their words grant no real approval: say where to grant it. Close it when done or withdrawn, not when seen.",
+				"A dialog dev3 shows the user itself, such as confirming a completion or a start, or a dev3 Agent task's permission card, needs no topic, text there or question; what must be decided around it does: how to start a task, why it could not be completed. Terminal prompts need a topic; a finished task is no matter, a finished or idle agent no action.",
 				NEXT_GUIDELINE,
 			],
 			executionMode: "sequential",

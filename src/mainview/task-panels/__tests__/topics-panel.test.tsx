@@ -6,7 +6,7 @@ import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import type { HarnessConversation, HarnessQuestion, HarnessQuestions } from "../../../shared/harness-conversation";
 import type { HarnessDiscussion } from "../../../shared/harness-discussions";
 import type { Project, Task } from "../../../shared/types";
-import { decisionCount, resetDecisionCounts, setTopicsChat, topicCount } from "../../harness/decision-count";
+import { decisionCount, resetDecisionCounts, setTopicsChat, topicCount, unreadAnswerTopics } from "../../harness/decision-count";
 import { _resetDiscussionStore, keepReplyDraft, markDiscussionSeen, replyDraftOf } from "../../harness/discussion-store";
 import { _resetTopicStore, openTopic, setCoordinatorQuestions } from "../../harness/topic-store";
 import { coordinatorTopics, waitingTopicCount } from "../../harness/topics";
@@ -144,6 +144,17 @@ describe("replying to a question", () => {
 		expect(screen.getByTestId("topic-send")).toBeEnabled();
 	});
 
+	it("keeps a topic that waits on a watched event where For you counts it", async () => {
+		const user = userEvent.setup();
+		const linked = thread({ action: { reason: "A review is asked", where: "GitHub", todo: "Approve it", linked: true } });
+		await show([linked]);
+		await user.type(screen.getByTestId("topic-field"), "On it{Enter}");
+		await waitFor(() => expect(screen.getByTestId("topic-field")).toHaveValue(""));
+		expect(shownCards()).toEqual(["d-1"]);
+		expect(screen.getByTestId("topic-filter-user")).toHaveTextContent("For you1");
+		expect(screen.getByTestId("topic-filter-agent")).toHaveTextContent("In progress0");
+	});
+
 	it("takes the words as the answer of a question without options", async () => {
 		const user = userEvent.setup();
 		await show([thread()], { open: [question({ options: [] })], settled: [] });
@@ -173,6 +184,50 @@ describe("replying to a question", () => {
 		expect(within(card("d-1")).getByTestId("question-recorded")).toBeInTheDocument();
 		await user.click(within(card("d-1")).getByTestId("question-source"));
 		await waitFor(() => expect(card("d-2")).toHaveFocus());
+	});
+
+	const several = (): HarnessQuestions => ({ open: [question(), question({ id: "q2", toolCallId: "c2", options: ["Write them", "Later"] }), question({ id: "q3", toolCallId: "c3", options: ["Ship it", "Hold"] })], settled: [] });
+	const radio = (name: RegExp) => screen.getByRole("radio", { name });
+	const answered = () => request.answerHarnessQuestion.mock.calls.map(([params]) => [params.questionId, params.option, params.text]);
+
+	it("answers every picked question with one press and sends the shared words as a message of the topic", async () => {
+		const user = userEvent.setup();
+		await show([thread()], several());
+		await user.click(radio(/Write them/));
+		await user.click(radio(/Open it/));
+		await user.type(screen.getByTestId("topic-field"), "Both by Friday{Enter}");
+		await waitFor(() => expect(screen.getByTestId("topic-field")).toHaveValue(""));
+		expect(answered()).toEqual([["q1", 0, undefined], ["q2", 0, undefined]]);
+		expect(request.replyHarnessDiscussion).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ discussionId: "d-1", text: "Both by Friday" }));
+		expect(toast.success).toHaveBeenCalledTimes(1);
+		expect(radio(/Ship it/)).not.toBeChecked();
+	});
+
+	it("ties the words to no question when only one of several is picked", async () => {
+		const user = userEvent.setup();
+		await show([thread()], several());
+		await user.click(radio(/Write them/));
+		await user.type(screen.getByTestId("topic-field"), "Why both?{Enter}");
+		await waitFor(() => expect(screen.getByTestId("topic-field")).toHaveValue(""));
+		expect(answered()).toEqual([["q2", 0, undefined]]);
+		expect(request.replyHarnessDiscussion).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "Why both?" }));
+	});
+
+	it("keeps the pick and the words of an answer that failed, and sends only that one again", async () => {
+		const user = userEvent.setup();
+		await show([thread()], several());
+		request.answerHarnessQuestion.mockResolvedValueOnce({ answered: true }).mockRejectedValueOnce(new Error("refused"));
+		await user.click(radio(/Open it/));
+		await user.click(radio(/Write them/));
+		await user.type(screen.getByTestId("topic-field"), "Soon{Enter}");
+		await screen.findByRole("alert");
+		expect(radio(/Open it/)).not.toBeChecked();
+		expect(radio(/Write them/)).toBeChecked();
+		expect(screen.getByTestId("topic-field")).toHaveValue("Soon");
+		expect(request.replyHarnessDiscussion).not.toHaveBeenCalled();
+		await user.click(screen.getByTestId("topic-send"));
+		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(1));
+		expect(answered().map(([id]) => id)).toEqual(["q1", "q2", "q2"]);
 	});
 
 	it("closes a waiting question only after a second click", async () => {
@@ -301,11 +356,14 @@ describe("the list", () => {
 		await user.click(screen.getByTestId("topic-filter-finished"));
 		await user.click(await screen.findByTestId("topic-row"));
 		expect(screen.getByTestId("topic-unread-dot")).toBeInTheDocument();
+		expect(unreadAnswerTopics("t1")).toEqual(["d-1"]);
 		first.unmount();
 		// The tab comes back to the same opened card.
 		seen((target) => target.getAttribute("data-testid") === "topic-message");
 		await show([closed]);
 		await waitFor(() => expect(screen.queryByTestId("topic-unread-dot")).toBeNull());
+		// The Topics tab's dot follows the read, without a push from the host.
+		expect(unreadAnswerTopics("t1")).toEqual([]);
 		vi.unstubAllGlobals();
 	});
 

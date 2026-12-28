@@ -4,6 +4,7 @@
  * decisions/2026/12/27/a-childs-question-goes-to-its-coordinator.md
  */
 import { DECISION_KINDS, type DecisionKind, parseDecisionKinds } from "../../shared/coordinator-autonomy";
+import { keepActive } from "./active-tools";
 import { MAX_SHEET_ITEMS } from "./ask-user";
 import { MIN_SETTLE_QUOTE_CHARS, type HarnessTopicHost } from "./topic-tool";
 import type { ExtensionFactory } from "./turn";
@@ -55,6 +56,10 @@ function taskAnswer(params: AnswerParams): TaskAnswer {
 
 export function taskQuestionExtension(host: HarnessTopicHost): ExtensionFactory {
 	return (pi) => {
+		pi.on("before_agent_start", async () => {
+			keepActive(pi, ANSWER_TASK_QUESTION_TOOL);
+			return undefined;
+		});
 		pi.registerTool({
 			name: ANSWER_TASK_QUESTION_TOOL,
 			label: "Answer a task's question",

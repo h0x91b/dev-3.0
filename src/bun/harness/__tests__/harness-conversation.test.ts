@@ -1854,9 +1854,9 @@ describe("a coordinator's topics", () => {
 	const topicIdOf = (reply: HarnessTopicReply) => /d-[0-9a-f]{8}/.exec(reply.ok ? reply.text : "")?.[0] as string;
 	const thread = async (conversations: HarnessConversations, id: string) => (await conversations.conversation(project, task)).discussions?.find((each) => each.id === id);
 
-	/** Task Watch over one watched task with a pending approval, which `over` ends. */
+	/** Task Watch over one watched task with an open prompt, which `over` ends, and a dialog dev3 shows itself. */
 	const watching = () => {
-		let events = [{ id: "approval:launch", version: "r-1" }];
+		let events = [{ id: "prompt", version: "r-1" }, { id: "approval:launch", version: "r-1" }];
 		let changed: (change: TopicEventChange) => void = () => {};
 		const topicEvents = createTopicEvents({
 			watched: async () => [{ ref: "seq:4", projectId: "p1", taskId: "t4", conditions: events.map((event) => ({ ...event, actionable: true })) }],
@@ -1877,14 +1877,19 @@ describe("a coordinator's topics", () => {
 		const { topicEvents, over } = watching();
 		const { conversations } = coordinator(undefined, true, { topicEvents });
 		await conversations.send(project, task, "work");
-		expect(await actionTopic("other", "<seq:9>#approval:launch@r-1")).toMatchObject({ ok: false });
-		const id = topicIdOf(await actionTopic("watched", "<seq:4>#approval:launch@r-1"));
+		expect(await actionTopic("other", "<seq:9>#prompt@r-1")).toMatchObject({ ok: false });
+		expect(await actionTopic("dialog", "<seq:4>#approval:launch@r-1")).toMatchObject({ ok: false });
+		const id = topicIdOf(await actionTopic("watched", "<seq:4>#prompt@r-1"));
 		expect(await topicTo({ action: "manage", toolCallId: "close", topicId: id, close: true })).toMatchObject({ ok: false });
 		await conversations.discussionMessage(project, task, { discussionId: id, text: "approved", messageId: randomUUID() });
 		await vi.waitFor(() => expect(steered).toHaveLength(1));
 		takeSteer(steered[0].id);
-		expect(await thread(conversations, id)).toMatchObject({ turn: "user", action });
+		expect(await thread(conversations, id)).toMatchObject({ turn: "user", action: { ...action, linked: true } });
 		over();
+		// Their message has no answer yet: longer than the closer waits before it looks.
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect((await thread(conversations, id))?.resolvedAt).toBeUndefined();
+		expect(await discussTo({ toolCallId: "r1", discussionId: id, text: "Seen.", next: "none" })).toMatchObject({ ok: true, text: expect.stringContaining("stays with the user") });
 		await vi.waitFor(async () => expect(await thread(conversations, id)).toMatchObject({ resolvedBy: "dev3", turn: "none" }));
 		// Kept to be read, it is no action any more.
 		expect((await thread(conversations, id))?.action).toEqual({ ...action, over: true });
@@ -1896,17 +1901,50 @@ describe("a coordinator's topics", () => {
 		const { conversations } = coordinator(undefined, true, { topicEvents: watching().topicEvents });
 		await conversations.send(project, task, "Drop the review if it stalls");
 		vi.setSystemTime(Date.now() + 1_000);
-		const id = topicIdOf(await actionTopic("linked", "<seq:4>#approval:launch@r-1"));
+		const id = topicIdOf(await actionTopic("linked", "<seq:4>#prompt@r-1"));
 		const change = (toolCallId: string, more: object) => topicTo({ action: "manage", toolCallId, topicId: id, ...more });
 		const unlinked = { next: "user" as const, userAction: action };
 		expect(await change("old", { quote: "Drop the review", close: true })).toMatchObject({ ok: false });
 		expect(await change("unlink", unlinked)).toMatchObject({ ok: false });
-		expect(await change("retext", { ...unlinked, event: "seq:4#approval:launch@r-1" })).toMatchObject({ ok: true });
+		expect(await change("retext", { ...unlinked, event: "seq:4#prompt@r-1" })).toMatchObject({ ok: true });
 		vi.setSystemTime(Date.now() + 1_000);
 		await conversations.steer(project, task, "Forget that review");
 		takeSteer(steered[0].id);
+		// One or two words end it only as their whole message.
+		expect(await change("short", { quote: "that review", close: true })).toMatchObject({ ok: false });
+		// next "none" never ends a pending one, whatever it quotes.
+		expect(await change("none", { quote: "Forget that review", next: "none" })).toMatchObject({ ok: false });
 		expect(await change("new", { ...unlinked, quote: "Forget that review" })).toMatchObject({ ok: true });
 		expect((await thread(conversations, id))?.action).toEqual(action);
+		// Words typed in the topic close a linked action too, once the agent read them.
+		expect(await change("again", { ...unlinked, event: "seq:4#prompt@r-1" })).toMatchObject({ ok: true });
+		vi.setSystemTime(Date.now() + 1_000);
+		await conversations.discussionMessage(project, task, { discussionId: id, text: "Cancel the review", messageId: randomUUID() });
+		await vi.waitFor(() => expect(steered).toHaveLength(2));
+		takeSteer(steered[1].id);
+		await discussTo({ toolCallId: "r1", discussionId: id, text: "Cancelling.", next: "agent" });
+		expect(await change("typed", { quote: "Cancel the review", close: true })).toMatchObject({ ok: true });
+		expect(await thread(conversations, id)).toMatchObject({ resolvedBy: "agent" });
+		release();
+		await ended(1);
+	});
+
+	it("opens a topic the user closed under a reply that still waits for someone", async () => {
+		const { conversations } = coordinator();
+		await conversations.send(project, task, "work");
+		const id = topicIdOf(await actionTopic("late"));
+		await conversations.discussionMessage(project, task, { discussionId: id, text: "Why?", messageId: randomUUID() });
+		await vi.waitFor(() => expect(steered).toHaveLength(1));
+		takeSteer(steered[0].id);
+		await conversations.resolveDiscussion(project, task, id, true);
+		await discussTo({ toolCallId: "r1", discussionId: id, text: "Because.", next: "none" });
+		expect((await thread(conversations, id))?.resolvedAt).toBeDefined();
+		await discussTo({ toolCallId: "r2", discussionId: id, text: "Which one?", next: "user" });
+		const reopened = await thread(conversations, id);
+		expect(reopened).toMatchObject({ turn: "user" });
+		expect(reopened?.resolvedAt).toBeUndefined();
+		// Not the user's Undo: the action they put away stays away.
+		expect(reopened?.action).toBeUndefined();
 		release();
 		await ended(1);
 	});

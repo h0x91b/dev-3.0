@@ -234,9 +234,9 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		const hold = held.current;
 		const field = hold && !hold.node.isConnected && hold.node instanceof HTMLTextAreaElement ? hold.node : null;
 		const gone = field?.closest("[data-topic]")?.getAttribute("data-topic");
-		if (gone) {
+		if (field && gone) {
 			const into = holder(gone);
-			if (into !== gone) return follow(into);
+			if (into !== gone) return follow(into, field);
 			const topic = byKey.get(gone)?.topic;
 			// Sent or closed by the user himself, it just leaves.
 			if (topic && hold?.focused && !acts.current.has(gone) && replyDraftOf(taskId, topicDraftKey(gone, topic.discussion))?.text.trim()) return follow(gone, field);
@@ -316,7 +316,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 	const follow = (key: string, from?: HTMLTextAreaElement) => {
 		view.current = key;
 		const place = byKey.get(key)?.place;
-		const to = view.filter === "finished" || place === "none" ? "finished" : place === "agent" ? "agent" : "user";
+		const to = place === "none" ? "finished" : place === "agent" ? "agent" : "user";
 		if (to === "finished") view.opened.add(key);
 		if (view.filter !== to) {
 			view.filter = to;
@@ -328,7 +328,10 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 			const node = cards.current.get(key);
 			node?.scrollIntoView?.({ block: "nearest" });
 			const field = focusReply(node);
-			if (from) field?.setSelectionRange(from.selectionStart, from.selectionEnd, from.selectionDirection);
+			if (!from || !field) return;
+			// A merged topic's own unsent words stand above the ones that came over.
+			const above = field.value.length - from.value.length;
+			field.setSelectionRange(from.selectionStart + above, from.selectionEnd + above, from.selectionDirection);
 		});
 	};
 	/** The card opens where its row is, and nothing above it moves. */
@@ -411,7 +414,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 							data-testid={`topic-filter-${value}`}
 						>
 							<span className="truncate">{t(label)}</span>
-							{unread && <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${filter === value ? "bg-white" : "bg-accent"}`} data-testid="topic-unread-dot" />}
+							{unread && <span aria-hidden className={`size-1.5 shrink-0 rounded-full bg-current ${filter === value ? "" : "text-accent"}`} data-testid="topic-unread-dot" />}
 							<span className="shrink-0 tabular-nums opacity-80">{value === "finished" ? finishedCount : count(value)}</span>
 							{unread && <span className="sr-only">{t("topics.unreadAnswers")}</span>}
 						</button>

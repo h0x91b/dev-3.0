@@ -25,6 +25,7 @@ import { dropDiscussionPreviews, endDiscussionPreviews, followDiscussionPreviews
 import { forUser, pendingDecisions, publishDecisionCount } from "./decision-count";
 import { useTaskApprovals } from "./task-approvals";
 import { useWaitingCards } from "./waiting-cards";
+import { subscribeReads } from "./discussion-store";
 import { coordinatorQuestionsNow, useCoordinatorQuestions } from "./topic-store";
 import { unreadAnswers, waitingTopicCount } from "./topics";
 
@@ -557,7 +558,9 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	useEffect(() => {
 		if (state.status !== "ready") return;
 		const { conversation } = state;
-		publishDecisionCount(taskId, pendingDecisions(conversation) + waitingCards, forUser(conversation.questions.open).length, waitingTopicCount(conversation), unreadAnswers(taskId, conversation));
+		const publish = () => publishDecisionCount(taskId, pendingDecisions(conversation) + waitingCards, forUser(conversation.questions.open).length, waitingTopicCount(conversation), unreadAnswers(taskId, conversation));
+		publish();
+		return subscribeReads(publish);
 	}, [state, taskId, waitingCards, questionsShow]);
 
 	const setMode = useCallback(async (mode: Dev3Mode) => {

@@ -199,11 +199,19 @@ export function discussionUnread(taskId: string, discussion: HarnessDiscussion):
 	return discussion.messages.slice(all().get(replyKey(taskId, discussion.id))?.seen ?? 0).some((message) => message.from === "agent");
 }
 
+const readers = new Set<() => void>();
+/** A thread was read further: what waits for the user may have changed. */
+export function subscribeReads(onRead: () => void): () => void {
+	readers.add(onRead);
+	return () => readers.delete(onRead);
+}
 export function markDiscussionSeen(projectId: string, taskId: string, discussion: HarnessDiscussion): void {
 	const last = discussion.messages[discussion.messages.length - 1]?.at;
 	if (!last || (discussion.readTo ?? "") >= last) return;
-	if ((readMark(taskId, discussion) ?? "") < last) readHere.set(readKey(taskId, discussion), last);
+	const further = (readMark(taskId, discussion) ?? "") < last;
+	if (further) readHere.set(readKey(taskId, discussion), last);
 	tellHost(projectId, taskId, discussion);
+	if (further) for (const reader of readers) reader();
 }
 
 /** One request per thread at a time. A failed one is silent, and the next showing sends again. */

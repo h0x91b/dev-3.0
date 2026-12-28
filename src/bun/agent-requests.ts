@@ -653,15 +653,6 @@ export function joinAgentRequest(
 	return { requestId: entry.requestId, decision: entry.decision };
 }
 
-type ResolvedListener = (taskIds: string[]) => void;
-const resolvedListeners = new Set<ResolvedListener>();
-
-/** Told of every settled request, a declined or voided one too: the task it was about, and the one that asked. */
-export function onAgentRequestResolved(listener: ResolvedListener): () => void {
-	resolvedListeners.add(listener);
-	return () => resolvedListeners.delete(listener);
-}
-
 /**
  * Resolve a pending request with the user's decision. Returns false if the
  * request is unknown/expired — or of another kind than the dialog answering it,
@@ -708,14 +699,6 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 		requestId,
 		approved: decision.approved,
 	});
-	const requester = entry.dialog?.requester?.taskId;
-	for (const listener of resolvedListeners) {
-		try {
-			listener(requester ? [entry.taskId, requester] : [entry.taskId]);
-		} catch (error) {
-			log.warn("A resolved-request listener failed", { error: String(error) });
-		}
-	}
 	return true;
 }
 

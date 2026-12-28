@@ -18,7 +18,7 @@ export interface TopicEventChange {
 }
 
 /** `gone`: the request is over. `unknown`: it could not be read. `absent`: not pending, yet nothing for dev3 to
- * close on: never seen here, or another prompt is open on that task. */
+ * close on: a prompt never seen here, or another one open on that task. */
 export type TopicEventState = "present" | "absent" | "gone" | "unknown";
 
 export interface TopicEvents {
@@ -39,19 +39,18 @@ export interface TopicEventReaders {
 	onChange: TopicEvents["onChange"];
 }
 
-/** Approvals and prompts live in this process's memory: the other events come from the stored task. */
-const inMemory = (id: string) => id === "prompt" || id.startsWith("approval:");
-const linkable = (id: string) => inMemory(id) || id === "launch-failed" || id === "agent-exited";
+const linkable = (id: string) => id === "prompt" || id === "launch-failed" || id === "agent-exited";
 const eventKey = ({ projectId, taskId, id, version }: LedgerTopicEvent) => `${projectId}:${taskId}#${id}@${version}`;
 
 export function createTopicEvents(readers: TopicEventReaders): TopicEvents {
-	/** Events this process has seen present: only then does their absence mean an approval or a prompt is over. */
+	/** Events this process has seen present. Prompts live in its memory: only then does absence mean one is over. */
 	const seen = new Set<string>();
 	return {
 		async link(parentId, token) {
 			const [, ref, id, version] = /^<?([^<>#\s]+)>?#([^#\s]+)@([^@\s]+)$/.exec(token.trim()) ?? [];
 			if (!ref) return { error: "event is ref#id@version, as task_watch prints them" };
-			if (!linkable(id)) return { error: "Only an approval, an open prompt, a failed launch or an exited agent can be waited on" };
+			if (id.startsWith("approval:")) return { error: "dev3 shows that dialog to the user itself, so it needs no topic" };
+			if (!linkable(id)) return { error: "Only an open prompt, a failed launch or an exited agent can be waited on" };
 			// Variants share a ref: task_watch also prints one as `seq:12-2`.
 			const named = (await readers.watched(parentId)).filter((each) => each.ref === ref || `${each.ref}-${each.variantIndex}` === ref);
 			if (!named.length) return { error: `${ref} is not a task you watch` };
@@ -74,9 +73,8 @@ export function createTopicEvents(readers: TopicEventReaders): TopicEvents {
 				seen.add(eventKey(event));
 				return "present";
 			}
-			// Another prompt is open there: the linked one is over, the task still waits for the user.
-			if (event.id === "prompt" && events.some((each) => each.id === "prompt")) return "absent";
-			return inMemory(event.id) && !seen.has(eventKey(event)) ? "absent" : "gone";
+			// Another prompt open there: the linked one is over, the task still waits for the user.
+			return event.id === "prompt" && (events.some((each) => each.id === "prompt") || !seen.has(eventKey(event))) ? "absent" : "gone";
 		},
 		onChange: (listener) => readers.onChange(listener),
 	};

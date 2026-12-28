@@ -1436,6 +1436,8 @@ const harness = {
 	"topics.noAnswer": "Fechado sem resposta",
 	"topics.advised": "recomendado",
 	"topics.answerSent": "Resposta enviada: {answer}",
+	"topics.answersSent_one": "{count} resposta enviada",
+	"topics.answersSent_other": "{count} respostas enviadas",
 	"topics.picture": "Imagem",
 	"topics.reply": "Responder",
 	"topics.replyPlaceholder": "Resposta…",

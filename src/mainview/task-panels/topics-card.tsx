@@ -206,7 +206,6 @@ function OpenQuestion({ question, picked, onPick, writable, running, projectId, 
 	);
 }
 
-/** One topic: what it is about, what was said, what waits, and one row to reply. */
 /** What only the user can do: shown whole, never folded. */
 function UserAction({ action }: { action: NonNullable<HarnessDiscussion["action"]> }) {
 	const t = useT();
@@ -229,6 +228,7 @@ function UserAction({ action }: { action: NonNullable<HarnessDiscussion["action"
 	);
 }
 
+/** One topic: what it is about, what was said, what waits, and one row to reply. */
 export function TopicCard({ topic, place, current, projectId, taskId, tasks, writable, running, view, folds, cardRef, redraw, onCurrent, onMoving, onActed, reload }: TopicCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
@@ -323,17 +323,27 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			throw cause;
 		}
 	};
-	const answer = async (questionId: string, choice: HarnessAnswerChoice, words?: string) => {
+	/** Where the user's words or answer take the topic: a watched event keeps it with him. */
+	const passed: TopicMove | null = discussion?.action?.linked ? null : "agent";
+	/** One answer to the host; false: it was closed elsewhere. `words`: what it takes out of the reply box. */
+	const deliver = async (questionId: string, choice: HarnessAnswerChoice, words?: string) => {
+		const request = (draft: UnsentSend) => sendOnce({ projectId, taskId }, (sendId) => api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice, sendId, draft }));
+		const { answered } = await (words === undefined ? answering(taskId, questionId, request) : sendingUnsent(replyBoxKey(taskId, draftKey), words, request));
+		return answered;
+	};
+	/** One toast for all that went: the card may leave the list with them. */
+	const toastSent = (sent: readonly { question: HarnessQuestion; choice: HarnessAnswerChoice }[]) => {
+		if (!sent.length) return;
+		toast.success(sent.length === 1 ? t("topics.answerSent", { answer: answerLine(sent[0].question, sent[0].choice) }) : t.plural("topics.answersSent", sent.length), { taskId: owner });
+	};
+	/** A sheet's or a picture question's own Send. */
+	const answer = async (questionId: string, choice: HarnessAnswerChoice) => {
 		// With another question still open the topic stays with the user.
-		const to = open.every((each) => each.id === questionId) ? "agent" : null;
-		const { answered } = await moving(to, () => {
-			const request = (draft: UnsentSend) => sendOnce({ projectId, taskId }, (sendId) => api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice, sendId, draft }));
-			return words === undefined ? answering(taskId, questionId, request) : sendingUnsent(replyBoxKey(taskId, draftKey), words, request);
-		});
+		const to = open.every((each) => each.id === questionId) ? passed : null;
+		const answered = await moving(to, () => deliver(questionId, choice));
 		if (answered) {
-			// The card may leave the list with the answer: the toast says it went.
 			const question = open.find((each) => each.id === questionId);
-			if (question) toast.success(t("topics.answerSent", { answer: answerLine(question, choice) }), { taskId: owner });
+			if (question) toastSent([{ question, choice }]);
 			acted(to);
 		}
 		// Closed elsewhere: this view was behind, so it reads the conversation again.
@@ -345,28 +355,54 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	};
 	const write = (value: string) => keepReplyDraft(taskId, draftKey, value);
 
-	// The reply row answers the question with a pick, or one that offers none; else it writes in the thread.
+	// Words go with a topic's only open question; beside several they belong to none and go as a message.
 	const plain = open.filter((question) => !question.items && !question.pictures);
-	const target = plain.find((question) => view.picks.has(question.id)) ?? plain.find((question) => question.options.length === 0) ?? (discussion ? undefined : plain[0]);
-	const option = target ? view.picks.get(target.id) : undefined;
+	const alone = open.length === 1 ? plain[0] : undefined;
+	const picked = plain.filter((question) => view.picks.has(question.id));
 	const own = text.trim();
-	const replies = writable && (!!target || !!discussion);
+	/** The question the words answer. */
+	const spoken = alone && (view.picks.has(alone.id) || (own && !alone.options.length)) ? alone : undefined;
+	const answers = spoken ? [spoken] : picked;
+	const replies = writable && (!!discussion || plain.length > 0);
 	// Words alone never answer a question that offers options: without a thread for them, it waits for a pick.
-	const ready = replies && !sending && (option !== undefined || (!!own && !target?.options.length));
-	const send = () => {
-		if (!ready) return;
-		void run(async () => {
-			if (target) {
-				const choice = option === undefined ? { text: own } : { option, ...(own ? { text: own } : {}) };
-				if (!(await answer(target.id, choice, text))) return setError(t("topics.gone"));
-				view.picks.delete(target.id);
-			} else if (discussion) {
-				const messageId = replyDraftOf(taskId, draftKey)?.messageId ?? crypto.randomUUID();
-				await moving("agent", () => sendingUnsent(replyBoxKey(taskId, draftKey), text, (draft) => sendOnce({ projectId, taskId }, (sendId) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, text: own, messageId, sendId, draft }))));
-				acted("agent");
+	const ready = replies && !sending && (picked.length > 0 || (!!own && (!!discussion || alone?.options.length === 0)));
+	/** The picked answers in the order shown, then the words that answer none of them. */
+	const reply = async () => {
+		const batch = answers.map((question) => {
+			const option = view.picks.get(question.id);
+			const words = question === spoken ? text : "";
+			const note = words.trim();
+			const choice: HarnessAnswerChoice = option === undefined ? { text: note } : { option, ...(note ? { text: note } : {}) };
+			return { question, words, choice };
+		});
+		const message = own && !spoken ? discussion : undefined;
+		// A message alone moves the topic; answers move it only when they leave no question open.
+		const to = !batch.length || open.every((each) => answers.includes(each)) ? passed : null;
+		const sent: typeof batch = [];
+		await moving(to, async () => {
+			try {
+				for (const each of batch) {
+					if (await deliver(each.question.id, each.choice, each.words)) sent.push(each);
+					view.picks.delete(each.question.id);
+				}
+			} finally {
+				toastSent(sent);
 			}
-			write("");
-		}, "harness.sendFailed");
+			if (!message) return;
+			const messageId = replyDraftOf(taskId, draftKey)?.messageId ?? crypto.randomUUID();
+			await sendingUnsent(replyBoxKey(taskId, draftKey), text, (draft) => sendOnce({ projectId, taskId }, (sendId) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: message.id, text: own, messageId, sendId, draft })));
+		});
+		if (sent.length || message) acted(to);
+		else onMoving(null);
+		// The words stay where the question they were to answer is gone.
+		if (!spoken || sent.length) write("");
+		if (sent.length < batch.length) {
+			setError(t("topics.gone"));
+			await reload();
+		}
+	};
+	const send = () => {
+		if (ready) void run(reply, "harness.sendFailed");
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.nativeEvent.isComposing || event.key !== "Enter") return;
@@ -407,8 +443,8 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		});
 	const retry = (message: HarnessDiscussionMessage) =>
 		void run(async () => {
-			await moving("agent", () => api.request.retryHarnessDiscussion({ projectId, taskId, discussionId: discussion!.id, messageId: message.id }));
-			acted("agent", message.id);
+			await moving(passed, () => api.request.retryHarnessDiscussion({ projectId, taskId, discussionId: discussion!.id, messageId: message.id }));
+			acted(passed, message.id);
 		});
 	const locate = () =>
 		void run(async () => {
@@ -532,9 +568,8 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 							question={question}
 							picked={view.picks.get(question.id)}
 							onPick={(at) => {
-								// One pick at a time: the reply row answers one question.
-								for (const each of open) view.picks.delete(each.id);
-								if (at !== undefined) view.picks.set(question.id, at);
+								if (at === undefined) view.picks.delete(question.id);
+								else view.picks.set(question.id, at);
 								redraw();
 							}}
 							writable={writable}

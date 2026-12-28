@@ -90,8 +90,8 @@ export function panelOpenable(def: TaskPanelDef, task: Task | undefined, convers
 	}
 }
 
-/** A panel's badge count for a task, or its dot's; a throwing `count` counts as none. */
-export function panelBadgeCount(def: TaskPanelDef, taskId: string, source: Pick<TaskPanelBadge, "count"> | undefined = def.badge): number {
+/** The task's count from `source`, the panel's badge or its dot; no source or a throwing `count` is none. */
+export function panelBadgeCount(def: TaskPanelDef, taskId: string, source: Pick<TaskPanelBadge, "count"> | undefined): number {
 	if (!source) return 0;
 	try {
 		const count = source.count(taskId);

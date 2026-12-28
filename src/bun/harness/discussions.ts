@@ -71,6 +71,8 @@ export interface DiscussionThread extends Omit<HarnessDiscussion, "messages" | "
 	action?: { order: number; since: string; reason: string; where: string; todo: string; event?: LedgerTopicEvent };
 	/** The last action that ended: nothing but the finished card reads it. */
 	ended?: DiscussionThread["action"];
+	/** What the user's own Resolve ended: Undo brings it back. */
+	undoable?: DiscussionThread["action"];
 	messages: (HarnessDiscussionMessage | UserMessage | ChatMessage)[];
 }
 
@@ -209,12 +211,15 @@ function buildThreads(current: readonly LedgerRecord[]): ThreadFold {
 	/** An older dev3's `next` given without a text, by topic: its next copied reply takes it. */
 	const pending = new Map<string, TopicTurn>();
 	const decided = new Set<string>();
-	/** The record being folded: its place in the ledger and its time. */
-	let recording = { order: 0, at: "" };
+	/** Counts only what sets `latest` or `action`: a cached ledger holds its records at other places than the file. */
+	let order = 0;
+	/** When the record being folded was written. */
+	let recorded = "";
+	const stamp = () => ({ order: order++, at: recorded });
 	/** A message with no `next` of its own, the user's above all, clears the one before. */
 	const latestOf = (message: DiscussionThread["messages"][number]) => {
 		const { next } = message as AgentMessage | ChatMessage;
-		return { ...recording, ...(next ? { next } : {}) };
+		return { ...stamp(), ...(next ? { next } : {}) };
 	};
 	const say = (id: string, message: DiscussionThread["messages"][number]) => {
 		const thread = threads.get(resolve(id));
@@ -247,7 +252,7 @@ function buildThreads(current: readonly LedgerRecord[]): ThreadFold {
 		say(words.id, { ...message, from: "user" } as ChatMessage);
 	};
 	for (const [index, record] of current.entries()) {
-		recording = { order: index, at: record.at };
+		recorded = record.at;
 		if (record.type === "run-start") {
 			if (unreached.has(record.runId)) continue;
 			const kept = (words: LedgerWords) => index > (requeued.get(words.id) ?? -1);
@@ -285,8 +290,8 @@ function buildThreads(current: readonly LedgerRecord[]): ThreadFold {
 			const { reason, where, todo, event } = record;
 			// The same wait set again keeps its start: its place in the queue, and which words are later than it.
 			const since = event && thread.action && sameEvent(event, thread.action.event) ? thread.action.since : record.at;
-			thread.action = { order: index, since, reason, where, todo, ...(event ? { event } : {}) };
-			thread.latest = { ...recording, next: "user" };
+			thread.action = { order: order++, since, reason, where, todo, ...(event ? { event } : {}) };
+			thread.latest = { ...stamp(), next: "user" };
 		} else if (record.type === "topic-named") {
 			const thread = threads.get(resolve(record.id));
 			if (thread && record.title) thread.title = record.title;
@@ -350,14 +355,23 @@ function buildThreads(current: readonly LedgerRecord[]): ThreadFold {
 			} else if (record.type === "discussion-read") {
 				if (record.to > (thread.readTo ?? "")) thread.readTo = record.to;
 			} else if (record.type === "discussion-resolved") {
-				// dev3's close ends an open action and nothing else: said again by a second process, it changes nothing.
-				if (record.by === "dev3" && !thread.action) continue;
+				// dev3's close ends only the request it saw end: a newer one, or a second process saying it again, changes nothing.
+				if (record.by === "dev3" && !(record.event && sameEvent(record.event, thread.action?.event))) continue;
 				delete thread.resolvedBy;
 				if (record.resolved) {
+					const open = thread.action;
 					thread.resolvedAt = record.at;
 					if (record.by) thread.resolvedBy = record.by;
 					endAction(thread);
-				} else delete thread.resolvedAt;
+					// The user's own close says nothing was done; the agent's and dev3's say it is over.
+					if (record.by) delete thread.undoable;
+					else if (open) thread.undoable = open;
+				} else {
+					delete thread.resolvedAt;
+					// The agent writing there again is no Undo of the user's close.
+					if (!record.by) thread.action ??= thread.undoable;
+					delete thread.undoable;
+				}
 			}
 		}
 	}
@@ -374,19 +388,16 @@ function answerRecords(current: readonly LedgerRecord[]): Extract<LedgerRecord, 
 	});
 }
 
-/** By question id, the thread holding the message a recorded decision quoted, merges followed; none when several do. */
+/** By question id, the thread holding the words a recorded decision quoted, merges followed; none when several do. */
 export function sourceTopics(records: readonly LedgerRecord[]): ReadonlyMap<string, string> {
-	const holders = new Map<string, Set<string>>();
-	for (const thread of discussionThreads(records)) {
-		for (const message of thread.messages) {
-			// A quote counts for the message it is from.
-			const id = (fromChat(message) && message.source) || message.id;
-			holders.set(id, (holders.get(id) ?? new Set()).add(thread.id));
-		}
-	}
+	const threads = discussionThreads(records);
 	return new Map(answerRecords(currentConversation(records)).flatMap((record) => {
-		const threads = record.quotedFrom ? holders.get(record.quotedFrom) : undefined;
-		return threads?.size === 1 ? [[record.id, [...threads][0]] as const] : [];
+		const { quotedFrom } = record;
+		const words = quotedFrom ? wholeWords(record.text) : null;
+		if (!words) return [];
+		// A quote filed from that message counts only when it holds the deciding words.
+		const holding = threads.filter((thread) => thread.messages.some((message) => (fromChat(message) && message.source ? message.source === quotedFrom && places(message, words).length > 0 : message.id === quotedFrom)));
+		return holding.length === 1 ? [[record.id, holding[0].id] as const] : [];
 	}));
 }
 
@@ -525,7 +536,9 @@ function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadConte
 			// Nothing goes out of a resolved thread.
 			? said.answered || (resolvedAt && !context.runs.has(said.notice)) ? undefined : stateOf(said, context).state
 			: fromChat(said) && !agentAfter(messages, index) ? runState(lastRunOf(starts, ends, said.run), context).state : undefined;
-		if (state && !(heard && state === "silent")) {
+		// Words filed as settled stay so when their run fails or is stopped after it.
+		const over = state === "silent" || ((state === "failed" || state === "stopped") && (said as ChatMessage).next === "none");
+		if (state && !(heard && over)) {
 			const taken = own(said) ? (context.runs.get(said.notice) ?? starts[starts.length - 1]?.runId) : (said as ChatMessage).run;
 			const run = taken && lastRunOf(starts, ends, taken);
 			const agents = state === "sending" || state === "approval" || state === "answering";
@@ -533,6 +546,9 @@ function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadConte
 		}
 	}
 	if (open.length) return { turn: "user" };
+	// No question's outcome ends an open action; only the agent saying since that it goes on moves the turn.
+	const goesOn = thread.latest?.next === "agent" && !(settled && settled.at >= thread.latest.at);
+	if (thread.action && !goesOn) return { turn: "user", at: thread.action.since };
 	// What the agent said after a decision goes before it.
 	const answered = closed.filter((question) => question.outcome === "answered" && (!last || question.at >= last.at));
 	const runOf = (question: HarnessSettledQuestion) => {
@@ -617,9 +633,9 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
 		const shown = action ?? (over ? ended : undefined);
 		if (!shown) return {};
 		const { reason, where, todo } = shown;
-		return { action: { reason, where, todo, ...(over ? { over: true as const } : {}) } };
+		return { action: { reason, where, todo, ...(action?.event ? { linked: true as const } : {}), ...(over ? { over: true as const } : {}) } };
 	};
-	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, action, ended, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
+	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, action, ended, undoable: _undoable, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
 		...thread,
 		...actionFields(thread.id, action, ended),
 		...turnFields(thread.id),
@@ -666,8 +682,7 @@ export function discussionNotices(records: readonly LedgerRecord[], topics = tru
 	const runs = noticeRuns(current, ends);
 	const { open } = questionState(records);
 	return discussionThreads(records)
-		// dev3 closed it on its own: what the user wrote there meanwhile still goes.
-		.filter((thread) => !thread.resolvedAt || thread.resolvedBy === "dev3")
+		.filter((thread) => !thread.resolvedAt)
 		.flatMap((thread) => {
 			const asked = open.filter((question) => question.topicId === thread.id);
 			return thread.messages.flatMap((message, index) => (own(message) && !message.answered && !runs.has(message.notice)
@@ -765,12 +780,15 @@ export function namedTopic(records: readonly LedgerRecord[], id: string): Discus
 	return thread?.anchor ? undefined : thread;
 }
 
+/** A message the user typed in `thread` waits for an answer. Words quoted from the chat are answered there. */
+export const unansweredMessage = (thread: Pick<DiscussionThread, "messages">): string | null =>
+	thread.messages.some((message) => own(message) && !message.answered) ? "the user's message in it has no answer yet" : null;
+
 /** Why `thread` cannot be closed yet: an open question, or a message of the user's in it that waits for an answer. */
 export function unansweredQuestionOrMessage(records: readonly LedgerRecord[], thread: DiscussionThread): string | null {
 	const asked = questionState(records).open.filter((question) => question.topicId === thread.id);
 	if (asked.length) return `question ${asked.map((question) => question.id).join(", ")} is still open in it: ${WITHDRAW_QUESTION_TOOL} ends one that is no longer needed`;
-	// Words quoted from the chat are answered there, so they never hold a topic open.
-	return thread.messages.some((message) => own(message) && !message.answered) ? "the user's message in it has no answer yet" : null;
+	return unansweredMessage(thread);
 }
 
 const bare = (text: string) => text.replace(/^[\p{Quotation_Mark}`\s.,!?…;:]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
@@ -812,7 +830,7 @@ export function quotedMessage(records: readonly LedgerRecord[], quote: string): 
  * questions, and words an earlier decision was read from decide no other. One or two words count only as a whole message
  * or in the question's own topic, and never for several questions. `task`: see `wordsForTask`.
  */
-export function userWrote(records: readonly LedgerRecord[], quote: string, asked: readonly { at?: string; topicId?: string }[], unheard: (notice: string) => boolean = () => false, task?: { standingUntil?: string }): { words: string; from: string } | null {
+export function userWrote(records: readonly LedgerRecord[], quote: string, asked: readonly { at?: string; topicId?: string }[], unheard: (notice: string) => boolean = () => false, task?: { questionId: string; standingUntil?: string }): { words: string; from: string } | null {
 	const standing = task?.standingUntil;
 	const wanted = unquoted(quote);
 	const pattern = wholeWords(quote);
@@ -828,14 +846,14 @@ export function userWrote(records: readonly LedgerRecord[], quote: string, asked
 		...[...said.values()].flatMap((words) => (words.quoted ? [] : [{ from: words.id, wrote: words.wrote ?? words.at, text: words.text, pieces: words.pieces, near: !!words.topic && inTopic(resolve(words.topic)), waits: false }])),
 		...discussionThreads(records).flatMap((thread) =>
 			thread.messages.flatMap((message) =>
-				own(message) && (thread.anchor || task || inTopic(thread.id)) && (message.answered || (runs.has(message.notice) && !unheard(message.notice)))
+				own(message) && (thread.anchor || inTopic(thread.id)) && (message.answered || (runs.has(message.notice) && !unheard(message.notice)))
 					? [{ from: message.id, wrote: message.at, text: message.text, pieces: undefined, near: inTopic(thread.id), waits: !message.answered }]
 					: [],
 			),
 		),
 	];
-	// A reply that settled one question settles none by the other tool; what was said before a task asked stays free.
-	const spent = task ? [] : current.flatMap((record) => (record.type === "words-used" ? [record] : []));
+	// A reply that settled one question settles no other; what was said before a task asked stays free.
+	const spent = current.flatMap((record) => (record.type === "words-used" && record.questionId !== task?.questionId ? [record] : []));
 	const decided = standing === undefined ? [...answerRecords(current).filter((record) => record.fromChat), ...spent] : [];
 	const found = messages.flatMap((message) => {
 		if (message.wrote <= since || (standing !== undefined && message.wrote > standing)) return [];
@@ -854,12 +872,12 @@ export function userWrote(records: readonly LedgerRecord[], quote: string, asked
 }
 
 /**
- * The user's words for a task's question asked at `asked`, which has no topic here: a reply written since, else a
- * sentence from before that says something by itself (an old "yes" was about something else).
+ * The user's words for a task's question, which has no topic here: a reply written since in the chat or beside a
+ * reply, else a sentence from before that says something by itself (an old "yes" was about something else).
  */
-export function wordsForTask(records: readonly LedgerRecord[], quote: string, asked: string, unheard?: (notice: string) => boolean): { words: string; from: string } | null {
-	const reply = userWrote(records, quote, [{ at: asked }], unheard, {});
-	return reply ?? (wordCount(quote) > 2 ? userWrote(records, quote, [{ at: "" }], unheard, { standingUntil: asked }) : null);
+export function wordsForTask(records: readonly LedgerRecord[], quote: string, { id, at: asked = "" }: { id: string; at?: string }, unheard?: (notice: string) => boolean): { words: string; from: string } | null {
+	const reply = userWrote(records, quote, [{ at: asked }], unheard, { questionId: id });
+	return reply ?? (wordCount(quote) > 2 ? userWrote(records, quote, [{ at: "" }], unheard, { questionId: id, standingUntil: asked }) : null);
 }
 
 /** The topics whose action waits on an event, for dev3 to close once it is over. */

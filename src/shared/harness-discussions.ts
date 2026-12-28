@@ -2,7 +2,7 @@
  * Discussions beside a dev3 Agent reply: the user selects part of a reply, asks about it, and the agent answers in that
  * thread. In a coordinator's chat a thread may also stand on its own: a topic, in the Topics panel.
  * The host derives them from the ledger (`src/bun/harness/discussions.ts`); the view only paints them.
- * decisions/2026/12/22/margin-discussions.md, decisions/2026/12/24/coordinator-topics.md
+ * decisions/2026/12/22/margin-discussions.md, decisions/2026/12/27/topics-by-meaning.md
  */
 import type { HarnessProviderFailure } from "./harness-provider-failure";
 import { REVIEW_CHAT_EXCERPT_LIMIT } from "./review";
@@ -60,8 +60,8 @@ export interface HarnessDiscussionPreview {
 export const discussionAnswerId = (runId: string, toolCallId: string): string => `${runId}:${toolCallId}`;
 
 /**
- * Whose turn it is in a coordinator's thread. `user`: the agent asked, or its turn ended without an answer. `agent`: the
- * user wrote or decided, or the agent said it goes on. `none`: nobody owes anything; an unread answer is marked in the Archive.
+ * Whose turn it is in a coordinator's thread. `user`: the agent asked or left them an action, or its turn ended without
+ * an answer. `agent`: the user wrote or decided, or the agent said it goes on. `none`: nobody owes anything.
  */
 export type TopicTurn = "user" | "agent" | "none";
 
@@ -92,11 +92,13 @@ export interface HarnessDiscussion {
 	resolvedAt?: string;
 	/** The agent has a message of it in hand, or work it began with one: it cannot be removed yet. */
 	busy?: true;
-	/** The agent or dev3 closed it, not the user: an answer they have not read keeps it in sight. */
+	/** The agent or dev3 closed it, not the user: what was still unread in it stays marked. */
 	resolvedBy?: "agent" | "dev3";
-	/** What only the user can do. `over`: the topic is
-	 * finished, and it is kept only to be read. */
-	action?: { reason: string; where: string; todo: string; over?: true };
+	/**
+	 * What only the user can do. `linked`: dev3 watches the request and closes the topic once it is over, so no reply of
+	 * the user's moves it. `over`: the topic is finished, and this is kept only to be read.
+	 */
+	action?: { reason: string; where: string; todo: string; linked?: true; over?: true };
 	/** Whose turn it is; only in a coordinator's chat, the host's word. */
 	turn?: TopicTurn;
 	/** Since when the topic is on `turn`'s side, set with it. With `none` it dates its place in the Archive. */
