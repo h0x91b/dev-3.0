@@ -280,6 +280,13 @@ jobs:
             exit 1
           fi
 
+      # Nothing else starts the process every dev3 Agent chat runs in from the published archive: a turn against a
+      # stand-in model, a killed process, a restart after an update. The channel's own default, no switch.
+      - name: Prove the packaged chat engine
+        shell: bash
+        timeout-minutes: 8
+        run: bun scripts/verify-packaged-harness.ts artifacts/*.tar.zst
+
       - name: Create CLI tarball
         run: bash ./scripts/create-cli-tarball.sh macos ${{ inputs.arch }}
 

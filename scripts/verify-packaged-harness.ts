@@ -1,8 +1,10 @@
 /**
  * The harness process as a packaged dev3 ships it, on any platform:
- *   bun scripts/verify-packaged-harness.ts <bundle dir>
+ *   bun scripts/verify-packaged-harness.ts <update archive, .tar.zst>
+ * The archive and not build/: a finished build leaves only the self-extracting wrapper there.
  * Runs the host's code on the bundle's own Bun, and the bundle's workers and pi chunk, against a fake model with a
- * throwaway home. Proves a turn, a killed harness process, and a dev3 that dies mid-turn and comes back updated.
+ * throwaway home. No switch is set, so the channel stamped by generate-build-info decides, as in the release.
+ * Proves a turn, a killed harness process, and a dev3 that dies mid-turn and comes back updated.
  */
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -38,7 +40,7 @@ async function host(root: string, app: string, phase: string): Promise<void> {
 	const { HarnessConversations } = await import("../src/bun/harness/conversation");
 	const { configureHarnessProcess, harnessProcessOn } = await import("../src/bun/harness/harness-thread");
 	const { engineProcesses } = await import("../src/bun/started-processes");
-	assert.ok(harnessProcessOn());
+	assert.ok(harnessProcessOn(), "Off by default here: stamp a channel first, bun scripts/generate-build-info.ts --channel=stable");
 	markDev3HostThread();
 	setOwnHarnessEnabled(true);
 	configureHarnessProcess(join(app, "workers"));
@@ -91,12 +93,20 @@ function layout(bundle: string): { app: string; bun: string } {
 	return { app: dirname(dirname(worker)), bun };
 }
 
-async function prove(source: string): Promise<void> {
+async function unpack(archive: string, into: string): Promise<void> {
+	mkdirSync(into);
+	writeFileSync(join(into, "payload.tar"), await Bun.zstdDecompress(await Bun.file(archive).bytes()));
+	const { spawn } = await import("../src/bun/spawn");
+	assert.equal(await spawn(["tar", "-xf", "payload.tar"], { cwd: into, stdout: "inherit", stderr: "inherit" }).exited, 0, `tar could not unpack ${archive}`);
+	rmSync(join(into, "payload.tar"));
+}
+
+async function prove(archive: string): Promise<void> {
 	const { spawn } = await import("../src/bun/spawn");
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "dev3-packaged-harness-")));
 	const held = Promise.withResolvers<void>();
 	const bundle = join(root, "installed");
-	const { app, bun } = layout(source);
+	const source = join(root, "payload");
 	const fake = startFakeOpenAI({
 		async bashReply(_number, messages) {
 			const at = messages.findLastIndex((message) => message.text.includes("packaged-"));
@@ -110,6 +120,8 @@ async function prove(source: string): Promise<void> {
 		},
 	});
 	try {
+		await unpack(archive, source);
+		const { app, bun } = layout(source);
 		cpSync(source, bundle, { recursive: true, verbatimSymlinks: true });
 		for (const name of ["project", "worktree", "agent", "home/.dev3.0", "tmp"]) mkdirSync(join(root, name), { recursive: true });
 		writeFileSync(join(root, "agent/models.json"), fakeModelsJson(fake.baseUrl));
@@ -117,7 +129,7 @@ async function prove(source: string): Promise<void> {
 		const home = join(root, "home");
 		const run = (phase: string) => spawn([join(bundle, bun), import.meta.path, bundle, phase, root], {
 			cwd: root, stdout: "inherit", stderr: "inherit",
-			env: { HOME: home, USERPROFILE: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(root, "tmp"), TEMP: join(root, "tmp"), TMP: join(root, "tmp"), DEV3_TEST_ROOT: join(root, "tmp"), DEV3_HARNESS_PROCESS: "1", DEV3_TELEMETRY: "off" },
+			env: { HOME: home, USERPROFILE: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(root, "tmp"), TEMP: join(root, "tmp"), TMP: join(root, "tmp"), DEV3_TEST_ROOT: join(root, "tmp"), DEV3_TELEMETRY: "off" },
 		});
 		const passes = async (phase: string) => {
 			const proc = run(phase);
