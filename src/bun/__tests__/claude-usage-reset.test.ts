@@ -113,14 +113,14 @@ const NEW_SHORT_END = SHORT_END + HOUR;
 /** A login at its weekly cap, ten minutes before the person resets it on the provider's site. */
 async function capped(account: Login = "org-two") {
 	const session = await open(account, "main");
-	await session.answer([70, SHORT_END], [99, WEEK_END]);
-	expect(await look(account)).toEqual({ short: 70, weekly: 99, ageMin: 0, auto: "weekly-floor" });
+	await session.answer([70, SHORT_END], [100, WEEK_END]);
+	expect(await look(account)).toEqual({ short: 70, weekly: 100, ageMin: 0, auto: "weekly-floor" });
 	wait(10 * MIN);
 	return session;
 }
 
 describe("a weekly limit reset on the provider's site", () => {
-	it("clears the old 99% with the first answer after it, although the deadline did not move", async () => {
+	it("clears the old 100% with the first answer after it, although the deadline did not move", async () => {
 		const session = await capped();
 		await session.answer([0, NEW_SHORT_END], [0, WEEK_END]);
 		expect(await look("org-two")).toEqual({ short: 0, weekly: 0, ageMin: 0, auto: "eligible" });
@@ -132,7 +132,7 @@ describe("a weekly limit reset on the provider's site", () => {
 	it("never reads a missing weekly field as zero, and never infers a weekly reset from the 5h one", async () => {
 		const session = await capped();
 		await session.answer([0, NEW_SHORT_END], null);
-		expect(await look("org-two")).toEqual({ short: 0, weekly: 99, ageMin: 0, auto: "weekly-floor" });
+		expect(await look("org-two")).toEqual({ short: 0, weekly: 100, ageMin: 0, auto: "weekly-floor" });
 		const snap = findRateLimitSnapshot(await getAgentRateLimitsReport(), "claude", "org-two");
 		expect(snap?.windows.find((window) => window.id === "seven_day")?.measuredAt, "still dated before the reset").toBe(T0);
 	});
@@ -145,7 +145,7 @@ describe("other sessions of the same login", () => {
 		wait(MIN);
 		await capped();
 		await idle.render();
-		expect(await look("org-two")).toEqual({ short: 70, weekly: 99, ageMin: 10, auto: "weekly-floor" });
+		expect(await look("org-two")).toEqual({ short: 70, weekly: 100, ageMin: 10, auto: "weekly-floor" });
 	});
 });
 

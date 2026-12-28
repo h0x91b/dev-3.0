@@ -3189,7 +3189,7 @@ export type AppRPCSchema = {
 			};
 			/** What a run with this agent choice would start on now, and what would keep it from starting. */
 			checkAutomationLaunch: {
-				params: { choice: import("./automations").AutomationAgentChoice };
+				params: { choice: import("./automations").AutomationAgentChoice; projectId: string };
 				response: import("./automations").AutomationLaunchCheck;
 			};
 			createAutomation: {

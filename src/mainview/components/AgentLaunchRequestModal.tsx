@@ -332,7 +332,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// A resume or session action answers without agents or settings, so it never waits on them.
 	const waitsForSettings = !noAgentChoice && !globalSettings;
 	// A dev3 row with no signed-in account cannot run: block it, and hold the countdown so it cannot launch on its own.
-	const dev3Blocked = useDev3LaunchBlocked(noAgentChoice ? [] : variants);
+	const dev3Blocked = useDev3LaunchBlocked(noAgentChoice ? [] : variants, request.projectId);
 	useEffect(() => {
 		if (dev3Blocked) takeOver();
 		// eslint-disable-next-line react-hooks/exhaustive-deps

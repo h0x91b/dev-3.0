@@ -97,6 +97,7 @@ function routeProblemText(t: TFunction, locale: string, problem: RouteProblem): 
 		case "effort": return named(t("subagentRoles.problemEffort", { account, model: problem.model, effort: t(effortLabelKey(problem.effort)) }));
 		case "images": return t("subagentRoles.problemImages", { model: problem.model });
 		case "auto-none": return t("subagentRoles.problemAutoNone", { model: problem.model });
+		case "auto-excluded": return t("subagentRoles.problemAutoExcluded", { model: problem.model });
 		case "auto-no-data": return t("subagentRoles.problemAutoNoData", { model: problem.model });
 		case "auto-limits": {
 			if (!problem.resetsAt) return t("subagentRoles.problemAutoLimits", { model: problem.model });

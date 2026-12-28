@@ -339,7 +339,7 @@ function AgentConfigPicker({
 		isDev3 ? { accountId, configId } : { configId: null },
 	);
 	const picksAccount = isDev3 && !!(onAccountChange ?? onDefaultAccountChange);
-	const [autoPreview] = useAutoPreviews([picksAccount && launch.model ? { model: launch.model, thinkingLevel } : null]);
+	const [autoPreview] = useAutoPreviews([picksAccount && launch.model ? { model: launch.model, thinkingLevel, projectId } : null]);
 	// Whether the launch's own account answered yet: until then nothing is decided about its models.
 	const ownList = launch.lists.find((list) => list.account.id === launch.current.account?.id);
 	const ownRead = ownList?.account.signedIn ? ownList.status !== "loading" : launch.settled;

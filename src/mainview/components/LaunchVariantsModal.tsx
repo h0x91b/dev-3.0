@@ -211,7 +211,7 @@ function LaunchVariantsModal({
 
 	const missingAgent = findMissingVariantAgent(variants, agents, agentAvailability);
 	// A dev3 row with no signed-in account cannot run; its account line says why and signs in right there.
-	const dev3Blocked = useDev3LaunchBlocked(variants);
+	const dev3Blocked = useDev3LaunchBlocked(variants, project.id);
 
 	// Starting a To Do task that still depends on open tasks warns, and never refuses.
 	const [openDependencies, setOpenDependencies] = useState<number[]>([]);

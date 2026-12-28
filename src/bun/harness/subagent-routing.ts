@@ -84,6 +84,7 @@ export interface SubagentRoutingDeps {
 export interface RoutedChat {
 	/** The conversation key: a background chat is its own. */
 	id: string;
+	projectId?: string;
 	/** The account the chat itself runs on. */
 	account: () => Promise<string | null>;
 	choices: () => Promise<SubagentRoleChoices>;
@@ -181,6 +182,7 @@ function problemText(problem: RouteProblem): string {
 		case "limit": return `its account is at its limit${problem.until ? ` until ${new Date(problem.until).toISOString()}` : ""}`;
 		case "auto-none": return `Auto found no subscription account that serves ${problem.model}`;
 		case "auto-limits": return `every subscription account that serves ${problem.model} is at its limit`;
+		case "auto-excluded": return `the user keeps every subscription that serves ${problem.model} out of Auto`;
 		case "auto-no-data": return `Auto could not read the usage of the accounts that serve ${problem.model}`;
 		case "failed": return "its account could not be checked";
 	}
@@ -563,7 +565,7 @@ export class SubagentRouting {
 		let refused: Extract<HarnessAutoPreview, { ok: false }> | undefined;
 		for (const effort of effortMayYield && thinkingLevel ? [thinkingLevel, null] : [thinkingLevel]) {
 			for (const name of names) {
-				const pick = await this.deps.limits.auto({ model: { provider: name, id: model.id }, thinkingLevel: effort, takeUnconfirmed: true }, reserveAs);
+				const pick = await this.deps.limits.auto({ model: { provider: name, id: model.id }, thinkingLevel: effort, takeUnconfirmed: true, projectId: chat.projectId }, reserveAs);
 				if (pick.ok) return { accountId: pick.accountId };
 				if (!refused || refused.why === "no-account") refused = pick;
 			}
@@ -582,6 +584,7 @@ export class SubagentRouting {
 			if (key) return { why: { code: "key", account: key.account.label, accountId: key.account.id, provider: key.option.provider } };
 			return { why: problems[0] ?? { code: "no-account", provider } };
 		}
+		if (refused?.why === "excluded") return { why: { code: "auto-excluded", model: modelName } };
 		const own = await chat.account();
 		if (own && refused && (refused.why === "unread-models" || refused.accounts.some((each) => each.accountId === own && each.state === "unread")) && holders.some((holder, i) => holder.accountId === own && !("problem" in found[i]))) return { accountId: own };
 		return { why: { code: "auto-no-data", model: modelName } };

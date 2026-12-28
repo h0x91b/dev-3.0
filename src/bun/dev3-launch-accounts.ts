@@ -70,8 +70,11 @@ export function withDefaultAccounts<V extends LaunchVariant>(variants: readonly 
 	}
 }
 
+/** The task a launch is for, as far as it is known: its project can keep accounts out of Auto. */
+type LaunchFor = Pick<Task, "harnessThinkingLevel"> & Partial<Pick<Task, "projectId">>;
+
 /** The effort a variant that names none keeps is the task's own. */
-export async function routeDev3Launch(variants: readonly RoutedVariant[], task: Pick<Task, "harnessThinkingLevel">): Promise<RoutedLaunch> {
+export async function routeDev3Launch(variants: readonly RoutedVariant[], task: LaunchFor): Promise<RoutedLaunch> {
 	const keys: string[] = [];
 	const release = () => keys.splice(0).forEach(releaseHarnessAutoReservation);
 	const accounts = variants.some((variant) => isDev3Variant(variant) && typeof variant.accountId === "string" && !isAutoAccountId(variant.accountId)) ? readAccounts() : null;
@@ -92,7 +95,7 @@ export async function routeDev3Launch(variants: readonly RoutedVariant[], task: 
 			const model = parseDev3ConfigId(variant.configId)?.model;
 			if (!model) throw new Dev3LaunchAccountError("Auto needs a model. Pick one for this launch.");
 			const reservationKey = randomUUID();
-			const pick = await pickHarnessAutoAccount({ model, thinkingLevel: variant.harnessThinkingLevel === undefined ? task.harnessThinkingLevel : variant.harnessThinkingLevel, reservationKey });
+			const pick = await pickHarnessAutoAccount({ model, thinkingLevel: variant.harnessThinkingLevel === undefined ? task.harnessThinkingLevel : variant.harnessThinkingLevel, projectId: task.projectId, reservationKey });
 			if (!pick.ok) throw new Dev3LaunchAccountError(pick.message);
 			keys.push(reservationKey);
 			log.info("Auto chose a dev3 account", { basis: pick.basis, reason: pick.reason.code });
@@ -106,7 +109,7 @@ export async function routeDev3Launch(variants: readonly RoutedVariant[], task: 
 }
 
 /** Runs `launch` on the settled accounts; a launch that throws keeps no reservation. */
-export async function withRoutedDev3Launch<T>(variants: readonly RoutedVariant[], task: Pick<Task, "harnessThinkingLevel">, launch: (variants: RoutedVariant[]) => Promise<T>): Promise<T> {
+export async function withRoutedDev3Launch<T>(variants: readonly RoutedVariant[], task: LaunchFor, launch: (variants: RoutedVariant[]) => Promise<T>): Promise<T> {
 	const routed = await routeDev3Launch(variants, task);
 	try {
 		return await launch(routed.variants);

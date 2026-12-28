@@ -35,14 +35,14 @@ function autoBlock(preview: HarnessAutoPreview): AutomationBlock | null {
 }
 
 /** The account a dev3 run would use and who pays there. An unreadable registry throws: no run starts on a guess. */
-async function dev3Route(choice: AutomationAgentChoice, variant: LaunchVariant): Promise<Route> {
+async function dev3Route(choice: AutomationAgentChoice, variant: LaunchVariant, projectId?: string): Promise<Route> {
 	const stop = (block: AutomationBlock, accountId: string | null = null, payer: Route["payer"] = null): Route => ({ block, accountId, payer });
 	if (!isOwnHarnessEnabled()) return stop({ reason: "dev3-off" });
 	const { accounts, activeId } = harnessComposerAccounts();
 	const wanted = parseDev3ConfigId(variant.configId)?.model ?? null;
 	if (isAutoAccountId(variant.accountId)) {
 		if (!wanted) return stop({ reason: "auto" });
-		return { block: autoBlock(await previewHarnessAutoAccount({ model: wanted, thinkingLevel: variant.harnessThinkingLevel ?? null })), accountId: null, payer: "subscription" };
+		return { block: autoBlock(await previewHarnessAutoAccount({ model: wanted, thinkingLevel: variant.harnessThinkingLevel ?? null, projectId })), accountId: null, payer: "subscription" };
 	}
 	const pinned = typeof variant.accountId === "string";
 	const account = pinned ? accounts.find((each) => each.id === variant.accountId) : dev3FallbackAccount(accounts, activeId, (each) => each.signedIn);
@@ -83,11 +83,11 @@ export function currentDefaultAccount(): string | undefined {
 }
 
 /** What a run would start on right now. Starts nothing and reserves nothing. */
-export async function checkAutomationLaunch(choice: AutomationAgentChoice): Promise<AutomationLaunchCheck> {
+export async function checkAutomationLaunch(choice: AutomationAgentChoice, projectId?: string): Promise<AutomationLaunchCheck> {
 	const variant = automationVariant(choice, loadSettingsSync(), isOwnHarnessEnabled());
 	const { agentId, configId } = variant;
 	if (!isDev3Variant(variant)) return { agentId, configId, block: null, accountId: null, payer: null };
-	const { block, accountId, payer } = await dev3Route(choice, variant);
+	const { block, accountId, payer } = await dev3Route(choice, variant, projectId);
 	return { agentId, configId, block, accountId, payer };
 }
 
@@ -99,15 +99,15 @@ export interface StartedAutomation<T> {
 }
 
 /** Starts a run on its settled choice, or throws `AutomationBlockedError` with nothing started. */
-export async function launchAutomation<T>(choice: AutomationAgentChoice, launch: (variant: RoutedVariant) => Promise<T>): Promise<StartedAutomation<T>> {
+export async function launchAutomation<T>(choice: AutomationAgentChoice, projectId: string, launch: (variant: RoutedVariant) => Promise<T>): Promise<StartedAutomation<T>> {
 	const variant = automationVariant(choice, loadSettingsSync(), isOwnHarnessEnabled());
 	if (!isDev3Variant(variant)) {
 		// A default stays unnamed: the launch itself resolves the terminal default, as it always did.
 		return { result: await launch(choice.agentId ? variant : { agentId: null, configId: null }), dev3: false };
 	}
-	const { block, accountId, payment } = await dev3Route(choice, variant);
+	const { block, accountId, payment } = await dev3Route(choice, variant, projectId);
 	if (block) throw new AutomationBlockedError(block);
 	const settled: RoutedVariant = accountId ? { ...variant, accountId, harnessPayment: payment } : variant;
-	const result = await withRoutedDev3Launch([settled], { harnessThinkingLevel: undefined }, ([routed]) => launch(routed));
+	const result = await withRoutedDev3Launch([settled], { harnessThinkingLevel: undefined, projectId }, ([routed]) => launch(routed));
 	return { result, dev3: true, ...(accountId && automationAgentMode(choice) === "default" ? { defaultAccountId: accountId } : {}) };
 }

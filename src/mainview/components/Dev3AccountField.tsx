@@ -37,6 +37,7 @@ function autoRefusalText(t: T, preview: Extract<HarnessAutoPreview, { ok: false 
 	const time = formatResetDelta(preview.earliestResetAt, Date.now());
 	switch (preview.why) {
 		case "no-account": return t("launch.dev3AutoNoAccount");
+		case "excluded": return t("launch.dev3AutoExcluded");
 		case "limits": return time ? t("launch.dev3AutoLimits", { time }) : t("launch.dev3AutoLimitsNoReset");
 		case "no-reading": return t("launch.dev3AutoNoReading");
 		case "unread-models": return t("launch.dev3AutoUnreadModels");
