@@ -527,6 +527,7 @@ const harness = {
 	"harness.chatTextDiscussHint": "Ответ рядом с текстом",
 	"harness.chatTextMemory": "Агент помнит и то и другое",
 	"harness.chatTextDiscussWaits": "Когда агент допишет это сообщение",
+	"harness.chatTextDiscussSending": "Прошлый вопрос ещё отправляется",
 	"harness.discussionLabel": "Обсуждение «{quote}»",
 	"harness.discussionQuote": "Обсуждение: «{quote}»",
 	"harness.discussionMemory": "Агент помнит это и в чате",

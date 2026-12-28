@@ -51,7 +51,7 @@ import { _resetComposerStash, loadStashed, MAX_STASHED_DRAFTS, newestStashed, on
 import { _resetSkillList, reloadHarnessSkills, type SkillReload, useHarnessSkills } from "./skill-list";
 import { countAttachingTo, isAttachingTo, noteDraftProject } from "./unsent-drafts";
 import { parseUnsentKey, type StoredAttachments, type UnsentSend, unsentKey } from "../../shared/unsent-text";
-import { flushUnsent, forgetUnsent, outgoing, registerUnsentKind, saveUnsent, settleOutgoing } from "../unsent-text";
+import { adoptionsOf, flushUnsent, forgetUnsent, outgoing, registerUnsentKind, saveUnsent, settleOutgoing } from "../unsent-text";
 import { type Attachments, loadAttachments, NO_STORED, storeAttachments } from "./stored-attachments";
 
 const NO_ACCOUNTS: readonly HarnessComposerAccount[] = [];
@@ -1230,8 +1230,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const stashKeys = paletteShortcutKeys("harness-stash", isMac(), isRemote());
 	const sendKeys = ["harness-steer", "harness-queue"].map((id) => paletteShortcutKeys(id, isMac(), isRemote())).filter(Boolean).join(" / ");
 	const blindModel = chosenModel && !chosenModel.images ? chosenModel.name : null;
+	/** How often another window had changed the draft when this render's send left. */
+	let adoptionsAtSend: number | undefined;
 	/** What this send takes out of the box, for dev3 to take from disk with it. */
-	const taken = (): { draft: UnsentSend } => ({ draft: outgoing(editing ? editKey(taskId) : from ? recalledKey(taskId) : draftKey(taskId), text) });
+	const taken = (): { draft: UnsentSend } => {
+		adoptionsAtSend = adoptionsOf(draftKey(taskId));
+		return { draft: outgoing(editing ? editKey(taskId) : from ? recalledKey(taskId) : draftKey(taskId), text) };
+	};
 	const payload = () => ({
 		...(images.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
 		...(pastes.length ? { pastes: pastes.map((paste) => paste.text) } : {}),
@@ -1434,6 +1439,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const gone = { text, images, pastes, from };
 		settleOutgoing(from ? recalledKey(taskId) : draftKey(taskId));
 		noteFailure(taskId, null);
+		// Another window's text took the box while this was on its way: none of it went out.
+		if (!from && adoptionsAtSend !== undefined && adoptionsOf(draftKey(taskId)) !== adoptionsAtSend && textDraft(taskId) !== text) return;
 		const held = heldCopies.get(taskId);
 		if (held && held === from) Object.assign(held, cutSnapshot(held, gone));
 		const target = clearTargets.get(taskId);

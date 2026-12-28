@@ -31,11 +31,19 @@ describe("unsent text on disk", () => {
 	it("a taken message leaves no words behind, and a save that arrives after it cannot bring them back", () => {
 		const paste = store.putBlob(key, "long paste");
 		save({ text: "send me", pastes: [{ blob: paste }] });
-		store.take({ key, text: "send me", id: "s1", by: "win", pastes: ["long paste"] });
+		store.take({ key, text: "send me", id: "s1", by: "win", base: 0, pastes: ["long paste"] });
 		expect(store.list()).toEqual([]);
 		expect(files().map((file) => readFileSync(file, "utf8")).join()).not.toMatch(/send me|long paste/);
 		save({ text: "send me\n\nand this" }, { sendId: "s1" });
 		expect(store.list()[0].value).toEqual({ text: "and this" });
+	});
+
+	it("a send leaves another window's own text alone, also when it begins with the same words", () => {
+		save({ text: "First" });
+		const { rev } = store.list()[0];
+		store.save({ key, base: rev, idleMs: 0, by: "other", value: { text: "Firstly" } });
+		store.take({ key, text: "First", id: "s1", by: "win", base: rev });
+		expect(store.value(key)).toEqual({ text: "Firstly" });
 	});
 
 	it("never writes over text another window changed since", () => {

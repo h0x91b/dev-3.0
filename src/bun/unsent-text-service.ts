@@ -25,7 +25,8 @@ export async function takingUnsentText<T>(send: Outgoing, run: () => Promise<T>)
 	const { draft, taskId } = send;
 	if (!draft || typeof draft.key !== "string" || typeof draft.text !== "string" || !draft.key.startsWith(`${taskId}/`)) return answer;
 	try {
-		pushUnsentText(unsentTextStore().take({ ...draft, images: send.images, pastes: send.pastes }), String(draft.by));
+		const entry = unsentTextStore().take({ ...draft, images: send.images, pastes: send.pastes });
+		if (entry) pushUnsentText(entry, String(draft.by));
 	} catch (error) {
 		log.warn("Could not remove a sent message from the unsent text", { taskId: taskId.slice(0, 8), error: String((error as { code?: string })?.code ?? "failed") });
 	}

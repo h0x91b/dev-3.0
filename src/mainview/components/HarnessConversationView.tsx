@@ -1211,7 +1211,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		loaded: state.status === "ready",
 		settle: settleView, reveal: revealAnchor, announce: setAnnouncement,
 	});
-	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput, onDiscuss: discussions.start });
+	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput, onDiscuss: discussions.start, discussSending: discussions.sending });
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
 	const earlierPrompts = state.status === "ready" ? state.conversation.earlierPrompts : undefined;
 	// The user's own prompts for ↑/↓ in the composer, the running turn's first: other chats and agents never join.

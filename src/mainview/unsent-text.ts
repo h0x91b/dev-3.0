@@ -89,9 +89,12 @@ function adopt(key: UnsentKey, value: unknown, leftover = false): void {
 	changed();
 }
 
-/** Counts how often another window changed this box, for a field that reads its text only as it mounts. */
+/** How often another window changed this box. */
+export const adoptionsOf = (key: UnsentKey): number => adoptions.get(key) ?? 0;
+
+/** {@link adoptionsOf}, for a field that reads its text only as it mounts. */
 export function useAdoptions(key: UnsentKey): number {
-	return useSyncExternalStore(onUnsentTextChanged, () => adoptions.get(key) ?? 0);
+	return useSyncExternalStore(onUnsentTextChanged, () => adoptionsOf(key));
 }
 
 /** The user changed this box. `now`: nothing is typed on after this (sent, cleared, set aside), so it is written at once. */
@@ -188,8 +191,9 @@ async function write(key: UnsentKey, slot: Slot): Promise<void> {
 /** What goes with a send, so dev3 cuts these words from disk as it takes them. Ends with {@link settleOutgoing}. */
 export function outgoing(key: UnsentKey, text: string): UnsentSend {
 	const id = randomUUID();
-	slotOf(key).sendId = id;
-	return { key, text, id, by: pageId() };
+	const slot = slotOf(key);
+	slot.sendId = id;
+	return { key, text, id, by: pageId(), base: slot.rev };
 }
 
 export async function sendingUnsent<T>(key: UnsentKey, text: string, send: (draft: UnsentSend) => Promise<T>): Promise<T> {
