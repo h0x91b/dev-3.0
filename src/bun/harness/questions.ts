@@ -8,7 +8,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import type { HarnessAnswerBy, HarnessQuestion, HarnessQuestionPick, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { timeoutText } from "./ask-user";
-import { answeredBy, heldText, sourceOfQuestion } from "./coordinated-questions";
+import { answeredBy, heldText } from "./coordinated-questions";
 import { topicResolver } from "./discussions";
 import { inboxLedgerState } from "./inbox";
 import { appendLedger, currentConversation, latestRun, type LedgerRecord, legacyQuestion, legacySettledQuestions, readLedger } from "./ledger";
@@ -54,6 +54,8 @@ export interface QuestionState {
 interface Entry extends OpenQuestion {
 	/** From a `question-asked` record; a second one for the same id changes nothing. */
 	recorded?: true;
+	/** Of a coordinator's question: the task's question it is about. */
+	askedFor?: string;
 	waited: boolean;
 	timeout?: { notice: string };
 	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; option?: number; beside?: string[]; held?: true; fromChat?: true; by?: HarnessAnswerBy };
@@ -105,7 +107,7 @@ function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord
 			for (const id of record.droppedQuestions ?? []) dropped.add(id);
 		} else if (record.type === "question-asked") {
 			if (entries.get(record.id)?.recorded) continue;
-			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}), ...(record.priority ? { priority: record.priority } : {}), ...(record.waits ? { waits: record.waits } : {}), ...(record.coordinator ? { coordinator: record.coordinator } : {}) });
+			entries.set(record.id, { recorded: true, ...(record.from ? { askedFor: record.from.questionId } : {}), id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}), ...(record.priority ? { priority: record.priority } : {}), ...(record.waits ? { waits: record.waits } : {}), ...(record.coordinator ? { coordinator: record.coordinator } : {}) });
 		} else if (record.type === "question-fronted") {
 			const entry = entries.get(record.id);
 			if (entry?.coordinator) writable(entry).coordinator = { ...entry.coordinator, asked: record.asked };
@@ -135,14 +137,13 @@ function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord
 }
 
 function buildState(records: readonly LedgerRecord[]): QuestionState {
-	const current = currentConversation(records);
-	const { entries, told, dropped } = questionCursor(current);
+	const { entries, told, dropped } = questionCursor(currentConversation(records));
 	const state = { open: [] as OpenQuestion[], settled: [] as HarnessSettledQuestion[], notices: [] as QuestionNotice[] };
 	const topicOf = topicResolver(records);
 	for (const entry of entries.values()) {
 		if (dropped.has(entry.id)) continue;
 		const topicId = entry.topicId && topicOf(entry.topicId);
-		const { recorded: _recorded, waited, timeout, settled, ...question } = entry;
+		const { recorded: _recorded, askedFor, waited, timeout, settled, ...question } = entry;
 		const about = { id: entry.id, toolCallId: entry.toolCallId, question: entry.question, waited };
 		if (!settled) {
 			state.open.push(topicId ? { ...question, topicId } : question);
@@ -165,7 +166,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			...(settled.by ? { by: settled.by } : {}),
 			...(untold && settled.outcome === "answered" ? { undelivered: true as const } : {}),
 		});
-		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}), ...(settled.by ? { by: settled.by } : {}), ...(settled.held ? { heldFor: sourceOfQuestion(current, entry.id)?.questionId } : {}) });
+		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}), ...(settled.by ? { by: settled.by } : {}), ...(settled.held ? { heldFor: askedFor } : {}) });
 	}
 	return state;
 }

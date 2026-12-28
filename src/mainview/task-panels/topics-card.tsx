@@ -159,7 +159,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 	// A topic the user started without a task is headed by their own words: short ones are not repeated below.
 	const first = messages[0];
 	const short = name.length <= 80 && !/[\r\n]/.test(first?.text.trim() ?? "");
-	const headed = !task && short && first?.from === "user" && plainRefs(first.text.replace(/\s+/g, " ").trim()) === name ? first : undefined;
+	const headed = !task && short && first?.from === "user" && first.text.replace(/\s+/g, " ").trim() === name ? first : undefined;
 	// What the user must know about an open question stands where it was asked, so later words follow it.
 	const entries: { at: string; message?: HarnessDiscussionMessage; question?: HarnessSettledQuestion; context?: { id: string; text: string } }[] = [
 		...open.flatMap((question) => (question.context ? [{ at: question.at ?? "", context: { id: question.id, text: question.context } }] : [])),
@@ -171,7 +171,9 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 	// An open question's context never folds.
 	const foldable = entries.filter((entry) => !entry.context);
 	const agentAt = foldable.flatMap((entry, at) => (entry.question || entry.message?.from === "agent" ? [at] : []));
-	const shownFrom = agentAt[agentAt.length - TOPIC_SHOWN_AGENT_ITEMS] ?? 0;
+	// The newest words of the agent's stay in sight, however many questions were settled after them.
+	const lastWords = foldable.map((entry) => entry.message?.from).lastIndexOf("agent");
+	const shownFrom = Math.min(agentAt[agentAt.length - TOPIC_SHOWN_AGENT_ITEMS] ?? 0, lastWords < 0 ? Infinity : lastWords);
 	// Decided once a visit: what was in sight stays in sight, new messages only add. One entry is not worth a press.
 	const fold = folds.get(key) ?? new Set(foldable.slice(0, shownFrom > 1 ? shownFrom : 0).map(entryId));
 	folds.set(key, fold);
@@ -385,7 +387,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 				aria-label={label}
 				onClick={onCurrent}
 				onFocus={onCurrent}
-				className="flex shrink-0 scroll-my-3 flex-col rounded-xl border border-edge bg-elevated text-sm text-fg outline-none focus-within:border-accent"
+				className="flex shrink-0 scroll-my-3 flex-col rounded-xl border border-edge bg-elevated text-sm text-fg outline-none focus-visible:border-accent has-[:focus]:border-accent"
 				data-testid="topic-card"
 				data-topic={key}
 				data-place={place}
@@ -393,7 +395,8 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 				<header className="flex items-start gap-3 rounded-t-[11px] border-b border-edge bg-raised px-4 py-2.5">
 					<div className="min-w-0 flex-1">
 						{seq === undefined ? (
-							<h3 className="line-clamp-2 text-chat font-semibold [overflow-wrap:anywhere]" data-testid="topic-head">{name}</h3>
+							// As the only copy of their words it shows whole.
+							<h3 className={`${headed ? "" : "line-clamp-2"} text-chat font-semibold [overflow-wrap:anywhere]`} data-testid="topic-head">{name}</h3>
 						) : (
 							<button type="button" onClick={() => void openTaskBySeq({ seq, projectId, taskId: task?.id }, { t, taskId: owner })} title={openLabel} aria-label={openLabel} className={`group block min-h-6 max-w-full rounded text-start [overflow-wrap:anywhere] ${ownTitle ? "text-sm-plus font-medium text-fg-2" : "text-chat font-semibold text-fg"} ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-open-task">
 								<span className="line-clamp-2" data-testid={ownTitle ? undefined : "topic-head"}>

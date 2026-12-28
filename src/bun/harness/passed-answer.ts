@@ -55,7 +55,7 @@ export function clearedAnswer(records: readonly LedgerRecord[], copy: HarnessSet
 	const said: { pieces: readonly string[]; partial?: true; at: string }[] = [
 		...typedInTopics(records, since).map(({ topicId, text, at }) => ({ pieces: [text], at, ...part(topicId === copy.topicId) })),
 		...writtenInChat(records).flatMap(({ pieces, at }) => (at >= since ? [{ pieces, at, ...part(false) }] : [])),
-		...questionState(records).settled.flatMap((each) => (each.outcome === "answered" && !each.fromChat && !sourceOfQuestion(records, each.id) && each.at >= since ? [{ pieces: givenWords(records, each), at: each.at, ...part(!each.items && each.topicId === copy.topicId) }] : [])),
+		...questionState(records).settled.flatMap((each) => (each.at >= since && each.outcome === "answered" && !each.fromChat && !sourceOfQuestion(records, each.id) ? [{ pieces: givenWords(records, each), at: each.at, ...part(!each.items && each.topicId === copy.topicId) }] : [])),
 	].sort((a, b) => b.at.localeCompare(a.at));
 	const before: string[] = [];
 	const after: string[] = [];

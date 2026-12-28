@@ -353,6 +353,12 @@ describe("replying to a question", () => {
 });
 
 describe("the list", () => {
+	it("keeps the agent's newest words in sight, however many questions were settled after them", async () => {
+		const settled = [2, 3, 4, 5].map((minute) => ({ id: `q${minute}`, toolCallId: `c${minute}`, outcome: "answered" as const, at: at(minute), answer: "Yes", question: "Ship?", topicId: "d-1" }));
+		await show([thread({ messages: [{ id: "n0", at: at(0), from: "user", text: "Start" }, { id: "n1", at: at(1), from: "agent", text: "Newest words" }] })], { open: [question({ at: at(6) })], settled });
+		expect(screen.getByTestId("topic-message")).toHaveTextContent("Newest words");
+	});
+
 	it("folds what came before the third-last agent message, the user's words included, and cuts none", async () => {
 		const user = userEvent.setup();
 		const said = (minute: number, from: "user" | "agent") => ({ id: `n${minute}`, at: at(minute), from, text: `${from} ${minute}` });

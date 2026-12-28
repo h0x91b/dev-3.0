@@ -357,7 +357,10 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		// A frame later: a label focuses its own input after this handler. Whatever the user reached meanwhile keeps the focus.
 		requestAnimationFrame(() => {
 			const { activeElement } = document;
-			if (activeElement === option || activeElement === card) focusReply(card);
+			// A field out of sight would take the Space meant for scrolling.
+			const reply = card.querySelector('[data-testid="topic-field"]')?.getBoundingClientRect();
+			const view = list.current?.getBoundingClientRect();
+			if ((activeElement === option || activeElement === card) && reply && view && reply.top <= view.bottom && reply.bottom >= view.top) focusReply(card);
 		});
 	};
 	/** `from`: the field that left, whose caret and selection the new one takes. */
