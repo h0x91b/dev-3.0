@@ -228,7 +228,7 @@ function focusIsOnPanel(taskId: string, panelId: string, active: string | null):
 export function setTaskDockHidden(taskId: string, next: boolean, { moveFocus }: { moveFocus?: boolean } = {}): void {
 	const owner = harnessOwnerTaskId(taskId);
 	if (hiddenTaskIds.has(owner) === next) return;
-	if (moveFocus ?? (seats.has(activeDockKey(owner)) && focusIsInDock())) pendingFocus = next ? { target: "show" } : { target: "tab" };
+	if (moveFocus ?? (seats.has(taskId) && focusIsInDock())) pendingFocus = next ? { target: "show" } : { target: "tab" };
 	// Re-read, so this write keeps another window's choices for other tasks.
 	const stored = readHiddenTaskIds();
 	for (const set of [hiddenTaskIds, stored]) {
