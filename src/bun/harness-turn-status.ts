@@ -67,7 +67,7 @@ const asksToClose = (task: Task) => (["complete", "cancel"] as const).some((kind
 /** Tells the user at once and asks for the card's move; the inner promise is that move's first try. */
 async function applyChange(key: string, project: Project, task: Task, told: HarnessTurnChange): Promise<{ tried: Promise<void> }> {
 	const change = told.kind === "ended" && told.beside && asksToClose(task) ? { ...told, beside: undefined } : told;
-	if (change.kind !== "idle") recordTaskActivity(task.id);
+	if (change.kind !== "idle" && !("reminder" in change && change.reminder)) recordTaskActivity(task.id);
 	// The badge a closed question raised goes down with it, whatever the card does next.
 	for (const reason of closedReasons(change)) withdrawTurnAttention(task, reason);
 	// A status still on its way counts as reached: this change comes after it.

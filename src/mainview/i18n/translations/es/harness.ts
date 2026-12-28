@@ -1107,6 +1107,8 @@ const harness = {
 	"harnessCommand.outcomeStopped": "detenido",
 	"harnessCommand.timedOut": "Tiempo agotado",
 	"harnessCommand.interrupted": "Terminó al cerrarse o reiniciarse dev3; código de salida desconocido",
+	"harnessCommand.reminded_one": "dev3 recordó al agente que un comando en segundo plano sigue en marcha",
+	"harnessCommand.reminded_other": "dev3 recordó al agente que {count} comandos en segundo plano siguen en marcha",
 	"harnessCommand.announceEnd": "Comando en segundo plano «{command}»: {status}",
 	"harnessSubagent.kind": "Subagente",
 	"harnessSubagent.done": "Hecho",

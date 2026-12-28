@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CommandChat, CommandDesk } from "../command-desk";
 import { type CommandEnd, type CommandOutput } from "../command-process";
-import { commandNotice, commandState, readCommandOutput } from "../command-state";
+import { commandNotice, commandState, readCommandOutput, runningNotice } from "../command-state";
 import type { CommandRunner } from "../command-thread";
 import { readLedger } from "../ledger";
 
@@ -32,6 +32,7 @@ beforeEach(() => {
 		},
 		stop: (id) => void stopped.push(id),
 		read: async () => output("so far"),
+		check: async () => ({ quietMs: 9 * 60_000 }),
 		detach: (id, moved) => {
 			detached.push(id);
 			moved(output("so far"));
@@ -75,6 +76,42 @@ describe("CommandDesk", () => {
 		expect(detached).toEqual([]);
 		it.restartChanged("none");
 		expect(await call).toMatchObject({ ok: true, text: expect.stringContaining("goes on in the background") });
+	});
+
+	it("reminds every 10 minutes of all that runs in one line each, never of a service, and tells the end of one that died unheard", async () => {
+		vi.useFakeTimers();
+		try {
+			const step = 10 * 60_000;
+			const remind = vi.fn();
+			chat = { ...chat, remind };
+			const it = desk({ now: () => Date.now() });
+			const text = () => runningNotice(it.reminder("t")?.commands ?? []);
+			await it.start(chat, "run", { action: "start", toolCallId: "dev", command: "dev", service: true, cwd: "/", env: {}, shell: { shell: "sh", args: ["-c"] } });
+			await vi.advanceTimersByTimeAsync(3 * step);
+			expect(remind).not.toHaveBeenCalled();
+
+			await start(it, "hangs");
+			await vi.advanceTimersByTimeAsync(step / 2);
+			await start(it, "builds");
+			await vi.advanceTimersByTimeAsync(step / 2 - 1);
+			expect(remind).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(text()).toMatch(/\ncmd-\w{8}, 10 min, last output 9 min ago: hangs\ncmd-\w{8}, 5 min, last output 9 min ago: builds\n/);
+			await vi.advanceTimersByTimeAsync(step);
+			expect(remind).toHaveBeenCalledTimes(2);
+			expect(text()).toContain(", 20 min, ");
+
+			ends.get("builds")!({});
+			await it.settled("t", new Set([state().commands[2].id]));
+			runner.check = async () => null;
+			await vi.advanceTimersByTimeAsync(step + 10_000);
+			expect(remind).toHaveBeenCalledTimes(2);
+			expect(it.reminder("t")).toBeNull();
+			const end = state().notices.find((each) => each.command === "hangs")!;
+			expect(commandNotice(end, "", [])).toContain("its process is gone and dev3 missed its end");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("keeps the end of a long output, and its words cannot pass for dev3's", async () => {

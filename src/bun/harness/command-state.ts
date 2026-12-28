@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
-import type { HarnessCommandPart } from "../../shared/harness-conversation";
+import type { HarnessCommandPart, HarnessRunningCommand } from "../../shared/harness-conversation";
 import type { CommandEndCause } from "./command-process";
 import { currentConversation, type LedgerRecord } from "./ledger";
 import { DEV3_INSTANCE, pidAlive } from "./lock";
@@ -28,6 +28,8 @@ export interface CommandEndDetails {
 	by?: "user" | "agent" | "dev3";
 	exitCode?: number;
 	durationMs?: number;
+	/** With `interrupted`: its process was found gone, and dev3 had missed its end. */
+	gone?: true;
 	bytes: number;
 	/** The first bytes its log no longer holds. */
 	dropped: number;
@@ -79,6 +81,7 @@ export function commandState(records: readonly LedgerRecord[]): CommandState {
 			if (!command) continue;
 			command.service = true;
 			if (record.by === "dev3") command.released = true;
+			else delete command.released;
 		} else if (record.type === "command-told") heard.add(record.id);
 	}
 	return {
@@ -167,10 +170,11 @@ export function spokenDuration(ms: number): string {
 /** How the message of a command's end starts: what tells whether pi stored it. */
 export const commandOpening = (handle: string): string => `[dev3] Background command ${handle} ended`;
 
-function howItEnded({ cause, by, exitCode, durationMs }: CommandEndDetails): string {
+function howItEnded({ cause, by, exitCode, durationMs, gone }: CommandEndDetails): string {
 	const after = durationMs === undefined ? "" : ` after ${spokenDuration(durationMs)}`;
 	if (cause === "exited") return `exit code ${exitCode}${after}`;
 	if (cause === "timed-out") return `it ran into its timeout${after} and was stopped`;
+	if (gone) return "its process is gone and dev3 missed its end; its exit code is unknown. Check what it did before you start it again";
 	if (cause === "interrupted") return "dev3 closed or restarted while it ran, and it was stopped; its exit code is unknown. Check what it did before you start it again";
 	if (by === "user") return `the user stopped it${after}: do not start it again unless they ask`;
 	return by === "agent" ? `you stopped it${after}` : `dev3 stopped it${after}: the task was closed or put to sleep, or the turn that started it broke off before you could know of it`;
@@ -198,6 +202,25 @@ export function commandNotice(command: EndedCommand, output: string, running: re
 		outputBlock(output, end.details.bytes, log, end.details.cause === "exited" && end.details.exitCode === 0),
 		...(running.length ? [`Still running: ${running.map((each) => `${each.handle} (${shortCommand(each.command)})`).join("; ")}.`] : []),
 	].join("\n\n");
+}
+
+/** The agent is reminded of its running commands this often, or it would wait for ever for the end of one that hangs. */
+export const COMMAND_REMINDER_MS = 10 * 60_000;
+const REMINDED_COMMAND_CHARS = 80;
+
+const minutes = (ms: number): string => {
+	const all = Math.round(ms / 60_000);
+	return all < 60 ? `${all} min` : `${Math.floor(all / 60)} h ${all % 60} min`;
+};
+
+/** Stays in the chat and goes with every later request: as short as it can be. */
+export function runningNotice(commands: readonly HarnessRunningCommand[]): string {
+	const lines = commands.map(({ handle, command, elapsedMs, quietMs }) => {
+		const output = quietMs === undefined ? "" : quietMs === null ? ", no output yet" : `, last output ${minutes(quietMs)} ago`;
+		const line = command.replace(/\s+/g, " ").trim();
+		return `${handle}, ${minutes(elapsedMs)}${output}: ${line.length > REMINDED_COMMAND_CHARS ? `${line.slice(0, REMINDED_COMMAND_CHARS - 1)}…` : line}`;
+	});
+	return `[dev3] Still running in the background:\n${lines.join("\n")}\nHangs? background_command reads or stops it. A server? service: true ends these reminders.`;
 }
 
 /** A command's end as the conversation shows it. */

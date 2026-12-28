@@ -3,7 +3,7 @@ import { type AnswerActions, AnswerActionsContext, answerOpening, AnswerTopics }
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessSubagentWaitsPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessCommandsRunningPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessSubagentWaitsPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, approvalHeading, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, type ToolState } from "../harness/HarnessBlocks";
@@ -12,7 +12,7 @@ import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { ToolAbortRunContext } from "../harness/AbortToolButton";
 import { RestartedSubagentsContext } from "../harness/RestartSubagentButton";
 import { activeSubagentItem, subagentEndWord, SubagentResultCard, subagentResultItem } from "../harness/SubagentCard";
-import { CommandResultCard, useCommandEndWords } from "../harness/BackgroundCommands";
+import { CommandResultCard, CommandsRunningRow, useCommandEndWords } from "../harness/BackgroundCommands";
 import { SubagentStrip } from "../harness/SubagentStrip";
 import { DeliveryUnknownError, sendOnce } from "../harness/send-delivery";
 import { joinSubagents } from "../harness/subagent-live";
@@ -248,13 +248,13 @@ function SubagentWaitsRow({ part, projectId, taskId }: { part: HarnessSubagentWa
 	);
 }
 
-type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessCommandPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessSubagentWaitsPart | Dev3Event;
+type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessCommandPart | HarnessCommandsRunningPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessSubagentWaitsPart | Dev3Event;
 
 function rowGlyph(part: MessageRow): RowGlyph {
 	if (part.kind === "agent-message") return trafficSpeaker(part);
 	if (part.kind === "question") return part.event === "answered" && (!part.by || part.by.words === "asked") ? "you" : "dev3";
 	if (part.kind === "subagent-restart") return "you";
-	if (part.kind === "subagent-waits") return "dev3";
+	if (part.kind === "subagent-waits" || part.kind === "commands-running") return "dev3";
 	if (part.kind === "subagent" || part.kind === "command") return part.kind;
 	return part.kind === "text" ? "you" : eventGlyph(part);
 }
@@ -365,6 +365,8 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 						<SubagentResultCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "command" ? (
 						<CommandResultCard part={part} projectId={projectId} taskId={taskId} />
+					) : part.kind === "commands-running" ? (
+						<CommandsRunningRow part={part} />
 					) : part.kind !== "text" ? (
 						<Dev3EventRow event={part} projectId={projectId} taskId={taskId} />
 					) : (

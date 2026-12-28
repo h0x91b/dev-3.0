@@ -162,7 +162,7 @@ describe("an automatic update waits for background commands, ten minutes at most
 		const gate = hostGate();
 		const ends = new Map<string, (end: CommandEnd) => void>();
 		const stop = vi.fn();
-		const desk = new CommandDesk({ now: () => Date.now(), runner: { start: async (spec, onEnd) => void ends.set(spec.command, onEnd), stop, read: async () => null, detach: () => {} } });
+		const desk = new CommandDesk({ now: () => Date.now(), runner: { start: async (spec, onEnd) => void ends.set(spec.command, onEnd), stop, read: async () => null, check: async () => ({ quietMs: null }), detach: () => {} } });
 		gate.subscribe((state) => desk.restartChanged(gate.refusesTurns() ? "now" : state.phase === "idle" ? "none" : "waits"));
 		const start = (command: string) => desk.start(
 			{ projectId: "p2", key: "t2", dir, lease: () => gate.holdCommand("harness:p2:t2"), changed: () => {}, ended: async () => {} },
