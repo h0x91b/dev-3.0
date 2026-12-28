@@ -47,8 +47,12 @@ const PARAMETERS = {
 function taskAnswer(params: AnswerParams): TaskAnswer {
 	const questionId = params.questionId.trim();
 	if (params.by === "user_answer") {
-		return { questionId, by: "user_answer", conditions: (params.conditions ?? []).map((words) => words.trim()).filter(Boolean) };
+		const conditions = (params.conditions ?? []).map((words) => words.trim());
+		if (conditions.some((words) => !words)) throw new Error("Not answered: every condition needs words");
+		if (params.quote ?? params.answers ?? params.why ?? params.kinds) throw new Error("Not answered: user_answer takes only conditions, the user's exact words");
+		return { questionId, by: "user_answer", conditions };
 	}
+	if (params.conditions) throw new Error("Not answered: conditions go only with user_answer");
 	const answers = (params.answers ?? []).map((answer) => answer.trim());
 	if (!answers.length || answers.some((answer) => !answer)) throw new Error("Not answered: every answer needs words");
 	const about = { questionId, answers };

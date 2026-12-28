@@ -101,7 +101,6 @@ import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useAnswerWords, useQuestionActions } from "../harness/question-answer";
-import { useAdoptions } from "../unsent-text";
 import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import { CoordinatorIntro, JobCard, useCoordinatorJobs } from "../harness/JobCard";
 import { WorkQuestion } from "../harness/WorkQuestion";
@@ -448,10 +447,9 @@ export const _resetAnswerDrafts = () => answerWords.clear();
 
 /** An open `ask_user` question (H4b-1), by its kind. Only its card answers it, while the agent works too; the composer's messages never do. */
 export function QuestionCard(props: QuestionCardProps) {
-	const adopted = useAdoptions(answerKey(props.taskId, props.question.id));
 	if (props.question.items) return <DecisionSheetCard {...props} />;
 	if (props.question.pictures) return <PictureQuestionCard {...props} />;
-	return <PlainQuestionCard key={adopted} {...props} />;
+	return <PlainQuestionCard {...props} />;
 }
 
 /** One question: an option, its text taken from the host's record, or the user's own words typed here. */

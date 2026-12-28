@@ -623,6 +623,8 @@ export interface HarnessSettledQuestion {
 	option?: number;
 	/** A coordinator's answer the task that asked has not got: what else the user wrote there is unclear. */
 	held?: true;
+	/** What the user typed in its topic beside the answer, which goes to that task too. */
+	beside?: string[];
 	/** The topic it belongs to, with what its card needs once the transcript is out of reach. */
 	topicId?: string;
 	question?: string;

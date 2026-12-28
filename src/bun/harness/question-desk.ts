@@ -11,7 +11,7 @@ import type { PassReason, QuestionHolder, QuestionSource } from "./coordinated-q
 import { threadOf } from "./discussions";
 import { appendLedger, type LedgerRecord, readLedger } from "./ledger";
 import { type AnswerChoice, composeAnswer } from "./question-answer";
-import { unclearAnswer } from "./passed-answer";
+import { besideAnswer } from "./passed-answer";
 import { type LoadedPicture, pictureChanged, samePictures, storePictures } from "./question-pictures";
 import { adoptLegacyQuestion, lostAnswers, MAX_ANSWER_CHARS, MAX_OPEN_QUESTIONS, newQuestionId, type QuestionNotice, type QuestionState, questionState, sessionHolds } from "./questions";
 import { clearQueuedAnswer, readQueuedAnswer } from "./queued-answer";
@@ -122,8 +122,8 @@ export class QuestionDesk {
 		const { text, ...picked } = composeAnswer(open, choice, (index) => pictureChanged(chat.dir, records, id, index));
 		if (text.length > MAX_ANSWER_CHARS) throw new Error(`An answer is limited to ${MAX_ANSWER_CHARS} characters`);
 		const at = this.at();
-		const held = !fromTask && unclearAnswer(records, { id, at, answer: text, topicId: open.topicId });
-		return this.settle(chat, id, (notice) => ({ type: "question-answered", at, id, text, notice, ...picked, ...(held ? { held: true as const } : {}) })) ? open.question : null;
+		const beside = fromTask ? {} : besideAnswer(records, { id, at, answer: text, topicId: open.topicId });
+		return this.settle(chat, id, (notice) => ({ type: "question-answered", at, id, text, notice, ...picked, ...beside })) ? open.question : null;
 	}
 
 	/** An answer that came through the task's coordinator; the question's text when this one counts. */
@@ -155,10 +155,10 @@ export class QuestionDesk {
 		const open = questionState(records).open.find((each) => each.id === id);
 		if (!open) return null;
 		const at = this.at();
-		const held = unclearAnswer(records, { id, at, answer: text, topicId: open.topicId, fromChat: true });
+		const beside = besideAnswer(records, { id, at, answer: text, topicId: open.topicId, quotedFrom });
 		const waited = this.waits.has(keyOf(chat.key, id));
 		let told = "";
-		const settled = this.settle(chat, id, (notice) => ({ type: "question-answered", at, id, text, notice: (told = notice), fromChat: true, ...(held ? { held: true as const } : {}), ...(quotedFrom ? { quotedFrom } : {}) }));
+		const settled = this.settle(chat, id, (notice) => ({ type: "question-answered", at, id, text, notice: (told = notice), fromChat: true, ...beside, ...(quotedFrom ? { quotedFrom } : {}) }));
 		if (!settled) return null;
 		if (!waited) appendLedger(chat.dir, { type: "question-told", at: this.at(), notice: told });
 		return open.question;

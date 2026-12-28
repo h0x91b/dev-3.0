@@ -55,7 +55,7 @@ interface Entry extends OpenQuestion {
 	recorded?: true;
 	waited: boolean;
 	timeout?: { notice: string };
-	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; option?: number; held?: true; fromChat?: true; by?: HarnessAnswerBy };
+	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; option?: number; beside?: string[]; held?: true; fromChat?: true; by?: HarnessAnswerBy };
 }
 
 /** The last state of each records array: a reader hands out the same one until the ledger changes. */
@@ -110,7 +110,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 				if (!entry.deadline) continue;
 				entry.timeout = { notice: record.notice };
 				entry.timedOut = true;
-			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.option === undefined ? {} : { option: record.option }), ...(record.held ? { held: true as const } : {}), ...(record.fromChat ? { fromChat: true as const } : {}), ...(record.by ? { by: record.by } : {}) };
+			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.option === undefined ? {} : { option: record.option }), ...(record.beside ? { beside: record.beside } : {}), ...(record.held ? { held: true as const } : {}), ...(record.fromChat ? { fromChat: true as const } : {}), ...(record.by ? { by: record.by } : {}) };
 			else if (record.type === "question-closed") entry.settled = { outcome: record.by === "user" ? "dismissed" : "withdrawn", at: record.at, reason: record.reason, notice: record.notice };
 			delete entry.deadline;
 		}
@@ -136,6 +136,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			...(entry.pictures ? { pictures: entry.pictures, options: entry.options } : {}),
 			...(settled.picks ? { picks: settled.picks } : {}),
 			...(settled.option === undefined ? {} : { option: settled.option }),
+			...(settled.beside ? { beside: settled.beside } : {}),
 			...(settled.held ? { held: true as const } : {}),
 			...(entry.topicId ? { topicId: entry.topicId, question: entry.question } : {}),
 			...(settled.fromChat ? { fromChat: true as const } : {}),

@@ -5,55 +5,61 @@
  */
 import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { sourceOfQuestion } from "./coordinated-questions";
-import { quotedMessage, typedInTopic, wordsIn } from "./discussions";
+import { bare, typedInTopic, wordsIn, writtenInChat } from "./discussions";
 import type { LedgerRecord } from "./ledger";
 import { MAX_ANSWER_CHARS, questionState } from "./questions";
 
-/** The coordinator's own question with the user's answer to it. */
-type AnsweredCopy = Pick<HarnessSettledQuestion, "id" | "at" | "answer" | "topicId" | "fromChat">;
+const askedRecord = (records: readonly LedgerRecord[], id: string) => records.find((record) => record.type === "question-asked" && record.id === id) as Extract<LedgerRecord, { type: "question-asked" }> | undefined;
+const askedAt = (records: readonly LedgerRecord[], id: string) => askedRecord(records, id)?.at ?? "";
 
-const askedAt = (records: readonly LedgerRecord[], id: string) => records.find((record) => record.type === "question-asked" && record.id === id)?.at ?? "";
-
-/** What else the user typed in the topic of question `copy` before they answered it; `clear`: it can only be about that question. */
-function wordsBeside(records: readonly LedgerRecord[], copy: AnsweredCopy): { typed: string[]; clear: boolean } {
-	const { topicId } = copy;
-	const since = askedAt(records, copy.id);
-	if (!topicId || !since) return { typed: [], clear: true };
-	// The very message a quote settled the question with is the answer itself.
-	const typed = typedInTopic(records, topicId, since, copy.at).filter(({ text }) => !(copy.fromChat && text.trim() === copy.answer?.trim()));
-	const task = sourceOfQuestion(records, copy.id)?.taskId;
-	const { open, settled } = questionState(records);
-	const others = [...open, ...settled.filter((each) => each.at >= since)].some((each) => each.topicId === topicId && askedAt(records, each.id) <= copy.at && sourceOfQuestion(records, each.id)?.taskId !== task);
-	// What the coordinator had replied to may be over already.
-	return { typed: typed.map(({ text }) => text), clear: !others && !typed.some(({ answered }) => answered) };
-}
-
-const withConditions = (answer: string, words: readonly string[]) => (words.length ? `${answer}\n\nBeside this answer the user also wrote to your coordinator. Follow any condition in it; by itself it permits nothing:\n${words.map((each) => `“${each}”`).join("\n")}` : answer);
-
-/** The answer to `copy` as the task that asked gets it: a condition typed beside it goes along. */
-export const passedAnswer = (records: readonly LedgerRecord[], copy: AnsweredCopy): string => withConditions(copy.answer ?? "", wordsBeside(records, copy).typed);
+const quoted = (words: readonly string[]) => words.map((each) => `“${each}”`).join("\n");
+const withConditions = (answer: string, words: readonly string[]) => (words.length ? `${answer}\n\nBeside this answer the user also wrote to your coordinator. Follow any condition in it; by itself it permits nothing:\n${quoted(words)}` : answer);
 
 /**
- * Whether such an answer waits for the coordinator to say which of those words are for the task. Asked once, as the user
- * answers, and recorded with it (`held`): later turns change what else is in the topic.
+ * What the answer to the coordinator's question `id` is recorded with, when a task asked it: the words typed in its topic
+ * since, or `held` when they may be about something else and the coordinator has to say. Judged as the user answers:
+ * later turns change what the topic holds.
  */
-export function unclearAnswer(records: readonly LedgerRecord[], copy: AnsweredCopy): boolean {
-	if (!sourceOfQuestion(records, copy.id)) return false;
-	const { typed, clear } = wordsBeside(records, copy);
-	return typed.length > 0 && (!clear || withConditions(copy.answer ?? "", typed).length > MAX_ANSWER_CHARS);
+export function besideAnswer(records: readonly LedgerRecord[], { id, at, answer, topicId, quotedFrom }: { id: string; at: string; answer: string; topicId?: string; /** The message a quote settled it with. */ quotedFrom?: string }): { beside?: string[]; held?: true } {
+	const task = sourceOfQuestion(records, id)?.taskId;
+	const since = askedAt(records, id);
+	if (!task || !topicId || !since) return {};
+	const typed = typedInTopic(records, topicId, since, at).filter((message) => !(message.id === quotedFrom && bare(message.text) === bare(answer)));
+	if (!typed.length) return {};
+	const { open, settled } = questionState(records);
+	const others = [...open, ...settled.filter((each) => each.at >= since)].some((each) => each.topicId === topicId && askedAt(records, each.id) <= at && sourceOfQuestion(records, each.id)?.taskId !== task);
+	const beside = typed.map(({ text }) => text);
+	// What the coordinator had replied to may be over already.
+	return others || typed.some(({ answered }) => answered) || withConditions(answer, beside).length > MAX_ANSWER_CHARS ? { held: true } : { beside };
+}
+
+/** An answer as the task that asked gets it. */
+export const passedAnswer = ({ answer, beside }: HarnessSettledQuestion): string => withConditions(answer ?? "", beside ?? []);
+
+/** What the user themselves gave as an answer: the options they picked and their words, never the question's. */
+function givenWords({ picks, items, options, answer }: HarnessSettledQuestion): string[] {
+	const given = picks ? picks.flatMap((pick, at) => [...pick.options.map((option) => (items?.[at]?.options ?? options)?.[option]), pick.text]) : [answer];
+	return given.filter((words): words is string => !!words);
 }
 
 /** A held answer with the conditions the coordinator chose, as the user spelt them; null when they did not write one of them since the question. */
-export function clearedAnswer(records: readonly LedgerRecord[], copy: AnsweredCopy, conditions: readonly string[]): string | null {
+export function clearedAnswer(records: readonly LedgerRecord[], copy: HarnessSettledQuestion, conditions: readonly string[]): string | null {
 	const since = askedAt(records, copy.id);
-	// Asked what they meant, they may say it anywhere: in the topic, in the chat, or as an answer to that question.
-	const typed = copy.topicId ? typedInTopic(records, copy.topicId, since).map(({ text }) => text) : [];
-	const answers = questionState(records).settled.flatMap((each) => (each.outcome === "answered" && each.at > copy.at && each.answer ? [each.answer] : []));
-	const words = conditions.map((quote) => {
-		const chat = quotedMessage(records, quote);
-		return wordsIn([...typed, ...answers], quote) ?? (chat && chat.wrote >= since ? chat.text : null);
-	});
-	return words.every((each): each is string => each !== null) ? withConditions(copy.answer ?? "", words) : null;
+	// Asked what they meant, they may say it anywhere: in the topic, in the chat, or as an answer to that question. The newest counts.
+	const said = [
+		...(copy.topicId ? typedInTopic(records, copy.topicId, since).map(({ text, at }) => ({ pieces: [text], at })) : []),
+		...writtenInChat(records, since),
+		...questionState(records).settled.flatMap((each) => (each.outcome === "answered" && each.id !== copy.id && each.at >= since ? [{ pieces: givenWords(each), at: each.at }] : [])),
+	].sort((a, b) => b.at.localeCompare(a.at));
+	const before: string[] = [];
+	const after: string[] = [];
+	for (const quote of conditions) {
+		const found = said.find(({ pieces }) => wordsIn(pieces, quote));
+		const words = found && wordsIn(found.pieces, quote);
+		if (!words) return null;
+		(found.at > copy.at ? after : before).push(words);
+	}
+	return withConditions(copy.answer ?? "", before) + (after.length ? `\n\nAFTER this answer the user wrote, and where it differs from the answer it is what counts:\n${quoted(after)}` : "");
 }
 
 /** The answer to the coordinator's question `asked` while it is held. */
@@ -63,6 +69,6 @@ export function heldAnswer(records: readonly LedgerRecord[], asked: string | und
 
 /** What the coordinator asked instead of the task's own words, when it did. */
 export function askedAs(records: readonly LedgerRecord[], id: string, question: string): { askedAs?: string } {
-	const asked = records.find((record) => record.type === "question-asked" && record.id === id);
-	return asked?.type === "question-asked" && asked.question !== question ? { askedAs: asked.question } : {};
+	const asked = askedRecord(records, id);
+	return asked && asked.question !== question ? { askedAs: asked.question } : {};
 }

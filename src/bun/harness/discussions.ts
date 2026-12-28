@@ -414,9 +414,9 @@ export function threadOf(records: readonly LedgerRecord[], id: string): Discussi
 }
 
 /** What the user typed in topic `id` from `since` on, up to `until`; `answered`: the agent wrote there after it, by then. */
-export function typedInTopic(records: readonly LedgerRecord[], id: string, since: string, until?: string): { text: string; answered: boolean }[] {
+export function typedInTopic(records: readonly LedgerRecord[], id: string, since: string, until?: string): { id: string; text: string; at: string; answered: boolean }[] {
 	const messages = (threadOf(records, id)?.messages ?? []).filter((message) => message.at >= since && (!until || message.at <= until));
-	return messages.flatMap((message, index) => (own(message) ? [{ text: message.text, answered: agentAfter(messages, index) }] : []));
+	return messages.flatMap((message, index) => (own(message) ? [{ id: message.id, text: message.text, at: message.at, answered: agentAfter(messages, index) }] : []));
 }
 
 /** The run each notice went into, unless that run handed it back or never reached the model. */
@@ -803,7 +803,8 @@ export function unansweredQuestionOrMessage(records: readonly LedgerRecord[], th
 	return unansweredMessage(thread);
 }
 
-const bare = (text: string) => text.replace(/^[\p{Quotation_Mark}`\s.,!?…;:]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
+/** A message without the marks around it. */
+export const bare = (text: string) => text.replace(/^[\p{Quotation_Mark}`\s.,!?…;:]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
 const unquoted = (quote: string) => quote.replace(/^[\p{Quotation_Mark}`\s]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
 const wordCount = (text: string) => text.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
 
@@ -822,16 +823,21 @@ function wholeWords(quote: string): RegExp | null {
 const places = (message: { text: string; pieces?: readonly string[] }, pattern: RegExp) =>
 	(message.pieces ?? [message.text]).flatMap((text, piece) => [...text.matchAll(pattern)].map((match) => ({ piece, start: match.index, end: match.index + match[0].length, words: match[0] })));
 
-/** Whether one of these messages holds `quote`; one or two words must be the whole message. */
-export const saidIn = (messages: readonly string[], quote: string): boolean => wordsIn(messages, quote) !== null;
-
-/** The same, as they spelt it. */
+/** `quote` as one of these messages spells it, or null; one or two words must be the whole message. */
 export function wordsIn(messages: readonly string[], quote: string): string | null {
 	const wanted = unquoted(quote);
 	const pattern = wholeWords(quote);
 	const short = wordCount(wanted) <= 2;
 	if (!pattern || wanted.length < MIN_SETTLE_QUOTE_CHARS) return null;
 	return messages.flatMap((text) => places({ text }, pattern).flatMap(({ words }) => (!short || bare(text) === words ? [words] : [])))[0] ?? null;
+}
+
+/** What the user wrote in the chat from `since` on, piece by piece. */
+export function writtenInChat(records: readonly LedgerRecord[], since: string): { pieces: readonly string[]; at: string }[] {
+	return [...foldThreads(currentConversation(records)).said.values()].flatMap((message) => {
+		const at = message.wrote ?? message.at;
+		return message.topic || message.quoted || at < since ? [] : [{ pieces: message.pieces ?? [message.text], at }];
+	});
 }
 
 /** The newest chat message of the user's holding `quote`, the words as they spelt them and when they wrote it. */

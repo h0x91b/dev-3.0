@@ -106,7 +106,7 @@ import { questionEvent } from "./question-tally";
 import { forUser, MAX_ANSWER_CHARS, noticeRefused, noticeText, type OpenQuestion, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
-import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, quotedMessage, removedDiscussions, saidIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
+import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
 import type { OwnTaskDetails } from "./own-task-tool";
@@ -3033,7 +3033,7 @@ export class HarnessConversations {
 		// The task waits until its coordinator says which of the user's words are for it.
 		if (copy.held) return false;
 		const question = copy.outcome === "dismissed" ? this.desk.dismiss(chat, id)
-			: this.desk.answerThrough(chat, id, passedAnswer(copies, copy), { projectId: mine.coordinator?.projectId ?? mine.passed?.projectId ?? project.id, seq: mine.coordinator?.seq ?? mine.passed?.seq ?? 0, title: mine.coordinator?.title ?? "", words: "asked", ...askedAs(copies, asked, mine.question) });
+			: this.desk.answerThrough(chat, id, passedAnswer(copy), { projectId: mine.coordinator?.projectId ?? mine.passed?.projectId ?? project.id, seq: mine.coordinator?.seq ?? mine.passed?.seq ?? 0, title: mine.coordinator?.title ?? "", words: "asked", ...askedAs(copies, asked, mine.question) });
 		if (question !== null) this.told(project, task, id, question);
 		return true;
 	}
@@ -3085,8 +3085,8 @@ export class HarnessConversations {
 		for (const id of frontedQuestions(records)) if (!open.some((each) => each.id === id)) void this.closeOtherSide(project, task, id);
 	}
 
-	/** A question of a task under this coordinator, while it may still settle it or put it to the user. `answered`: the one whose held answer it hands over. */
-	private async taskQuestion(project: StorageProject & { id: string }, task: ConversationTask, id: string, answered = false) {
+	/** A question of a task under this coordinator, while it may still settle it or put it to the user. `handingOver`: also the one whose answer is held. */
+	private async taskQuestion(project: StorageProject & { id: string }, task: ConversationTask, id: string, handingOver = false) {
 		const received = receivedQuestion(readLedger(this.dir(project, task.id)), id);
 		if (!received) return { error: `no task asked you a question ${id.slice(0, 40)}` };
 		const child = await this.deps.chatNow?.(received.from);
@@ -3094,7 +3094,7 @@ export class HarnessConversations {
 		const { open, settled } = questionState(readLedger(this.dir(child.project, child.task.id)));
 		const question = open.find((each) => each.id === id);
 		if (!question) return { error: `question ${id} no longer waits: it was ${settled.find((each) => each.id === id)?.outcome ?? "dropped with its conversation"}. Nothing is left to do about it` };
-		if (question.coordinator?.asked && !answered) return { error: `you already asked the user about it (${question.coordinator.asked}). Their answer there goes to the task, or waits for you to hand it over by "user_answer"` };
+		if (question.coordinator?.asked && !handingOver) return { error: `you already asked the user about it (${question.coordinator.asked}). Their answer there goes to the task, or waits for you to hand it over by "user_answer"` };
 		if (!question.coordinator) return { error: `the time for you ran out, and the user is asked about ${id} on the task's own card. It is theirs now` };
 		if (question.coordinator.taskId !== task.id) return { error: "another coordinator has it" };
 		return { project: child.project, task: child.task, from: received.from, question };
@@ -3143,7 +3143,8 @@ export class HarnessConversations {
 	/** The user's own answer, held back while it was not clear what they had written beside it, goes to the task. */
 	private clearAnswer(project: StorageProject & { id: string }, task: ConversationTask, about: { project: StorageProject & { id: string }; task: ConversationTask; question: OpenQuestion }, conditions: readonly string[]): HarnessTopicReply {
 		const { question } = about;
-		const records = readLedger(this.dir(project, task.id));
+		// Nothing the model has not got is handed over.
+		const records = this.heard(task.id, readLedger(this.dir(project, task.id)));
 		const { coordinator } = question;
 		const copy = heldAnswer(records, coordinator?.asked);
 		if (!coordinator || !copy) return { ok: false, error: `Not answered: no answer of the user's to ${question.id} waits for you. "user_answer" only hands over one that dev3 held back` };
@@ -3364,7 +3365,7 @@ export class HarnessConversations {
 		if (!entry.startsJobs || !this.deps.startJob) return { ok: false, error: "not available in this conversation" };
 		if (!job) return { ok: false, error: "Nothing started: say what the job is" };
 		const steered = [...entry.steers.values()].flatMap((steer) => (steer.delivered ? (steer.said ?? []) : []));
-		if (!saidIn([...entry.heard.said, ...steered], words)) {
+		if (wordsIn([...entry.heard.said, ...steered], words) === null) {
 			return { ok: false, error: "Nothing started: those words are not in what the user wrote to you now. Quote them exactly, or ask in your reply and end the turn: an answer to ask_user does not count here" };
 		}
 		if (entry.heard.jobs.has(job)) return { ok: false, error: "That job has already started" };

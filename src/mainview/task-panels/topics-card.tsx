@@ -299,8 +299,8 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const waitingWordsOf = (question: HarnessQuestion) => (question.pictures ? drafted.get(question.id)![0].text : answerWords.get(answerKey(taskId, question.id))?.text)?.trim() ?? "";
 	const alone = open.length === 1 ? takesWords[0] : undefined;
 	const own = text.trim();
-	// Words left there go with a pick. By themselves they answer only where this reply can be about nothing else.
-	const hasOwnAnswer = (question: HarnessQuestion) => optionOf(question) !== undefined || (question === alone && !own && !!waitingWordsOf(question));
+	// Words left there go with a pick. By themselves they answer a question without options, or a lone one when nothing else is typed.
+	const hasOwnAnswer = (question: HarnessQuestion) => optionOf(question) !== undefined || (!!waitingWordsOf(question) && (!question.options.length || (question === alone && !own)));
 	/** The question the words answer: with no thread to take them, a lone one does even where it offers options. */
 	const spoken = alone && (hasOwnAnswer(alone) || (own && (!discussion || !alone.options.length))) ? alone : undefined;
 	/** What this reply answers, in the order shown; an unfinished sheet waits. */

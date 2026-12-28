@@ -228,7 +228,13 @@ describe("a child's question goes to its coordinator", () => {
 				return expect(told.child.join("\n")).not.toContain("Merge?");
 			}
 			expect(await answer({ questionId: id, by: "user_answer", conditions: ["Only in production"] })).toMatchObject({ ok: false });
-			expect(await answer({ questionId: id, by: "user_answer", conditions: ["only on staging"] })).toMatchObject({ ok: true });
+			const later = how === "the coordinator replied to them" ? ["Not before Friday"] : [];
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			for (const text of later) await conversations.discussionMessage(project, boss, { discussionId: topicId!, text, messageId: crypto.randomUUID() });
+			expect(await answer({ questionId: id, by: "user_answer", conditions: ["only on staging", ...later] })).toMatchObject({ ok: true });
+			await vi.waitFor(() => expect(now(told.child)).toContain(picks));
+			// A change of mind is not one more condition of the old answer.
+			for (const text of later) expect(now(told.child).split("AFTER this answer")[1]).toContain(`“${text}”`);
 		}
 		await vi.waitFor(() => expect(now(told.child)).toContain(picks));
 		expect(now(told.child)).toContain("“Only on staging”");
