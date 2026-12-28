@@ -177,6 +177,12 @@ function useListEnd(list: RefObject<HTMLOListElement | null>, own: number, conte
 	return { scrolls, handlers: { onScroll, onWheel, onTouchMove: letGo, onTouchEnd: onScroll } };
 }
 
+/** False once the user went on somewhere else, such as the main composer: a request that ends then must not take the focus. */
+export function focusStaysIn(card: Element | null | undefined): boolean {
+	const at = document.activeElement;
+	return !at || at === document.body || !!card?.contains(at);
+}
+
 /** The field a discussion is written in: Enter sends where there is a keyboard, and what was typed stays after a failure. */
 export function DiscussionForm({ text, sending = false, onChange, onSend, error, onError, onCancel, onGrow, fieldRef, placeholder }: { text: string; /** A send of these words is under way, maybe one that an earlier form of this thread began. */ sending?: boolean; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; /** Why the last send failed. */ error: string | null; onError: (error: string | null) => void; onCancel?: () => void; /** The field got taller while being typed in. */ onGrow: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
 	const t = useT();
@@ -236,9 +242,7 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, error,
 		onError(null);
 		try {
 			await onSend(own);
-			// Not when the user went elsewhere meanwhile.
-			const at = document.activeElement;
-			if (!isTouchPrimary() && (!at || at === document.body || box.current?.contains(at))) fieldRef.current?.focus({ preventScroll: true });
+			if (!isTouchPrimary() && focusStaysIn(box.current)) fieldRef.current?.focus({ preventScroll: true });
 		} catch (cause) {
 			onError(t("harness.sendFailed", { error: String((cause as Error)?.message ?? cause) }));
 		} finally {
@@ -335,14 +339,11 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 	useReadWhenSeen(answer, projectId, taskId, discussion);
 	// The newest message is the one to read: a long thread opens on it.
 	const { scrolls, handlers } = useListEnd(list, messages.filter((message) => message.from === "user").length, `${messages.length + written.length} ${messages[messages.length - 1]?.state ?? ""}`, written.length > 0);
-	const show = useRef(onGrow);
-	show.current = onGrow;
-	// A message came while the user writes here: the card moves up, so its field stays on screen.
+	// A card at its cap takes a new message without growing.
 	useEffect(() => {
-		if (!field.current || document.activeElement !== field.current) return;
-		const frame = requestAnimationFrame(() => show.current());
+		const frame = requestAnimationFrame(onGrow);
 		return () => cancelAnimationFrame(frame);
-	}, [messages.length]);
+	}, [messages.length, onGrow]);
 	const run = async (action: () => Promise<void>) => {
 		if (busy) return;
 		setBusy(true);

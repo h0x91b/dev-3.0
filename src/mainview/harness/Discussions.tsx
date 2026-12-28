@@ -11,7 +11,7 @@ import { CARD_GAP, CARD_HEAD_CENTRE, CARD_MIN_WIDTH, CARD_STACK_GAP, cardWidth, 
 import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepNewDiscussionText, keepReplyDraft, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf, subscribeDrafts } from "./discussion-store";
 import { sendingUnsent, useAdoptions } from "../unsent-text";
 import { isTouchPrimary } from "../utils/platform";
-import { DiscussionCard, DiscussionForm, DiscussionFrame } from "./DiscussionCard";
+import { DiscussionCard, DiscussionForm, DiscussionFrame, focusStaysIn } from "./DiscussionCard";
 import { openTopic } from "./topic-store";
 import { topicName } from "./topics";
 import { HarnessIcon } from "./HarnessIcon";
@@ -67,12 +67,6 @@ function blockUnder(range: Range, root: HTMLElement): HTMLElement {
 	return block ?? root;
 }
 
-/** False once the user went on somewhere else, such as the main composer: a request that ends then must not take the focus. */
-function focusStaysIn(card: string): boolean {
-	const at = document.activeElement;
-	return !at || at === document.body || !!at.closest(card);
-}
-
 /** The field of a discussion not sent yet. */
 function NewDiscussionForm({ taskId, ...form }: { taskId: string } & Omit<Parameters<typeof DiscussionForm>[0], "text" | "onChange" | "error" | "onError">) {
 	const [error, setError] = useState<string | null>(null);
@@ -90,8 +84,8 @@ interface LayerProps {
 	writable: boolean;
 	scrollRef: RefObject<HTMLDivElement | null>;
 	textScale: number;
-	/** The thread to bring forward, whether the focus goes there too, and a count that changes with each request. */
-	focus: { id: string; takesFocus: boolean; asked: number } | null;
+	/** The thread to bring forward, whether it takes the focus from where the user went meanwhile, and a count that changes with each request. */
+	focus: { id: string; polite: boolean; asked: number } | null;
 	/** Changes when the user folds or opens a thread. */
 	revision: number;
 	onShown: () => void;
@@ -189,14 +183,16 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const result: Record<string, Placed> = {};
 		const open = boxes.filter((item) => item.open);
 		if (margin) {
-			const tops = stackCards(open.map((item) => ({ wanted: (item.lines[0]?.bottom ?? item.top) - CARD_HEAD_CENTRE - 12, height: item.height })), open.findIndex((item) => item.id === activeRef.current));
+			const stack = open.map((item) => ({ wanted: (item.lines[0]?.bottom ?? item.top) - CARD_HEAD_CENTRE - 12, height: item.height }));
+			const tops = stackCards(stack, open.findIndex((item) => item.id === activeRef.current));
 			open.forEach((item, index) => {
 				const card = { left: Math.round(textRight + CARD_GAP), top: Math.round(tops[index]), width: marginCardWidth };
 				const line = item.lines[0];
 				result[item.id] = { lines: item.lines, card, ...(line ? { leader: leaderPath({ x: Math.round(line.right), y: Math.round(line.bottom) }, { x: card.left, y: card.top + CARD_HEAD_CENTRE }) } : {}) };
 			});
 			// A card lower than the last reply counts as content, so a chat that rests on its end shows the card's field.
-			const end = Math.max(...open.map((item, index) => Math.round(tops[index]) + item.height));
+			// Counted as if no card were in use: a press on another one must not move the text.
+			const end = Math.max(...stackCards(stack, -1).map((top, index) => top + stack[index].height));
 			if (open.length > 0) give(stream, { minHeight: `${Math.round(end + CARD_STACK_GAP - toY(stream.getBoundingClientRect().top))}px` });
 		} else {
 			const taken = new Map<HTMLElement, number>();
@@ -226,48 +222,6 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		setLayout((current) => (current.margin === margin && current.view === view && JSON.stringify(current.items) === JSON.stringify(result) ? current : { margin, view, items: result }));
 	}, [scrollRef, applyStyles]);
 
-	// Each change of what is shown is placed before it paints; afterwards, whenever a card or the text changes size.
-	useLayoutEffect(measure);
-	const none = items.length === 0 && !anyOpen;
-	useEffect(() => {
-		const scroller = scrollRef.current;
-		const stream = scroller?.querySelector(STREAM);
-		if (none || !scroller || !stream || typeof ResizeObserver === "undefined") return;
-		let frame = 0;
-		let width = scroller.clientWidth;
-		// A new width is placed before it paints. The rest waits a frame: placing a card resizes the text this watches too.
-		const watch = new ResizeObserver((entries) => {
-			if (scroller.clientWidth !== width && entries.some((entry) => entry.target === scroller)) measure();
-			width = scroller.clientWidth;
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(measure);
-		});
-		// The rows moved in the content and kept their size: the cards go with them before it paints.
-		const onRowsMoved = (event: Event) => ((event as CustomEvent<boolean>).detail ? measure() : flushSync(measure));
-		scroller.addEventListener(ROWS_MOVED_EVENT, onRowsMoved);
-		observer.current = watch;
-		watch.observe(scroller);
-		watch.observe(stream);
-		for (const card of cards.current.values()) watch.observe(card);
-		return () => {
-			observer.current = null;
-			scroller.removeEventListener(ROWS_MOVED_EVENT, onRowsMoved);
-			cancelAnimationFrame(frame);
-			watch.disconnect();
-		};
-	}, [scrollRef, measure, none]);
-	useEffect(() => () => applyStyles(new Map()), [applyStyles]);
-
-	const cardRef = (id: string) => (node: HTMLElement | null) => {
-		const old = cards.current.get(id);
-		if (old === node) return;
-		if (old) observer.current?.unobserve(old);
-		if (node) {
-			cards.current.set(id, node);
-			observer.current?.observe(node);
-		} else cards.current.delete(id);
-	};
-
 	/** Brings a card into view with as little movement as it takes: the words it is about stay on screen, if both fit. */
 	const showCard = useCallback((id: string) => {
 		const scroller = scrollRef.current;
@@ -282,6 +236,66 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		if (over > 0) scroller.scrollTop += Math.min(over, Math.max(0, top - view.top - 24));
 		onShown();
 	}, [scrollRef, onShown]);
+
+	const heights = useRef(new WeakMap<Element, number>());
+	/** The user writes in a card and it changed: a field that was on screen stays there. One they scrolled away from does not call them back. */
+	const keepFieldInView = useCallback(() => {
+		const scroller = scrollRef.current;
+		const at = document.activeElement;
+		for (const [id, card] of cards.current) {
+			const height = card.offsetHeight;
+			const grown = height - (heights.current.get(card) ?? height);
+			heights.current.set(card, height);
+			if (!scroller || !(at instanceof HTMLTextAreaElement) || !card.contains(at)) continue;
+			const view = scroller.getBoundingClientRect().bottom;
+			if (card.getBoundingClientRect().bottom + 12 > view && at.getBoundingClientRect().top - grown < view) showCard(id);
+		}
+	}, [scrollRef, showCard]);
+
+	// Each change of what is shown is placed before it paints; afterwards, whenever a card or the text changes size.
+	useLayoutEffect(measure);
+	const none = items.length === 0 && !anyOpen;
+	useEffect(() => {
+		const scroller = scrollRef.current;
+		const stream = scroller?.querySelector(STREAM);
+		if (none || !scroller || !stream || typeof ResizeObserver === "undefined") return;
+		let frame = 0;
+		let width = scroller.clientWidth;
+		// A new width is placed before it paints. The rest waits a frame: placing a card resizes the text this watches too.
+		const watch = new ResizeObserver((entries) => {
+			if (scroller.clientWidth !== width && entries.some((entry) => entry.target === scroller)) measure();
+			width = scroller.clientWidth;
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => {
+				measure();
+				keepFieldInView();
+			});
+		});
+		// The rows moved in the content and kept their size: the cards go with them before it paints.
+		const onRowsMoved = (event: Event) => ((event as CustomEvent<boolean>).detail ? measure() : flushSync(measure));
+		scroller.addEventListener(ROWS_MOVED_EVENT, onRowsMoved);
+		observer.current = watch;
+		watch.observe(scroller);
+		watch.observe(stream);
+		for (const card of cards.current.values()) watch.observe(card);
+		return () => {
+			observer.current = null;
+			scroller.removeEventListener(ROWS_MOVED_EVENT, onRowsMoved);
+			cancelAnimationFrame(frame);
+			watch.disconnect();
+		};
+	}, [scrollRef, measure, keepFieldInView, none]);
+	useEffect(() => () => applyStyles(new Map()), [applyStyles]);
+
+	const cardRef = (id: string) => (node: HTMLElement | null) => {
+		const old = cards.current.get(id);
+		if (old === node) return;
+		if (old) observer.current?.unobserve(old);
+		if (node) {
+			cards.current.set(id, node);
+			observer.current?.observe(node);
+		} else cards.current.delete(id);
+	};
 
 	/** A thread's field, else its card, else its marker. A phone's keyboard is not raised unasked. */
 	const focusThread = useCallback((id: string) => {
@@ -305,7 +319,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		if (!focus) return;
 		setActive(focus.id);
 		const frame = requestAnimationFrame(() => {
-			if (focus.takesFocus) focusThread(focus.id);
+			if (!focus.polite || focusStaysIn(cards.current.get(focus.id))) focusThread(focus.id);
 			showCard(focus.id);
 		});
 		return () => cancelAnimationFrame(frame);
@@ -386,7 +400,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 								onResolve={(resolved) => onResolve(discussion, resolved)}
 								onRemove={() => onRemove(discussion.id)}
 								onRetry={(messageId) => onRetry(discussion.id, messageId)}
-								onGrow={() => showCard(discussion.id)}
+								onGrow={keepFieldInView}
 							/>
 						</div>
 					);
@@ -424,7 +438,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 				<div key={NEW} className="absolute" style={box(place(NEW))} data-front={active === NEW || undefined}>
 					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onCancel={onDraftClose} onActive={() => setActive(NEW)} testId="harness-discussion-new">
 						<div className="shrink-0 pt-2">
-							<NewDiscussionForm key={draftKey} taskId={taskId} fieldRef={field} placeholder={t("harness.discussionPlaceholder")} onCancel={onDraftClose} onSend={onDraftSend} onGrow={() => showCard(NEW)} />
+							<NewDiscussionForm key={draftKey} taskId={taskId} fieldRef={field} placeholder={t("harness.discussionPlaceholder")} onCancel={onDraftClose} onSend={onDraftSend} onGrow={keepFieldInView} />
 						</div>
 					</DiscussionFrame>
 				</div>
@@ -480,7 +494,7 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	const shown = useMemo(() => [...messages.map((message) => message.id), ...(liveEntries ?? []).flatMap((id) => (id ? [`live ${id}`] : []))].join(" "), [messages, liveEntries]);
 	const list = useRef(discussions);
 	list.current = discussions;
-	const bring = useCallback((id: string, takesFocus = true) => setFocus((current) => ({ id, takesFocus, asked: (current?.asked ?? 0) + 1 })), []);
+	const bring = useCallback((id: string, polite = false) => setFocus((current) => ({ id, polite, asked: (current?.asked ?? 0) + 1 })), []);
 
 	const start = useCallback((range: Range, excerpt: string) => {
 		const stream = scrollRef.current?.querySelector(STREAM);
@@ -504,12 +518,11 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		try {
 			const { discussionId } = await sendingUnsent(openingKey(taskId), kept.text, (outgoing) => api.request.discussHarnessReply({ projectId, taskId, anchor: kept.anchor, text, messageId: kept.messageId, draft: outgoing }));
 			if (!list.current.some((each) => each.id === discussionId)) await reload();
-			const takesFocus = focusStaysIn('[data-testid="harness-discussion-new"]');
 			if (newDiscussionOf(taskId) === kept) {
 				keepNewDiscussion(taskId, null);
 				setDraft(null);
 			}
-			bring(discussionId, takesFocus);
+			bring(discussionId, true);
 		} finally {
 			setSending(null);
 		}
@@ -528,14 +541,14 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		hold();
 		await api.request.resolveHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, resolved });
 		announce(t(resolved ? "harness.discussionResolvedAnnounce" : "harness.discussionReopenedAnnounce"));
-		bring(discussion.id, focusStaysIn(`[data-discussion-id="${discussion.id}"]`));
+		bring(discussion.id, true);
 	}, [projectId, taskId, announce, bring, hold, t]);
 	const remove = useCallback(async (discussionId: string) => {
 		hold();
 		await api.request.removeHarnessDiscussion({ projectId, taskId, discussionId });
 		forgetDiscussion(taskId, discussionId);
 		announce(t("harness.discussionRemovedAnnounce"));
-		composerInput.current?.focus({ preventScroll: true });
+		if (focusStaysIn(document.querySelector(`section[data-discussion-id="${discussionId}"]`))) composerInput.current?.focus({ preventScroll: true });
 	}, [projectId, taskId, announce, composerInput, hold, t]);
 	const retry = useCallback(async (discussionId: string, messageId: string) => {
 		await api.request.retryHarnessDiscussion({ projectId, taskId, discussionId, messageId });

@@ -145,7 +145,7 @@ describe("discussing text of a reply", () => {
 		await user.click(composer);
 		create();
 		await waitFor(() => expect(screen.queryByTestId("harness-discussion-new")).toBeNull());
-		await act(() => new Promise((done) => setTimeout(done, 50)));
+		await act(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 		expect(composer).toHaveFocus();
 	});
 });
