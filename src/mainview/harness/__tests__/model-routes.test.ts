@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HarnessSignIn } from "../../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
 import type { AccountModelList, HarnessListStatus } from "../model-lists";
-import { accountOrdinal, directRoute, modelEntries, onePerRegionModel, otherModelRegions, quickEntries, regionEntries, unroutedAccounts } from "../model-routes";
+import { accountOrdinal, directRoute, modelEntries, modelsForSignIn, onePerRegionModel, otherModelRegions, quickEntries, regionEntries, unroutedAccounts } from "../model-routes";
 
 const option = (ref: string, name: string, extra: Partial<HarnessModelOption> = {}): HarnessModelOption => {
 	const slash = ref.indexOf("/");
@@ -23,6 +23,17 @@ const onA = { accountId: "a", model: { provider: "openai-codex", id: "gpt-6.3-as
 const find = (entries: ReturnType<typeof modelEntries>, id: string) => entries.find((entry) => entry.option.id === id)!;
 
 describe("modelEntries", () => {
+	it("never sends a shared GPT pick to the subscription when browsing an API key", () => {
+		const api = key("openai");
+		const paid = list("a", [...A.account.signIns!, api], [...A.models!, ...B.models!]);
+		const scope = { accountId: "a", provider: api.provider, type: api.type };
+		const rows = modelEntries(modelsForSignIn([paid, B, C], scope), onA);
+		expect(rows.map((row) => row.option.id)).toEqual(B.models!.map((model) => model.id));
+		const shared = find(rows, onA.model.id);
+		expect(directRoute(shared, onA)).toBeNull();
+		expect(shared.routes.map((route) => route.key)).toEqual([`a\nopenai/${onA.model.id}`]);
+		expect(modelsForSignIn([A, B], scope)).toEqual([]);
+	});
 	it("routes only to what an account answered: never signed out, still read, failed, unlisted or unconfirmed", () => {
 		const opus = option("anthropic/claude-opus-5-6", "Claude Opus 5.6");
 		const lists = [
