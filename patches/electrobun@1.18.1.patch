@@ -1,3 +1,79 @@
+diff --git a/dist/api/bun/core/Updater.ts b/dist/api/bun/core/Updater.ts
+index 39daf6d..449ef4d 100644
+--- a/dist/api/bun/core/Updater.ts
++++ b/dist/api/bun/core/Updater.ts
+@@ -425,20 +425,23 @@ const Updater = {
+ 				}
+ 
+ 				try {
+-					const patchResult = Bun.spawnSync([
+-						bspatchPath,
+-						currentTarPath,
+-						tmpPatchedTarFilePath,
+-						patchFilePath,
++					// Not spawnSync: it held up the app's main thread for the whole patch.
++					const patchResult = Bun.spawn(
++						[
++							bspatchPath,
++							currentTarPath,
++							tmpPatchedTarFilePath,
++							patchFilePath,
++						],
++						{ stdout: "pipe", stderr: "pipe" },
++					);
++					const [stdout, stderr] = await Promise.all([
++						new Response(patchResult.stdout).text(),
++						new Response(patchResult.stderr).text(),
++						patchResult.exited,
+ 					]);
+ 
+-					if (patchResult.exitCode !== 0 || patchResult.success === false) {
+-						const stderr = patchResult.stderr
+-							? patchResult.stderr.toString()
+-							: "";
+-						const stdout = patchResult.stdout
+-							? patchResult.stdout.toString()
+-							: "";
++					if (patchResult.exitCode !== 0) {
+ 						if (updateInfo) {
+ 							updateInfo.error =
+ 								stderr ||
+@@ -689,14 +692,16 @@ const Updater = {
+ 					emitStatus("error", updateInfo.error, { zstdPath });
+ 					console.error("zig-zstd not found:", zstdPath);
+ 				} else {
+-					const decompressResult = Bun.spawnSync(
++					// The app can quit meanwhile, and any `<hash>.tar` counts as ready: only a whole one gets that name.
++					const partialTarPath = `${latestTarPath}.partial`;
++					const decompressResult = Bun.spawn(
+ 						[
+ 							zstdPath,
+ 							"decompress",
+ 							"-i",
+ 							prevVersionCompressedTarballPath,
+ 							"-o",
+-							latestTarPath,
++							partialTarPath,
+ 							"--no-timing",
+ 						],
+ 						{
+@@ -705,7 +710,7 @@ const Updater = {
+ 							stderr: "inherit",
+ 						},
+ 					);
+-					if (!decompressResult.success) {
++					if ((await decompressResult.exited) !== 0) {
+ 						updateInfo.error = `zig-zstd failed with exit code ${decompressResult.exitCode}`;
+ 						emitStatus("error", updateInfo.error, {
+ 							zstdPath,
+@@ -716,6 +721,7 @@ const Updater = {
+ 							zstdPath,
+ 						});
+ 					} else {
++						renameSync(partialTarPath, latestTarPath);
+ 						emitStatus("decompressing", "Decompression complete");
+ 					}
+ 				}
 diff --git a/dist/api/bun/index.ts b/dist/api/bun/index.ts
 index 8af542a997e3fb25cab3700875063cead1493f26..f73f682b17f74e5b0539be847772d1a266f52e0f 100644
 --- a/dist/api/bun/index.ts
