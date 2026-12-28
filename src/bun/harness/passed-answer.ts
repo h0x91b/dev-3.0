@@ -72,9 +72,12 @@ export function clearedAnswer(records: readonly LedgerRecord[], copy: HarnessSet
 	return after.length ? `The user wrote this AFTER the answer below. Where the two differ, this is what counts, and the answer permits nothing:\n${quoted(after)}\n\nTheir earlier answer:\n${answer}` : answer;
 }
 
+/** The held answers still to be handed over, by the coordinator's own question. */
+export const heldAnswers = (records: readonly LedgerRecord[]): HarnessSettledQuestion[] => questionState(records).settled.filter((each) => each.held && !each.handedOver);
+
 /** The answer to the coordinator's question `asked` while it is held. */
 export function heldAnswer(records: readonly LedgerRecord[], asked: string | undefined): HarnessSettledQuestion | undefined {
-	return asked ? questionState(records).settled.find((each) => each.id === asked && each.held) : undefined;
+	return asked ? heldAnswers(records).find((each) => each.id === asked) : undefined;
 }
 
 /** What the coordinator asked instead of the task's own words, when it did. */

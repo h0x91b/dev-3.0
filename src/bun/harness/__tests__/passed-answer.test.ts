@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { discussionThreads, shownDiscussions, unansweredQuestionOrMessage } from "../discussions";
 import type { LedgerRecord, LedgerWords } from "../ledger";
 import { besideAnswer, clearedAnswer, heldAnswer, passedAnswer } from "../passed-answer";
 import { questionState } from "../questions";
@@ -62,6 +63,18 @@ describe("an answer held for the coordinator", () => {
 		expect(() => taskAnswer({ ...about, quote: "Only on staging" })).toThrow(/only conditions/);
 		expect(() => taskAnswer({ ...about, conditions: [" "] })).toThrow(/needs words/);
 	});
+});
+
+it("keeps the topic on the agent while a held answer has not reached the task", () => {
+	const reply = { type: "discussion-replied", at: at(3), id: "d-1", runId: "r", toolCallId: "t", text: "Noted", answers: ["n-2"], next: "user" } as LedgerRecord;
+	const before = [{ type: "topic-opened", at: at(0), id: "d-1", runId: "r", toolCallId: "c" } as LedgerRecord, asked(1, "copy", { from: from("A") }), typed(2, "Only on staging"), reply];
+	const ran = [{ type: "run-start", at: at(5), runId: "r-5", pid: 1, instance: "i", inbox: ["a-copy"] }, { type: "run-end", at: at(6), runId: "r-5", outcome: "settled", piVersion: "1.7.0" }] as unknown as LedgerRecord[];
+	const records = [...answers(before, 4, "copy", "Yes"), ...ran];
+	const turn = (...more: LedgerRecord[]) => shownDiscussions([...records, ...more], { runId: null, pending: new Set() }, true).discussions[0].turn;
+	expect(turn()).toBe("agent");
+	expect(unansweredQuestionOrMessage(records, discussionThreads(records)[0])).toContain("q-A");
+	expect(turn({ type: "answer-handed-over", at: at(7), id: "copy" })).toBe("none");
+	expect(turn({ type: "discussion-resolved", at: at(7), id: "d-1", resolved: true })).toBe("none");
 });
 
 it("passes a clear answer on with what the user typed beside it", () => {

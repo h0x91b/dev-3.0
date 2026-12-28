@@ -21,6 +21,7 @@ import {
 	type TopicTurn,
 } from "../../shared/harness-discussions";
 import { WITHDRAW_QUESTION_TOOL } from "./ask-user";
+import { handOverCall, sourceOfQuestion } from "./coordinated-questions";
 import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { currentConversation, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, openRetryWait, sameEvent, pendingApproval, returnedSteers, runStartOf, steerReturned } from "./ledger";
 import { ledgerCursor, requireFullFold } from "./ledger-cursor";
@@ -618,8 +619,16 @@ interface Side {
 	ended?: string;
 }
 
-/** Whose turn `thread` is. The Topics panel's rule: the first match wins. */
+/** Whose turn `thread` is, the Topics panel's rule. An answer not yet with its task keeps it on the agent. */
 function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadContext>): Side {
+	const side = ruledTurn(thread, context);
+	if (side.turn !== "none" || !context.settled.get(thread.id)?.some((question) => question.held && !question.handedOver)) return side;
+	// The user's own close, with nothing since, stays.
+	return thread.resolvedAt && !thread.resolvedBy && side.at === thread.resolvedAt ? side : { turn: "agent" };
+}
+
+/** By the thread's messages and questions: the first match wins. */
+function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadContext>): Side {
 	// Only the user can end a linked request: nothing written here does.
 	if (thread.action?.event) return { turn: "user", at: thread.action.since };
 	const { starts, ends, lastRun } = context;
@@ -887,10 +896,12 @@ export function namedTopic(records: readonly LedgerRecord[], id: string): Discus
 export const unansweredMessage = (thread: Pick<DiscussionThread, "messages">): string | null =>
 	thread.messages.some((message) => own(message) && !message.answered) ? "the user's message in it has no answer yet" : null;
 
-/** Why `thread` cannot be closed yet: an open question, or a message of the user's in it that waits for an answer. */
+/** Why `thread` cannot be closed yet: an open question, an answer its task has not got, or a message of the user's that waits. */
 export function unansweredQuestionOrMessage(records: readonly LedgerRecord[], thread: DiscussionThread): string | null {
 	const asked = questionState(records).open.filter((question) => question.topicId === thread.id);
 	if (asked.length) return `question ${asked.map((question) => question.id).join(", ")} is still open in it: ${WITHDRAW_QUESTION_TOOL} ends one that is no longer needed`;
+	const owed = questionState(records).settled.find((question) => question.topicId === thread.id && question.held && !question.handedOver);
+	if (owed) return `the task has not got the user's answer: ${handOverCall(sourceOfQuestion(records, owed.id)?.questionId ?? "")}`;
 	return unansweredMessage(thread);
 }
 
@@ -943,9 +954,9 @@ export function quotedMessage(records: readonly LedgerRecord[], quote: string): 
 
 /**
  * The user's words for `quote` that decide every question of `asked`, from one message a run has read, written after the
- * last of them was asked (`unheard`: a notice still on its way). A message typed in a topic decides only that topic's
- * questions, and words an earlier decision was read from decide no other. One or two words count only as a whole message
- * or in the question's own topic, and never for several questions. `task`: see `wordsForTask`.
+ * last of them was asked (`unheard`: a notice still on its way). A message typed in a topic decides that topic's
+ * questions, or a task's in three words or more. Words an earlier decision was read from decide no other. One or two words
+ * count only as a whole message or in the question's own topic, never for several questions. `task`: see `wordsForTask`.
  */
 export function userWrote(records: readonly LedgerRecord[], quote: string, asked: readonly { at?: string; topicId?: string }[], unheard: (notice: string) => boolean = () => false, task?: { questionId: string; standingUntil?: string }): { words: string; from: string } | null {
 	const standing = task?.standingUntil;
@@ -963,7 +974,7 @@ export function userWrote(records: readonly LedgerRecord[], quote: string, asked
 		...[...said.values()].flatMap((words) => (words.quoted ? [] : [{ from: words.id, wrote: words.wrote ?? words.at, text: words.text, pieces: words.pieces, near: !!words.topic && inTopic(resolve(words.topic)), waits: false }])),
 		...discussionThreads(records).flatMap((thread) =>
 			thread.messages.flatMap((message) =>
-				own(message) && (thread.anchor || inTopic(thread.id)) && (message.answered || (runs.has(message.notice) && !unheard(message.notice)))
+				own(message) && (thread.anchor || inTopic(thread.id) || (task && !short)) && (message.answered || (runs.has(message.notice) && !unheard(message.notice)))
 					? [{ from: message.id, wrote: message.at, text: message.text, pieces: undefined, near: inTopic(thread.id), waits: !message.answered }]
 					: [],
 			),
@@ -989,8 +1000,8 @@ export function userWrote(records: readonly LedgerRecord[], quote: string, asked
 }
 
 /**
- * The user's words for a task's question, which has no topic here: a reply written since in the chat or beside a
- * reply, else a sentence from before that says something by itself (an old "yes" was about something else).
+ * The user's words for a task's question: a reply written since in the chat, a topic or beside a reply, else a sentence
+ * from before that says something by itself (an old "yes" was about something else). One or two in a topic answer it only.
  */
 export function wordsForTask(records: readonly LedgerRecord[], quote: string, { id, at: asked = "" }: { id: string; at?: string }, unheard?: (notice: string) => boolean): { words: string; from: string } | null {
 	const reply = userWrote(records, quote, [{ at: asked }], unheard, { questionId: id });

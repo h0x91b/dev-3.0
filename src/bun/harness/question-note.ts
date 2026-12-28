@@ -6,6 +6,7 @@
  */
 import type { ExtensionFactory } from "./turn";
 import { WITHDRAW_QUESTION_TOOL } from "./ask-user";
+import { handOverCall } from "./coordinated-questions";
 import { quotedQuestion } from "./questions";
 import { SETTLE_QUESTION_TOOL } from "./topic-tool";
 
@@ -17,6 +18,8 @@ export interface HarnessQuestionNote {
 	dismissed: { id: string; question: string }[];
 	/** A coordinator's chat: the user's words elsewhere may decide a question. */
 	settle?: true;
+	/** Tasks' questions whose answer the user gave and no hand-over brought to the task yet. */
+	held?: { id: string; question: string }[];
 	/** Of a run that takes the user's own message: the open topics and the latest finished ones. */
 	topics?: { open: NotedTopic[]; finished: NotedTopic[] };
 }
@@ -50,6 +53,9 @@ export function questionNoteText(note: HarnessQuestionNote): string {
 		...(note.dismissed.length
 			? [`[dev3] The user dismissed these questions without answering:\n${list(note.dismissed)}\nNo answer is coming: do not treat them as answered or as consent.`]
 			: []),
+		...(note.held
+			? [`[dev3] The user answered these, but the task has NOT got the answer and waits:\n${list(note.held)}\nHand each over now: ${handOverCall("as listed")}.`]
+			: []),
 		...(note.topics ? [topicsText(note.topics)] : []),
 	].join("\n\n");
 }
@@ -73,7 +79,7 @@ export function questionNoteExtension(note: HarnessQuestionNote): ExtensionFacto
 			sent = true;
 			const noted = questionsNoted(note, ctx.sessionManager.buildSessionProjection().messages);
 			// The topics are told with every message of the user's, also while the questions need no second telling.
-			if (noted && !note.topics) return undefined;
+			if (noted && !note.topics && !note.held) return undefined;
 			return { message: { customType: QUESTION_NOTE_TYPE, content: questionNoteText(noted ? { ...note, open: [] } : note), display: false as const, details: { open: note.open.map((each) => each.id), dismissed: note.dismissed.map((each) => each.id) } } };
 		});
 	};

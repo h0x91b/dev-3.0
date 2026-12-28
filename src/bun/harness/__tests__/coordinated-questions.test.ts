@@ -6,7 +6,7 @@ import { harnessTaskDataDir } from "../../../shared/project-storage";
 import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import type { HarnessTurnChange } from "../board";
-import { type ConversationDeps, HarnessConversations } from "../conversation";
+import { type ConversationDeps, HarnessConversations, turnQuestions } from "../conversation";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import { appendLedger, readLedger } from "../ledger";
 import { markDev3HostThread } from "../lock";
@@ -227,11 +227,15 @@ describe("a child's question goes to its coordinator", () => {
 				await vi.waitFor(() => expect(records(child, "question-passed")).toMatchObject([{ id, why: "gone" }]));
 				return expect(told.child.join("\n")).not.toContain("Merge?");
 			}
+			// A later run is told while the answer is owed. The waiting call's result counts as told only once pi stored it.
+			const noted = () => turnQuestions(readLedger(harnessTaskDataDir(dev3Home, project, boss.id)), {}).note?.held;
+			if (!blocking) expect(noted()).toEqual([{ id, question: "Banner?" }]);
 			expect(await answer({ questionId: id, by: "user_answer", conditions: ["Only in production"] })).toMatchObject({ ok: false });
 			const later = how === "the coordinator replied to them" ? ["Not before Friday"] : [];
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			for (const text of later) await conversations.discussionMessage(project, boss, { discussionId: topicId!, text, messageId: crypto.randomUUID() });
 			expect(await answer({ questionId: id, by: "user_answer", conditions: ["only on staging", ...later] })).toMatchObject({ ok: true });
+			expect(noted()).toBeUndefined();
 			await vi.waitFor(() => expect(now(told.child)).toContain(picks));
 			// A change of mind is not one more condition of the old answer.
 			for (const text of later) expect(now(told.child)).toMatch(new RegExp(`AFTER the answer below[^]*“${text}”[^]*Their earlier answer:\\n1\\. Merge`));

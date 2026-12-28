@@ -98,7 +98,7 @@ import { loadPictures, questionPictureFile, readQuestionPicture } from "./questi
 import { ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, heldText, joinedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads } from "./coordinated-questions";
 import type { ReportedDecision } from "./decision-tool";
 import { formatTaskRefFor } from "../../shared/task-refs";
-import { askedAs, clearedAnswer, heldAnswer, passedAnswer } from "./passed-answer";
+import { askedAs, clearedAnswer, heldAnswer, heldAnswers, passedAnswer } from "./passed-answer";
 import type { TaskAnswer } from "./task-question-tool";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
 import type { OwnDecisionEvent, QuestionEvent } from "../../shared/attention-report";
@@ -441,9 +441,14 @@ export function turnQuestions(records: readonly LedgerRecord[], options: Pick<Se
 	// A run that goes on takes no new message, but for a retry that sends the prompt again.
 	const resends = !options.goOn && retry && !retry.entryId && !retry.continuation;
 	const topics = said?.length && (!continued || resends) ? topicNote(records, new Set(droppedDiscussions)) : undefined;
-	const note = { open, dismissed, ...(messages ? { settle: true as const } : {}), ...(topics ? { topics } : {}) };
+	// Every run hears of it until it is handed over; not one that still gets the answer's own notice, which says it.
+	const held = heldAnswers(records).flatMap(({ id, question = "" }) => {
+		const task = sourceOfQuestion(records, id)?.questionId;
+		return task && !dropped.has(id) && !state.notices.some((notice) => notice.id === id) ? [{ id: task, question }] : [];
+	});
+	const note = { open, dismissed, ...(messages ? { settle: true as const } : {}), ...(topics ? { topics } : {}), ...(held.length ? { held } : {}) };
 	return {
-		...(!options.compact && (open.length || dismissed.length || topics) ? { note } : {}),
+		...(!options.compact && (open.length || dismissed.length || topics || held.length) ? { note } : {}),
 		...(said?.length ? { said } : {}),
 		...(told.length ? { told } : {}),
 		...(dropped.size ? { dropped: [...dropped] } : {}),
@@ -3070,6 +3075,8 @@ export class HarnessConversations {
 			const mine = questionState(readLedger(dir)).settled.find((each) => each.id === id);
 			if (!mine && !over) return;
 			const chat = this.questionChat(holder.project, holder.task);
+			// Whatever became of the task's question, a held answer to it is owed no more.
+			this.noteHandedOver(holder.project, holder.task, copy.asked);
 			const question = mine?.outcome === "answered" ? this.desk.answer(chat, copy.asked, { text: mine.answer ?? "" }, true)
 				: mine?.outcome === "dismissed" ? this.desk.dismiss(chat, copy.asked)
 				: this.desk.withdraw(chat, copy.asked, over ? "The task that asked is finished or started over" : "The task that asked no longer needs it").closed ?? null;
@@ -3098,10 +3105,10 @@ export class HarnessConversations {
 		if (!child) return { error: "the task that asked it is gone" };
 		const { open, settled } = questionState(readLedger(this.dir(child.project, child.task.id)));
 		const question = open.find((each) => each.id === id);
-		if (!question) return { error: `question ${id} no longer waits: it was ${settled.find((each) => each.id === id)?.outcome ?? "dropped with its conversation"}. Nothing is left to do about it` };
+		if (!question) return { error: `question ${id} no longer waits: it was ${settled.find((each) => each.id === id)?.outcome ?? "dropped with its conversation"}. Nothing is left to do about it`, gone: true };
 		if (question.coordinator?.asked && !handingOver) return { error: `you already asked the user about it (${question.coordinator.asked}). Their answer there goes to the task, or waits for you to hand it over by "user_answer"` };
-		if (!question.coordinator) return { error: `the time for you ran out, and the user is asked about ${id} on the task's own card. It is theirs now` };
-		if (question.coordinator.taskId !== task.id) return { error: "another coordinator has it" };
+		if (!question.coordinator) return { error: `the time for you ran out, and the user is asked about ${id} on the task's own card. It is theirs now`, gone: true };
+		if (question.coordinator.taskId !== task.id) return { error: "another coordinator has it", gone: true };
 		return { project: child.project, task: child.task, from: received.from, question };
 	}
 
@@ -3110,7 +3117,14 @@ export class HarnessConversations {
 		const refuse = (error: string): HarnessTopicReply => ({ ok: false, error: `Not answered: ${error}` });
 		const about = await this.taskQuestion(project, task, answer.questionId, answer.by === "user_answer");
 		const own = await this.deps.chatNow?.({ projectId: project.id, taskId: task.id });
-		if ("error" in about) return refuse(about.error ?? "");
+		if ("error" in about) {
+			// The question no longer waits for this coordinator: a held answer would be asked for in every note.
+			if (about.gone && answer.by === "user_answer") {
+				const records = readLedger(this.dir(project, task.id));
+				for (const { id } of heldAnswers(records)) if (sourceOfQuestion(records, id)?.questionId === answer.questionId) this.noteHandedOver(project, task, id);
+			}
+			return refuse(about.error ?? "");
+		}
 		if (entry.stoppedBy || entry.closed || !own || this.turns.get(task.id) !== entry) return refuse("the turn is ending");
 		const { question, from } = about;
 		if (answer.by === "user_answer") return this.clearAnswer(project, task, about, answer.conditions);
@@ -3123,7 +3137,7 @@ export class HarnessConversations {
 			const unheard = (notice: string) => entry.steers.get(notice)?.delivered === false;
 			const records = this.heard(task.id, readLedger(dir));
 			const found = wordsForTask(records, answer.quote, question, unheard);
-			if (!found) return refuse("those words were not found in what the user wrote in this chat or beside a reply (a topic's messages do not count), or they already settled another question. Quote them exactly; one or two words count only when written after the question. Or ask the user with ask_user and taskQuestionId");
+			if (!found) return refuse("those words were not found in what the user wrote in this chat, its topics or beside a reply, or they already settled another question. Quote them exactly; one or two words count only as a whole message written after the question, outside a topic. Or ask the user with ask_user and taskQuestionId");
 			const quote = clip(found.words, MAX_DISCUSSION_TEXT_CHARS);
 			// Bound before the answer is stored: should that fail, the words stay with this question only.
 			appendLedger(dir, { type: "words-used", at: new Date().toISOString(), questionId: question.id, quotedFrom: found.from, text: quote });
@@ -3157,8 +3171,17 @@ export class HarnessConversations {
 		if (text === null) return { ok: false, error: "Not answered: a condition is not in what the user wrote since the question was asked. Quote each exactly; one or two words only as their whole message in that question's own topic" };
 		if (text.length > MAX_ANSWER_CHARS) return { ok: false, error: "Not answered: too long for one answer. Quote only the condition" };
 		if (this.desk.answerThrough(this.questionChat(about.project, about.task), question.id, text, { projectId: project.id, seq: coordinator.seq, title: coordinator.title, words: "asked", ...askedAs(records, copy.id, question.question) }) === null) return { ok: false, error: "Not answered: the question no longer waits" };
+		this.noteHandedOver(project, task, copy.id);
 		this.told(about.project, about.task, question.id, question.question);
 		return { ok: true, text: `The task has the user's answer${conditions.length ? " with those conditions" : ""}. Tell it nothing more about ${question.id}.` };
+	}
+
+	/** Marks the held answer to this coordinator's question `id` as owed no more; nothing when it holds none. */
+	private noteHandedOver(project: StorageProject & { id: string }, task: ConversationTask, id: string): void {
+		const dir = this.dir(project, task.id);
+		if (!heldAnswer(readLedger(dir), id)) return;
+		appendLedger(dir, { type: "answer-handed-over", at: new Date().toISOString(), id });
+		this.pushDiscussions(project, task);
 	}
 
 	/** The user wrote to this chat: they lead the task until its coordinator writes again. */

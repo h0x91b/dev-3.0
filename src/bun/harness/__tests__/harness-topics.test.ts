@@ -312,13 +312,16 @@ describe("settling a question with the user's words", () => {
 		expect(wordsForTask(spent, "open the PR when ready", task)?.from).toBe("w-1");
 	});
 
-	it("answers one task's question with words written after it, and never with words typed in a topic", () => {
-		const chat = [openedByAgent("d-1", 1), wrote("d-1", 3, "Drop the old table"), start("r2", 4, [words("w-1", "ship the build tonight")], { inbox: ["n-3"] })];
+	it("answers a task's question with three words or more typed in a topic, and never with one or two", () => {
+		const chat = [openedByAgent("d-1", 1), wrote("d-1", 3, "always use Postgres for storage"), wrote("d-1", 4, "yes"), start("r2", 5, [], { inbox: ["n-3", "n-4"] })];
 		const task = { id: "q-a", at: at(2) };
-		expect(wordsForTask(chat, "drop the old table", task)).toBeNull();
-		const used = [...chat, { type: "words-used", at: at(5), questionId: "q-a", quotedFrom: "w-1", text: "ship the build tonight" } as LedgerRecord];
-		expect(wordsForTask(used, "ship the build tonight", { id: "q-b", at: at(2) })).toBeNull();
-		expect(wordsForTask(used, "ship the build tonight", task)?.from).toBe("w-1");
+		expect(wordsForTask(chat, "always use Postgres for storage", task)?.from).toBe("n-3");
+		expect(wordsForTask(chat, "always use Postgres for storage", { id: "q-b", at: at(6) })?.from).toBe("n-3");
+		expect(wordsForTask(chat, "yes", task)).toBeNull();
+		expect(userWrote(chat, "always use Postgres for storage", [question(2, "d-2")])).toBeNull();
+		const used = [...chat, { type: "words-used", at: at(6), questionId: "q-a", quotedFrom: "n-3", text: "always use Postgres for storage" } as LedgerRecord];
+		expect(wordsForTask(used, "always use Postgres for storage", { id: "q-c", at: at(2) })).toBeNull();
+		expect(wordsForTask(used, "always use Postgres for storage", task)?.from).toBe("n-3");
 	});
 
 	it("takes a word or two only as a whole message, or typed in the question's own topic", () => {

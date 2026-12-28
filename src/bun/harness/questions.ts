@@ -58,7 +58,7 @@ interface Entry extends OpenQuestion {
 	askedFor?: string;
 	waited: boolean;
 	timeout?: { notice: string };
-	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; option?: number; beside?: string[]; held?: true; fromChat?: true; by?: HarnessAnswerBy };
+	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; option?: number; beside?: string[]; held?: true; handedOver?: true; fromChat?: true; by?: HarnessAnswerBy };
 }
 
 /** What the records say, before it is shown. */
@@ -121,6 +121,10 @@ function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord
 		} else if (record.type === "question-notice") {
 			const entry = entries.get(record.id);
 			if (entry?.settled?.notice) writable(entry).settled = { ...entry.settled, notice: record.notice };
+		} else if (record.type === "answer-handed-over") {
+			const entry = entries.get(record.id);
+			// `held` stays: the bare answer is never passed on by itself.
+			if (entry?.settled?.held) writable(entry).settled = { ...entry.settled, handedOver: true };
 		} else if (record.type === "question-answered" || record.type === "question-timeout" || record.type === "question-closed" || record.type === "question-wait-over") {
 			const found = entries.get(record.id);
 			if (!found || found.settled || (record.type === "question-timeout" && !found.deadline)) continue;
@@ -161,6 +165,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			...(settled.option === undefined ? {} : { option: settled.option }),
 			...(settled.beside ? { beside: settled.beside } : {}),
 			...(settled.held ? { held: true as const } : {}),
+			...(settled.handedOver ? { handedOver: true as const } : {}),
 			...(topicId ? { topicId, question: entry.question } : {}),
 			...(settled.fromChat ? { fromChat: true as const } : {}),
 			...(settled.by ? { by: settled.by } : {}),

@@ -86,6 +86,7 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 		() => ({ type: "question-asked", runId: run(), id: chance(0.9) ? fresh(questions, "q") : pick(questions), toolCallId: `c-${made}`, question: "Open the PR?", options: ["Yes"], ...maybe(0.6, { topicId: topic() }), ...maybe(0.3, { deadline: "2027-01-01T00:00:00.000Z" }), ...maybe(0.4, { coordinator: holder }) }),
 		() => ({ type: "question-fronted", id: pick(questions), asked: pick(questions) }),
 		() => ({ type: "question-passed", id: pick(questions), why: pick(["late", "gone", "returned"]) }),
+		() => ({ type: "answer-handed-over", id: pick(questions) }),
 		() => ({ type: "question-answered", id: pick(questions), text: words(), notice: fresh(notices, "n"), ...maybe(0.2, { fromChat: true }), ...maybe(0.3, { quotedFrom: chance(0.5) ? pick(said).messageId : pick(chat) }), ...maybe(0.2, { option: 0 }), ...pick([{}, {}, { held: true }, { beside: [words()] }]) }),
 		() => ({ type: "question-closed", id: pick(questions), by: pick(["user", "agent"]), ...maybe(0.7, { notice: fresh(notices, "n") }) }),
 		() => ({ type: "question-timeout", id: pick(questions), notice: fresh(notices, "n") }),

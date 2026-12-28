@@ -345,6 +345,8 @@ export type LedgerRecord =
 	| { type: "question-wait-over"; at: string; id: string }
 	/** pi stored the waiting call's result, which carried `notice`. */
 	| { type: "question-told"; at: string; notice: string }
+	/** The held answer to this coordinator's question `id` waits for no hand-over: its task has it, or waits no more. */
+	| { type: "answer-handed-over"; at: string; id: string }
 	/** From dev3 before the records above: the user dismissed the waiting question. */
 	| { type: "question-dismissed"; at: string; toolCallId: string; question: string }
 	/** The user switched the conversation's account in the composer; `previous` is null when none was stamped. */
