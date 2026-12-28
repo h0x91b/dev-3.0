@@ -22,6 +22,7 @@ By default a DHT node with a stable, open address becomes persistent after about
 - The sidecar tells Hyperswarm of an accepted connection only once the other side has sent something in it (`holdSilentConnections`). It reaches into Hyperswarm's `connection` listener, so it refuses to start when that changed.
 - Whether the network gives every connection another port is measured by the sidecar itself, from what several DHT nodes see. HyperDHT keeps its first answer when a VPN goes on or off.
 - The stack accepts 16 MiB messages and does not slow a sender down when its stream is paused. The sidecar closes connections that hold more than dev3 ever sends.
+- On Windows the sidecar writes to dev3 through `bare-fs`, not `bare-pipe` (`sidecar/output.ts`). Measured there under Bun: a pipe stream holds back every write while its own read waits, and without that read it still stops after 64 KB when bytes flow both ways.
 - The runtime is pinned by `bun.lock` as an optional package per platform. Stable builds get an empty `mesh/` directory while the mesh is a closed beta (`scripts/build-mesh-sidecar.ts`).
 - Development on this machine uses a DHT on the loopback interface. `scripts/smoke-mesh.ts` proves the shipped sidecar on all five release targets, the signed one included.
 

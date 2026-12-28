@@ -29,7 +29,7 @@ function licences(): string {
 		packages.set(name, dir);
 		for (const dependency of Object.keys(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).dependencies ?? {})) add(dependency);
 	};
-	for (const name of ["hyperswarm", "hyperdht", "bare-pipe"]) add(name);
+	for (const name of ["hyperswarm", "hyperdht", "bare-pipe", "bare-fs"]) add(name);
 	return [...packages].map(([name, dir]) => {
 		const { version, license } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
 		const texts = readdirSync(dir).filter((file) => /^(licen[cs]e|notice)/i.test(file)).map((file) => readFileSync(join(dir, file), "utf8").trim());

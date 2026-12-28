@@ -5,6 +5,11 @@ declare module "bare-pipe" {
 	export default Pipe;
 }
 
+declare module "bare-fs" {
+	const fs: { write(fd: number, bytes: Uint8Array, offset: number, length: number, done: (error: Error | null, written: number) => void): void };
+	export default fs;
+}
+
 declare module "hyperdht" {
 	import type { Duplex } from "node:stream";
 	import type { EventEmitter } from "node:events";
@@ -50,4 +55,4 @@ declare module "hyperswarm" {
 	}
 }
 
-declare const Bare: { exit(code?: number): never };
+declare const Bare: { platform: string; exit(code?: number): never };

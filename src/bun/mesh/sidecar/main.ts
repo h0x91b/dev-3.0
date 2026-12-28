@@ -8,6 +8,7 @@ import HyperDHT, { type NoiseConnection } from "hyperdht";
 import Hyperswarm from "hyperswarm";
 import { FrameReader } from "../framing";
 import { CONNECTION_WINDOW_BYTES, decodePipeFrame, encodeControl, encodeData, type FromSidecar, PIPE_FRAME_LIMIT, type SidecarStart, type ToSidecar } from "../sidecar-protocol";
+import { openOutput } from "./output";
 
 /** Strangers who learned the topic can connect too. Above this many, the oldest that proved nothing makes room. */
 const MAX_CONNECTIONS = 64;
@@ -27,8 +28,8 @@ const PORT_CHECK_MS = 20_000;
 const GOODBYE_MS = 2_000;
 
 const input = new Pipe(0);
-const output = new Pipe(1);
-const say = (message: FromSidecar) => void output.write(encodeControl(message));
+const output = openOutput(leave);
+const say = (message: FromSidecar) => output(encodeControl(message));
 
 interface Connection {
 	stream: NoiseConnection;
@@ -162,7 +163,7 @@ function opened(stream: NoiseConnection): void {
 		handshakeHash: Buffer.from(stream.handshakeHash).toString("hex"),
 	});
 	stream.on("data", (bytes: Buffer) => {
-		for (let at = 0; at < bytes.byteLength; at += CONNECTION_WINDOW_BYTES) output.write(encodeData(conn, bytes.subarray(at, at + CONNECTION_WINDOW_BYTES)));
+		for (let at = 0; at < bytes.byteLength; at += CONNECTION_WINDOW_BYTES) output(encodeData(conn, bytes.subarray(at, at + CONNECTION_WINDOW_BYTES)));
 		connection.unread += bytes.byteLength;
 		if (connection.unread >= CONNECTION_WINDOW_BYTES) stream.pause();
 	});
@@ -236,4 +237,3 @@ input.on("data", (chunk: Buffer) => {
 input.on("end", leave);
 input.on("close", leave);
 input.on("error", leave);
-output.on("error", leave);
