@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { rewriteContext } from "./context-rewrite";
 import { transientFailure } from "./retry";
 import type { ExtensionFactory } from "./turn";
 
@@ -224,7 +225,5 @@ export function withoutRefusedImages<T>(messages: readonly T[], model: ModelRef 
 
 /** Leaves the refused images out of every model call. The session keeps them, and another model still gets them. */
 export function imageRefusalContext(): ExtensionFactory {
-	return (pi) => {
-		pi.on("context", (event, ctx) => ({ messages: withoutRefusedImages(event.messages, ctx.model, ctx.sessionManager.getBranch()) }));
-	};
+	return (pi) => rewriteContext(pi, (messages, ctx) => withoutRefusedImages(messages, ctx.model, ctx.sessionManager.getBranch()));
 }

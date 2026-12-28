@@ -2709,14 +2709,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(accountDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
 		const boot = () => {
 			workers.push(spawnWorker({}, {}, undefined, WORKER_PATH, accountDir));
-			return new HarnessConversations({ ...world.deps, turnContext: async () => ({ appendSystemPrompt: [{ part: "protocol", text: harnessSkillBodyFor("worktree") }] }) });
+			const accounts = ["contract", "other"].map((id) => ({ id, label: id, signedIn: true }));
+			return new HarnessConversations({ ...world.deps, harnessAccounts: async () => ({ accounts, activeId: null }), turnContext: async () => ({ appendSystemPrompt: [{ part: "protocol", text: harnessSkillBodyFor("worktree") }] }) });
 		};
 		let dev3 = boot();
-		const task = world.task("t-resent");
+		let task = world.task("t-resent");
 		world.script.next = (n) => (n === 1 ? { calls: [askCall(ASK_DB)] } : { text: `reply ${n}` });
 		let turns = 0;
-		const turn = async (text: string) => {
-			await dev3.send(world.project, task, text);
+		const turn = async (text: string, images?: { data: string; mimeType: string }[]) => {
+			await dev3.send(world.project, task, text, { images });
 			await world.ends_(task.id, ++turns);
 			return world.provider.requests[world.provider.requests.length - 1].raw;
 		};
@@ -2733,7 +2734,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			await world.ends_(task.id, ++turns);
 			const compacted = await turn("six");
 			const after = await turn("seven");
-			return { noted, quiet, changed, restarted, compacted, after, protocol: harnessSkillBodyFor("worktree").length };
+			writePng(join(workDir, "resent.png"), 8);
+			const pictured = await turn("eight", [{ data: readFileSync(join(workDir, "resent.png")).toString("base64"), mimeType: "image/png" }]);
+			rules("alpha", "beta", "gamma-new", "delta-new");
+			const picturedChanged = await turn("nine");
+			task = { ...task, accountId: "other" };
+			const switched = await turn("ten");
+			rules("alpha", "beta-new", "gamma-new", "delta-new");
+			const switchedChanged = await turn("eleven");
+			return { noted, quiet, changed, restarted, compacted, after, pictured, picturedChanged, switched, switchedChanged, protocol: harnessSkillBodyFor("worktree").length };
 		} finally {
 			await Promise.all(workers.map((worker) => worker.terminate()));
 			await world.stop();
