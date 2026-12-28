@@ -36,3 +36,5 @@ The user saw finished cards under For you while its counter said 0. A topic they
 - **Fix the panel only:** a card per message stays, and merging them stays the agent's work.
 - **A separate model that sorts messages:** it costs a call and time per message, and knows less than the agent.
 - **Refuse every short "yes" while several questions are open:** the user rejected it. The agent reads the context, and asks when that is unclear.
+- **A switch for the sort order:** the user rejected it. Priority goes first, then time.
+- **Captions that explain a card:** the user rejected them. A card names the reason, the place and what to do.

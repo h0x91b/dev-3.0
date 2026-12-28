@@ -103,7 +103,7 @@ import type { TaskAnswer } from "./task-question-tool";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
 import type { OwnDecisionEvent, QuestionEvent } from "../../shared/attention-report";
 import { questionEvent } from "./question-tally";
-import { forUser, MAX_ANSWER_CHARS, noticeRefused, noticeText, type OpenQuestion, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
+import { forUser, handOverOwed, MAX_ANSWER_CHARS, noticeRefused, noticeText, type OpenQuestion, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
@@ -442,9 +442,9 @@ export function turnQuestions(records: readonly LedgerRecord[], options: Pick<Se
 	const resends = !options.goOn && retry && !retry.entryId && !retry.continuation;
 	const topics = said?.length && (!continued || resends) ? topicNote(records, new Set(droppedDiscussions)) : undefined;
 	// Every run hears of it until it is handed over; not one that still gets the answer's own notice, which says it.
-	const held = heldAnswers(records).flatMap(({ id, question = "" }) => {
+	const held = heldAnswers(records).flatMap(({ id, question = "", topicId = "" }) => {
 		const task = sourceOfQuestion(records, id)?.questionId;
-		return task && !dropped.has(id) && !state.notices.some((notice) => notice.id === id) ? [{ id: task, question }] : [];
+		return task && !dropped.has(id) && !state.notices.some((notice) => notice.id === id) ? [{ id: task, question, topicId }] : [];
 	});
 	const note = { open, dismissed, ...(messages ? { settle: true as const } : {}), ...(topics ? { topics } : {}), ...(held.length ? { held } : {}) };
 	return {
@@ -3013,6 +3013,7 @@ export class HarnessConversations {
 			const [chat, own] = await Promise.all([this.deps.chatNow?.(before), this.deps.chatNow?.({ projectId: project.id, taskId: task.id })]);
 			const holder = heldNow();
 			if (!holder) return;
+			if (!own && !(await this.deps.chatDeleted?.({ projectId: project.id, taskId: task.id }))) return this.checkLater(project, task, id, HELD_CHECK_MS);
 			if (!own || own.state === "gone") return void (await this.closeOtherSide(project, task, id, true));
 			const there = chat && (chat.state === "live" || (chat.state === "parked" && !!holder.asked));
 			if (!there) return this.passToUser(project, task, id, "gone");
@@ -3038,12 +3039,13 @@ export class HarnessConversations {
 		const { open, settled } = questionState(copies);
 		if (open.some((each) => each.id === asked)) return false;
 		const copy = settled.find((each) => each.id === asked);
-		if (!copy || copy.outcome === "withdrawn") {
+		// The task waits until its coordinator says which of the user's words are for it.
+		if (copy && handOverOwed(copy)) return false;
+		// Held and owed no more, yet still asked: the task was over and is open again.
+		if (!copy || copy.outcome === "withdrawn" || copy.held) {
 			this.passToUser(project, task, id, "returned");
 			return true;
 		}
-		// The task waits until its coordinator says which of the user's words are for it.
-		if (copy.held) return false;
 		const question = copy.outcome === "dismissed" ? this.desk.dismiss(chat, id)
 			: this.desk.answerThrough(chat, id, passedAnswer(copy), { projectId: mine.coordinator?.projectId ?? mine.passed?.projectId ?? project.id, seq: mine.coordinator?.seq ?? mine.passed?.seq ?? 0, title: mine.coordinator?.title ?? "", words: "asked", ...askedAs(copies, asked, mine.question) });
 		if (question !== null) this.told(project, task, id, question);
@@ -3682,11 +3684,11 @@ export class HarnessConversations {
 		const after = readLedger(dir);
 		const left = leftToAnswer(after, runId, pending).filter((id) => !call.rest?.includes(id));
 		const only = (entry.replied ?? this.discussionsOnly(dir, after, runId, shown)) && [...entry.steers.values()].every((steer) => steer.delivered);
-		const done = only && left.length === 0 && !call.moreWork;
+		const owed = entry.topics && call.next === "none" ? owedAnswer(after, thread.id) : null;
+		const done = only && left.length === 0 && !call.moreWork && !owed;
 		const more = left.length ? ` Still to answer: ${left.join(", ")}.` : done ? "" : " Go on with the rest of your work, if any is left.";
 		const action = entry.topics && call.next === "none" ? threadOf(after, thread.id)?.action : undefined;
 		const stays = action?.event ? ` The topic stays with the user: its action (${action.where}) is still open, and next "none" does not end it.` : "";
-		const owed = entry.topics && call.next === "none" ? owedAnswer(after, thread.id) : null;
 		const waits = owed ? ` The topic still waits for you: ${owed}.` : "";
 		const told = seen
 			? `The user sees your answer in discussion ${thread.id}.${more} Do not repeat it in the main conversation.${stays}${waits}`

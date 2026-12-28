@@ -19,7 +19,7 @@ export interface HarnessQuestionNote {
 	/** A coordinator's chat: the user's words elsewhere may decide a question. */
 	settle?: true;
 	/** Tasks' questions whose answer the user gave and no hand-over brought to the task yet. */
-	held?: { id: string; question: string }[];
+	held?: { id: string; question: string; topicId: string }[];
 	/** Of a run that takes the user's own message: the open topics and the latest finished ones. */
 	topics?: { open: NotedTopic[]; finished: NotedTopic[] };
 }
@@ -54,7 +54,7 @@ export function questionNoteText(note: HarnessQuestionNote): string {
 			? [`[dev3] The user dismissed these questions without answering:\n${list(note.dismissed)}\nNo answer is coming: do not treat them as answered or as consent.`]
 			: []),
 		...(note.held
-			? [`[dev3] The user answered these, but the task has NOT got the answer and waits:\n${list(note.held)}\nThey also wrote beside each. Decide which of those words set a condition, then hand each over: ${handOverCall("as listed")}. ${HAND_OVER_IN_DOUBT}`]
+			? [`[dev3] The user answered these, but the task has NOT got the answer and waits:\n${note.held.map((each) => `- ${each.id} (topic ${each.topicId}): ${quotedQuestion(each.question)}`).join("\n")}\nThey also wrote beside each. Decide which of those words set a condition, then hand each over: ${handOverCall("as listed")}. ${HAND_OVER_IN_DOUBT}`]
 			: []),
 		...(note.topics ? [topicsText(note.topics)] : []),
 	].join("\n\n");

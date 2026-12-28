@@ -2,7 +2,7 @@
  * Which coordinator takes a dev3 Agent task's question before the user, and what became of a conversation a question
  * waits for. decisions/2026/12/27/a-childs-question-goes-to-its-coordinator.md
  */
-import { harnessConversationKey, harnessOwnerTaskId } from "../shared/harness-chats";
+import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../shared/harness-chats";
 import { getTaskTitle, isCoordinatorTask, type Task } from "../shared/types";
 import { creatorsOf, isFinished } from "./cli-socket/report-routing";
 import { findTaskStrict } from "./data";
@@ -37,7 +37,9 @@ export async function coordinatorFor(ids: Ids): ReturnType<NonNullable<Conversat
 /** False while a board cannot be read: nothing is over because of that. */
 export async function chatDeleted(ids: Ids): Promise<boolean> {
 	const found = await findTaskStrict(ids.projectId, harnessOwnerTaskId(ids.taskId)).catch(() => undefined);
-	return found === null || (!!found && !(await chatNow(ids)));
+	if (!found) return found === null;
+	const chat = harnessChatId(ids.taskId);
+	return !!chat && !found.task.harnessChats?.some(({ id }) => id === chat);
 }
 
 export async function chatNow(ids: Ids): ReturnType<NonNullable<ConversationDeps["chatNow"]>> {

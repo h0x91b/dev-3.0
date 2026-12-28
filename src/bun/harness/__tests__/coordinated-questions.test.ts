@@ -232,13 +232,21 @@ describe("a child's question goes to its coordinator", () => {
 			}
 			// A later run is told while the answer is owed. The waiting call's result counts as told only once pi stored it.
 			const noted = () => turnQuestions(readLedger(harnessTaskDataDir(dev3Home, project, boss.id)), {}).note?.held;
-			if (!blocking) expect(noted()).toEqual([{ id, question: "Banner?" }]);
+			if (!blocking) expect(noted()).toEqual([{ id, question: "Banner?", topicId }]);
 			if (how === "the task is deleted") {
+				childFound = "unreadable";
+				service().resumeHeldQuestions(project, child);
+				await new Promise((resolve) => setTimeout(resolve, 20));
 				for (childFound of ["unreadable", "deleted"] as const) {
 					expect(noted()).toHaveLength(1);
 					expect(await answer({ questionId: id, by: "user_answer", conditions: [] })).toMatchObject({ ok: false });
 				}
-				return expect(noted()).toBeUndefined();
+				expect(noted()).toBeUndefined();
+				// Open again after all, it is the user's to answer on its own card, never by the bare answer.
+				childFound = "yes";
+				service().resumeHeldQuestions(project, child);
+				await vi.waitFor(() => expect(records(child, "question-passed")).toMatchObject([{ id, why: "returned" }]));
+				return expect(told.child.join("\n")).not.toContain("Merge?");
 			}
 			expect(await answer({ questionId: id, by: "user_answer", conditions: ["Only in production"] })).toMatchObject({ ok: false });
 			const later = how === "the coordinator replied to them" ? ["Not before Friday"] : [];
