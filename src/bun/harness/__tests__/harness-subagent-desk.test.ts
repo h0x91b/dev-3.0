@@ -66,7 +66,7 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 			if (leases.sealed) return null;
 			leases.out++;
 			let out = true;
-			return { release: () => { if (out) leases.out--; out = false; } };
+			return { key: "", release: () => { if (out) leases.out--; out = false; } };
 		},
 		pause: () => null,
 		restarting: () => leases.sealed,

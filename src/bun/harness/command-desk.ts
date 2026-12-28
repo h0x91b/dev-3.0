@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { HarnessActiveCommand } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { createLogger } from "../logger";
-import type { Lease } from "../restart-gate";
+import { COMMAND_UPDATE_WAIT_MS, type Lease } from "../restart-gate";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandEnd, loggedOutput } from "./command-process";
 import { COMMAND_SILENCE_MS, COMMAND_TEXT_CHARS, COMMAND_WAIT_MS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, shortCommand, spokenDuration } from "./command-state";
@@ -23,11 +23,6 @@ const log = createLogger("harness-commands");
 
 /** Commands of one chat that run at once: past it a start is refused, never queued, since a server would block a queue for good. */
 export const MAX_RUNNING_COMMANDS = 8;
-/**
- * How long an app update nobody asked for waits for commands, from the moment it asks to restart: one started later
- * shares that time. Nothing tells a server from a build. A restart a person asked for does not wait for them at all.
- */
-export const COMMAND_UPDATE_WAIT_MS = 10 * 60_000;
 /** A call waits this long for its command, then the command goes on in the background. */
 export const FOREGROUND_LIMIT_MS = 2 * 60_000;
 /** The same while the user's message waits for the call. */
@@ -454,6 +449,7 @@ export class CommandDesk {
 	/** `waits`: an update nobody clicked for. `now`: a person asked, or it runs already. */
 	restartChanged(state: "none" | "waits" | "now"): void {
 		if (state === this.restart) return;
+		const first = this.restart === "none";
 		this.restart = state;
 		if (this.updateTimer) clearTimeout(this.updateTimer);
 		this.updateTimer = null;
@@ -461,7 +457,8 @@ export class CommandDesk {
 		if (state !== "now") for (const each of this.foreground.values()) this.watch(each);
 		if (state === "none") for (const each of all) each.lease ??= each.chat.lease();
 		else if (state === "now") this.letGo(all);
-		else {
+		// Once per update: a restart that lets the agents work on again does not wait for commands anew.
+		else if (first) {
 			this.updateTimer = setTimeout(() => {
 				this.updateTimer = null;
 				this.letGo([...this.chats.values()].flat());

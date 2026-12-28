@@ -5,10 +5,10 @@
  * A restart that waited also waits for the user to stop typing (`untilQuiet`), then for text not on disk yet in
  * any window (`draftsHeld`; decisions/2026/12/27/unsent-text-on-disk.md), and keeps taking work while it does. Only the user's explicit agreement lets it drop the
  * drafts there were at that moment (`discardDrafts`); it never shortens the wait for agents.
- * An automatic one pauses the agents too, but only once no background command holds it: until then they work on
- * (decisions/2026/12/26/update-waits-ten-minutes-for-commands.md).
- * A restart a person asked for also pauses the agents: each at its next complete tool batch, and no new turn starts.
- * Typing and drafts then hold only the restart itself (decisions/2026/12/23/manual-restart-parks-agents.md).
+ * A restart also pauses the agents: each at its next complete tool batch, and no new turn starts. Typing and drafts
+ * then hold only the restart itself (decisions/2026/12/23/manual-restart-parks-agents.md). An automatic one does so
+ * after ten minutes for background commands, and lets the agents go for a while when it cannot happen
+ * (decisions/2026/12/28/automatic-restart-parks-agents.md).
  * A quit that waits is the same thing without the start afterwards (decisions/2026/12/27/quit-asks-while-agents-work.md).
  */
 import { createLogger } from "./logger";
@@ -21,6 +21,15 @@ const log = createLogger("restart-gate");
 export const RESTART_STUCK_MS = 3 * 60_000;
 /** The same quiet window the renderer's update countdown waits for (`UPDATE_RESTART_QUIET_MS` in GlobalHeader). */
 export const RESTART_TYPING_QUIET_MS = 30_000;
+/**
+ * How long an automatic restart waits for background commands, from the moment it asks: one started later shares that
+ * time, for nothing tells a server from a build. Then it parks the agents. One a person asked for does not wait for them.
+ */
+export const COMMAND_UPDATE_WAIT_MS = 10 * 60_000;
+/** The longest an automatic restart keeps a chat paused: past it the agents work on. */
+export const PARK_LIMIT_MS = 15 * 60_000;
+/** How long they then work before it parks them again; doubles each time. */
+export const PARK_REST_MS = 30 * 60_000;
 /** Floor for re-checking the typing guard, so a probe that keeps answering "a moment" cannot spin. */
 const QUIET_RECHECK_MIN_MS = 250;
 /**
@@ -37,6 +46,7 @@ export const DRAFT_RECHECK_MS = 1_000;
 export const CONSENT_SETTLE_MS = 2_500;
 
 export interface Lease {
+	readonly key: string;
 	/** Idempotent. */
 	release(): void;
 }
@@ -69,8 +79,12 @@ interface Pending {
 	perform: () => Promise<{ restarting: boolean; message?: string }>;
 	/** Asked for by a person at the controls: input before the ask is not typing against it. */
 	attended: boolean;
-	/** A person asked for it, or joined an automatic one: agents stay paused and new turns wait until it is over. */
+	/** Agents stay paused and new turns wait: always once a person asked, in turns with work for an automatic one. */
 	parks: boolean;
+	/** Why an automatic one let the agents work on after {@link PARK_LIMIT_MS}, until it parks them again. */
+	gaveWay: RestartWaitState["gaveWay"];
+	/** How often it did. */
+	releases: number;
 	/** When, and in which page, the user agreed to lose the drafts there were; null: every draft holds it. */
 	consent: RestartConsent | null;
 }
@@ -84,6 +98,8 @@ export interface RestartGateClock {
 	draftsHeld?: RestartProbes["draftsHeld"];
 	/** {@link DRAFT_RECHECK_MS} unless given. */
 	draftRecheckMs?: number;
+	/** {@link COMMAND_UPDATE_WAIT_MS} unless given. */
+	commandWaitMs?: number;
 }
 
 export interface RestartProbes {
@@ -93,8 +109,9 @@ export interface RestartProbes {
 }
 
 export class RestartGate {
-	private pauses = new Set<{ commit: () => void; thaw: () => void }>();
-	private guardTimer: ReturnType<typeof setInterval> | null = null;
+	private pauses = new Set<{ key: string; since: number; commit: () => void; thaw: () => void }>();
+	/** An automatic restart's next stage: park the agents, let them go, park them again. */
+	private stageTimer: ReturnType<typeof setTimeout> | null = null;
 	private leases = new Map<string, number>();
 	/** Those of {@link holdCommand}, counted in `leases` as well. */
 	private commands = new Set<Lease>();
@@ -124,7 +141,7 @@ export class RestartGate {
 		return this.sealed ? null : this.take(key);
 	}
 
-	/** A new turn: refused too while a restart a person asked for waits, so paused agents wait for nothing new. */
+	/** A new turn: refused too while a restart parks the agents, so paused agents wait for nothing new. */
 	admitTurn(key: string): Lease | null {
 		return this.refusesTurns() ? null : this.take(key);
 	}
@@ -147,6 +164,7 @@ export class RestartGate {
 			this.notify();
 		}
 		return {
+			key,
 			release: () => {
 				this.commands.delete(lease);
 				lease.release();
@@ -155,7 +173,7 @@ export class RestartGate {
 	}
 
 	private waitsForCommands(): boolean {
-		return !!this.pending && !this.pending.parks && !this.sealed && this.commands.size > 0;
+		return !!this.pending && !this.pending.parks && !this.pending.gaveWay && !this.sealed && this.commands.size > 0;
 	}
 
 	isSealed(): boolean {
@@ -163,27 +181,68 @@ export class RestartGate {
 	}
 
 	/**
-	 * A complete batch yields its lease and waits; the worker stays alive until exit. For an automatic restart only while
-	 * nobody types, no draft waits and no background command holds it; for one a person asked for always, until it runs, fails or is cancelled.
+	 * A complete batch yields its lease and waits; the worker stays alive until exit. Not while a background command
+	 * holds an automatic restart, nor while that one lets the agents work on. Typing and drafts never end a pause.
 	 */
 	pauseBatch(lease: Lease, commit: () => void, resume: () => void): (() => void) | null {
-		if (!this.pending || this.sealed || this.waitsForCommands() || (!this.pending.parks && this.holdNow(this.clock.now()))) return null;
+		if (!this.pending || this.sealed || this.waitsForCommands() || this.pending.gaveWay) return null;
 		const thaw = () => {
-			if (!this.pauses.delete(pause)) return;
-			if (!this.pauses.size && this.guardTimer) {
-				clearInterval(this.guardTimer);
-				this.guardTimer = null;
-			}
-			resume();
+			if (this.pauses.delete(pause)) resume();
 		};
-		const pause = { commit, thaw };
+		const pause = { key: lease.key, since: this.clock.now(), commit, thaw };
 		this.pauses.add(pause);
-		this.guardTimer ??= setInterval(() => {
-			if (this.pending && !this.pending.parks && !this.sealed && this.holdNow(this.clock.now())) this.thawAll();
-		}, this.clock.draftRecheckMs ?? DRAFT_RECHECK_MS);
 		log.info("A dev3 Agent chat paused for the restart", { source: this.pending.source, paused: this.pauses.size });
 		lease.release();
 		return thaw;
+	}
+
+	private stageAfter(ms: number, run: () => void): void {
+		this.stopStage();
+		this.stageTimer = setTimeout(run, Math.max(0, ms));
+		(this.stageTimer as { unref?: () => void }).unref?.();
+	}
+
+	private stopStage(): void {
+		if (this.stageTimer) clearTimeout(this.stageTimer);
+		this.stageTimer = null;
+	}
+
+	/** An automatic restart pauses every chat from here on, for {@link PARK_LIMIT_MS} at most. */
+	private park(): void {
+		const pending = this.pending;
+		if (!pending || this.sealed) return;
+		const now = this.clock.now();
+		// Someone at the desk, or text nobody saves overnight: pausing the agents again would win nothing.
+		if (pending.gaveWay && this.holdNow(now)) return this.stageAfter(RESTART_TYPING_QUIET_MS, () => this.park());
+		pending.parks = true;
+		pending.gaveWay = null;
+		log.info("The automatic restart pauses dev3 Agent chats", { source: pending.source, working: this.leases.size, paused: this.pauses.size });
+		const oldest = Math.min(now, ...[...this.pauses].map(({ since }) => since));
+		this.stageAfter(oldest + PARK_LIMIT_MS - now, () => this.giveWay());
+		this.notify();
+	}
+
+	/** It could not happen in time: the agents and what waits for them go on, and it still runs at the first free moment. */
+	private giveWay(): void {
+		const pending = this.pending;
+		if (!pending || this.sealed) return;
+		const held = this.leases.size ? null : this.holdNow(this.clock.now());
+		pending.gaveWay = !held ? "work" : held.hold === "drafts" ? "drafts" : "typing";
+		pending.parks = false;
+		log.warn("The automatic restart could not happen: dev3 Agent chats work on", { source: pending.source, cause: pending.gaveWay, working: this.leases.size, paused: this.pauses.size });
+		this.stageAfter(PARK_REST_MS * 2 ** pending.releases++, () => this.park());
+		this.thawAll();
+		this.notify();
+		this.runReopened();
+	}
+
+	/** A person asked for the restart an automatic one waits with: from now on it is theirs. */
+	private takeOver(): void {
+		const pending = this.pending;
+		if (!pending || pending.attended) return;
+		this.stopStage();
+		Object.assign(pending, { attended: true, parks: true, gaveWay: null, since: this.clock.now() });
+		log.info("A person took over the automatic restart", { source: pending.source, working: this.leases.size });
 	}
 
 	/** dev3 quits while a restart waits: chats already paused go on from their exact step. */
@@ -220,10 +279,15 @@ export class RestartGate {
 		const chats = this.chats();
 		const work = { working: chats.length, chats, other: this.leases.size - chats.length, starting: this.starts().length };
 		if (!this.pending) return { ...IDLE_RESTART_WAIT, ...work, failure: this.failure };
+		const paused = new Set([...this.pauses].map(({ key }) => key).filter((key) => !this.leases.has(key)));
 		return {
 			phase: this.sealed || (this.holdBy === "settle" && this.leases.size === 0) ? "restarting" : "waiting",
 			...work,
-			commandsOnly: this.waitsForCommands() && [...this.leases.values()].reduce((sum, held) => sum + held, 0) === this.commands.size,
+			paused: [...paused].flatMap((key) => chatOfWorkKey(key) ?? []),
+			turnsWait: this.refusesTurns(),
+			automatic: !this.pending.attended,
+			forCommands: this.waitsForCommands(),
+			gaveWay: this.pending.gaveWay,
 			typing: !this.sealed && this.holdBy === "typing" && this.leases.size === 0,
 			drafts: !this.sealed && this.holdBy === "drafts" && this.leases.size === 0 ? this.heldDrafts : 0,
 			source: this.pending.source,
@@ -241,23 +305,28 @@ export class RestartGate {
 	requestRestart<T extends { restarting: boolean; message?: string }>(request: RestartRequest<T>): RestartDecision<T> {
 		if (this.pending) {
 			log.info("Restart asked again: joined the pending one", { source: request.source, pending: this.pending.source, working: this.leases.size });
-			const parked = this.pending.parks;
-			if (!UNATTENDED_SOURCES.has(request.source)) this.pending.parks = true;
+			const joins = !this.sealed && !this.pending.attended && !UNATTENDED_SOURCES.has(request.source);
+			if (joins) this.takeOver();
 			// Of a quit and a restart the person's newest word counts.
 			if (!this.sealed && !UNATTENDED_SOURCES.has(request.source) && (request.source === "quit") !== (this.pending.source === "quit")) {
 				Object.assign(this.pending, { source: request.source, since: this.clock.now(), perform: request.perform, attended: true });
 				this.notify();
 			}
 			if (request.discardDrafts) this.discardDrafts();
-			else if (this.pending.parks !== parked) this.notify();
+			else if (joins) {
+				this.notify();
+				this.fireWhenQuiet();
+			}
 			return { state: "joined", working: this.chats().length, phase: this.sealed ? "restarting" : "waiting" };
 		}
 		const now = this.clock.now();
-		this.pending = { source: request.source, since: now, perform: request.perform, attended: !UNATTENDED_SOURCES.has(request.source), parks: !UNATTENDED_SOURCES.has(request.source), consent: request.discardDrafts ? { at: now, by: null } : null };
+		const attended = !UNATTENDED_SOURCES.has(request.source);
+		this.pending = { source: request.source, since: now, perform: request.perform, attended, parks: attended, gaveWay: null, releases: 0, consent: request.discardDrafts ? { at: now, by: null } : null };
 		if (this.leases.size === 0 && this.holdNow(now) === null) {
 			log.info("Restarting now: no dev3 Agent work, nobody typing, no unsent draft", { source: request.source });
 			return { state: "now", result: this.seal(false) as Promise<T> };
 		}
+		if (!attended) this.stageAfter(this.clock.commandWaitMs ?? COMMAND_UPDATE_WAIT_MS, () => this.park());
 		if (this.leases.size === 0) this.fireWhenQuiet();
 		else {
 			log.info("Restart waits for dev3 Agent work", { source: request.source, working: this.leases.size });
@@ -273,8 +342,8 @@ export class RestartGate {
 	 */
 	discardDrafts(by: string | null = null): boolean {
 		if (!this.pending || this.sealed) return false;
+		this.takeOver();
 		this.pending.consent = { at: this.clock.now(), by };
-		this.pending.parks = true;
 		log.info("The user agreed to lose the unsent drafts", { source: this.pending.source, working: this.leases.size });
 		if (this.leases.size === 0) this.fireWhenQuiet();
 		else this.notify();
@@ -286,6 +355,7 @@ export class RestartGate {
 		if (!this.pending || this.sealed) return false;
 		log.info("Pending restart cancelled", { source: this.pending.source, working: this.leases.size, hold: this.holdBy });
 		this.pending = null;
+		this.stopStage();
 		this.thawAll();
 		this.stopQuietWait();
 		this.notify();
@@ -298,6 +368,7 @@ export class RestartGate {
 		if (this.stuckTimer) clearTimeout(this.stuckTimer);
 		this.stuckTimer = null;
 		this.stopQuietWait();
+		this.stopStage();
 		this.thawAll();
 		this.leases.clear();
 		this.commands.clear();
@@ -316,6 +387,7 @@ export class RestartGate {
 		}
 		let released = false;
 		return {
+			key,
 			release: () => {
 				if (released) return;
 				released = true;
@@ -348,15 +420,12 @@ export class RestartGate {
 	}
 
 	/**
-	 * The deferred restart's last step. While someone types or a draft waits it stays unsealed (an automatic one lets
-	 * agents go on and new turns start; cancel always works) and looks again later; once clear it seals in this same tick, so no turn slips in between.
+	 * The deferred restart's last step. While someone types or a draft waits it stays unsealed (cancel always works) and looks again later; once clear it seals in this same tick, so no turn slips in between.
 	 */
 	private fireWhenQuiet(): void {
 		if (!this.pending || this.sealed || this.leases.size > 0) return;
 		const held = this.holdNow(this.clock.now());
 		if (held) {
-			if (!this.pending.parks) this.thawAll();
-			if (this.leases.size) return;
 			if (this.quietTimer) clearTimeout(this.quietTimer);
 			this.quietTimer = setTimeout(() => {
 				this.quietTimer = null;
@@ -387,6 +456,7 @@ export class RestartGate {
 	private seal(deferred: boolean): Promise<{ restarting: boolean; message?: string }> {
 		const pending = this.pending as Pending;
 		this.sealed = true;
+		this.stopStage();
 		this.notify();
 		let run: Promise<{ restarting: boolean; message?: string }>;
 		try {

@@ -14,7 +14,7 @@ vi.mock("../user-activity", () => ({ getUserIdleSeconds: vi.fn() }));
 import { msUntilClientsQuiet, pagesHoldingDrafts, recordClientBeat, resetClientBeats } from "../focus-tracker";
 import { CommandDesk } from "../harness/command-desk";
 import type { CommandEnd } from "../harness/command-process";
-import { type Lease, RESTART_TYPING_QUIET_MS, RestartGate } from "../restart-gate";
+import { COMMAND_UPDATE_WAIT_MS, type Lease, PARK_LIMIT_MS, PARK_REST_MS, RESTART_TYPING_QUIET_MS, RestartGate } from "../restart-gate";
 import type { RestartSource } from "../../shared/restart-wait";
 
 const MIN = 60_000;
@@ -203,6 +203,45 @@ describe("an automatic update waits for background commands, ten minutes at most
 		expect(perform).not.toHaveBeenCalled();
 		end("again");
 		await wait(21_000);
+		expect(perform).toHaveBeenCalledOnce();
+	});
+
+	it("under constant typing a command that never ends holds nobody past ten minutes: each chat pauses once and dev3 restarts once", async () => {
+		const { gate, start, works, perform } = await building();
+		const reopened = vi.fn();
+		await wait(COMMAND_UPDATE_WAIT_MS, 25_000);
+		gate.whenReopened("message", reopened);
+		expect(gate.admitTurn("harness:p3:t3")).toBeNull();
+		await start("late");
+		await wait(8 * MIN, 25_000);
+		expect(gate.state()).toMatchObject({ working: 0, typing: true, turnsWait: true, automatic: true, paused: [{ taskId: "t1" }] });
+		expect(works.thaws).toBe(0);
+		expect(perform).not.toHaveBeenCalled();
+		await wait(RESTART_TYPING_QUIET_MS + 2_000);
+		expect(perform).toHaveBeenCalledOnce();
+		expect(works).toMatchObject({ thaws: 0, commits: 1 });
+		expect(reopened).not.toHaveBeenCalled();
+	});
+
+	it("lets the agents work on after fifteen minutes, pauses them again only once nobody types, and a person can take it over", async () => {
+		const { gate, works, perform } = await building();
+		const reopened = vi.fn();
+		await wait(COMMAND_UPDATE_WAIT_MS, 25_000);
+		gate.whenReopened("message", reopened);
+		await wait(PARK_LIMIT_MS + 2_000, 25_000);
+		expect(works.thaws).toBe(1);
+		expect(reopened).toHaveBeenCalledOnce();
+		expect(gate.state()).toMatchObject({ gaveWay: "typing", turnsWait: false, paused: [] });
+		await wait(PARK_REST_MS + 10 * MIN, 25_000);
+		expect(works.thaws).toBe(1);
+		expect(works.parkedAt).toBeNull();
+
+		gate.requestRestart({ source: "update", perform: restarted() });
+		expect(gate.state()).toMatchObject({ automatic: false, gaveWay: null, turnsWait: true });
+		await wait(PARK_LIMIT_MS * 2, 25_000);
+		expect(works.thaws).toBe(1);
+		expect(works.parkedAt).not.toBeNull();
+		await wait(RESTART_TYPING_QUIET_MS + 2_000);
 		expect(perform).toHaveBeenCalledOnce();
 	});
 });

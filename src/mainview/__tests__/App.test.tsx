@@ -42,7 +42,7 @@ vi.mock("../rpc", () => ({
 			quitApp: vi.fn().mockResolvedValue(undefined),
 			requestQuit: vi.fn().mockResolvedValue(undefined),
 			getQuitWork: vi.fn().mockResolvedValue({ chats: [], terminalAgents: 0 }),
-			getRestartWait: vi.fn().mockResolvedValue({ phase: "idle", working: 0, chats: [], other: 0, commandsOnly: false, typing: false, drafts: 0, source: null, since: null, failure: null }),
+			getRestartWait: vi.fn().mockResolvedValue({ phase: "idle", working: 0, chats: [], other: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts: 0, source: null, since: null, failure: null }),
 			consumePendingQuitDialog: vi.fn().mockResolvedValue(false),
 			ackQuitDialog: vi.fn().mockResolvedValue(undefined),
 			openNewWindow: vi.fn().mockResolvedValue(undefined),
