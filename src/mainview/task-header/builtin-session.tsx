@@ -1,10 +1,10 @@
 import { useChatSelected } from "../task-panels/dock-store";
 import type { ComponentType } from "react";
 import { ACTIVE_STATUSES, isCoordinatorTask, taskUsesWorktree } from "../../shared/types";
-import { DEV3_AGENT_ID, isDev3Variant } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, hasDev3Terminal, isDev3Variant } from "../../shared/dev3-agent";
 import { pendingMigration } from "../../shared/harness-chats";
 import { useAgents } from "../hooks/useAgents";
-import { focusHarnessChat } from "../harness/chat-selection";
+import { focusHarnessChat, useDev3TaskTerminal } from "../harness/chat-selection";
 import { useT } from "../i18n";
 import { useIsSimplifyViewApplied } from "../hooks/useIsControlHidden";
 import type { TranslationKey } from "../i18n";
@@ -53,6 +53,11 @@ function canAddAgent(scope: TaskHeaderScope): boolean {
 /** A terminal task has its shell already; a dev3 task gets one on request. */
 function canOpenTerminal(scope: TaskHeaderScope): boolean {
 	return isDev3Variant(scope.task) && canHibernate(scope);
+}
+
+/** A dev3 task has panes only while a joined agent or the user's shell runs beside its chat. */
+function hasPanes({ task }: TaskHeaderScope): boolean {
+	return !isDev3Variant(task) || hasDev3Terminal(task);
 }
 
 /** A coordinator whose terminal agent is still primary can move to a dev3 chat in place (tmux only: chats live beside its panes). */
@@ -306,7 +311,9 @@ function PaneControlsItem() {
 	const { task } = useTaskHeaderScope();
 	const { layout } = useTaskHeaderInternals();
 	const chatSelected = useChatSelected(task.id);
-	if (!useOnDesktopBar() || chatSelected) return null;
+	const beside = useDev3TaskTerminal(isDev3Variant(task) ? task : undefined);
+	const terminalInFront = isDev3Variant(task) ? beside.selected : !chatSelected;
+	if (!useOnDesktopBar() || !terminalInFront) return null;
 	return (
 		<>
 			<div className="w-px h-6 self-center bg-edge flex-shrink-0 mx-1" aria-hidden="true" />
@@ -330,5 +337,5 @@ export const SESSION_ITEMS: readonly TaskHeaderItem[] = [
 	item("send-later", SendLaterItem, hasLiveSession, true),
 	item("hibernate", HibernateItem, canHibernate, true),
 	item("scheduled-messages", ScheduledMessagesItem, hasLiveSession, true),
-	item("pane-controls", PaneControlsItem),
+	item("pane-controls", PaneControlsItem, hasPanes, true),
 ];
