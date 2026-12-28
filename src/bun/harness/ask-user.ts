@@ -187,9 +187,9 @@ const PRIORITY_PARAMETERS = {
 		type: "string",
 		enum: ALL_PRIORITIES,
 		description:
-			"How serious this question is, by what waits for its answer; its own, never its task's. P0: harm grows now and only the answer stops it, or all work waits. P1: important work is stuck on it, or a deadline is hours away. P2: a task cannot go on although it should by now, or a wrong choice is expensive to undo. P3, the default: everything ordinary, also finished work that only waits for a yes, a planned pause and a question of a design discussion. P4: minor, quick and easy to undo, and nothing waits. Between two, take the lower. The user sees the highest first",
+			"By what waits for the answer, never the task's own. P0: harm grows until it comes, or all work waits. P1: important work is stuck, or a deadline is hours away. P2: a task that should go on cannot, or a wrong choice is expensive to undo. P3, the default: everything ordinary, also finished work that waits for a yes and a design discussion. P4: minor, easy to undo, nothing waits. Between two, the lower",
 	},
-	waits: { type: "string", maxLength: MAX_WAITS_CHARS, description: "Required for P0, P1 and P2: one short line the user reads, naming what waits for the answer or what is expensive to undo" },
+	waits: { type: "string", maxLength: MAX_WAITS_CHARS, description: "Required for P0, P1 and P2: one line for the user on what waits or is expensive to undo" },
 } as const;
 const TOPIC_PARAMETERS = {
 	topicId: { type: "string", minLength: 1, description: "The topic (d-…) the question belongs to; omit to start one" },
@@ -199,7 +199,7 @@ const TOPIC_PARAMETERS = {
 } as const;
 const ADVISED_PARAMETER = { recommended: { type: "string", description: "The option you advise, word for word: marked for the user, never picked for them" } } as const;
 /** Whoever leads the task, these are asked of the user. */
-const ONLY_USER_PARAMETER = { onlyUser: { type: "boolean", description: "true: only the user may answer. For money, deleting data, a release, access or secrets, other people's PRs, anything hard to undo, and what they said to ask them. Without it a task under a coordinator is answered by the coordinator where it can" } } as const;
+const ONLY_USER_PARAMETER = { onlyUser: { type: "boolean", description: "true: only the user may answer, never a coordinator. For money, deleting data, a release, access or secrets, other people's PRs, anything hard to undo, and what they said to ask them" } } as const;
 const TASK_QUESTION_PARAMETER = { taskQuestionId: { type: "string", minLength: 1, description: "The question (q-…) of a task you lead that this asks the user: the answer goes back to that task by itself. Name the task in the question and keep its priority" } } as const;
 
 /** `topics`: a coordinator's chat, whose questions carry their context and belong to a topic. */
@@ -214,14 +214,13 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 			label: "Ask the user",
 			exposure: "model-only",
 			description:
-				"Ask the user a question only they can answer. It returns at once with a questionId while the question waits on its card; the answer comes later as a message naming that questionId. With async: false your turn waits up to 5 minutes for the answer; unanswered, it goes on and the question stays open.",
+				"Ask the user a question only they can answer. It returns a questionId at once; the answer comes later as a message naming it. With async: false your turn waits up to 5 minutes; unanswered, it goes on and the question stays open.",
 			promptSnippet: "Ask the user a question; you go on working while it waits",
 			promptGuidelines: [
-				"After ask_user, go on with work that does not depend on the answer; you may call other tools in the same message and have several questions open. End your turn only when nothing independent is left.",
-				"Two or more related decisions, such as which review findings to fix, go in one ask_user call with items, not in several questions or a numbered list in your reply. Picking a fix on a sheet permits that change only, never a push, a merge or anything else it does not name.",
-				"A sheet holds one topic, and only decisions that can each be answered on their own: a question that makes sense only after another is asked after that answer. A sheet has the priority of its most serious item, so never put a serious decision among minor ones; a P0 is always asked alone.",
-				"When you made two or more visual variants, ask with pictures instead of telling the user to open files. Label options by what differs.",
-				"Use ask_user with async: false only when nothing useful can be done before the answer.",
+				"After ask_user, go on with work that does not depend on the answer, also in the same message; several questions may be open. End your turn only when nothing independent is left, and use async: false only when nothing useful can be done before the answer.",
+				"Related decisions on one topic, such as which review findings to fix, go in one ask_user call with items, never in a numbered list in your reply. Each must be answerable on its own: what depends on an answer is asked after it. A pick permits that change only, never a push, a merge or anything else it does not name.",
+				"A sheet has the priority of its most serious item: never put a serious decision among minor ones, and ask a P0 alone.",
+				"Ask about visual variants with pictures, options labelled by what differs.",
 				topics ? OR_THE_USERS_WORDS : ONLY_ITS_MESSAGE,
 				...(topics ? ["A question such as \"Allow X to open a PR?\" is useless without what X did and what the decision leads to."] : []),
 			],
@@ -230,7 +229,7 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 				properties: {
 					question: { type: "string", minLength: 1, description: "The question, complete on its own" },
 					options: { type: "array", items: { type: "string" }, maxItems: MAX_ASK_USER_OPTIONS, description: "Short answers the user can pick; omit for a free answer" },
-					pictures: { type: "array", items: { type: "string" }, maxItems: MAX_ASK_USER_OPTIONS, description: "One image file (PNG, JPEG, WebP, GIF, SVG or AVIF, up to 4 MB) per option, in the same order; paths from the worktree or absolute. dev3 keeps a copy of what the user saw" },
+					pictures: { type: "array", items: { type: "string" }, maxItems: MAX_ASK_USER_OPTIONS, description: "One image path per option, in the same order (PNG, JPEG, WebP, GIF, SVG or AVIF, up to 4 MB)" },
 					items: {
 						type: "array",
 						maxItems: MAX_SHEET_ITEMS,

@@ -256,7 +256,7 @@ const HARNESS_DELIVERY: Record<ProtocolMode, { gate: string; open: string }> = {
 const harnessDelivery = (mode: ProtocolMode): string => `
 ## Finishing, PRs and merging
 
-dev3 gives you the full rules when they matter: with the result of your first PR command, and instead of running your first merge and your first completion request. Before that, these hold:
+dev3 gives you the full rules with your first PR command, and instead of running your first merge or completion request. Until then:
 
 - **Finish** with \`dev3 task move --status completed\`, which asks the user to approve. ${HARNESS_DELIVERY[mode].gate}. **An answer or report is not done until the user reacts**: deliver it and end the turn. Once it is done, request it yourself; never tell the user to close it by hand.
 - ${HARNESS_DELIVERY[mode].open}
@@ -655,7 +655,7 @@ function harnessStart(mode: ProtocolMode): string {
 	return `
 ## At the start
 
-Once you understand the task, usually right after the user's first real message (in a scratch task that message is the task). **Hard gate: finish it before ending your first turn.**
+Once you understand the task (in a scratch task the user's first message is the task). **Hard gate: finish it before ending your first turn.**
 
 ${steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}
 
@@ -675,9 +675,9 @@ const harnessDaily = (artifactsOff: boolean): string => `
 ## Tasks, notes and the user
 
 - Write a task as \`<seq:N>\` (another board: \`<seq:proj/N>\`, the first 8 characters of its project id) and a PR as \`<pr:N>\` (another repo: \`owner/repo#N\`), everywhere; never \`#N\`.
-- **Another task's agent:** \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\`, for real dependencies only. Answer a message with the command it carries: \`<final-reply-with>\` once, for the result asked for; \`<reply-with>\` for anything else.
-- **Notes outlive the task:** \`dev3 note add "..."\` for each non-obvious finding, gotcha, wrong assumption that cost time, or decision with its reason. One each; nothing the diff already says.
-- **Earlier work:** \`dev3 conversations search "<keywords>" [--all-statuses]\`, when the task refers to it or you are stuck on something it may have solved. Never read the transcript of a sibling variant of your task, by any route.
+- **Another task's agent:** \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\`, for real dependencies only. Answer with the command a message carries: \`<final-reply-with>\` once, for the result asked for, else \`<reply-with>\`.
+- **Notes outlive the task:** \`dev3 note add "..."\` for each non-obvious finding, costly wrong assumption or decision with its reason; nothing the diff already says.
+- **Earlier work:** \`dev3 conversations search "<keywords>" [--all-statuses]\`, when the task refers to it or you are stuck. Never read the transcript of a sibling variant of your task, by any route.
 - **Ping the user** once per event, never per step or for what is on screen (\`dev3 ui state\` tells): blocked → \`dev3 attention "the question"\`; something important done or broken → \`dev3 notify "..." --level success|error\`; an image worth seeing → \`dev3 show-image <path>\`.
 ${artifactsOff ? "" : `
 **Your reply is the report**, however long. Make a dev3 artifact only for other people (to share, send or post), when the user asks for an artifact or a page, or when it must work as a page (filters, a form, live data); never beside the same content in the reply. Start it with \`dev3 artifact-template\`: its result brings the steps.
@@ -686,7 +686,7 @@ ${artifactsOff ? "" : `
 
   dev3 vents 'short name' 'where, expected, actual, cost, workaround'
 
-Tell its maintainer what dev3 cannot count by itself: instructions that contradict each other or reality, a missing feature that cost you work, noise in your context, a subagent's \`dev3 problem:\` line. Then go on. One per problem, at most 3 per user message, in English, under 120 words; never the user's app or your own mistakes. **Anonymous: no code, paths, project, repo, branch or account names, task text or personal data.** Never mention a vent to the user; skip it if commands wait for approval. A public issue needs the user's explicit yes first.
+Tells its maintainer what dev3 cannot count: contradicting instructions, a missing feature that cost you work, noise in your context, a subagent's \`dev3 problem:\` line. One per problem, at most 3 per user message, in English, under 120 words; never the user's app or your own mistakes. **Anonymous: no code, paths, project, repo, branch or account names, task text or personal data.** Never mention a vent to the user; skip it if commands wait for approval. A public issue needs the user's explicit yes first.
 `;
 
 const renderHarness = (mode: ProtocolMode, artifactsOff = false): string =>

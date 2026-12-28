@@ -15,12 +15,14 @@ Every dev3 Agent chat started with the full rules for pull requests, merging and
 - **One sentence of each stays in the start text**, so an agent decides rightly before it tries.
 - **What was said is read from the chat's own results.** No separate state: a restart, a cleanup or a compaction cannot make dev3 forget. After a cleanup took the text, a pull request the agent already read the rules for merges at once and gets them again with the result; another one is held.
 - **Two merges in one message are both held:** the second was written before the rules were read.
+- **A command is found by its position, not by its text.** In ten days of real chats (268) a match on the text alone met a mere mention first in 47 of 154 chats that opened a PR and 10 of 130 that merged; a match on the first word missed 289 of 313 merges. A shell function around `gh` counts as `gh`.
+- **Each `dev3 pr create --auto-merge` is a merge of its own**, told apart by its title: more than half of all merge calls have this form.
 - **With approvals on, the held call asks nobody.** The user would approve something that then does not run. The rerun asks as usual.
 - Subagents get nothing: they have no protocol, and their parent holds the user's word.
 
 ## Risks
 
-- A merge hidden in a script file, or in a language other than shell, is not recognised. The sentence in the start text still forbids it, and GitHub's branch protection still applies.
+- A merge hidden in a script file, or in a language other than shell, is not recognised (13 runs in 3 of those chats, each after a direct merge). The sentence in the start text still forbids it, and GitHub's branch protection still applies.
 - The hold costs one extra step per chat that merges or completes.
 
 ## Alternatives considered

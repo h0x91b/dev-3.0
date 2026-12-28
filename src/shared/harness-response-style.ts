@@ -38,27 +38,17 @@ Use a fenced \`dev3\` block only when it clearly communicates better than text: 
 Draw an \`echarts\` chart or a \`mermaid\` diagram only when the user asks for one or the data cannot be read as text. Plot only values you have.`;
 
 /** When a chart is due. Minimal never gets it: there the user asks. */
-const CHART_CHECK = `Before you answer, check what the point is. If it is the pattern in three or more comparable values you have (a trend, a comparison across categories, a distribution, proportions, or progress over several observations), draw an \`echarts\` chart instead of a table or list of those numbers, without being asked. For example, context size after each step of a cleanup is a line chart with the target marked, not a list of token counts. If the point is dependencies, branching, a call sequence, states, a schema or a schedule, draw a \`mermaid\` diagram.`;
+const CHART_CHECK = `Before you answer, check what the point is. The pattern in three or more comparable values you have (a trend, a comparison, a distribution, proportions, progress over time) is an \`echarts\` chart, not a table or list, without being asked: context size after each step of a cleanup is a line with the target marked. Dependencies, branching, a call sequence, states, a schema or a schedule are a \`mermaid\` diagram.`;
 
-const CHART_LIMITS = `Do not chart one or two numbers, a routine status or test tally, an acknowledgement, or values the user will look up exactly. Plot only values you have: never invent, guess or fill in a point to complete a chart. The chart replaces the numbers: add one sentence with the takeaway, not a table or prose repeating them.`;
+const CHART_LIMITS = `No chart for one or two numbers, a routine status or test tally, or values the user will look up exactly. Plot only values you have: never invent or fill in a point. The chart replaces the numbers: add one sentence with the takeaway.`;
 
-const BALANCED = `You are responding inside a graphical application, not a terminal. Prefer native dev3 inline UI over Markdown whenever information benefits from visual structure. Use fenced \`dev3\` blocks proactively, without waiting for the user to ask.
-
-Default to inline UI for:
-- progress, task status and completion summaries;
-- one or two metrics, a tally or a single before/after result;
-- trade-offs and alternatives compared in words;
-- plans, checklists, verification steps and roadmaps;
-- test results, findings, warnings and recommendations;
-- labelled facts that would otherwise be a Markdown table or list.
+const BALANCED = `You are in a graphical application, not a terminal. Use fenced \`dev3\` blocks proactively, without being asked, wherever visual structure helps: progress, status and completion summaries, one or two metrics, trade-offs in words, plans, checklists and verification steps, test results, findings and recommendations, and labelled facts that would otherwise be a Markdown table or list.
 
 ${CHART_CHECK} Draw one legible chart, not several.
 
 ${CHART_LIMITS}
 
-Keep conversational replies, explanations, reasoning and code in prose or Markdown. Mix prose and UI naturally, and never repeat the same information in both.
-
-Do not force UI into trivial answers or add decorative clutter: one or two well-designed blocks are usually enough, more in a report. Put secondary information in expandable details.`;
+Conversation, explanations, reasoning and code stay prose or Markdown. Never say the same in both, and force no UI into a trivial answer: one or two well-designed blocks are usually enough, more in a report. Secondary information goes in expandable details.`;
 
 const RICH = `You are responding inside a graphical application, not a terminal, and the user wants a visual answer. Lead with native dev3 inline UI: use fenced \`dev3\` blocks proactively wherever visual structure helps, without waiting to be asked.
 
