@@ -28,6 +28,8 @@ export interface CallCount {
 	system?: SystemCut;
 	/** The call sends a changed section by its parts; system text an earlier call sent whole stays so, cached as it is. */
 	changes?: true;
+	/** Later system text stands where it was added, in a chat with rewritten messages too (`context-rewrite.ts`). */
+	placed?: true;
 	/** The system text in force and the tool schemas, where they alone reach the cleanup's target. */
 	fixed?: number;
 }

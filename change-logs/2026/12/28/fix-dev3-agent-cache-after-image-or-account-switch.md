@@ -1,0 +1,1 @@
+dev3 Agent no longer sends a whole conversation again each time a task note, a skill or a project file changes in a chat with an attached image or a switched account. Long chats of that kind, coordinators most of all, use noticeably fewer tokens.

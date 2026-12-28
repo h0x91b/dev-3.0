@@ -4,7 +4,7 @@ import { scenariosInMemory } from "../fixtures/in-memory";
 const output = scenariosInMemory(["resent-text"]);
 
 describe("dev3's own text in a long chat", () => {
-	type Turn = "noted" | "quiet" | "changed" | "restarted" | "compacted" | "after";
+	type Turn = "noted" | "quiet" | "changed" | "restarted" | "compacted" | "after" | "pictured" | "picturedChanged" | "switched" | "switchedChanged";
 	const turns = () => output<Record<Turn, string[]>>("resent-text");
 	const notes = (request: string[]) => request.filter((message) => message.includes("Your questions the user has not answered yet")).length;
 
@@ -23,5 +23,14 @@ describe("dev3's own text in a long chat", () => {
 		expect([noted, quiet, changed, restarted, compacted, after].map(notes)).toEqual([1, 1, 1, 1, 1, 1]);
 		for (const rule of ["alpha", "beta", "gamma-new", "delta", "Task Lifecycle Protocol"]) expect(compacted[0]).toContain(rule);
 		expect(compacted.join("")).not.toMatch(/gamma Keep|Only its parts below changed/);
+	});
+
+	it("keeps what it already sent when a rule changes in a chat with an attached image, and in one whose account was switched", () => {
+		const { pictured, picturedChanged, switched, switchedChanged } = turns();
+		expect(pictured.filter((message) => message.includes("img-"))).toHaveLength(1);
+		for (const [before, now, rule] of [[pictured, picturedChanged, "delta-new"], [switched, switchedChanged, "beta-new"]] as const) {
+			expect(now.slice(0, before.length)).toEqual(before);
+			expect(now.slice(before.length).filter((message) => message.includes(rule))).toHaveLength(1);
+		}
 	});
 });

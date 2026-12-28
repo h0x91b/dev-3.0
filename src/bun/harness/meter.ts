@@ -34,6 +34,7 @@ export interface TokenPoints {
 import { branchFacts, firstFrom } from "./branch-facts";
 import { type Fold, folded } from "./branch-fold";
 import { type CleanupEvent, type CleanupLimits, type CleanupState, cleanupAfter, cleanupUnder, MAX_BATCHES, MAX_IDLE_REPLIES, MAX_SMALL_BATCHES, NO_CLEANUP } from "./cleanup";
+import { contextRewritten } from "./context-rewrite";
 import { type CallCount, confirmedTokens, type ContextNow, countCall, type LinesOut, modelKeyOf, type RequestLedger, standsTo } from "./context-projection";
 import { type CountedMessage, countModel, messageKey, messageParts, sumOf } from "./context-tokens";
 import { type CutEntry, cutReplies, editedSinceRequest } from "./meter-cut";
@@ -859,6 +860,12 @@ function answeredByAnother(branch: readonly BranchEntry[], modelKey: string | nu
 const CACHE_LIFE_MS: Readonly<Record<string, number>> = { "anthropic-messages": 60 * 60_000 };
 const LONGEST_CACHE_LIFE_MS = 24 * 60 * 60_000;
 
+/** Whether the provider holds this chat with all system text in front, as builds before {@link CallCount.placed} sent a chat with rewritten messages. */
+function systemWasInFront(branch: readonly BranchEntry[], sessionManager: object): boolean {
+	const { sent } = marksOf(branch);
+	return sent !== null && !sent.placed && contextRewritten(sessionManager);
+}
+
 /** Whether the last call is so long ago that this one is read anew whatever it holds. */
 function cacheRanOut(branch: readonly BranchEntry[], api: string | undefined, now: number): boolean {
 	const { replies } = branchFacts(branch as readonly CutEntry[]);
@@ -936,7 +943,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				const { stamps } = marksOf(branch);
 				// All but the fresh line: it depends on this count.
 				const earlier = messages.slice(0, -1);
-				const system = appends && options.stamp ? nextSystemCut(earlier, branch as readonly CutEntry[], model, window, cutFrom, answeredByAnother(branch, modelKey) || cacheRanOut(branch, ctx.model?.api, Date.now()), wire) : null;
+				const system = appends && options.stamp ? nextSystemCut(earlier, branch as readonly CutEntry[], model, window, cutFrom, answeredByAnother(branch, modelKey) || cacheRanOut(branch, ctx.model?.api, Date.now()) || systemWasInFront(branch, ctx.sessionManager), wire) : null;
 				const stated = !appends ? asOnePrompt(earlier) : system ? withoutSuperseded(earlier, branch as readonly CutEntry[], [{ from: system.from, end: branch.length }]) : earlier;
 				const sent = wire(stated);
 				const outSince = (anchor: number): LinesOut => {
@@ -950,7 +957,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				const unreachable = target !== null && window !== null && fixed >= target && fixed <= window;
 				const lineSize = (line: MeterLine) => sumOf(messageParts(line, model));
 				const newlyOut = cutFrom === null ? [] : linesOutSince(branch, branch.length - 1, out).lines;
-				call = { ...counted.call, changes: true, ...(system ? { system } : {}), ...(unreachable ? { fixed } : {}), ...(cutFrom === null ? {} : { cut: { from: cutFrom, tokens: newlyOut.reduce((sum, line) => sum + lineSize(line as MeterLine), 0) } }) };
+				call = { ...counted.call, changes: true, placed: true, ...(system ? { system } : {}), ...(unreachable ? { fixed } : {}), ...(cutFrom === null ? {} : { cut: { from: cutFrom, tokens: newlyOut.reduce((sum, line) => sum + lineSize(line as MeterLine), 0) } }) };
 				cleaning = limits !== null && cleanupWords(limits, size, call.now) !== null;
 				if (options.ledger) options.ledger.last = { ...counted.request, scales: counted.scales, lines: new Map([...shown].map(([reply, line]) => [reply, lineSize(line)])), sections: sectionUse(stated, model, sectionStatements(stated, whole)), model, modelKey, full: size, target };
 			}
