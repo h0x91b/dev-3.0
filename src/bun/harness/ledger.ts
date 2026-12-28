@@ -259,7 +259,7 @@ export type LedgerRecord =
 	| { type: "discussion-notice"; at: string; id: string; messageId: string; notice: string }
 	/** The agent answered the messages `answers`, all of which it had read by then. */
 	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[]; next?: TopicTurn }
-	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; /** Absent: the user's own. */ by?: "agent" | "dev3"; /** Of dev3's close: the request it saw end. */ event?: LedgerTopicEvent }
+	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; /** Of a close; absent: the user's own. */ by?: "agent" | "dev3"; /** A reopen by the user's Undo. */ undo?: true; /** Of dev3's close: the request it saw end. */ event?: LedgerTopicEvent }
 	/** The user has seen the thread up to the message sent at `to`. */
 	| { type: "discussion-read"; at: string; id: string; to: string }
 	/** The user removed a discussion for good (`discussion-erase.ts`): it shows nowhere from here on. */

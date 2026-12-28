@@ -229,7 +229,10 @@ function buildThreads(current: readonly LedgerRecord[]): ThreadFold {
 		thread.messages.splice(later < 0 ? thread.messages.length : later, 0, message);
 		thread.latest = latestOf(message);
 		// "none" settles the matter. The host refuses it while a linked request is still there.
-		if (thread.latest.next === "none") endAction(thread);
+		if (thread.latest.next === "none") {
+			endAction(thread);
+			delete thread.undoable;
+		}
 		if (message.from === "user") pending.delete(thread.id);
 	};
 	const said = new Map<string, Said>();
@@ -350,8 +353,11 @@ function buildThreads(current: readonly LedgerRecord[]): ThreadFold {
 				const reply = { id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}) } as AgentMessage;
 				thread.messages.push(reply);
 				thread.latest = latestOf(reply);
-				// A reply does not end a linked request.
-				if (record.next === "none" && !thread.action?.event) endAction(thread);
+				if (record.next === "none") {
+					// A reply does not end a linked request.
+					if (!thread.action?.event) endAction(thread);
+					delete thread.undoable;
+				}
 			} else if (record.type === "discussion-read") {
 				if (record.to > (thread.readTo ?? "")) thread.readTo = record.to;
 			} else if (record.type === "discussion-resolved") {
@@ -368,8 +374,8 @@ function buildThreads(current: readonly LedgerRecord[]): ThreadFold {
 					else if (open) thread.undoable = open;
 				} else {
 					delete thread.resolvedAt;
-					// The agent writing there again is no Undo of the user's close.
-					if (!record.by) thread.action ??= thread.undoable;
+					// Writing there again opens it, but only the Undo says the close did not happen.
+					if (record.undo) thread.action ??= thread.undoable;
 					delete thread.undoable;
 				}
 			}

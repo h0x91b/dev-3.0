@@ -134,14 +134,11 @@ describe("replying to a question", () => {
 		expect(screen.getAllByRole("radio")).toHaveLength(2);
 	});
 
-	it("waits for a pick before words answer a question with options and no thread", async () => {
+	it("takes the words alone as the answer of a question with options that has no thread for them", async () => {
 		const user = userEvent.setup();
 		await show([], { open: [question({ topicId: undefined })], settled: [] });
-		await user.type(screen.getByTestId("topic-field"), "Why now?{Enter}");
-		expect(screen.getByTestId("topic-send")).toBeDisabled();
-		expect(request.answerHarnessQuestion).not.toHaveBeenCalled();
-		await user.click(screen.getByRole("radio", { name: /Open it/ }));
-		expect(screen.getByTestId("topic-send")).toBeEnabled();
+		await user.type(screen.getByTestId("topic-field"), "Neither, drop it{Enter}");
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", text: "Neither, drop it", sendId: expect.any(String), draft: expect.anything() }));
 	});
 
 	it("keeps a topic that waits on a watched event where For you counts it", async () => {
@@ -196,10 +193,11 @@ describe("replying to a question", () => {
 		await user.click(radio(/Write them/));
 		await user.click(radio(/Open it/));
 		await user.type(screen.getByTestId("topic-field"), "Both by Friday{Enter}");
-		await waitFor(() => expect(screen.getByTestId("topic-field")).toHaveValue(""));
+		await waitFor(() => expect(shownCards()).toEqual([]));
 		expect(answered()).toEqual([["q1", 0, undefined], ["q2", 0, undefined]]);
 		expect(request.replyHarnessDiscussion).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ discussionId: "d-1", text: "Both by Friday" }));
 		expect(toast.success).toHaveBeenCalledTimes(1);
+		await user.click(screen.getByTestId("topic-filter-agent"));
 		expect(radio(/Ship it/)).not.toBeChecked();
 	});
 
@@ -208,26 +206,44 @@ describe("replying to a question", () => {
 		await show([thread()], several());
 		await user.click(radio(/Write them/));
 		await user.type(screen.getByTestId("topic-field"), "Why both?{Enter}");
-		await waitFor(() => expect(screen.getByTestId("topic-field")).toHaveValue(""));
+		await waitFor(() => expect(shownCards()).toEqual([]));
 		expect(answered()).toEqual([["q2", 0, undefined]]);
 		expect(request.replyHarnessDiscussion).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "Why both?" }));
 	});
 
-	it("keeps the pick and the words of an answer that failed, and sends only that one again", async () => {
+	it("sends the comment before the answers, and after a failed answer sends again only that one, without it", async () => {
 		const user = userEvent.setup();
 		await show([thread()], several());
+		request.replyHarnessDiscussion.mockRejectedValueOnce(new Error("full"));
 		request.answerHarnessQuestion.mockResolvedValueOnce({ answered: true }).mockRejectedValueOnce(new Error("refused"));
 		await user.click(radio(/Open it/));
 		await user.click(radio(/Write them/));
 		await user.type(screen.getByTestId("topic-field"), "Soon{Enter}");
 		await screen.findByRole("alert");
+		// A refused comment lets no answer go.
+		expect(answered()).toEqual([]);
+		expect(screen.getByTestId("topic-field")).toHaveValue("Soon");
+		await user.click(screen.getByTestId("topic-send"));
+		await waitFor(() => expect(answered()).toHaveLength(2));
+		await screen.findByRole("alert");
+		expect(request.replyHarnessDiscussion.mock.invocationCallOrder[1]).toBeLessThan(request.answerHarnessQuestion.mock.invocationCallOrder[0]);
 		expect(radio(/Open it/)).not.toBeChecked();
 		expect(radio(/Write them/)).toBeChecked();
-		expect(screen.getByTestId("topic-field")).toHaveValue("Soon");
-		expect(request.replyHarnessDiscussion).not.toHaveBeenCalled();
+		expect(screen.getByTestId("topic-field")).toHaveValue("");
 		await user.click(screen.getByTestId("topic-send"));
-		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(1));
-		expect(answered().map(([id]) => id)).toEqual(["q1", "q2", "q2"]);
+		await waitFor(() => expect(answered()).toHaveLength(3));
+		expect(answered()[2]).toEqual(["q2", 0, undefined]);
+		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps a topic with an open action where it is when its question is answered", async () => {
+		const user = userEvent.setup();
+		await show([thread({ action: { reason: "A sign-in waits", where: "Its terminal", todo: "Sign in" } })], { open: [question()], settled: [] });
+		await user.click(radio(/Open it/));
+		await user.click(screen.getByTestId("topic-send"));
+		await waitFor(() => expect(radio(/Open it/)).not.toBeChecked());
+		expect(shownCards()).toEqual(["d-1"]);
+		expect(screen.getByTestId("topic-filter-user")).toHaveTextContent("For you1");
 	});
 
 	it("closes a waiting question only after a second click", async () => {

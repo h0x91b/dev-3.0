@@ -200,8 +200,11 @@ describe("whose turn a topic is", () => {
 		const event = { projectId: "p1", taskId: "t4", id: "prompt", version: "r-1" };
 		const linked = [openedByAgent("d-1", 1), action("d-1", 2, { event })];
 		const held = (records: LedgerRecord[]) => discussionThreads(records)[0].action;
-		const reopened = resolved("d-1", 4, { resolved: false });
+		const reopened = resolved("d-1", 4, { resolved: false, undo: true });
 		expect(held([...linked, resolved("d-1", 3), reopened])).toMatchObject({ event });
+		// Writing there again is no Undo, and the agent's later "none" ends it for good.
+		expect(held([...linked, resolved("d-1", 3), resolved("d-1", 4, { resolved: false })])).toBeUndefined();
+		expect(held([...linked, resolved("d-1", 3), post("d-1", 4, "none"), reopened])).toBeUndefined();
 		for (const by of ["agent", "dev3"]) expect(held([...linked, resolved("d-1", 3, { by, event }), reopened])).toBeUndefined();
 		const newer = [...linked, action("d-1", 3, { event: { ...event, version: "r-2" } }), resolved("d-1", 4, { by: "dev3", event })];
 		expect(discussionThreads(newer)[0].resolvedAt).toBeUndefined();

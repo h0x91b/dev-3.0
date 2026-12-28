@@ -158,7 +158,7 @@ function SettledQuestion({ question, discussion, projectId, taskId }: { question
 	);
 }
 
-function OpenQuestion({ question, picked, onPick, writable, running, projectId, taskId, onAnswer }: { question: HarnessQuestion; picked: number | undefined; onPick: (option: number | undefined) => void; writable: boolean; running: boolean; projectId: string; taskId: string; onAnswer: (questionId: string, choice: HarnessAnswerChoice) => Promise<boolean> }) {
+function OpenQuestion({ question, picked, onPick, writable, sending, running, projectId, taskId, onAnswer }: { question: HarnessQuestion; picked: number | undefined; onPick: (option: number | undefined) => void; writable: boolean; /** The reply's batch is built: a pick changed now would be lost. */ sending: boolean; running: boolean; projectId: string; taskId: string; onAnswer: (questionId: string, choice: HarnessAnswerChoice) => Promise<boolean> }) {
 	const t = useT();
 	const hint = useQuestionHint(question, running);
 	if (question.items || question.pictures) {
@@ -173,7 +173,7 @@ function OpenQuestion({ question, picked, onPick, writable, running, projectId, 
 			</div>
 			<QuestionWaits question={question} />
 			{question.options.length > 0 && (
-				<fieldset disabled={!writable} className="m-0 min-w-0 divide-y divide-edge overflow-hidden rounded-[10px] border border-edge p-0">
+				<fieldset disabled={!writable || sending} className="m-0 min-w-0 divide-y divide-edge overflow-hidden rounded-[10px] border border-edge p-0">
 					<legend className="sr-only">{question.question}</legend>
 					{question.options.map((option, at) => {
 						const advised = at === question.recommended;
@@ -323,8 +323,10 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			throw cause;
 		}
 	};
-	/** Where the user's words or answer take the topic: a watched event keeps it with him. */
-	const passed: TopicMove | null = discussion?.action?.linked ? null : "agent";
+	// As the host's turn goes: a watched request keeps the topic with the user, and any open action does after answers alone.
+	const action = discussion?.action?.over ? undefined : discussion?.action;
+	const moveOnMessage: TopicMove | null = action?.linked ? null : "agent";
+	const moveOnAnswer: TopicMove | null = action ? null : "agent";
 	/** One answer to the host; false: it was closed elsewhere. `words`: what it takes out of the reply box. */
 	const deliver = async (questionId: string, choice: HarnessAnswerChoice, words?: string) => {
 		const request = (draft: UnsentSend) => sendOnce({ projectId, taskId }, (sendId) => api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice, sendId, draft }));
@@ -339,7 +341,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	/** A sheet's or a picture question's own Send. */
 	const answer = async (questionId: string, choice: HarnessAnswerChoice) => {
 		// With another question still open the topic stays with the user.
-		const to = open.every((each) => each.id === questionId) ? passed : null;
+		const to = open.every((each) => each.id === questionId) ? moveOnAnswer : null;
 		const answered = await moving(to, () => deliver(questionId, choice));
 		if (answered) {
 			const question = open.find((each) => each.id === questionId);
@@ -360,13 +362,12 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const alone = open.length === 1 ? plain[0] : undefined;
 	const picked = plain.filter((question) => view.picks.has(question.id));
 	const own = text.trim();
-	/** The question the words answer. */
-	const spoken = alone && (view.picks.has(alone.id) || (own && !alone.options.length)) ? alone : undefined;
+	/** The question the words answer: with no thread to take them, a lone one does even where it offers options. */
+	const spoken = alone && (view.picks.has(alone.id) || (own && (!discussion || !alone.options.length))) ? alone : undefined;
 	const answers = spoken ? [spoken] : picked;
 	const replies = writable && (!!discussion || plain.length > 0);
-	// Words alone never answer a question that offers options: without a thread for them, it waits for a pick.
-	const ready = replies && !sending && (picked.length > 0 || (!!own && (!!discussion || alone?.options.length === 0)));
-	/** The picked answers in the order shown, then the words that answer none of them. */
+	const ready = replies && !sending && (picked.length > 0 || (!!own && (!!discussion || !!alone)));
+	/** The words that answer no question, then the picked answers in the order shown. */
 	const reply = async () => {
 		const batch = answers.map((question) => {
 			const option = view.picks.get(question.id);
@@ -376,10 +377,16 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			return { question, words, choice };
 		});
 		const message = own && !spoken ? discussion : undefined;
-		// A message alone moves the topic; answers move it only when they leave no question open.
-		const to = !batch.length || open.every((each) => answers.includes(each)) ? passed : null;
+		const to = message ? moveOnMessage : open.every((each) => answers.includes(each)) ? moveOnAnswer : null;
 		const sent: typeof batch = [];
 		await moving(to, async () => {
+			// First, so the agent never acts on an answer before its comment, and a refused comment sends none.
+			if (message) {
+				const messageId = replyDraftOf(taskId, draftKey)?.messageId ?? crypto.randomUUID();
+				await sendingUnsent(replyBoxKey(taskId, draftKey), text, (draft) => sendOnce({ projectId, taskId }, (sendId) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: message.id, text: own, messageId, sendId, draft })));
+				// Cleared now, so a retry of a failed answer cannot carry it; newer words stay.
+				if (replyDraftOf(taskId, draftKey)?.text === text) write("");
+			}
 			try {
 				for (const each of batch) {
 					if (await deliver(each.question.id, each.choice, each.words)) sent.push(each);
@@ -388,16 +395,14 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			} finally {
 				toastSent(sent);
 			}
-			if (!message) return;
-			const messageId = replyDraftOf(taskId, draftKey)?.messageId ?? crypto.randomUUID();
-			await sendingUnsent(replyBoxKey(taskId, draftKey), text, (draft) => sendOnce({ projectId, taskId }, (sendId) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: message.id, text: own, messageId, sendId, draft })));
 		});
 		if (sent.length || message) acted(to);
 		else onMoving(null);
 		// The words stay where the question they were to answer is gone.
-		if (!spoken || sent.length) write("");
+		if (!message && (!spoken || sent.length)) write("");
 		if (sent.length < batch.length) {
-			setError(t("topics.gone"));
+			// Where something went, the card may have left the list: a line on it would only stick.
+			if (!sent.length && !message) setError(t("topics.gone"));
 			await reload();
 		}
 	};
@@ -443,8 +448,10 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		});
 	const retry = (message: HarnessDiscussionMessage) =>
 		void run(async () => {
-			await moving(passed, () => api.request.retryHarnessDiscussion({ projectId, taskId, discussionId: discussion!.id, messageId: message.id }));
-			acted(passed, message.id);
+			// A question asked since that message still waits for the user.
+			const to = open.some((each) => (each.at ?? "") >= message.at) ? null : moveOnMessage;
+			await moving(to, () => api.request.retryHarnessDiscussion({ projectId, taskId, discussionId: discussion!.id, messageId: message.id }));
+			acted(to, message.id);
 		});
 	const locate = () =>
 		void run(async () => {
@@ -573,6 +580,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 								redraw();
 							}}
 							writable={writable}
+							sending={sending}
 							running={running}
 							projectId={projectId}
 							taskId={taskId}

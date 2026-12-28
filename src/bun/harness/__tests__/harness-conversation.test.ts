@@ -1914,7 +1914,7 @@ describe("a coordinator's topics", () => {
 		await ended(1);
 	});
 
-	it("lets only words written after a linked action close or replace it while it is pending", async () => {
+	it("lets only a close with words written after a linked action end it while it is pending", async () => {
 		const { conversations } = coordinator(undefined, true, { topicEvents: watching().topicEvents });
 		await conversations.send(project, task, "Drop the review if it stalls");
 		vi.setSystemTime(Date.now() + 1_000);
@@ -1931,8 +1931,9 @@ describe("a coordinator's topics", () => {
 		expect(await change("short", { quote: "that review", close: true })).toMatchObject({ ok: false });
 		// next "none" never ends a pending one, whatever it quotes.
 		expect(await change("none", { quote: "Forget that review", next: "none" })).toMatchObject({ ok: false });
-		expect(await change("new", { ...unlinked, quote: "Forget that review" })).toMatchObject({ ok: true });
-		expect((await thread(conversations, id))?.action).toEqual(action);
+		// A live request is not replaced, even with later words: it is closed first.
+		expect(await change("new", { ...unlinked, quote: "Forget that review" })).toMatchObject({ ok: false });
+		expect(await change("done", { quote: "Forget that review", close: true })).toMatchObject({ ok: true });
 		// Words typed in the topic close a linked action too, once the agent read them.
 		expect(await change("again", { ...unlinked, event: "seq:4#prompt@r-1" })).toMatchObject({ ok: true });
 		vi.setSystemTime(Date.now() + 1_000);

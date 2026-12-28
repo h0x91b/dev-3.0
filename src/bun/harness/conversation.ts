@@ -2830,7 +2830,7 @@ export class HarnessConversations {
 			const open = () => {
 				const at = new Date().toISOString();
 				if (named) {
-					if (named.resolvedAt) appendLedger(chat.dir, { type: "discussion-resolved", at, id: named.id, resolved: false, by: "agent" });
+					if (named.resolvedAt) appendLedger(chat.dir, { type: "discussion-resolved", at, id: named.id, resolved: false });
 					if (call.task && !named.taskSeq) appendLedger(chat.dir, { type: "topic-named", at, id: named.id, taskSeq: call.task });
 					return named.id;
 				}
@@ -3280,7 +3280,7 @@ export class HarnessConversations {
 		const thread = threadOf(records, discussionId);
 		if (!thread) throw new Error("That discussion is no longer part of this conversation");
 		if (!!thread.resolvedAt === resolved) return;
-		appendLedger(dir, { type: "discussion-resolved", at: new Date().toISOString(), id: thread.id, resolved });
+		appendLedger(dir, { type: "discussion-resolved", at: new Date().toISOString(), id: thread.id, resolved, ...(resolved ? {} : { undo: true as const }) });
 		if (resolved) this.pushDiscussions(project, task);
 		else {
 			this.discussionChanged(project, task);
@@ -3439,6 +3439,8 @@ export class HarnessConversations {
 			return true;
 		});
 		if (!closed.length) return { ok: false, error: `${ids.join(", ")} no longer waits` };
+		// Their message counts as answered now, and may be all that held dev3's close of a linked topic.
+		this.topicActions?.look(task.id, { project, task });
 		return { ok: true, text: `Closed with the user's words: ${closed.map((question) => question.id).join(", ")}.` };
 	}
 
@@ -3494,7 +3496,7 @@ export class HarnessConversations {
 		// Nothing the model has not got is quoted or named.
 		const heard = this.heard(task.id, records);
 		// What may end a linked action: their later words, by the rule that decides a question.
-		const ending = call.topicId && (call.close || action) ? namedTopic(heard, call.topicId) : undefined;
+		const ending = call.topicId && call.close ? namedTopic(heard, call.topicId) : undefined;
 		const later = quote && ending?.action?.event ? userWrote(heard, quote, [{ at: ending.action.since, topicId: ending.id }], unheard) : null;
 		// Typed in the topic, they stand there already: nothing is filed.
 		const typed = !!later && !!ending?.messages.some((message) => message.id === later.from);
@@ -3537,11 +3539,11 @@ export class HarnessConversations {
 				id = target.id;
 			} else {
 				if (call.next && !writes && !call.close) return refuse("next goes with quote, text or action");
-				// While the request is there, only their later words close or replace it, and next "none" alone never does.
+				// While the request is there, only a close with their later words ends it: no new action or next "none" does.
 				const held = topic.action?.event;
 				const ends = call.close || call.next === "none" || (!!action && !(held && link && sameEvent(held, link)));
-				if (held && ends && !sameEvent(held, over) && !(later && (call.close || call.next !== "none"))) {
-					return refuse(`Not changed: still pending, the user does it in ${topic.action?.where}. next "none" never ends it: only close or a new action, with a quote of what they wrote, in the chat or in this topic, after this one was set and not used for a decision; one or two words only as their whole message or typed here. Or they close the topic`);
+				if (held && ends && !sameEvent(held, over) && !later) {
+					return refuse(`Not changed: still pending, the user does it in ${topic.action?.where}. Only close ends it, with a quote of what they wrote after it was set (not used for a decision; one or two words only as a whole message or typed here); a new action comes after. Or they close the topic`);
 				}
 				// An open question is about the topic's task: it takes no other meanwhile.
 				const clash = questionState(records).open.some((question) => question.topicId === id) ? otherTask(topic, call.task) : null;
@@ -3551,7 +3553,7 @@ export class HarnessConversations {
 				if (topic.messages.length + Number(!!found) + Number(!!text) > MAX_DISCUSSION_MESSAGES * 2) return refuse("This topic is full: start a new one");
 				write(id);
 				// The matter goes on: in a closed topic it would stay hidden among the done ones.
-				if (writes && topic.resolvedAt && !call.close && call.next !== "none") appendLedger(dir, { type: "discussion-resolved", at, id, resolved: false, by: "agent" });
+				if (writes && topic.resolvedAt && !call.close && call.next !== "none") appendLedger(dir, { type: "discussion-resolved", at, id, resolved: false });
 				// Closed with news in it, it is the agent's close even over the user's: else the news is folded away unread.
 				if (call.close && (!topic.resolvedAt || text)) appendLedger(dir, { type: "discussion-resolved", at, id, resolved: true, by: "agent" });
 			}
@@ -3615,7 +3617,7 @@ export class HarnessConversations {
 			const at = new Date().toISOString();
 			appendLedger(dir, { type: "discussion-replied", at, id: thread.id, runId, toolCallId: call.toolCallId, text, answers: read, ...(entry.topics ? { next: call.next } : {}) });
 			// Closed while the turn was answering, a matter that goes on opens again, as with manage_topic.
-			if (entry.topics && !thread.anchor && thread.resolvedAt && call.next !== "none") appendLedger(dir, { type: "discussion-resolved", at, id: thread.id, resolved: false, by: "agent" });
+			if (entry.topics && thread.resolvedAt && call.next !== "none") appendLedger(dir, { type: "discussion-resolved", at, id: thread.id, resolved: false });
 			this.pushDiscussions(project, task);
 			// The answer may be all that held dev3's close of a linked topic.
 			this.topicActions?.look(task.id, { project, task });
