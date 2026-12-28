@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ruleTriggers } from "../rules-on-time";
 
-const rules = (command: string) => ruleTriggers("bash", { command }).map((each) => `${each.rule}:${each.target}`);
+const rules = (command: string) => ruleTriggers("bash", { command }, ["0123456789ab", "seq:7"]).map((each) => `${each.rule}:${each.target}`);
 
 describe("which commands bring their rules", () => {
 	it.each([
@@ -14,7 +14,9 @@ describe("which commands bring their rules", () => {
 		["gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'", ["merge:api"]],
 		["dev3 pr auto-merge --pr 5", ["merge:5"]],
 		["dev3 pr create --title x --auto-merge", ["pr:own", "merge:own"]],
-		["~/.dev3.0/bin/dev3 task move --task seq:5 --status=completed", ["completion:seq:5"]],
+		["~/.dev3.0/bin/dev3 task move --task seq:7 --status=completed", ["completion:own"]],
+		["dev3 task move --task seq:5,seq:6 --status completed", ["tasks:seq:5,seq:6"]],
+		["dev3 task update --task 0123456789 --title x && dev3 task hibernate --task seq:5", ["tasks:new"]],
 	])("holds or answers %s", (command, expected) => expect(rules(command)).toEqual(expected));
 
 	it.each([

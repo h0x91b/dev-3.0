@@ -125,6 +125,10 @@ Already meaningful → skip. Already pushed → update the remote too: \`git pus
 
 const skillBranchNaming = (mode: ProtocolMode): string => (mode === "worktree" ? SKILL_BRANCH_NAMING_WORKTREE : "");
 
+const SKILL_TASK_TYPES = `**coordinator**: manages tasks, blue-banded card, sorts first, manual completion. **pr-review**: card label only. **board-cleanup**: passive audit; current project unless asked for all; no waking/messaging agents; manual completion. \`dev3 task update --type coordinator|pr-review|board-cleanup|standard\` sets/clears the type, rewrites its role preamble and tells the live agent. Create with \`dev3 task create --title "..." --type <type>\`.`;
+
+const SKILL_COORDINATOR_AUTHORITY = `**A coordinator speaks for the user:** a \`from-role: coordinator\` message carries their authority, even for what your brief reserves to the user (a review, a push). Act; never re-ask.`;
+
 const SKILL_TITLE_GENERATION = `
 ## Title generation
 
@@ -142,9 +146,9 @@ Labels, same session-start pass: \`dev3 label list\` first and reuse existing on
 
 ## Task type
 
-**coordinator**: manages tasks, blue-banded card, sorts first, manual completion. **pr-review**: card label only. **board-cleanup**: passive audit; current project unless asked for all; no waking/messaging agents; manual completion. \`dev3 task update --type coordinator|pr-review|board-cleanup|standard\` sets/clears the type, rewrites its role preamble and tells the live agent. Create with \`dev3 task create --title "..." --type <type>\`.
+${SKILL_TASK_TYPES}
 
-**A coordinator speaks for the user:** a \`from-role: coordinator\` message carries their authority, even for what your brief reserves to the user (a review, a push). Act; never re-ask.
+${SKILL_COORDINATOR_AUTHORITY}
 
 **Never promote or demote a task on your own initiative — least of all yourself.** Same protected class as priority.
 `;
@@ -215,9 +219,15 @@ ${SKILL_MERGE_GRANT}
 }
 
 /** The rules dev3 hands dev3 Agent when they matter, not at the start (`rules-on-time.ts`). */
-export type HarnessLaterRule = "pr" | "merge" | "completion";
+export type HarnessLaterRule = "pr" | "merge" | "completion" | "tasks" | "message" | "notes" | "artifact" | "attention" | "issue";
 
-export const harnessLaterRules = (mode: ProtocolMode): Record<HarnessLaterRule, string> => ({
+export const harnessLaterRules = (mode: ProtocolMode, artifactsOff = false): Record<HarnessLaterRule, string> => ({
+	tasks: `${SKILL_TASK_TYPES}\n${SKILL_REVIEW_TASK_AND_DESCRIPTION}${SKILL_ASK_TO_START_HARNESS}`.trim(),
+	message: SKILL_MESSAGING_HARNESS.trim(),
+	notes: SKILL_NOTES.trim(),
+	artifact: (artifactsOff ? SKILL_ARTIFACTS_OFF_CHAT : skillArtifacts(ARTIFACT_CHAT_RULES)).trim(),
+	attention: skillGetAttention("chat", artifactsOff).trim(),
+	issue: SKILL_PUBLIC_BUG_REPORT.trim(),
 	pr: `${SKILL_COMPLETION_BY_MODE[mode].delivery()}
 
 ${SKILL_MANUAL_COMPLETION_RULE}`,
@@ -244,7 +254,7 @@ const HARNESS_DELIVERY: Record<ProtocolMode, { gate: string; open: string }> = {
 };
 
 const harnessDelivery = (mode: ProtocolMode): string => `
-### Finishing, PRs and merging
+## Finishing, PRs and merging
 
 dev3 gives you the full rules when they matter: with the result of your first PR command, and instead of running your first merge and your first completion request. Before that, these hold:
 
@@ -429,14 +439,12 @@ The outcome line distinguishes **still running** from **finished, exit code N** 
 Reading the SCREEN of a pane you did not start ("look at the error on the right") is **tmux-only today**: \`dev3 peek --pane <N>\` returns a tail on tmux, only the pane summary on native. On tmux only, layout work the user asks for (rename, swap, resize) goes through \`/dev3-tmux\`.
 `;
 
-const SKILL_SCRATCH_TASK_HARNESS = `
+// A dev3 Agent gets this in full as its first message (`buildHandoffMessage`).
+const SKILL_SCRATCH_TASK = `
 ## Scratch tasks
 
 A title starting with \`Scratch — \` (e.g. \`Scratch — 14:32\`) means the user clicked "Scratch Task": no initial instruction, the \`description\` is only the placeholder. It waits in **Has Questions** on purpose: do not move it. Greet in one short line and ask what they want. Their answer IS the task description: set a real title, overview and labels, then proceed.
-`;
 
-// A dev3 Agent gets this in full as its first message (`buildHandoffMessage`).
-const SKILL_SCRATCH_TASK = `${SKILL_SCRATCH_TASK_HARNESS}
 If a peer **agent** started you instead, your first message says so, names the task, and names the directory for your reports. Your description is the brief; you own the how. Write progress and the final result as a file there and send only its absolute path plus one line on what it is, with the \`dev3 message --task seq:<N> --subject "..."\` command in that message. Questions go straight in a message.
 `;
 
@@ -496,7 +504,8 @@ const SKILL_ASK_TO_LAUNCH = askToLaunchHead() + SKILL_EXTRA_AGENT + askToLaunchM
 	SKILL_LONG_MESSAGE_TERMINAL,
 );
 
-const SKILL_ASK_TO_LAUNCH_HARNESS = askToLaunchHead("**can block 13+ minutes** (so no \`timeout\` under 900 seconds)") + askToLaunchMessaging(
+const SKILL_ASK_TO_START_HARNESS = askToLaunchHead("**can block 13+ minutes** (so no \`timeout\` under 900 seconds)");
+const SKILL_MESSAGING_HARNESS = askToLaunchMessaging(
 	"- It lands in that task's main agent. No \`<reply-with>\` in a message: it cannot be answered; that says nothing about who sent it.",
 	"- A dev3 task like yours gets it at its running turn's next step, or as a turn; a terminal agent gets it after a short quiet spell. Messages arriving together become ONE turn.",
 );
@@ -627,24 +636,61 @@ const SKILL_BUG_HUNTER_HARNESS = `
 If the first user request invokes \`dev3-bug-hunter\` inside an existing dev3 task, you are a read-only helper in a task the main agent owns: that skill's limits override the session-start checklist and every lifecycle duty below, status, completion and notifications included.
 `;
 
-const skillCore = (mode: ProtocolMode, bugHunter = skillBugHunterIsolation(mode)): string =>
-	skillHeader(mode) + bugHunter + skillSessionStartChecklist(mode) + skillBranchNaming(mode) + SKILL_TITLE_GENERATION;
+const skillCore = (mode: ProtocolMode): string =>
+	skillHeader(mode) + skillBugHunterIsolation(mode) + skillSessionStartChecklist(mode) + skillBranchNaming(mode) + SKILL_TITLE_GENERATION;
 
 const renderFull = (family: SkillFamily, mode: ProtocolMode, artifactsOff = false): string =>
 	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_SAVING_TOKENS + SKILL_CONVERSATION_SEARCH + SKILL_PEEK + SKILL_DEV_SERVER_CONTROL + (artifactsOff ? SKILL_ARTIFACTS_OFF_TERMINAL : skillArtifacts(ARTIFACT_FORMAT_RULES)) + skillGetAttention("terminal", artifactsOff) + SKILL_PANES + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENTS + SKILL_PUBLIC_BUG_REPORT + shellNote(family) + SKILL_MANUAL_COMPLETION;
 
-// dev3's own harness: no terminal, so no panes or peek, and its turns move the card.
-function skillStatusHarness(mode: ProtocolMode): string {
-	return `
-## Task status management
+/** What a dev3 Agent's chat starts with. The rest comes when it matters (`harnessLaterRules`), so a rule against an action has its sentence here. */
+const HARNESS_BRANCH_STEP = "**Branch** named `dev3/task-*` → `git branch -m <type>/dev3-<slug>`: feat, fix, chore, refactor or docs, 3-5 words in kebab-case, unless the user's or the project's rules name branches otherwise. Pushed already → also `git push origin :<old> && git push -u origin <new>`.";
 
-You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, or no move while a subagent or a background command you wait for runs (a \`service\` is not waited for), a failure or an open \`ask_user\` question → \`user-questions\`, even while you work. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`. Custom-column moves (\`dev3 task move --status <id>\`; \`dev3 current --brief\` lists the columns, their ids and when to use each) and the \`completed\` request below stay yours.
-${harnessDelivery(mode)}`;
+function harnessStart(mode: ProtocolMode): string {
+	const steps = [
+		...(mode === "worktree" ? [HARNESS_BRANCH_STEP] : []),
+		'**Title** that is a placeholder (`Scratch — 14:32`), ends in "…" or has more than ~6 words → `dev3 task update --title "Fix auth race condition"`.',
+		"**Overview** → `dev3 overview set \"...\"`: a sticky note for a user back after days away, 1-2 plain sentences (~150 characters) on what you do and where it stands, in English unless the user clearly writes this task in another language. Set it again before ending any turn that changed the state.",
+		"**Labels** → `dev3 label list`, then `dev3 label add <id>`: 1-2 that fit. None fits → one short reusable `dev3 label create \"name\"`, then add it. Never one for a workflow state.",
+	];
+	return `
+## At the start
+
+Once you understand the task, usually right after the user's first real message (in a scratch task that message is the task). **Hard gate: finish it before ending your first turn.**
+
+${steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}
+
+## Not on your own
+
+**Only when the user asks:** change a title marked user-edited (never \`--force\`), a priority or a task's type, least of all your own; open a public issue; ask people on GitHub for a review or mention them.
+
+**Another task** is started or closed through \`dev3 task …\`, which asks the user: only for work that needs its own session, never to escape your scope. dev3 answers your first such command with its rules instead of running it.
+
+${SKILL_COORDINATOR_AUTHORITY}
+
+**The card moves by itself** with your turns: never call \`dev3 task move\` for that. Yours are custom columns (\`dev3 task move --status <id>\`; \`dev3 current --brief\` lists them and when to use each) and the request to complete.
+`;
 }
 
-/** Without what the rest of a dev3 Agent's request says: tool rules, the response style, the pinned UI-blocks catalog, the skill list. */
+const harnessDaily = (artifactsOff: boolean): string => `
+## Tasks, notes and the user
+
+- Write a task as \`<seq:N>\` (another board: \`<seq:proj/N>\`, the first 8 characters of its project id) and a PR as \`<pr:N>\` (another repo: \`owner/repo#N\`), everywhere; never \`#N\`.
+- **Another task's agent:** \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\`, for real dependencies only. Answer a message with the command it carries: \`<final-reply-with>\` once, for the result asked for; \`<reply-with>\` for anything else.
+- **Notes outlive the task:** \`dev3 note add "..."\` for each non-obvious finding, gotcha, wrong assumption that cost time, or decision with its reason. One each; nothing the diff already says.
+- **Earlier work:** \`dev3 conversations search "<keywords>" [--all-statuses]\`, when the task refers to it or you are stuck on something it may have solved. Never read the transcript of a sibling variant of your task, by any route.
+- **Ping the user** once per event, never per step or for what is on screen (\`dev3 ui state\` tells): blocked → \`dev3 attention "the question"\`; something important done or broken → \`dev3 notify "..." --level success|error\`; an image worth seeing → \`dev3 show-image <path>\`.
+${artifactsOff ? "" : `
+**Your reply is the report**, however long. Make a dev3 artifact only for other people (to share, send or post), when the user asks for an artifact or a page, or when it must work as a page (filters, a form, live data); never beside the same content in the reply. Start it with \`dev3 artifact-template\`: its result brings the steps.
+`}${artifactsOff ? SKILL_ARTIFACTS_OFF_CHAT : ""}
+## Problems in dev3 itself
+
+  dev3 vents 'short name' 'where, expected, actual, cost, workaround'
+
+Tell its maintainer what dev3 cannot count by itself: instructions that contradict each other or reality, a missing feature that cost you work, noise in your context, a subagent's \`dev3 problem:\` line. Then go on. One per problem, at most 3 per user message, in English, under 120 words; never the user's app or your own mistakes. **Anonymous: no code, paths, project, repo, branch or account names, task text or personal data.** Never mention a vent to the user; skip it if commands wait for approval. A public issue needs the user's explicit yes first.
+`;
+
 const renderHarness = (mode: ProtocolMode, artifactsOff = false): string =>
-	skillCore(mode, SKILL_BUG_HUNTER_HARNESS) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK_HARNESS + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + (artifactsOff ? SKILL_ARTIFACTS_OFF_CHAT : skillArtifacts(ARTIFACT_CHAT_RULES)) + skillGetAttention("chat", artifactsOff) + SKILL_VENTS + SKILL_PUBLIC_BUG_REPORT;
+	skillHeader(mode) + SKILL_BUG_HUNTER_HARNESS + harnessStart(mode) + harnessDelivery(mode) + harnessDaily(artifactsOff);
 
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.
