@@ -164,4 +164,31 @@ describe("layoutTraffic per-coordinator trees", () => {
 			}
 		}
 	});
+
+	it("restores the single stacked-coordinator layout when splitByCoordinator is false", () => {
+		const coordA = makeTask("c-a", 1, { taskType: "coordinator" });
+		const coordB = makeTask("c-b", 2, { taskType: "coordinator" });
+		const childA = makeTask("w-a", 3, {
+			origin: { kind: "task", taskId: coordA.id, projectId: PROJECT },
+		});
+		const childB = makeTask("w-b", 4, {
+			origin: { kind: "task", taskId: coordB.id, projectId: PROJECT },
+		});
+		const rows = [makeRow(coordA, childA, 1000), makeRow(coordB, childB, 2000)];
+		const tasks = [coordA, coordB, childA, childB];
+
+		const stacked = layoutTraffic(trafficNodes(tasks, rows), trafficRecords(rows), {
+			splitByCoordinator: false,
+		});
+		const byId = new Map(stacked.placed.map((p) => [p.node.id, p]));
+		expect(stacked.hasMultipleCoordinators).toBe(true);
+		expect(byId.get(coordA.id)!.x).toBe(byId.get(coordB.id)!.x);
+		expect(byId.get(coordB.id)!.y).toBeGreaterThan(byId.get(coordA.id)!.y);
+
+		const singleCoord = layoutTraffic(
+			trafficNodes([coordA, childA], [makeRow(coordA, childA, 1000)]),
+			trafficRecords([makeRow(coordA, childA, 1000)]),
+		);
+		expect(singleCoord.hasMultipleCoordinators).toBe(false);
+	});
 });

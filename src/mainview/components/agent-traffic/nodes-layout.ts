@@ -66,6 +66,8 @@ export interface TrafficScene {
 	/** How many tasks each collapsible band holds, shown or not. */
 	quietCount: number;
 	parkedCount: number;
+	/** True when any visible band has 2+ coordinators, so splitting changes the layout. */
+	hasMultipleCoordinators: boolean;
 }
 
 export interface SceneOptions {
@@ -73,6 +75,11 @@ export interface SceneOptions {
 	showQuiet?: boolean;
 	/** Draw the hibernated band. Off by default. */
 	showParked?: boolean;
+	/**
+	 * Lay out multiple coordinators in a project as separate side-by-side trees.
+	 * Defaults to true; false restores the single stacked-coordinator layout.
+	 */
+	splitByCoordinator?: boolean;
 	/**
 	 * Board column order, from [[kanbanOrder]]. Absent = plain seq order, which is
 	 * what a caller with no project list (and the layout's own unit tests) gets.
@@ -381,6 +388,8 @@ export function layoutTraffic(
 	const visible = [...active, ...(options.showQuiet ? quiet : []), ...(options.showParked ? parked : [])];
 	const projectIds = [...new Set(visible.map(node => node.projectId))].sort();
 	const grouped = projectIds.length > 1;
+	const splitByCoordinator = options.splitByCoordinator ?? true;
+	let hasMultipleCoordinators = false;
 	let width = 0;
 	let height = 0;
 	let groupX = 0;
@@ -406,8 +415,11 @@ export function layoutTraffic(
 		const projectQuiet = quiet.filter(node => node.projectId === projectId);
 		const projectParked = parked.filter(node => node.projectId === projectId);
 		const bands = [projectActive, ...(options.showQuiet ? [projectQuiet] : []), ...(options.showParked ? [projectParked] : [])];
-		const measuredBands = bands.map(members => measureBand(members, byKey, state, grouped));
-		const gridWidth = Math.max(0, ...measuredBands.map(measured => measured.width));
+		for (const members of bands) {
+			if (members.filter(node => node.task?.taskType === "coordinator").length >= 2) {
+				hasMultipleCoordinators = true;
+			}
+		}
 		const offsetX = grouped ? groupX + 32 : 0;
 		const offsetY = grouped ? groupY + 96 : 0;
 		let cursorY = 0;
@@ -416,23 +428,50 @@ export function layoutTraffic(
 			place(node, offsetX + x, offsetY + y);
 			contentHeight = Math.max(contentHeight, y + footprint(node).height + 28);
 		};
-		for (const measured of measuredBands) {
-			for (const row of measured.rows) {
-				let treeX = (gridWidth - row.width) / 2;
-				for (const tree of row.trees) {
-					if (tree.coordinator) {
-						add(tree.coordinator, treeX + (tree.width - COORDINATOR_WIDTH) / 2, cursorY);
+		let gridWidth = 0;
+		if (splitByCoordinator) {
+			const measuredBands = bands.map(members => measureBand(members, byKey, state, grouped));
+			gridWidth = Math.max(0, ...measuredBands.map(measured => measured.width));
+			for (const measured of measuredBands) {
+				for (const row of measured.rows) {
+					let treeX = (gridWidth - row.width) / 2;
+					for (const tree of row.trees) {
+						if (tree.coordinator) {
+							add(tree.coordinator, treeX + (tree.width - COORDINATOR_WIDTH) / 2, cursorY);
+						}
+						tree.workers.forEach((node, index) => {
+							add(
+								node,
+								treeX + tree.workerOffsetX + (index % tree.cols) * (CARD_WIDTH + GAP_X),
+								cursorY + tree.workerStartY + Math.floor(index / tree.cols) * ROW_STEP,
+							);
+						});
+						treeX += tree.width + TREE_GAP_X;
 					}
-					tree.workers.forEach((node, index) => {
-						add(
-							node,
-							treeX + tree.workerOffsetX + (index % tree.cols) * (CARD_WIDTH + GAP_X),
-							cursorY + tree.workerStartY + Math.floor(index / tree.cols) * ROW_STEP,
-						);
-					});
-					treeX += tree.width + TREE_GAP_X;
+					cursorY += row.height;
 				}
-				cursorY += row.height;
+			}
+		} else {
+			const normalCount = projectActive.filter(isWorker).length;
+			const columns = normalCount > 24 ? 6 : 5;
+			const occupiedColumns = grouped
+				? Math.min(columns, Math.max(...bands.map(members => members.filter(isWorker).length)))
+				: columns;
+			const workerWidth = occupiedColumns ? occupiedColumns * (CARD_WIDTH + GAP_X) - GAP_X : 0;
+			const hasCoordinator = bands.some(members => members.some(node => node.task?.taskType === "coordinator"));
+			gridWidth = Math.max(workerWidth, hasCoordinator ? COORDINATOR_WIDTH : 0);
+			const workerOffset = grouped ? (gridWidth - workerWidth) / 2 : 0;
+			for (const members of bands) {
+				const coordinators = members.filter(node => node.task?.taskType === "coordinator");
+				const normal = members.filter(isWorker);
+				for (const node of coordinators) {
+					add(node, (gridWidth - COORDINATOR_WIDTH) / 2, cursorY);
+					cursorY += COORDINATOR_STEP;
+				}
+				normal.forEach((node, index) => {
+					add(node, workerOffset + (index % columns) * (CARD_WIDTH + GAP_X), cursorY + Math.floor(index / columns) * ROW_STEP);
+				});
+				cursorY += Math.ceil(normal.length / columns) * ROW_STEP;
 			}
 		}
 		if (grouped) {
@@ -474,6 +513,7 @@ export function layoutTraffic(
 		height: Math.max(height, CARD_HEIGHT),
 		quietCount: quiet.length,
 		parkedCount: parked.length,
+		hasMultipleCoordinators,
 	};
 }
 
