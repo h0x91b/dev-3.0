@@ -772,10 +772,10 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		return typeof params.id === "string" ? conversations.queuedMessage(project, task, params.id) : null;
 	},
-	async takeQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string }) {
+	async takeQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string; keep?: true }) {
 		const { project, task } = await harnessTask(params);
 		if (typeof params.id !== "string") throw new Error("Name the queued message");
-		return conversations.takeQueued(project, task, params.id);
+		return conversations.takeQueued(project, task, params.id, params.keep === true);
 	},
 	async recallHarnessSteer(params: { projectId: string; taskId: string; id: string }) {
 		const { project, task } = await harnessTask(params);
@@ -783,13 +783,13 @@ export const harnessConversationHandlers = {
 		return conversations.recallSteer(project, task, params.id);
 	},
 	async listRecalledHarnessSteers(params: { projectId: string; taskId: string }) {
-		const { task } = await harnessTask(params);
-		return conversations.recalledWaiting(task);
+		const { project, task } = await harnessTask(params);
+		return conversations.recalledWaiting(project, task);
 	},
 	async releaseRecalledHarnessSteer(params: { projectId: string; taskId: string; id: string }) {
-		const { task } = await harnessTask(params);
+		const { project, task } = await harnessTask(params);
 		if (typeof params.id !== "string") throw new Error("Name the recalled steer to release");
-		conversations.releaseRecalled(task, params.id);
+		conversations.releaseRecalled(project, task, params.id);
 		return { released: true as const };
 	},
 	async updateQueuedHarnessMessage(params: { projectId: string; taskId: string; id: string; text: string }) {

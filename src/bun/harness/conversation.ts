@@ -127,6 +127,7 @@ import { chosenPayment, type ChosenPayment, HarnessPaymentQuestionError, payingN
 import { checkPromptImages } from "./prompt-images";
 import { appendThinkingTimes, ThinkingClock } from "./thinking-times";
 import { LiveUsage, TrailingThrottle, TURN_STATS_PUSH_MS, TurnStatsTracker } from "./turn-stats";
+import { dropTakenBack, keepTakenBack, readTakenBack } from "./taken-back";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView, wireCount } from "./tool-view";
 import { endsTurn } from "./host-event";
 import { findCardMessages, findUserMessage, readHistoryPage } from "./history-index";
@@ -900,8 +901,6 @@ export class HarnessConversations {
 	private recalls = new Map<string, Promise<HarnessSteerRecall>>();
 	/** Undo messages on their way, by task and decision: a second press sends nothing. */
 	private readonly undoing = new Set<string>();
-	/** Recalled steers no view has said it holds yet, by task: a lost answer or a reload never loses the text. */
-	private recalledSteers = new Map<string, Map<string, HarnessQueuedMessage>>();
 
 	private readonly desk: QuestionDesk;
 	/** The next look at each question a coordinator has, by chat and question. */
@@ -1849,35 +1848,30 @@ export class HarnessConversations {
 		return message?.from === "user" ? ownMessage(message) : null;
 	}
 
-	/** Takes the user's own queued message out of the queue (delete, or back into the composer) and returns it. */
-	takeQueued(project: StorageProject & { id: string }, task: ConversationTask, id: string): HarnessQueuedMessage {
+	/** Takes the user's own queued message out of the queue and returns it. `keep`: it goes back into the composer, so it is handed back until a view releases it. */
+	takeQueued(project: StorageProject & { id: string }, task: ConversationTask, id: string, keep = false): HarnessQueuedMessage {
 		const message = this.queuedMessage(project, task, id);
 		if (!message) throw new HarnessQueueItemGoneError();
-		removeInboxMessages(this.dir(project, task.id), [id]);
+		const dir = this.dir(project, task.id);
+		if (keep) keepTakenBack(dir, id, message);
+		removeInboxMessages(dir, [id]);
 		this.pushQueued(project, task);
 		return message;
 	}
 
 	/**
 	 * Takes the user's pending steer back for editing, only while the agent can still never see it: the worker decides that
-	 * against pi's own drain. Asking twice for one steer gets one answer, and a recalled one is handed back again until a
-	 * view releases it.
+	 * against pi's own drain. Asking twice for one steer gets one answer, and a recalled one is handed back again, after a
+	 * restart too, until a view has saved and released it.
 	 */
 	recallSteer(project: StorageProject & { id: string }, task: ConversationTask, id: string): Promise<HarnessSteerRecall> {
 		this.assertEnabled();
 		const key = `${task.id}\u0000${id}`;
-		const kept = this.recalledSteers.get(task.id)?.get(id);
+		const kept = readTakenBack(this.dir(project, task.id)).get(id);
 		if (kept) return Promise.resolve({ status: "recalled", message: kept });
 		const running = this.recalls.get(key);
 		if (running) return running;
-		const recall = this.recallOnce(project, task, id).then((result) => {
-			if (result.status === "recalled") {
-				const waiting = this.recalledSteers.get(task.id) ?? new Map<string, HarnessQueuedMessage>();
-				waiting.set(id, result.message);
-				this.recalledSteers.set(task.id, waiting);
-			}
-			return result;
-		});
+		const recall = this.recallOnce(project, task, id);
 		this.recalls.set(key, recall);
 		const forget = () => void this.recalls.delete(key);
 		recall.then(forget, forget);
@@ -1907,28 +1901,27 @@ export class HarnessConversations {
 		if (this.turns.get(task.id) !== entry) return this.recallQueued(project, task, id);
 		// Its run-end still names it undelivered, which it is; with its file gone it never waits in the queue again.
 		steer.recalled = true;
+		keepTakenBack(dir, id, message);
 		removeInboxMessages(dir, [id]);
 		this.pushQueued(project, task);
 		return { status: "recalled", message };
 	}
 
-	/** Recalled steers of `task` no view has released yet, oldest first: what a view that lost an answer takes back. */
-	recalledWaiting(task: ConversationTask): { id: string; message: HarnessQueuedMessage }[] {
+	/** Messages of `task` taken back that no view has released yet, oldest first: what a view that lost an answer, or a restart, takes back. */
+	recalledWaiting(project: StorageProject, task: ConversationTask): { id: string; message: HarnessQueuedMessage }[] {
 		this.assertEnabled();
-		return [...(this.recalledSteers.get(task.id) ?? [])].map(([id, message]) => ({ id, message }));
+		return [...readTakenBack(this.dir(project, task.id))].map(([id, message]) => ({ id, message }));
 	}
 
-	/** A view holds recalled steer `id` in its box now: the host stops handing it back. */
-	releaseRecalled(task: ConversationTask, id: string): void {
-		const waiting = this.recalledSteers.get(task.id);
-		waiting?.delete(id);
-		if (waiting?.size === 0) this.recalledSteers.delete(task.id);
+	/** A view has message `id` saved in its box now: the host stops handing it back. */
+	releaseRecalled(project: StorageProject, task: ConversationTask, id: string): void {
+		dropTakenBack(this.dir(project, task.id), id);
 	}
 
 	/** No longer this turn's steer: back from the queue if it waits there, else delivered when a turn of pi's took it. */
 	private recallQueued(project: StorageProject & { id: string }, task: ConversationTask, id: string): HarnessSteerRecall {
 		try {
-			return { status: "recalled", message: this.takeQueued(project, task, id) };
+			return { status: "recalled", message: this.takeQueued(project, task, id, true) };
 		} catch (error) {
 			if (!(error instanceof HarnessQueueItemGoneError)) throw error;
 			const taken = this.claimed.get(task.id)?.has(id) || inboxLedgerState(readLedger(this.dir(project, task.id))).taken.has(id);
