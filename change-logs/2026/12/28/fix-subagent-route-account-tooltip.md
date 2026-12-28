@@ -1,0 +1,1 @@
+Hovering a subagent's model line in a dev3 Agent chat now shows the account it runs on too, so a cut-off provider or account name can be read in full. Streamer mode leaves the account out of the tooltip, since a tooltip cannot be blurred.

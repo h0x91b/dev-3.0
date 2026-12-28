@@ -4,7 +4,8 @@ import type { HarnessSubagentRole, RouteProblem, SubagentRoleView, SubagentRoute
 import { type TFunction, type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { effortLabelKey } from "./effort-labels";
-import { StoredAccountName } from "./HarnessAccountName";
+import { useStreamerMode } from "../streamer-mode";
+import { StoredAccountName, useStoredAccountText } from "./HarnessAccountName";
 import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 
 /** The chat whose own choices are read; null reads only the ones every chat shares. */
@@ -109,9 +110,13 @@ function routeProblemText(t: TFunction, locale: string, problem: RouteProblem): 
 export function RouteSummary({ route, className }: { route: SubagentRoute; className: string }) {
 	const t = useT();
 	const { model, modelLabel, thinkingLevel, asked } = route;
+	const streamer = useStreamerMode();
+	const account = useStoredAccountText(route.accountId, route.accountLabel, model.provider);
 	const text = `${modelLabel ?? model.id} · ${thinkingLevel ? t(effortLabelKey(thinkingLevel)) : t("subagentRoles.effortDefault")}`;
+	// A native tooltip cannot blur its private part, so streamer mode leaves the account out of it.
+	const title = [text, asked?.length ? t("subagentRoles.asked") : null, streamer ? null : account].filter(Boolean).join(" · ");
 	return (
-		<span className={className} title={asked?.length ? `${text} · ${t("subagentRoles.asked")}` : text} data-testid="subagent-route-summary">
+		<span className={className} title={title} data-testid="subagent-route-summary">
 			{text}
 			{!!asked?.length && <span className="text-accent"> · {t("subagentRoles.asked")}</span>}
 			<span data-testid="subagent-route-account"> · <StoredAccountName accountId={route.accountId} stored={route.accountLabel} provider={model.provider} /></span>
