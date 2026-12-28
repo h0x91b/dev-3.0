@@ -55,6 +55,7 @@ import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
 import { configureCommandThread } from "./harness/command-thread";
 import { configureClonefileWorker } from "./cow-clone";
+import { configureSpawnThreads } from "./spawn-thread";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { cardMovesSettled } from "./pending-card-moves";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
@@ -209,6 +210,7 @@ if (headlessViews) {
 	configureWorktreeCleanupWorker(resolve(workersDir, "worktree-cleanup-worker.js"));
 	configureHarnessRuntime(resolve(workersDir, ".."));
 	configureHistorySearchWorker(resolve(workersDir, "harness-search-worker.js"));
+	configureSpawnThreads(resolve(workersDir, "spawn-worker.js"));
 	configureCommandThread(resolve(workersDir, "background-commands-worker.js"));
 	configureAgentUsageWorker(resolve(workersDir, "agent-usage-worker.js"));
 }

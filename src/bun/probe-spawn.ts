@@ -8,15 +8,15 @@
  */
 import { spawn } from "./spawn";
 import { createLogger } from "./logger";
-import { runBounded } from "./tmux/bounded-spawn";
+import { runBoundedRead } from "./tmux/bounded-spawn";
 
 const log = createLogger("probe-spawn");
 
 /** Stdout of `cmd`, or "" on a spawn error, a non-zero exit, or a timeout. */
 export async function runProbeText(cmd: string[], timeoutMs: number): Promise<string> {
-	let outcome: Awaited<ReturnType<typeof runBounded>>;
+	let outcome: Awaited<ReturnType<typeof runBoundedRead>>;
 	try {
-		outcome = await runBounded(spawn(cmd, { stdout: "pipe", stderr: "pipe" }), { timeoutMs });
+		outcome = await runBoundedRead(cmd, {}, { timeoutMs }, () => spawn(cmd, { stdout: "pipe", stderr: "pipe" }));
 	} catch {
 		return "";
 	}

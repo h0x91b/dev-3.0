@@ -96,6 +96,7 @@ import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
 import { configureCommandThread } from "./harness/command-thread";
 import { configureClonefileWorker } from "./cow-clone";
+import { configureSpawnThreads } from "./spawn-thread";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { configureClipboardImageWorker } from "./clipboard-image-reader";
 import { shouldOpenLaunchWindowInBackground } from "./fresh-start";
@@ -497,6 +498,7 @@ configureClipboardImageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clip
 configureWorktreeCleanupWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "worktree-cleanup-worker.js"));
 configureHarnessRuntime(resolve(PATHS.VIEWS_FOLDER, ".."));
 configureHistorySearchWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "harness-search-worker.js"));
+configureSpawnThreads(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "spawn-worker.js"));
 configureCommandThread(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "background-commands-worker.js"));
 configureAgentUsageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "agent-usage-worker.js"));
 configureFreezeDiagnostics({
