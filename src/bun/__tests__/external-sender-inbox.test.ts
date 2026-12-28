@@ -3,6 +3,17 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, 
 
 const home = vi.hoisted(() => require("node:fs").mkdtempSync(`${require("node:os").tmpdir()}/dev3-inbox-`) as string);
 vi.mock("../paths", () => ({ DEV3_HOME: home }));
+const watchers = vi.hoisted(() => ({ opened: 0, closed: 0 }));
+vi.mock("node:fs", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs")>();
+	const watch = (...args: Parameters<typeof fs.watch>) => {
+		const watcher = fs.watch(...args);
+		watchers.opened += 1;
+		watcher.once("close", () => { watchers.closed += 1; });
+		return watcher;
+	};
+	return { ...fs, watch };
+});
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
@@ -75,6 +86,13 @@ describe("parking", () => {
 		appendFileSync(`${dir()}/${stamp(new Date())}.jsonl`, `${JSON.stringify(row)}\n`);
 		const result = await parked;
 		expect(result.items.map((i) => i.id)).toEqual(["other-instance-1"]);
+	});
+
+	it("keeps one directory watcher for the whole wait and closes it at the end", async () => {
+		Object.assign(watchers, { opened: 0, closed: 0 });
+		const result = await waitForSenderItems(SENDER, { timeoutMs: 1_200 });
+		expect(result.items).toEqual([]);
+		await vi.waitFor(() => expect(watchers).toEqual({ opened: 1, closed: 1 }));
 	});
 });
 

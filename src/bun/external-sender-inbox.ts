@@ -17,7 +17,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { AGENT_MESSAGE_LOG_MAX_ROW_BYTES } from "../shared/agent-message-log";
 import {
 	parseSenderInboxRow,
@@ -238,15 +238,26 @@ function signature(dir: string): string {
 	}).join("|");
 }
 
+function openWatcher(dir: string): FSWatcher | null {
+	try {
+		const watcher = watch(dir);
+		// The watch failed mid-wait: the poll takes over.
+		watcher.on("error", () => watcher.close());
+		return watcher;
+	} catch {
+		// No watch on this platform or dir — the poll still catches it.
+		return null;
+	}
+}
+
 /** Resolve on the first of: a local post, an `fs.watch` event, the poll tick, abort. */
-function nextChange(dir: string, senderId: string, ms: number, signal?: AbortSignal): Promise<void> {
+function nextChange(watcher: FSWatcher | null, senderId: string, ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve) => {
-		let watcher: ReturnType<typeof watch> | null = null;
 		const waiters = localWaiters.get(senderId) ?? new Set<() => void>();
 		localWaiters.set(senderId, waiters);
 		const done = () => {
 			clearTimeout(timer);
-			watcher?.close();
+			watcher?.off("change", done);
 			waiters.delete(done);
 			if (waiters.size === 0) localWaiters.delete(senderId);
 			signal?.removeEventListener("abort", done);
@@ -255,11 +266,7 @@ function nextChange(dir: string, senderId: string, ms: number, signal?: AbortSig
 		const timer = setTimeout(done, ms);
 		waiters.add(done);
 		signal?.addEventListener("abort", done);
-		try {
-			watcher = watch(dir, done);
-		} catch {
-			// No watch on this platform or dir — the poll still catches it.
-		}
+		watcher?.on("change", done);
 	});
 }
 
@@ -279,25 +286,32 @@ export async function waitForSenderItems(
 	const deadline = Date.now() + timeoutMs;
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	let seen = "";
-	for (;;) {
-		const current = signature(dir);
-		if (current !== seen) {
-			seen = current;
-			const result = collect(dir, cursor, max);
-			// Without a cursor a notice can never be moved past, so on its own it must
-			// not end the wait — that would turn every cursorless --wait into a busy loop.
-			if (result.items.length > 0 || (cursor && result.pruned)) return result;
+	let watcher: FSWatcher | null = null;
+	try {
+		for (;;) {
+			const current = signature(dir);
+			if (current !== seen) {
+				seen = current;
+				const result = collect(dir, cursor, max);
+				// Without a cursor a notice can never be moved past, so on its own it must
+				// not end the wait — that would turn every cursorless --wait into a busy loop.
+				if (result.items.length > 0 || (cursor && result.pruned)) return result;
+			}
+			const remaining = deadline - Date.now();
+			if (remaining <= 0 || opts.signal?.aborted) {
+				// A cursorless wait that parked its full time gets the notices it held back,
+				// with a cursor that moves past them.
+				// An item another instance appended since the last scan comes back too,
+				// rather than being skipped by the cursor.
+				const last = collect(dir, cursor, max);
+				return last.items.length > 0 || last.pruned ? last : { items: [], cursor: cursor ? formatCursor(cursor) : null, more: false };
+			}
+			// One watcher for the whole wait, opened only once it parks.
+			watcher ??= openWatcher(dir);
+			await nextChange(watcher, senderId, Math.min(remaining, POLL_MS), opts.signal);
 		}
-		const remaining = deadline - Date.now();
-		if (remaining <= 0 || opts.signal?.aborted) {
-			// A cursorless wait that parked its full time gets the notices it held back,
-			// with a cursor that moves past them.
-			// An item another instance appended since the last scan comes back too,
-			// rather than being skipped by the cursor.
-			const last = collect(dir, cursor, max);
-			return last.items.length > 0 || last.pruned ? last : { items: [], cursor: cursor ? formatCursor(cursor) : null, more: false };
-		}
-		await nextChange(dir, senderId, Math.min(remaining, POLL_MS), opts.signal);
+	} finally {
+		watcher?.close();
 	}
 }
 
