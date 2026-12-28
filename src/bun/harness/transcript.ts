@@ -19,6 +19,7 @@ import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { failureOf } from "./provider-auth";
 import { removalOf } from "./removed-images";
+import { isOldResultStub } from "./old-results";
 import { readStoredImage, STORED_IMAGE_KEY, STORED_IMAGES_DIR, storedImageOf } from "./stored-images";
 import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
@@ -515,7 +516,7 @@ export async function readBranchLines(lines: AsyncIterable<Line>, dir: string, {
 			if (typeof result?.toolCallId === "string") {
 				const view = toolResultView(result, result.isError === true, { toolName: typeof result.toolName === "string" ? result.toolName : undefined, entryId: head.id, durationMs: result.durationMs });
 				const replacement = contextEdits.agentEdit(head.id)?.replacement;
-				results.set(result.toolCallId, typeof replacement === "string" ? { ...view, contextReplacement: replacement } : view);
+				results.set(result.toolCallId, typeof replacement === "string" && !isOldResultStub(replacement) ? { ...view, contextReplacement: replacement } : view);
 			}
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
 			const entry = parsed ?? parseLine(line, true);

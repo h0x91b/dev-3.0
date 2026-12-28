@@ -5,6 +5,7 @@
  */
 import { branchFacts } from "./branch-facts";
 import { type Fold, folded } from "./branch-fold";
+import { isOldResultStub } from "./old-results";
 import type { CountedMessage, CountModel, RequestCount } from "./context-tokens";
 import type { MeterCut } from "./meter-cut";
 import type { SectionUse, SystemCut } from "./system-cut";
@@ -16,6 +17,8 @@ export interface ContextNow {
 	margin: number;
 	/** Only superseded system text left since the reading, no edit: the line says so. */
 	system?: true;
+	/** Only old results left, which dev3 took out itself. */
+	old?: true;
 }
 
 /** What one call's stamp keeps of its request: dev3's count of it, and the projection when edits made one necessary. */
@@ -262,7 +265,7 @@ export function countCall(
 	const from = headChanged ? 0 : editedFrom(messages, branch, unseen.targets);
 	const out = linesOut(unseen.anchor);
 	const scales = measuredScales(branch, model, modelKey);
-	const { edited } = branchFacts(branch);
+	const { edited, edits: made } = branchFacts(branch);
 	const request = countRequest(messages, model, from, (message) => (edited.has(messageKey(message)) ? 1 : (scales.get(messageKey(message)) ?? 1)));
 	// Unscaled, so the next reading corrects the count itself.
 	const size = countRequest(messages, model, from).total;
@@ -270,7 +273,7 @@ export function countCall(
 	const reply = unseen.anchor < 0 ? undefined : branch[unseen.anchor].message;
 	const before = reply && modelKeyOf(reply) === modelKey ? sizeBefore(reply) : null;
 	const now = reply && before ? anchored({ messages, branch, model, scales, reply, sizeBefore: before, unseen, linesOut: out }, request.unsureReasoning) : unanchored(request);
-	return { request, scales, call: { size, now: unseen.targets.length === 0 ? { ...now, system: true } : now } };
+	return { request, scales, call: { size, now: unseen.targets.length === 0 ? { ...now, system: true } : unseen.targets.every((target) => isOldResultStub(made.get(branch[target].id ?? "")?.slice(-1)[0]?.edit.replacement?.content)) ? { ...now, old: true } : now } };
 }
 
 function unanchored(request: RequestCount): ContextNow {

@@ -9,6 +9,8 @@
  * `meterAt` is the seam anything that later manages the context for the model reads its numbers from.
  */
 
+import type { ContextEditDraft, ContextProjectedEntry } from "./context-edit";
+import { planOldResults } from "./old-results";
 import { isSubscriptionSignIn } from "../../shared/harness-accounts";
 /** The soft limit the meter names, and where pi compacts; null when the account's own pi settings decide that (review 2690 N2). */
 export interface SoftLimit {
@@ -36,7 +38,7 @@ import { type Fold, folded } from "./branch-fold";
 import { type CleanupEvent, type CleanupLimits, type CleanupState, cleanupAfter, cleanupUnder, MAX_BATCHES, MAX_IDLE_REPLIES, MAX_SMALL_BATCHES, NO_CLEANUP } from "./cleanup";
 import { contextRewritten } from "./context-rewrite";
 import { type CallCount, confirmedTokens, type ContextNow, countCall, failedReply, type LinesOut, modelKeyOf, type RequestLedger, standsTo } from "./context-projection";
-import { type CountedMessage, countModel, messageKey, messageParts, sumOf } from "./context-tokens";
+import { type CountedMessage, type CountModel, countModel, messageKey, messageParts, sumOf } from "./context-tokens";
 import { type CutEntry, cutReplies, editedSinceRequest } from "./meter-cut";
 import { SUBAGENT_EXTENSION } from "./subagents";
 import { appendsSystemText, asOnePrompt, nextSystemCut, type PlacedCut, sectionUse, systemTokens, withoutSuperseded } from "./system-cut";
@@ -767,9 +769,9 @@ export function softLimitWords(limits: LineLimits, contextWindow: number | null 
 function projectionWords(now: ContextNow, confirmed: number | null, contextWindow: number, inTokens: boolean): string[] {
 	const share = (value: number, about = "") => (inTokens ? "" : ` (${about}${percent(value / contextWindow)}%)`);
 	return [
-		`context now ~${tokens(now.tokens)} of ${tokens(contextWindow)} tokens${share(now.tokens, "~")}, estimated after ${now.system ? "dev3 took outdated system text out" : "your edits"} ±${tokens(Math.ceil(now.margin / 100) * 100)}`,
+		`context now ~${tokens(now.tokens)} of ${tokens(contextWindow)} tokens${share(now.tokens, "~")}, estimated after ${now.system ? "dev3 took outdated system text out" : now.old ? "dev3 took old results out" : "your edits"} ±${tokens(Math.ceil(now.margin / 100) * 100)}`,
 		`~${tokens(Math.max(0, contextWindow - now.tokens))} free`,
-		confirmed === null ? "no confirmed reading yet" : `last confirmed, before ${now.system ? "that" : "them"}: ${tokens(confirmed)}${share(confirmed)}`,
+		confirmed === null ? "no confirmed reading yet" : `last confirmed, before ${now.system || now.old ? "that" : "them"}: ${tokens(confirmed)}${share(confirmed)}`,
 	];
 }
 
@@ -906,6 +908,18 @@ function cacheRanOut(branch: readonly BranchEntry[], api: string | undefined, no
 	return last !== undefined && now - last > (CACHE_LIFE_MS[api ?? ""] ?? LONGEST_CACHE_LIFE_MS);
 }
 
+/**
+ * Whether changing old text costs nothing now: the cache ran out, so all of it is read anew. Not where the provider then
+ * withholds earlier thinking.
+ */
+const changesForFree = (branch: readonly unknown[], api: string | undefined, model: CountModel, now: number): boolean => !model.dropsReasoningAfterEdit && cacheRanOut(branch as readonly BranchEntry[], api, now);
+
+/** The old, large results to take out before a turn's first request: none while the provider may still hold the chat. */
+export const oldResultsToTakeOut = (branch: readonly unknown[], entries: readonly ContextProjectedEntry[], given: { id?: string; api?: string } | undefined, now: number, kept?: ReadonlySet<string>): ContextEditDraft[] => {
+	const model = countModel(given?.id);
+	return changesForFree(branch, given?.api, model, now) ? planOldResults(entries, model, kept) : [];
+};
+
 /** Keys of the system messages an earlier call sent whole. */
 function wholeSystems(branch: readonly BranchEntry[]): ReadonlySet<string> {
 	const { wholeUntil } = marksOf(branch);
@@ -969,8 +983,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 			if (options.limits) {
 				const model = countModel(ctx.model?.id);
 				const ranOut = cacheRanOut(branch, ctx.model?.api, Date.now());
-				// Read anew anyway, so every old line goes. Not where the provider then withholds earlier thinking: that is no free cut.
-				const wholeCut = ranOut && !model.dropsReasoningAfterEdit ? (branch.find((entry) => entry.id !== undefined)?.id ?? null) : null;
+				const wholeCut = changesForFree(branch, ctx.model?.api, model, Date.now()) ? (branch.find((entry) => entry.id !== undefined)?.id ?? null) : null;
 				// Only a chat that stamps its calls can pin a cut; one that cannot keeps every line.
 				const cutFrom = options.stamp ? (wholeCut ?? editedSinceRequest(branch as readonly CutEntry[], (entry) => stampOf(entry as BranchEntry) !== null)) : null;
 				const { limits, messages, shown, out, whole } = lines(branch, cutFrom);
