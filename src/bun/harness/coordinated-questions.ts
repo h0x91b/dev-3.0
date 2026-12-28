@@ -135,9 +135,10 @@ export function answeredBy(by: HarnessAnswerBy, answer: string): string {
 }
 
 export const handOverCall = (questionId: string) => `call answer_task_question with questionId ${questionId}, by "user_answer" and conditions: each one word for word, or none when there is no condition`;
+export const HAND_OVER_IN_DOUBT = "In doubt, or when you no longer see those words, ask the user with ask_user in that same topic, without taskQuestionId, and quote what they say.";
 
 /** What the coordinator reads under a held answer. */
-export const heldText = (questionId: string) => `\n\n[dev3] The task has NOT got this answer to its question ${questionId}. The user also wrote in this topic, and those words may be about another matter. Decide which of them set a condition for that task, then ${handOverCall(`"${questionId}"`)}. Until then the task waits. In doubt, ask the user with ask_user in this same topic, without taskQuestionId, and quote what they say.`;
+export const heldText = (questionId: string) => `\n\n[dev3] The task has NOT got this answer to its question ${questionId}. The user also wrote in this topic, and those words may be about another matter. Decide which of them set a condition for that task, then ${handOverCall(`"${questionId}"`)}. Until then the task waits. ${HAND_OVER_IN_DOUBT}`;
 
 /** One line per decision; a sheet's answers name their items. */
 export function joinedAnswer(items: readonly HarnessQuestionItem[] | undefined, answers: readonly string[]): string {

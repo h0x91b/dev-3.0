@@ -34,6 +34,7 @@ let turns: Record<string, Turn[]>;
 let told: Record<string, string[]>;
 let cards: { taskId: string; change: HarnessTurnChange }[];
 let bossState: "live" | "parked" | "gone";
+let childFound: "yes" | "unreadable" | "deleted";
 let clock: ReturnType<typeof handClock>;
 
 const taskOf = (request: HarnessTurnRequest) => (request.cwd === boss.worktreePath ? "boss" : "child");
@@ -74,7 +75,8 @@ const service = (over: Partial<ConversationDeps> = {}) => new HarnessConversatio
 	hasTopics: (task) => task.id === boss.id,
 	autonomy: () => ({ kinds: ["details", "course"], board: false }),
 	coordinatorFor: async () => (bossState === "live" ? { coordinator: { projectId: project.id, taskId: boss.id, seq: 12, title: "Sale" }, task: { seq: 24, title: "Banner" } } : null),
-	chatNow: async ({ taskId }) => ({ project, task: taskId === boss.id ? boss : child, state: taskId === boss.id ? bossState : "live" }),
+	chatNow: async ({ taskId }) => (taskId === boss.id ? { project, task: boss, state: bossState } : childFound === "yes" ? { project, task: child, state: "live" } : null),
+	chatDeleted: async () => childFound === "deleted",
 	questionClock: clock.clock,
 	...over,
 });
@@ -113,6 +115,7 @@ beforeEach(() => {
 	told = { child: [], boss: [] };
 	cards = [];
 	bossState = "live";
+	childFound = "yes";
 	// Behind the chat's own times: what the user wrote before a question stays before it.
 	clock = handClock(new Date(Date.now() + MINUTE).toISOString());
 	setOwnHarnessEnabled(true);
@@ -197,7 +200,7 @@ describe("a child's question goes to its coordinator", () => {
 		expect(records(child, "question-answered")).toHaveLength(2);
 	});
 
-	it.each(["clear", "another task's question waits there", "the coordinator replied to them", "the coordinator is lost"])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer while they are unclear: %s", async (how) => {
+	it.each(["clear", "another task's question waits there", "the coordinator replied to them", "the coordinator is lost", "the task is deleted"])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer while they are unclear: %s", async (how) => {
 		const conversations = await working({ questionClock: { ...clock.clock, now: Date.now } });
 		const id = await held(conversations);
 		const items = [{ question: "Merge?", options: ["Yes", "No"] }, { question: "Tag?", options: ["Yes", "No"] }];
@@ -230,6 +233,13 @@ describe("a child's question goes to its coordinator", () => {
 			// A later run is told while the answer is owed. The waiting call's result counts as told only once pi stored it.
 			const noted = () => turnQuestions(readLedger(harnessTaskDataDir(dev3Home, project, boss.id)), {}).note?.held;
 			if (!blocking) expect(noted()).toEqual([{ id, question: "Banner?" }]);
+			if (how === "the task is deleted") {
+				for (childFound of ["unreadable", "deleted"] as const) {
+					expect(noted()).toHaveLength(1);
+					expect(await answer({ questionId: id, by: "user_answer", conditions: [] })).toMatchObject({ ok: false });
+				}
+				return expect(noted()).toBeUndefined();
+			}
 			expect(await answer({ questionId: id, by: "user_answer", conditions: ["Only in production"] })).toMatchObject({ ok: false });
 			const later = how === "the coordinator replied to them" ? ["Not before Friday"] : [];
 			await new Promise((resolve) => setTimeout(resolve, 5));

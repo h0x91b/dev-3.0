@@ -26,7 +26,7 @@ import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { currentConversation, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, openRetryWait, sameEvent, pendingApproval, returnedSteers, runStartOf, steerReturned } from "./ledger";
 import { ledgerCursor, requireFullFold } from "./ledger-cursor";
 import type { HarnessQuestionNote, NotedTopic } from "./question-note";
-import { questionState, quotedQuestion } from "./questions";
+import { handOverOwed, questionState, quotedQuestion } from "./questions";
 import { MIN_SETTLE_QUOTE_CHARS, SETTLE_QUESTION_TOOL } from "./topic-tool";
 
 type RunStart = Extract<LedgerRecord, { type: "run-start" }>;
@@ -622,7 +622,7 @@ interface Side {
 /** Whose turn `thread` is, the Topics panel's rule. An answer not yet with its task keeps it on the agent. */
 function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadContext>): Side {
 	const side = ruledTurn(thread, context);
-	if (side.turn !== "none" || !context.settled.get(thread.id)?.some((question) => question.held && !question.handedOver)) return side;
+	if (side.turn !== "none" || !context.settled.get(thread.id)?.some(handOverOwed)) return side;
 	// The user's own close, with nothing since, stays.
 	return thread.resolvedAt && !thread.resolvedBy && side.at === thread.resolvedAt ? side : { turn: "agent" };
 }
@@ -896,13 +896,17 @@ export function namedTopic(records: readonly LedgerRecord[], id: string): Discus
 export const unansweredMessage = (thread: Pick<DiscussionThread, "messages">): string | null =>
 	thread.messages.some((message) => own(message) && !message.answered) ? "the user's message in it has no answer yet" : null;
 
+/** What to do about an answer given in topic `id` that its task has not got. */
+export function owedAnswer(records: readonly LedgerRecord[], id: string): string | null {
+	const owed = questionState(records).settled.find((question) => question.topicId === id && handOverOwed(question));
+	return owed ? `the task has not got the user's answer there: ${handOverCall(sourceOfQuestion(records, owed.id)?.questionId ?? "")}` : null;
+}
+
 /** Why `thread` cannot be closed yet: an open question, an answer its task has not got, or a message of the user's that waits. */
 export function unansweredQuestionOrMessage(records: readonly LedgerRecord[], thread: DiscussionThread): string | null {
 	const asked = questionState(records).open.filter((question) => question.topicId === thread.id);
 	if (asked.length) return `question ${asked.map((question) => question.id).join(", ")} is still open in it: ${WITHDRAW_QUESTION_TOOL} ends one that is no longer needed`;
-	const owed = questionState(records).settled.find((question) => question.topicId === thread.id && question.held && !question.handedOver);
-	if (owed) return `the task has not got the user's answer: ${handOverCall(sourceOfQuestion(records, owed.id)?.questionId ?? "")}`;
-	return unansweredMessage(thread);
+	return owedAnswer(records, thread.id) ?? unansweredMessage(thread);
 }
 
 /** A message without the marks around it. */

@@ -5,6 +5,7 @@
 import { harnessConversationKey, harnessOwnerTaskId } from "../shared/harness-chats";
 import { getTaskTitle, isCoordinatorTask, type Task } from "../shared/types";
 import { creatorsOf, isFinished } from "./cli-socket/report-routing";
+import { findTaskStrict } from "./data";
 import type { ConversationDeps } from "./harness/conversation";
 import { primaryChat, speaksForTask } from "./harness-sender";
 import { harnessTaskParked, harnessTaskTakesMessages, isPrimaryChat, loadHarnessTask } from "./rpc-handlers/harness-conversation";
@@ -31,6 +32,12 @@ export async function coordinatorFor(ids: Ids): ReturnType<NonNullable<Conversat
 	return (await chatNow(coordinator))?.state === "live"
 		? { coordinator: { ...coordinator, seq: above.task.seq, title: getTaskTitle(above.task) }, task: { seq: task.seq, title: getTaskTitle(task) } }
 		: null;
+}
+
+/** False while a board cannot be read: nothing is over because of that. */
+export async function chatDeleted(ids: Ids): Promise<boolean> {
+	const found = await findTaskStrict(ids.projectId, harnessOwnerTaskId(ids.taskId)).catch(() => undefined);
+	return found === null || (!!found && !(await chatNow(ids)));
 }
 
 export async function chatNow(ids: Ids): ReturnType<NonNullable<ConversationDeps["chatNow"]>> {

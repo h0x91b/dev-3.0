@@ -8,7 +8,7 @@ import { sourceOfQuestion } from "./coordinated-questions";
 import { bare, typedInTopics, wordsIn, writtenInChat } from "./discussions";
 import type { LedgerRecord } from "./ledger";
 import { besideOption } from "./question-answer";
-import { MAX_ANSWER_CHARS, questionState } from "./questions";
+import { handOverOwed, MAX_ANSWER_CHARS, questionState } from "./questions";
 
 const askedRecord = (records: readonly LedgerRecord[], id: string) => records.find((record) => record.type === "question-asked" && record.id === id) as Extract<LedgerRecord, { type: "question-asked" }> | undefined;
 const askedAt = (records: readonly LedgerRecord[], id: string) => askedRecord(records, id)?.at ?? "";
@@ -73,7 +73,7 @@ export function clearedAnswer(records: readonly LedgerRecord[], copy: HarnessSet
 }
 
 /** The held answers still to be handed over, by the coordinator's own question. */
-export const heldAnswers = (records: readonly LedgerRecord[]): HarnessSettledQuestion[] => questionState(records).settled.filter((each) => each.held && !each.handedOver);
+export const heldAnswers = (records: readonly LedgerRecord[]): HarnessSettledQuestion[] => questionState(records).settled.filter(handOverOwed);
 
 /** The answer to the coordinator's question `asked` while it is held. */
 export function heldAnswer(records: readonly LedgerRecord[], asked: string | undefined): HarnessSettledQuestion | undefined {

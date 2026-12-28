@@ -35,7 +35,7 @@ const PARAMETERS = {
 		questionId: { type: "string", minLength: 1, description: "The task's question (q-…), as dev3's message names it" },
 		by: { type: "string", enum: ["user_words", "own_decision", "user_answer"], description: "Whose answer it is: what the user already said in this chat, your own decision, or the user's answer that dev3 says it held back" },
 		answers: { type: "array", minItems: 1, maxItems: MAX_SHEET_ITEMS, items: { type: "string", minLength: 1, maxLength: MAX_ANSWER_CHARS }, description: "Not with user_answer. The answer the task gets: one, or for a sheet one per item, in its order. An option word for word where one fits" },
-		quote: { type: "string", minLength: MIN_SETTLE_QUOTE_CHARS, description: "With user_words: the user's exact words that decide it, copied from their message. One or two words count only when they came after the question" },
+		quote: { type: "string", minLength: MIN_SETTLE_QUOTE_CHARS, description: "With user_words: the user's exact words that decide it, copied from their message. One or two words count only as a whole message written after the question, outside a topic" },
 		conditions: { type: "array", maxItems: 8, items: { type: "string", minLength: 1 }, description: "With user_answer: what the user wrote that sets a condition for that task, each word for word; omit it when nothing does" },
 		why: { type: "string", maxLength: MAX_WHY_CHARS, description: "With own_decision: one short sentence the user reads" },
 		kinds: { type: "array", items: { type: "string", enum: DECISION_KINDS }, description: "With own_decision: every kind it touches, as your system text defines them" },

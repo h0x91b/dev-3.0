@@ -20,6 +20,9 @@ export const MAX_OPEN_QUESTIONS = 8;
 export const MAX_ANSWER_CHARS = 90_000;
 const QUOTED_QUESTION_CHARS = 300;
 
+/** The task that asked still has to get this held answer. */
+export const handOverOwed = ({ held, handedOver }: Pick<HarnessSettledQuestion, "held" | "handedOver">): boolean => !!held && !handedOver;
+
 export type QuestionNoticeKind = "answered" | "timeout" | "dismissed";
 
 export interface QuestionNotice {
@@ -171,7 +174,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			...(settled.by ? { by: settled.by } : {}),
 			...(untold && settled.outcome === "answered" ? { undelivered: true as const } : {}),
 		});
-		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}), ...(settled.by ? { by: settled.by } : {}), ...(settled.held ? { heldFor: askedFor } : {}) });
+		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}), ...(settled.by ? { by: settled.by } : {}), ...(handOverOwed(settled) ? { heldFor: askedFor } : {}) });
 	}
 	return state;
 }

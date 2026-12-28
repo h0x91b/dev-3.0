@@ -6,7 +6,7 @@
  */
 import type { ExtensionFactory } from "./turn";
 import { WITHDRAW_QUESTION_TOOL } from "./ask-user";
-import { handOverCall } from "./coordinated-questions";
+import { HAND_OVER_IN_DOUBT, handOverCall } from "./coordinated-questions";
 import { quotedQuestion } from "./questions";
 import { SETTLE_QUESTION_TOOL } from "./topic-tool";
 
@@ -54,7 +54,7 @@ export function questionNoteText(note: HarnessQuestionNote): string {
 			? [`[dev3] The user dismissed these questions without answering:\n${list(note.dismissed)}\nNo answer is coming: do not treat them as answered or as consent.`]
 			: []),
 		...(note.held
-			? [`[dev3] The user answered these, but the task has NOT got the answer and waits:\n${list(note.held)}\nHand each over now: ${handOverCall("as listed")}.`]
+			? [`[dev3] The user answered these, but the task has NOT got the answer and waits:\n${list(note.held)}\nThey also wrote beside each. Decide which of those words set a condition, then hand each over: ${handOverCall("as listed")}. ${HAND_OVER_IN_DOUBT}`]
 			: []),
 		...(note.topics ? [topicsText(note.topics)] : []),
 	].join("\n\n");

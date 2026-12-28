@@ -343,7 +343,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 		// Where nothing may be written, a finished card only folds.
 		if (!writable) return putAway(null);
 		if (open.length > 0) return setConfirming(true);
-		if (!discussion || discussion.resolvedAt || discussion.turn === "none") return putAway();
+		if (!discussion || discussion.turn === "none") return putAway();
 		void run(async () => {
 			await moving("none", () => resolve(true));
 			putAway();
@@ -354,7 +354,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 		void run(async () => {
 			await moving("none", async () => {
 				for (const question of open) await api.request.dismissHarnessQuestion({ projectId, taskId, questionId: question.id });
-				if (discussion && !discussion.resolvedAt) await resolve(true);
+				if (discussion) await resolve(true);
 			});
 			setConfirming(false);
 			putAway();

@@ -106,7 +106,7 @@ import { questionEvent } from "./question-tally";
 import { forUser, MAX_ANSWER_CHARS, noticeRefused, noticeText, type OpenQuestion, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
-import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
+import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
 import type { OwnTaskDetails } from "./own-task-tool";
@@ -784,8 +784,10 @@ export interface ConversationDeps {
 	boardTask?: (about: { projectId: string; seq: number }) => Promise<{ seq: number; title: string } | null>;
 	/** The coordinator a question of this chat goes to first, and the chat's own task; null: the user is asked. */
 	coordinatorFor?: (ids: TaskIds) => Promise<{ coordinator: Omit<QuestionHolder, "until" | "asked">; task: { seq: number; title: string } } | null>;
-	/** Another conversation as it is now; `parked`: hibernated, `gone`: finished. Null when it no longer exists. */
+	/** Another conversation as it is now; `parked`: hibernated, `gone`: finished. Null when it was not found. */
 	chatNow?: (ids: TaskIds) => Promise<{ project: StorageProject & { id: string }; task: ConversationTask; state: "live" | "parked" | "gone" } | null>;
+	/** Whether that conversation is gone for good, for a null of `chatNow`, which an unreadable board gives too. */
+	chatDeleted?: (ids: TaskIds) => Promise<boolean>;
 	/** The Task Watch events a topic's action may wait on; absent: none can be linked. */
 	topicEvents?: TopicEvents;
 	now?: () => number;
@@ -3102,7 +3104,7 @@ export class HarnessConversations {
 		const received = receivedQuestion(readLedger(this.dir(project, task.id)), id);
 		if (!received) return { error: `no task asked you a question ${id.slice(0, 40)}` };
 		const child = await this.deps.chatNow?.(received.from);
-		if (!child) return { error: "the task that asked it is gone" };
+		if (!child || child.state === "gone") return { error: "the task that asked it is gone", gone: !!child || !!(await this.deps.chatDeleted?.(received.from)) };
 		const { open, settled } = questionState(readLedger(this.dir(child.project, child.task.id)));
 		const question = open.find((each) => each.id === id);
 		if (!question) return { error: `question ${id} no longer waits: it was ${settled.find((each) => each.id === id)?.outcome ?? "dropped with its conversation"}. Nothing is left to do about it`, gone: true };
@@ -3328,7 +3330,8 @@ export class HarnessConversations {
 		const { dir, records } = this.discussionLedger(project, task);
 		const thread = threadOf(records, discussionId);
 		if (!thread) throw new Error("That discussion is no longer part of this conversation");
-		if (!!thread.resolvedAt === resolved) return;
+		// Their own close is stored over the agent's or dev3's: only theirs puts away a topic that still owes an answer.
+		if (!resolved && !thread.resolvedAt) return;
 		appendLedger(dir, { type: "discussion-resolved", at: new Date().toISOString(), id: thread.id, resolved, ...(resolved ? {} : { undo: true as const }) });
 		if (resolved) this.pushDiscussions(project, task);
 		else {
@@ -3601,7 +3604,7 @@ export class HarnessConversations {
 				// An open question is about the topic's task: it takes no other meanwhile.
 				const clash = questionState(records).open.some((question) => question.topicId === id) ? otherTask(topic, call.task) : null;
 				if (clash) return refuse(`Not changed: ${clash}, and a question in it is open`);
-				const waits = call.close ? unansweredQuestionOrMessage(records, topic) : call.next === "none" ? unansweredMessage(topic) : null;
+				const waits = call.close ? unansweredQuestionOrMessage(records, topic) : call.next === "none" ? owedAnswer(records, topic.id) ?? unansweredMessage(topic) : null;
 				if (waits) return refuse(`Not closed: ${waits}`);
 				if (topic.messages.length + Number(!!found) + Number(!!text) > MAX_DISCUSSION_MESSAGES * 2) return refuse("This topic is full: start a new one");
 				write(id);
@@ -3683,9 +3686,11 @@ export class HarnessConversations {
 		const more = left.length ? ` Still to answer: ${left.join(", ")}.` : done ? "" : " Go on with the rest of your work, if any is left.";
 		const action = entry.topics && call.next === "none" ? threadOf(after, thread.id)?.action : undefined;
 		const stays = action?.event ? ` The topic stays with the user: its action (${action.where}) is still open, and next "none" does not end it.` : "";
+		const owed = entry.topics && call.next === "none" ? owedAnswer(after, thread.id) : null;
+		const waits = owed ? ` The topic still waits for you: ${owed}.` : "";
 		const told = seen
-			? `The user sees your answer in discussion ${thread.id}.${more} Do not repeat it in the main conversation.${stays}`
-			: `Your answer is recorded in discussion ${thread.id}.${more} The user does not see that topic now: give the answer in your main reply too.${stays}`;
+			? `The user sees your answer in discussion ${thread.id}.${more} Do not repeat it in the main conversation.${stays}${waits}`
+			: `Your answer is recorded in discussion ${thread.id}.${more} The user does not see that topic now: give the answer in your main reply too.${stays}${waits}`;
 		return { ok: true, done, text: told };
 	}
 

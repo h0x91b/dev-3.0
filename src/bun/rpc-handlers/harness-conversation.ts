@@ -313,6 +313,7 @@ const defaultDeps: ConversationDeps = {
 	},
 	coordinatorFor: async (ids) => (await import("../question-coordinator")).coordinatorFor(ids),
 	chatNow: async (ids) => (await import("../question-coordinator")).chatNow(ids),
+	chatDeleted: async (ids) => (await import("../question-coordinator")).chatDeleted(ids),
 	topicEvents: harnessTopicEvents,
 	reloadTask: async (ids) => (await harnessTask(ids)).task,
 	liveTask: async (ids) => {
