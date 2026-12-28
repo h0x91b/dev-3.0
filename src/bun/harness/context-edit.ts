@@ -805,9 +805,8 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			label: "Edit context",
 			exposure: "model-only",
 			description:
-				`Free context space: drop an earlier reply with its tool results, replace a tool result with a shorter text, or fold a block of a user message into your summary (the rest stays word for word; context_read reads the original back). A user message is never dropped or replaced, and your latest reply cannot be edited. A text is at most ${MAX_REPLACEMENT_CHARS} characters and shorter than what it stands for; a foldable block has ${MIN_BLOCK_TOKENS} tokens or more. Valid edits go in even when others are refused. They take effect from your next call; the user's history is kept.`,
+				`Free context space: drop an earlier reply with its tool results, replace a tool result with a shorter text, or fold a block of a user message into your summary (the rest stays word for word; context_read reads the original back). A user message is never dropped or replaced, and your latest reply cannot be edited. A text is at most ${MAX_REPLACEMENT_CHARS} characters and shorter than what it stands for; a foldable block has ${MIN_BLOCK_TOKENS} tokens or more. Valid edits go in even when others are refused. They take effect from your next call; the user's history is kept. Use it only on entries you no longer need word for word, and send all your edits in one call: fold every block of a message you are done with together, since each fold re-sends that message.`,
 			promptSnippet: "Drop or shorten earlier replies and tool results, or fold big blocks in user messages, to free context",
-			promptGuidelines: ["Use context_edit only on entries you no longer need word for word, and send all your edits in one call: fold every block of a message you are done with together, since each fold re-sends that message."],
 			parameters: {
 				type: "object",
 				properties: {
@@ -857,9 +856,8 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			label: "Fold a finished topic",
 			exposure: "model-only",
 			description:
-				`Fold a finished topic into one summary in your context: whole turns, from the user message \`from\` to the end of the turn \`to\` starts, both listed by context_list. Say what was done, decided and is still open, each in at most ${MAX_TOPIC_SECTION_CHARS} characters (about 300 words), at least one of them; all of it must be shorter than the topic. Skills you loaded stay: skill_unload first what you no longer follow. The user's history is kept, and context_read reads any folded message back. It re-sends everything after \`from\` once, so do it in the same cleanup pass as your other edits.`,
+				`Fold a finished topic into one summary in your context: whole turns, from the user message \`from\` to the end of the turn \`to\` starts, both listed by context_list. Say what was done, decided and is still open, each in at most ${MAX_TOPIC_SECTION_CHARS} characters (about 300 words), at least one of them; all of it must be shorter than the topic. Skills you loaded stay: skill_unload first what you no longer follow. The user's history is kept, and context_read reads any folded message back. It re-sends everything after \`from\` once, so do it in the same cleanup pass as your other edits. Fold only a topic you have finished, keep every user instruction that still applies, and keep working from the summary instead of redoing what it says is done.`,
 			promptSnippet: "Fold a finished topic into one summary of what was done, decided and still open",
-			promptGuidelines: ["Fold only a topic you have finished, keep every user instruction that still applies, and keep working from the summary instead of redoing what it says is done."],
 			parameters: {
 				type: "object",
 				properties: {

@@ -2792,7 +2792,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const switched = await turn("ten");
 			rules("alpha", "beta-new", "gamma-new", "delta-new");
 			const switchedChanged = await turn("eleven");
-			return { noted, quiet, changed, restarted, compacted, after, pictured, picturedChanged, switched, switchedChanged, protocol: harnessSkillBodyFor("worktree").length };
+			return { noted, quiet, changed, restarted, compacted, after, pictured, picturedChanged, switched, switchedChanged, schema: [world.provider.requests[0].schema] };
 		} finally {
 			await Promise.all(workers.map((worker) => worker.terminate()));
 			await world.stop();
