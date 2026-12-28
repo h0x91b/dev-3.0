@@ -93,10 +93,12 @@ no agent session is at risk because the supervisor can tear down the whole cgrou
 container.
 
 Past **72 hours** of waiting, browser and observable terminal activity stop delaying the
-update, but the supervisor safety gate still applies. A working **dev3 Agent** chat always
-holds the restart, with no time limit: the update waits until every one is done and nobody has
-typed in the app for 30 seconds, then installs and restarts once (the same holds for the Update
-button and `dev3 update`). Unsent text is saved and comes back after the restart. Only text dev3
+update, but the supervisor safety gate still applies. A working **dev3 Agent** chat
+holds the restart only until it finishes its current step: it then pauses, new messages queue, dev3
+restarts once nobody has typed in the app for 30 seconds, and the chats go on by themselves. An
+automatic update first waits up to 10 minutes for the chats' background commands. If it still cannot
+restart after the chats stood paused for 15 minutes, they work on and it tries again later; **Restart Now** in the
+Update popover makes it yours. The Update button and `dev3 update` pause the chats at once. Unsent text is saved and comes back after the restart. Only text dev3
 could not save holds it: the Update chip then says "Waiting for unsaved text", its popover lists the
 chats of that window, and **Restart Anyway…** restarts after you confirm the text is lost. Turn the whole thing off in
 **Settings → System → "Update a remote box on its own"** to hold a box on one build while

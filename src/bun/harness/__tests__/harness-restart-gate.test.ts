@@ -299,4 +299,35 @@ describe("a restart a person asked for starts no turn while it waits", () => {
 		gate.requestRestart({ source: "update", perform: fakeUpdater() });
 		await expect(late()).resolves.toEqual({ sent: false, reason: "restart" });
 	});
+
+	it("an automatic restart past its wait: new messages under typing start nothing, it runs once, and each message goes once after it", async () => {
+		let typing = true;
+		const gate = new RestartGate({ now: Date.now, stuckMs: 60_000, commandWaitMs: 0, untilQuiet: () => (typing ? 20 : 0) });
+		const conversations = host(gate);
+		await conversations.send(p1, t1, "work");
+		const updater = fakeUpdater();
+		gate.requestRestart({ source: "update-auto", perform: updater });
+		await vi.waitFor(() => expect(gate.refusesTurns()).toBe(true));
+		await conversations.sendOrQueue(p2, t2, "from the user");
+		conversations.enqueue(p2, t2, "from another agent", peer);
+		running.get("t1")!.finish();
+		await ended("t1");
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		expect(requests).toHaveLength(1);
+		expect(updater).not.toHaveBeenCalled();
+
+		typing = false;
+		await vi.waitFor(() => expect(updater).toHaveBeenCalledOnce());
+		const after = host(new RestartGate());
+		for (let turn = 1; queued(p2, "t2").length; turn++) {
+			await after.drain(p2, t2, { quiet: true });
+			await turnRuns("t2");
+			running.get("t2")!.finish();
+			await ended("t2", turn);
+		}
+		await settle();
+		const sent = requests.slice(1).map((request) => request.prompt).join("\n");
+		for (const text of ["from the user", "from another agent"]) expect(sent.split(text).length - 1).toBe(1);
+		expect(updater).toHaveBeenCalledOnce();
+	});
 });

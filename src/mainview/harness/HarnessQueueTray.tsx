@@ -1,6 +1,7 @@
 import { type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessQueue, HarnessQueueItem } from "../../shared/harness-conversation";
 import { type TFunction, type TranslationKey, useT } from "../i18n";
+import { useRestartWait } from "../hooks/useRestartWait";
 import { matchesShortcut } from "../keymap";
 import { api } from "../rpc";
 import { errorText } from "./error-text";
@@ -147,6 +148,7 @@ function Attachments({ item, projectId, taskId }: { item: HarnessQueueItem; proj
  */
 function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, onError, onRestore, onRecall, decisionOpen = false, onSteering, recalling = NO_RECALLS }: HarnessQueueTrayProps) {
 	const t = useT();
+	const restartWait = useRestartWait();
 	const [order, setOrder] = useState<string[] | null>(null);
 	const [collapsed, setCollapsed] = useState(() => collapsedTasks.has(taskId));
 	const [editing, setEditing] = useState<{ id: string; text: string; loading: boolean; saving?: boolean } | null>(null);
@@ -355,6 +357,8 @@ function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, o
 		? t("harness.queueHeldHint")
 		: queue.waitsFor === "approval"
 				? t("harness.queueWaitsApproval")
+				: restartWait.turnsWait && restartWait.source !== "quit" && moving.length > 0
+					? t("harness.queueWaitsRestart")
 				: running && moving.length > 1
 					? t(queue.together ? "harness.queueTogetherHint" : "harness.queueOneByOneHint")
 					: running && moving.length === 1

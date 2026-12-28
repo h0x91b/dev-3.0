@@ -28,7 +28,8 @@ import { visibleApprovalText } from "../../shared/visible-text";
 import { APPROVAL_DECISION, taskApprovalDecision, DECIDED_TAB, HELD_TAB, type DockedAside, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
-import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
+import { useRestartWait } from "../hooks/useRestartWait";
+import { harnessConversationKey, harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
 import { ConversationHandoff, HandoffFailed, HandoffProgress } from "../harness/ConversationHandoff";
 import HarnessComposer from "../harness/HarnessComposer";
 import { UserText } from "../harness/UserText";
@@ -1057,6 +1058,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 
 function TaskConversation({ projectId, taskId, completion, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topics = false }: HarnessConversationViewProps) {
 	const t = useT();
+	const restartWait = useRestartWait();
 	// The first message on screen's page, set by the window below: what is read again starts there.
 	const readFrom = useRef<() => string | undefined>(() => undefined);
 	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
@@ -1579,7 +1581,10 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	const activity = liveTurn && !quietLive ? activityOf(liveTurn, tools, runningStoredTool, storedToolsRun) : null;
 	const turnClock = liveTurn && liveStats?.runId === liveTurn.runId ? liveStats : null;
 	const phase = turnClock?.stats?.phase;
-	const activityLabel = phase?.kind === "not-responding"
+	const pausedForRestart = restartWait.paused.some((chat) => harnessConversationKey(chat.taskId, chat.chatId) === taskId);
+	const activityLabel = pausedForRestart
+		? t(restartWait.source === "quit" ? "harness.activityPausedForQuit" : "harness.activityPausedForRestart")
+		: phase?.kind === "not-responding"
 		? t("harness.activityNotResponding")
 		: liveTurn?.compact
 			? t("harness.compacting")

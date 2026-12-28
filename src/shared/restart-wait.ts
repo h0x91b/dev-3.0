@@ -65,8 +65,16 @@ export interface RestartWaitState {
 	other: number;
 	/** The task starts among `other`. */
 	starting: number;
-	/** Nothing but background commands of those conversations holds an automatic restart: it waits ten minutes for them at most. */
-	commandsOnly: boolean;
+	/** Conversations stopped in the middle of a turn for the restart: they go on by themselves after it. */
+	paused: RestartChat[];
+	/** No new turn starts: messages queue until the restart is over. */
+	turnsWait: boolean;
+	/** Nobody asked for it: a person can still take it over. */
+	automatic: boolean;
+	/** Background commands hold an automatic restart, ten minutes at most; the chats work on meanwhile. */
+	forCommands: boolean;
+	/** What kept an automatic restart from happening for so long that the chats work on until it tries again; null otherwise. */
+	gaveWay: "typing" | "drafts" | "work" | null;
 	/** No dev3 Agent work is left, and the restart now waits for the user to stop typing for 30 seconds. */
 	typing: boolean;
 	/** No work is left and nobody types, and unsent text that is not on disk in this many windows or tabs holds the restart. */
@@ -78,7 +86,7 @@ export interface RestartWaitState {
 	failure: { message: string; at: number } | null;
 }
 
-export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, chats: [], other: 0, starting: 0, commandsOnly: false, typing: false, drafts: 0, source: null, since: null, failure: null };
+export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts: 0, source: null, since: null, failure: null };
 
 /** A chat at work when the user quits, with what it started beside itself. */
 export interface QuitChat extends RestartChat {
