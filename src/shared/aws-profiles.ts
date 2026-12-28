@@ -51,7 +51,7 @@ function sections(text: string): Section[] {
 	for (const raw of text.split(/\r?\n/)) {
 		const line = raw.trim();
 		if (!line || line.startsWith("#") || line.startsWith(";")) continue;
-		const header = /^\[([^\]]+)\]$/.exec(line);
+		const header = /^\[([^\]]+)\]\s*(?:[#;].*)?$/.exec(line);
 		if (header) {
 			current = { header: header[1].trim(), keys: new Map() };
 			out.push(current);
@@ -63,6 +63,11 @@ function sections(text: string): Section[] {
 	return out;
 }
 
+/** The profile a config file's section is for, or null for any other section. As in the AWS CLI, its name may be quoted. */
+function configProfile(header: string): string | null {
+	return header === "default" ? header : (/^profile\s+(["']?)(.+)\1$/.exec(header)?.[2].trim() ?? null);
+}
+
 /**
  * Profiles in one file. A config file names them `[profile x]` (and `[default]`); a credentials file
  * names them `[x]`. Other config sections (`[sso-session x]`, `[services x]`) are not profiles.
@@ -70,15 +75,29 @@ function sections(text: string): Section[] {
 export function parseAwsProfiles(text: string, style: "config" | "credentials"): AwsProfile[] {
 	const profiles: AwsProfile[] = [];
 	for (const section of sections(text)) {
-		let name: string | null;
-		if (style === "credentials") name = section.header;
-		else if (section.header === "default") name = "default";
-		else name = /^profile\s+(.+)$/.exec(section.header)?.[1].trim() ?? null;
+		const name = style === "credentials" ? section.header : configProfile(section.header);
 		if (!name) continue;
 		const region = section.keys.get("region");
 		profiles.push(region ? { name, region } : { name });
 	}
 	return profiles;
+}
+
+/**
+ * What `aws sso login` needs for `profile`: the profile itself, or the one its `source_profile` chain gets its credentials
+ * from, and the SSO session behind it, which profiles share. Null when no SSO is involved.
+ */
+export function awsSsoLogin(configText: string, profile: string): { profile: string; session: string } | null {
+	const all = sections(configText);
+	const seen = new Set<string>();
+	for (let name: string | undefined = profile; name && !seen.has(name); ) {
+		seen.add(name);
+		const keys: Map<string, string> | undefined = all.find(({ header }) => configProfile(header) === name)?.keys;
+		const session = keys?.get("sso_session") ?? keys?.get("sso_start_url");
+		if (session) return { profile: name, session };
+		name = keys?.get("source_profile");
+	}
+	return null;
 }
 
 /** How a user-chosen file is read: `[profile x]` headers or any `region`/`sso_*` key make it a config file. */

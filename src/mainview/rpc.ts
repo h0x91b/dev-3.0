@@ -107,6 +107,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	harnessSubagentKindsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSubagentKindsChanged", { detail: payload })),
 	harnessSubagentKindProposalsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSubagentKindProposalsChanged", { detail: payload })),
 	harnessSubagentSetupChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSubagentSetupChanged", { detail: payload })),
+	awsSignInChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:awsSignInChanged", { detail: payload })),
 	harnessAccountsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged", { detail: payload })),
 	autoHibernateSuggestionChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:autoHibernateSuggestionChanged", { detail: payload })),
 	taskAutoHibernated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskAutoHibernated", { detail: payload })),

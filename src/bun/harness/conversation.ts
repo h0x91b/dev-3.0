@@ -244,6 +244,8 @@ interface TaskTurn {
 	previews?: DiscussionPreviews;
 	/** Assistant messages this turn has ended, each one stored by pi as it ended. */
 	messagesEnded: number;
+	/** One of them was no failure: the model answered this turn. */
+	answered?: true;
 	/** The batch the turn asks about right now (H4b-2b); `answered` once the user's one answer went to the worker. */
 	live: LiveApproval | null;
 	/** Resolves once the turn has ended or the send failed. */
@@ -390,6 +392,11 @@ interface SendOptions {
 	quiet?: boolean;
 	/** Asked under the turn's lock, from the ledger as it is then; a throw starts nothing. */
 	check?: (records: readonly LedgerRecord[]) => void;
+}
+
+/** Whether run `runId` ended because its AWS session had. */
+function awsEnded(records: readonly LedgerRecord[], runId: string | undefined): boolean {
+	return records.some((record) => record.type === "run-end" && record.runId === runId && record.failure?.session === "aws-sso");
 }
 
 /**
@@ -763,6 +770,8 @@ export interface ConversationDeps {
 	questionClock?: QuestionClock;
 	/** Seconds since the last keyboard or mouse input on this computer, or null when unknown. */
 	userIdleSeconds?: () => Promise<number | null>;
+	/** A turn ended because its AWS session had; `again`: it went on from one that ended so and got no answer either. */
+	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean }) => void;
 	/** Overrides of how background commands run, for tests. */
 	commands?: Omit<CommandDeskDeps, "now">;
 	/** Overrides of the subagents' own limits, for tests. */
@@ -3746,6 +3755,12 @@ export class HarnessConversations {
 		return true;
 	}
 
+	/** The account to sign in to AWS for, while `runId` is the chat's newest run and ended because its AWS session had. */
+	awsSignInAccount(project: StorageProject, task: ConversationTask, runId: string): string | null {
+		const run = latestRun(readLedger(this.dir(project, task.id)));
+		return run?.start.runId === runId && run.end?.failure?.session === "aws-sso" && !run.end.stoppedBy ? (run.start.route?.accountId ?? null) : null;
+	}
+
 	/** One try at the run that failed, from what its session holds. `early`: the next wait begins at the first step again. */
 	private async goOn(project: StorageProject & { id: string }, task: ConversationTask, runId: string, early: boolean): Promise<boolean> {
 		const dir = this.dir(project, task.id);
@@ -3767,7 +3782,7 @@ export class HarnessConversations {
 		const records = readLedger(dir);
 		if (latestRun(records)?.start.runId !== runId || this.closing.has(task.id)) return false;
 		const plan = longRetryPlan(records, (await readHarnessTranscript(dir, harnessSessionId(task.id, records))).messages);
-		if (!plan) return false;
+		if (!plan || plan.afterSignIn) return false;
 		const { attempt, notBefore } = plan;
 		appendLedger(dir, { type: "retry-wait", runId, at: new Date().toISOString(), attempt, due: longRetryDue(attempt, Date.now(), notBefore), ...(notBefore ? { notBefore } : {}) });
 		this.longRetries.delete(task.id);
@@ -4111,7 +4126,9 @@ export class HarnessConversations {
 				stream.flush();
 				endText();
 				const { stopReason } = event.message as { stopReason?: unknown };
-				previews.messageEnded(stopReason !== "error" && stopReason !== "aborted");
+				const whole = stopReason !== "error" && stopReason !== "aborted";
+				if (whole) entry.answered = true;
+				previews.messageEnded(whole);
 				keepThinkingTimes(event.message as { timestamp?: unknown });
 				// pi appends the message to its session in the same tick it emits this: the transcript carries it from here.
 				entry.message = [];
@@ -4420,6 +4437,8 @@ export class HarnessConversations {
 					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
+					const signIn = entry.runId && this.awsSignInAccount(project, task, entry.runId);
+					if (entry.runId && signIn) this.deps.awsSessionEnded?.(ids, { runId: entry.runId, accountId: signIn, again: !entry.answered && awsEnded(readLedger(this.dir(project, task.id)), entry.goOn?.runId ?? entry.retry?.runId) });
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
 					this.pushBeside(project, task);
