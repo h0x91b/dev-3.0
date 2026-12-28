@@ -25,7 +25,7 @@ function printJson(value: unknown): void {
 
 function preferencesText(view: UserProfileView): string {
 	const { length, tables, note } = view.preferences ?? { length: "standard", tables: false, note: "" };
-	return [`Answers: ${length}${tables ? ", comparisons as a table" : ""}`, ...(note ? [`Their own note: ${note}`] : [])].join("\n");
+	return [`Answers: ${length}${tables ? ", comparisons as a table" : ""}`, ...(note ? [`Their own note: ${note}`] : []), ...(view.work ? [`Mostly works on: ${view.work.join(", ")}`] : [])].join("\n");
 }
 
 async function show(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {

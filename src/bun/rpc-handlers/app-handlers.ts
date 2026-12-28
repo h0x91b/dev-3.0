@@ -20,6 +20,7 @@ import { pushSpacesUpdated } from "./spaces";
 import * as git from "../git";
 import { gitInstalled } from "../git-binary";
 import { inspectPickedFolder, makeSampleFolder } from "../first-start";
+import { userProfileHandlers } from "./user-profile";
 import type { FirstJobStart } from "../../shared/first-start";
 import * as pty from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
@@ -524,7 +525,9 @@ async function startFirstJob(params: { path: string; ask: string; coordinatorTit
 	if (!added.ok) return { ok: false, error: added.error };
 	const project = folder.kind === "folder" ? { ...added.project, ...await data.updateProject(added.project.id, { askBeforeChanges: true }) } : added.project;
 	try {
-		return { ok: true, project, given: await (await import("../coordinator-jobs")).giveJob({ projectId: project.id, ask: params.ask, coordinatorTitle: params.coordinatorTitle }) };
+		const given = await (await import("../coordinator-jobs")).giveJob({ projectId: project.id, ask: params.ask, coordinatorTitle: params.coordinatorTitle });
+		await userProfileHandlers.editUserProfile({ edit: { type: "askWork" } }).catch((error: unknown) => log.warn("The first result will not ask what they work on", { error: String(error) }));
+		return { ok: true, project, given };
 	} catch (error) {
 		log.error("The first job did not start", { projectId: project.id, error: String(error) });
 		return { ok: false, error: error instanceof Error ? error.message : String(error) };
