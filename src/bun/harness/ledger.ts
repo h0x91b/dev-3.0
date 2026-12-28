@@ -250,7 +250,7 @@ export type LedgerRecord =
 	| { type: "level-set"; at: string; id: string; topicId: string; level: KnowledgeLevel; written?: KnowledgeLevel; undo?: true }
 	/** The agent recorded the user's level in a profile topic during run `runId`: shown under that run's answer. */
 	| { type: "level-guess"; runId: string; at: string; topicId: string; previous?: KnowledgeLevel; first?: true }
-	/** dev3 died in run `runId`, and pi never stored these steers or its own inbox messages (`lost-steers.ts`): they wait in the queue again. */
+	/** dev3 died in run `runId`, and pi never stored these steers or its own inbox messages (`lost-steers.ts`): they wait in the queue again. Or the user took this steer back. */
 	| { type: "steers-returned"; runId: string; at: string; inbox: string[] }
 	/** The user opened a discussion beside a reply (`discussions.ts`). `notice` is its first message's id and how it is sent. */
 	| { type: "discussion-opened"; at: string; id: string; anchor: HarnessDiscussionAnchor; anchorAt: string; text: string; notice: string }
@@ -707,7 +707,7 @@ export function runMcpProblems(records: readonly LedgerRecord[], shown = newestR
 	return problems;
 }
 
-/** The steers, and messages it began with, of `runId` that went back to the queue after dev3 died in it. */
+/** The steers, and messages it began with, of `runId` that went back to the queue after dev3 died in it, or to the user. */
 export function returnedSteers(records: readonly LedgerRecord[], runId: string): string[] {
 	return records.flatMap((record) => (record.type === "steers-returned" && record.runId === runId ? record.inbox : []));
 }

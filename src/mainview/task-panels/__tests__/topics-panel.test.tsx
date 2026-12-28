@@ -243,6 +243,20 @@ describe("replying to a question", () => {
 		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(2);
 	});
 
+	it("keeps words another window wrote for the topic while an answer was on its way", async () => {
+		const user = userEvent.setup();
+		await show([thread()], { open: [question()], settled: [] });
+		let answer = (_: { answered: boolean }) => {};
+		request.answerHarnessQuestion.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+		await user.click(radio(/Open it/));
+		await user.click(screen.getByTestId("topic-send"));
+		await waitFor(() => expect(answered()).toHaveLength(1));
+		act(() => keepReplyDraft("t1", "d-1", "One more thing"));
+		await act(async () => answer({ answered: true }));
+		await waitFor(() => expect(toast.success).toHaveBeenCalled());
+		expect(replyDraftOf("t1", "d-1")?.text).toBe("One more thing");
+	});
+
 	it("keeps a topic with an open action where it is when its question is answered", async () => {
 		const user = userEvent.setup();
 		await show([thread({ action: { reason: "A sign-in waits", where: "Its terminal", todo: "Sign in" } })], { open: [question()], settled: [] });

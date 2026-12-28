@@ -244,6 +244,10 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 		toast.success(sent.length === 1 ? t("topics.answerSent", { answer: answerLine(sent[0].question, sent[0].choice) }) : t.plural("topics.answersSent", sent.length), { taskId: owner });
 	};
 	const write = (value: string) => keepReplyDraft(taskId, draftKey, value);
+	/** Newer words stay: another window may have written them while these went. */
+	const clearSent = () => {
+		if (replyDraftOf(taskId, draftKey)?.text === text) write("");
+	};
 
 	// Words go with a topic's only open question; beside several they belong to none and go as a message.
 	const takesWords = open.filter((question) => !question.items);
@@ -285,8 +289,8 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 			if (message) {
 				const messageId = replyDraftOf(taskId, draftKey)?.messageId ?? crypto.randomUUID();
 				await sendingUnsent(replyBoxKey(taskId, draftKey), text, (draft) => sendOnce({ projectId, taskId }, (sendId) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: message.id, text: own, messageId, sendId, draft })));
-				// Cleared now, so a retry of a failed answer cannot carry it; newer words stay.
-				if (replyDraftOf(taskId, draftKey)?.text === text) write("");
+				// Cleared now, so a retry of a failed answer cannot carry it.
+				clearSent();
 			}
 			try {
 				for (const each of batch) {
@@ -308,7 +312,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 		if (sent.length || message) acted(to);
 		else onMoving(null);
 		// The words stay where the question they were to answer is gone.
-		if (!message && (!spoken || sent.length)) write("");
+		if (!message && (!spoken || sent.length)) clearSent();
 		if (sent.length < batch.length) {
 			// Where something went, the card may have left the list: a line on it would only stick.
 			if (!sent.length && !message) setError(t("topics.gone"));

@@ -1916,6 +1916,8 @@ export class HarnessConversations {
 		steer.recalled = true;
 		keepTakenBack(dir, id, message);
 		removeInboxMessages(dir, [id]);
+		// A planned restart forgets the recalled steer, and the words would count as said from then on.
+		if (entry.runId) appendLedger(dir, { type: "steers-returned", runId: entry.runId, at: new Date().toISOString(), inbox: [id] });
 		this.pushQueued(project, task);
 		return { status: "recalled", message };
 	}
