@@ -16,8 +16,9 @@ import { harnessProgressCadence } from "../shared/harness-progress";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { kindListText, kindsForProject } from "../shared/harness-subagent-kinds";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
-import { artifactsDisabled, COORDINATOR_DIGGING_RULES, COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptForTaskType, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
+import { artifactsDisabled, COORDINATOR_DIGGING_RULES, isCoordinatorTask, presetPromptForTaskType, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
 import * as data from "./data";
+import { FIRST_COORDINATOR_RULES, folderNote } from "./first-coordinator";
 import { dev3TaskEnv, harnessClaudeDir } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
 import type { HarnessOfferHost } from "./harness/offer-tool";
@@ -68,14 +69,15 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	});
 	const progress = harnessProgressCadence(task);
 	const own = readSubagentKinds();
-	// A migration leaves the brief in the terminal and a compaction may drop it; the system text keeps the priority rules.
 	// The digging rules are here alone: only dev3's own agent has the `subagent` tool they name.
 	// A brief the user wrote governs alone, so nothing built-in is added to it.
 	const builtInRules = isCoordinatorTask(task) && speaksForTask(task, ownAgent) && presetPromptSourceForTaskType("coordinator", project, settings) === "built-in";
 	// The user's own switches, so they stand beside a brief the user wrote too.
 	const autonomy = taskWatchAllowed(task, speaksForTask(task, ownAgent)) ? `\n\n${autonomyRules(autonomyOn(readAutonomy(), project.id).kinds)}` : "";
 	const leads = isCoordinatorTask(task) && !task.foreignCode && speaksForTask(task, ownAgent);
-	const brief = leads && task.quietStart ? `\n\n${presetPromptForTaskType("coordinator", project, settings)}` : "";
+	// The whole role on every turn: a compaction, a promotion or a move from a terminal takes it out of the conversation.
+	const brief = isCoordinatorTask(task) && speaksForTask(task, ownAgent) ? `\n\n${presetPromptForTaskType("coordinator", project, settings)}${builtInRules ? `\n\n${COORDINATOR_DIGGING_RULES}` : ""}${leads && task.quietStart ? `\n\n${FIRST_COORDINATOR_RULES}` : ""}` : "";
+	const folder = leads && task.quietStart ? await folderNote(project.name, task.worktreePath) : null;
 	// After everything that stays the same: a job that moved on re-sends only what follows it.
 	const jobs = leads ? await import("./coordinator-jobs").then(({ jobsNote }) => jobsNote({ projectId: project.id, taskId: task.id })).catch((error: unknown) => {
 		log.warn("A coordinator's turn runs without its job list", { taskId: task.id.slice(0, 8), error: String(error) });
@@ -87,8 +89,8 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		...(taskWatch ? { taskWatch } : {}),
 		...(topicsAllowed(task, speaksForTask(task, ownAgent), () => settings) ? { topics: true as const } : {}),
 		...(speaksForTask(task, ownAgent) ? { ownTask: true as const } : {}),
-		// Only where the job it starts asks before each change: elsewhere the launch dialog stays.
-		...(leads && project.askBeforeChanges ? { startsJobs: true as const } : {}),
+		// Only for the coordinator dev3 itself opened: elsewhere the launch dialog stays.
+		...(leads && task.quietStart ? { startsJobs: true as const } : {}),
 		...(task.foreignCode ? {} : { messageOffers: messageOffers(ids) }),
 		...(profileTopics.length ? { profileTopics } : {}),
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
@@ -96,6 +98,6 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		claudeDir: await harnessClaudeDir(project, task, task.worktreePath),
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
-		appendSystemPrompt: [{ part: "protocol", text: `${builtInRules ? `${protocol}\n\n${COORDINATOR_PRIORITY_RULES}\n\n${COORDINATOR_DIGGING_RULES}` : protocol}${brief}${autonomy}` }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes || jobs ? [{ part: "notes" as const, text: [notes, jobs].filter(Boolean).join("\n\n") }] : [])],
+		appendSystemPrompt: [{ part: "protocol", text: `${protocol}${brief}${autonomy}` }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes || folder || jobs ? [{ part: "notes" as const, text: [notes, folder, jobs].filter(Boolean).join("\n\n") }] : [])],
 	};
 }

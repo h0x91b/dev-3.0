@@ -153,7 +153,7 @@ export interface HarnessTurnRequest {
 	topics?: true;
 	/** The user approves every command, so the task's own title, note and labels go through `describe_task`. */
 	ownTask?: true;
-	/** A coordinator in a folder that asks before changes: jobs the user asks for go through `start_job`. */
+	/** The coordinator dev3 opened from its first screen: jobs the user asks for go through `start_job`. */
 	startsJobs?: true;
 	/** The user turned image generation on: the `image_gen` tool, answered by the host. Never set for a scout or on somebody else's code. */
 	imageGen?: true;

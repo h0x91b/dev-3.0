@@ -199,7 +199,9 @@ function ActiveTasksSidebar({
 	const statusColors = useStatusColors();
 	const preview = useTerminalPreview({ canOpen: (taskId) => tasks.find((task) => task.id === taskId)?.shuttingDown !== true });
 	// Feature-discovery tips in the task view (terminal context leads the rotation).
-	const { tip: currentTip, tipState, applyTipState } = useTipRotation("terminal");
+	const { tip, tipState, applyTipState } = useTipRotation("terminal");
+	// Most tips are about code and branches: a folder without git shows none.
+	const currentTip = project?.gitWorkflow === false ? null : tip;
 	const { spaces, loading: spacesLoading } = useSpaces();
 	// A restored filter loses the labels and spaces deleted since, once both lists have loaded.
 	const reconcileRestored = useMemo(() => {

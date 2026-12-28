@@ -115,18 +115,7 @@ function OpenFileButton({ file, job, primary }: { file: string; job: Coordinator
 	);
 }
 
-/** What the coordinator is for, above the first job of a chat that starts with one. */
-export function CoordinatorIntro({ folder }: { folder: string }) {
-	const t = useT();
-	return (
-		<StreamRow>
-			<h3 className="text-base font-semibold text-fg text-balance">{t("jobCard.introTitle", { folder })}</h3>
-			<p className="mt-1 text-sm text-fg-2 text-pretty">{t("jobCard.introBody")}</p>
-		</StreamRow>
-	);
-}
-
-/** One job from its start to its result, changed in place. dev3 draws it: the coordinator's model is never asked. */
+/** One job from its start to its end, changed in place. The coordinator tells the result; the job's own answer opens here. */
 export function JobCard({ job, projectId, coordinatorId, onAsk, onAccounts }: { job: CoordinatorJob; projectId: string; coordinatorId: string; onAsk: () => void; onAccounts: () => void }) {
 	const t = useT();
 	const [locale] = useLocale();
@@ -135,7 +124,6 @@ export function JobCard({ job, projectId, coordinatorId, onAsk, onAccounts }: { 
 	const [error, setError] = useState<string | null>(null);
 	const [whole, setWhole] = useState(false);
 	const [showSteps, setShowSteps] = useState(false);
-	const stepsId = useId();
 	const time = useWorkTime(job);
 	const card = useSeen(job, job.state === "done");
 	const aboutAccount = job.state === "failed" && !!job.failure && ["sign-in", "account-changed", "access"].includes(job.failure.kind);
@@ -173,7 +161,7 @@ export function JobCard({ job, projectId, coordinatorId, onAsk, onAccounts }: { 
 				{job.state === "queued" && <p className="mt-1 text-sm text-fg-2 text-pretty">{job.behind ? t("jobCard.behind", { title: job.behind }) : t("jobCard.behindAny")}</p>}
 				{job.state === "waits" && <p className="mt-1 text-sm text-fg-2 text-pretty">{t("jobCard.waitsBody")}</p>}
 				{job.state === "failed" && <p className="mt-1 text-sm text-fg-2 text-pretty [overflow-wrap:anywhere]">{failureText(t, job) ?? t("jobCard.failedBody")}{job.failure && <span className="block text-fg-3">{providerFailureHint(t, locale, job.failure)}</span>}</p>}
-				{job.result && (
+				{job.result && (job.state !== "done" || showSteps) && (
 					<div className="mt-3">
 						<div className={long && !whole ? "max-h-80 overflow-hidden [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" : ""} inert={long && !whole}>
 							<HarnessReplyMarkdown body={job.result} projectId={job.projectId} taskId={job.taskId} extensionBlocks={false} />
@@ -194,12 +182,12 @@ export function JobCard({ job, projectId, coordinatorId, onAsk, onAccounts }: { 
 					{job.retryRunId && <button type="button" disabled={busy} className={aboutAccount ? button : `primary ${button}`} onClick={() => void act(() => api.request.retryHarnessTurn({ ...ids, runId: job.retryRunId! }).then(({ retried }) => { if (!retried) throw new Error(t("harness.retryUnavailable")); }))}>{t("jobCard.tryAgain")}</button>}
 					{job.startable && <button type="button" disabled={busy} className={job.state === "queued" ? button : `primary ${button}`} onClick={() => void act(() => api.request.startCoordinatorJob(ids))}>{t(job.state === "failed" ? "jobCard.startAgain" : job.state === "queued" ? "jobCard.startNow" : "jobCard.start")}</button>}
 					{job.state === "done" && <button type="button" className={button} onClick={onAsk}>{t("jobCard.ask")}</button>}
-					{job.state === "done" && job.steps && <button type="button" className={button} aria-expanded={showSteps} aria-controls={stepsId} onClick={() => setShowSteps(!showSteps)}>{t(showSteps ? "jobCard.hideHow" : "jobCard.how")}</button>}
+					{job.state === "done" && (job.steps || job.result) && <button type="button" className={button} aria-expanded={showSteps} onClick={() => setShowSteps(!showSteps)}>{t(showSteps ? "jobCard.hideHow" : "jobCard.how")}</button>}
 					{!job.startable && !job.closed && <button type="button" className={button} onClick={() => void openTaskBySeq({ seq: job.seq, ...ids }, { t, taskId: coordinatorId })}>{t(job.state === "working" || job.state === "waits" ? "jobCard.watch" : "jobCard.open")}</button>}
 					{job.state === "working" && job.runId && <button type="button" disabled={busy} className={`ghost ${button}`} onClick={() => void act(() => api.request.abortHarnessTurn({ ...ids, runId: job.runId }))}>{t("jobCard.stop")}</button>}
 				</div>
 				{job.state === "done" && job.steps && showSteps && (
-					<ol id={stepsId} className="mt-3 space-y-1 border-t border-edge pt-3 text-sm text-fg-2" data-testid="job-steps">
+					<ol className="mt-3 space-y-1 border-t border-edge pt-3 text-sm text-fg-2" data-testid="job-steps">
 						{job.steps.map((step, index) => (
 							<li key={index} className="[overflow-wrap:anywhere]">{stepWords(t, step)}{step.failed && <span className="text-danger"> · {t("jobCard.stepFailed")}</span>}</li>
 						))}

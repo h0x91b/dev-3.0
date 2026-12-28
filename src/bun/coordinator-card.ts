@@ -1,5 +1,5 @@
 /**
- * The card of a coordinator that sleeps while its jobs run. Its own turns move it; between them it shows what its jobs
+ * The card of a coordinator whose jobs run. Its own turns move it; between them it shows what its jobs
  * need of the user, so it never says "Has Questions" with no question. Also lets a job that waits its turn begin.
  */
 import { isDev3Variant } from "../shared/dev3-agent";
@@ -45,6 +45,7 @@ export async function jobsMoved(ids: { projectId: string; taskId: string }): Pro
 			if (next) await (await import("./coordinator-jobs")).startJob({ projectId: project.id, taskId: next.id });
 		}
 		await placeCoordinator(project, task.coordinatorJob ? parentTaskIdOf(task) : task.id);
+		if (task.coordinatorJob) await (await import("./coordinator-jobs")).bringResult(project, task);
 	} catch (error) {
 		log.warn("A coordinator's card did not follow its jobs", { taskId: ids.taskId.slice(0, 8), error: String(error) });
 	}

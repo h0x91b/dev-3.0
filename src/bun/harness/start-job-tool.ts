@@ -1,7 +1,7 @@
 /**
- * The native `start_job` tool, worker side: a coordinator in a folder that asks before changes starts the job the user
- * just asked for, without a permission question or a launch dialog. The job itself asks before every change.
- * decisions/2026/12/28/first-start-in-three-steps.md
+ * The native `start_job` tool, worker side: the coordinator dev3 opened from its first screen starts the job the user
+ * just asked for, without a launch dialog. The job runs in the mode Settings gives a new task.
+ * decisions/2026/12/28/a-real-coordinator-from-the-first-screen.md
  */
 import { START_JOB_TOOL } from "../../shared/harness-conversation";
 import { MIN_SETTLE_QUOTE_CHARS, type HarnessTopicHost } from "./topic-tool";
@@ -30,11 +30,11 @@ export function startJobExtension(host: HarnessTopicHost): ExtensionFactory {
 			name: START_JOB_TOOL,
 			label: "Start a job",
 			exposure: "model-only",
-			description: "Start a job the user just asked for as its own task in this folder. It needs no approval: the user asked, and the job asks them before it changes a file. dev3 shows it here as a card with its state, questions and result.",
+			description: "Start a job the user just asked for as its own task in this folder. It needs no approval: the user asked. dev3 shows it here as a card with its state and questions, and brings you its answer as a message.",
 			promptSnippet: "Start the job the user just asked for, without asking them again",
 			promptGuidelines: [
-				"The user approves every command and every file change here. Work they ask for goes to start_job, one call a job: never do it yourself, and never `dev3 task create` or `dev3 task move` in bash, which would ask them.",
-				"Its card tells the user how it goes, asks them what it needs and shows the result: after the call say in one short sentence that it started, and do not watch it, report it or repeat its result.",
+				"Work the user asks for here goes to start_job, one call a job: never do it yourself. A question you can answer from the files or a result needs no job. Never call `dev3 task create` or `dev3 task move` in bash, which would open a launch dialog.",
+				"After the call say in one or two sentences what you started, then end your turn: do not watch it. Its answer comes to you as a message; tell the user the result then, in your own words.",
 			],
 			executionMode: "sequential",
 			parameters: PARAMETERS as never,

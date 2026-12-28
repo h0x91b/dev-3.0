@@ -825,7 +825,7 @@ export interface HarnessTurnContext {
 	topics?: true;
 	/** The conversation speaks for its task, so it may describe it. */
 	ownTask?: true;
-	/** A coordinator in a folder that asks before changes. */
+	/** The coordinator dev3 opened from its first screen. */
 	startsJobs?: true;
 }
 
@@ -3347,8 +3347,10 @@ export class HarnessConversations {
 		if (!saidIn([...entry.heard.said, ...steered], words)) {
 			return { ok: false, error: "Nothing started: those words are not in what the user wrote to you now. Quote them exactly, or ask in your reply and end the turn: an answer to ask_user does not count here" };
 		}
-		if (entry.heard.jobs.has(job)) return { ok: false, error: "That job has already started" };
-		entry.heard.jobs.add(job);
+		// By the words, not the job: a turn sent again may put the same job another way.
+		const asked = words.toLowerCase();
+		if (entry.heard.jobs.has(asked)) return { ok: false, error: "Those words have already started a job. For another job, quote the words that ask for it" };
+		entry.heard.jobs.add(asked);
 		return this.deps.startJob({ projectId: project.id, taskId: task.id }, { words, job });
 	}
 
@@ -4276,7 +4278,7 @@ export class HarnessConversations {
 			if (extra.taskWatch) entry.coordinator = true;
 			entry.profileTopics = extra.profileTopics;
 			entry.ownTask = extra.ownTask && this.approvalsOn(task) ? true : undefined;
-			entry.startsJobs = extra.startsJobs && this.approvalsOn(task) ? true : undefined;
+			entry.startsJobs = extra.startsJobs;
 			return { ...extra, topics, ownTask: entry.ownTask, startsJobs: entry.startsJobs };
 		});
 		// Open questions keep the card on the user while the turn works and after it ends.

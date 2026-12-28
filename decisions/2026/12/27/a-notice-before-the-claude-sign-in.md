@@ -1,5 +1,7 @@
 # A notice before the Claude subscription sign-in
 
+> Superseded on 2026-12-28 by `decisions/2026/12/28/one-line-before-the-claude-sign-in.md`: one line replaces the step. The terms quoted here still stand.
+
 Supersedes the "dev3 does not build this" part of `decisions/2026/10/16/claude-subscription-in-third-party-harnesses.md`.
 
 ## Context

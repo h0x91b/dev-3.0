@@ -561,8 +561,7 @@ async function launchOnAccounts(
 		type: "moveRequested",
 		runId: crypto.randomUUID(),
 		target: { status: params.targetStatus, customColumnId: null },
-		// A coordinator dev3 opens with no message waits for the user from its first moment, as a scratch task does.
-		enforceAllowedTransition: !task.quietStart,
+		enforceAllowedTransition: true,
 		taskPatch: {
 			...(reopensSavedPanes ? {} : { agentId, configId, accountId, bedrockProfile, ...effort }),
 			existingBranch,

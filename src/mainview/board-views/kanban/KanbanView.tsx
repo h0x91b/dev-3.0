@@ -43,7 +43,8 @@ export function KanbanView(_props: { ctx: Context }) {
 	// The "custom-column-creation" control (§5.10) hides only creation; existing columns still render.
 	const columnCreationHidden = useIsControlHidden("custom-column-creation");
 	const statusColors = useStatusColors();
-	const { tip: currentTip, tipState, applyTipState } = useTipRotation("board", tipsDisabled);
+	const { tip, tipState, applyTipState } = useTipRotation("board", tipsDisabled);
+	const currentTip = !isSpaceBoard && board.projects()[0]?.gitWorkflow === false ? null : tip;
 	// Keyed by the board subject: a space board keeps its own collapse memory.
 	const collapseState = useColumnCollapse(isSpaceBoard ? `space-${board.scope.id}` : board.scope.id);
 

@@ -1,5 +1,8 @@
 import type { HarnessProviderFailure } from "./harness-provider-failure";
 
+/** The sender role of the message that brings a job's answer to its coordinator. */
+export const JOB_ROLE = "job";
+
 /** `queued`: it starts by itself once another job is done with the folder. `waits`: the user must answer. `stopped`: they stopped it. `failed`: it did not start, or its last turn ended in an error. */
 export type CoordinatorJobState = "new" | "queued" | "working" | "waits" | "stopped" | "failed" | "done";
 
@@ -50,10 +53,4 @@ export interface JobStep {
 	tool: string;
 	what?: string;
 	failed?: true;
-}
-
-export interface GivenJob {
-	/** Null: no coordinator could start, so the job runs as a plain task. */
-	coordinator: { projectId: string; taskId: string } | null;
-	job: { projectId: string; taskId: string };
 }
