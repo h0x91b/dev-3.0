@@ -87,6 +87,15 @@ export async function takeQueued(project: Project, taskId: string, matches: (mes
 	return result;
 }
 
+/** Put back what {@link takeQueued} took and nobody received. A task finished meanwhile has nobody left to remind. */
+export async function returnQueued(project: Project, taskId: string, messages: readonly ScheduledMessage[]): Promise<void> {
+	const { task } = await data.updateTaskWith<void>(project, taskId, (current) => ({
+		updates: current.status === "completed" || current.status === "cancelled" ? {} : { scheduledMessages: [...(current.scheduledMessages ?? []), ...messages] },
+		result: undefined,
+	}));
+	pushTask(project, task);
+}
+
 function reminderCount(task: Task): number {
 	return (task.scheduledMessages ?? []).filter((m) => m.replyReminder).length;
 }
