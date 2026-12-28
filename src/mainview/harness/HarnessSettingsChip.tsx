@@ -336,9 +336,17 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 		setQuery("");
 		setView("model");
 	};
+	// Only the model list holds a filter: the settings show every account's models.
 	const backFromAccounts = () => {
+		if (filterFrom.current === "main") setScope(null);
 		setView(filterFrom.current);
 		requestAnimationFrame(() => filterRef.current?.focus());
+	};
+	// To the accounts the filter was picked from, and from there to the settings, never back into this list.
+	const backFromModels = () => {
+		if (!scope) return backToMain("model");
+		filterFrom.current = "main";
+		setView("accounts");
 	};
 	const scopedAccount = visibleLists[0]?.account;
 	const accountFilter = (signIns.length > 1 || scope) && (
@@ -346,12 +354,14 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 				filterFrom.current = view === "model" ? "model" : "main";
 				setView("accounts");
 			}} className={POPOVER_TOUCH_TARGET} data-testid="harness-model-filter">
-			<span className="min-w-0 truncate text-fg-2">
+			<span className="shrink-0 text-fg-2">{t("harness.filterLabel")}</span>
+			<span className="ms-auto min-w-0 truncate text-fg">
 				{scope && scopedAccount ? <HarnessAccountName account={scopedAccount} provider={scope.provider} ordinal={accountOrdinal(accounts, scopedAccount, scope.provider)} /> : t(scope ? "harness.accountUnavailable" : "harness.allAccounts")}
 			</span>
-			<span aria-hidden className="ms-auto text-fg-2">›</span>
+			<span aria-hidden className="w-3 shrink-0 text-center text-fg-2">›</span>
 		</button>
 	);
+	const inForce = <HarnessIcon name="check-check" className="ms-auto size-3 shrink-0 text-accent" />;
 	const limitsModel = next?.context && contextBudgets && onContextBudget ? { ...next, context: next.context } : null;
 	const openLimits = () => {
 		limitsAsked.current = true;
@@ -413,21 +423,22 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 				) : view === "accounts" ? (
 					drillIn(backFromAccounts, <>
 						<div className="popover-title">{t("harness.filterModels")}</div>
-						<button type="button" data-popover-keep-open className={POPOVER_TOUCH_TARGET} onClick={() => browse(null)}>{t("harness.allAccounts")}</button>
-						{signIns.map(({ item, signIn }) => (
-							<button key={`${item.id}/${signIn.provider}`} type="button" data-popover-keep-open className={POPOVER_TOUCH_TARGET}
+						<button type="button" aria-current={!scope} data-popover-keep-open className={POPOVER_TOUCH_TARGET} onClick={() => browse(null)}>{t("harness.allAccounts")}{!scope && inForce}</button>
+						{signIns.map(({ item, signIn }) => {
+							const chosen = scope?.accountId === item.id && scope.provider === signIn.provider && scope.type === signIn.type;
+							return <button key={`${item.id}/${signIn.provider}`} type="button" aria-current={chosen} data-popover-keep-open className={POPOVER_TOUCH_TARGET}
 								onClick={() => browse({ accountId: item.id, provider: signIn.provider, type: signIn.type })}>
 								<span className="flex min-w-0 flex-1 flex-col gap-1 text-start text-xs">
 									<HarnessAccountIdentity account={item} signIns={[signIn]} provider={signIn.provider} ordinal={accountOrdinal(accounts, item, signIn.provider)} />
 									<HarnessAccountLimits report={limits} accountId={item.id} signIn={signIn} />
 								</span>
-								<span aria-hidden className="ms-auto text-fg-2">›</span>
-							</button>
-						))}
+								{chosen ? inForce : <span aria-hidden className="ms-auto w-3 shrink-0 text-center text-fg-2">›</span>}
+							</button>;
+						})}
 					</>)
 				) : view === "model" ? (
 					drillIn(
-						() => backToMain("model"),
+						backFromModels,
 						<>{accountFilter}<HarnessModelList
 							entries={allRows}
 							currentKey={(scope ? showsCurrent : choice?.model) ? (currentEntry?.key ?? null) : null}

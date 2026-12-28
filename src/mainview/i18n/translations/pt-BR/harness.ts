@@ -230,6 +230,7 @@ const harness = {
 	"harness.modelOlder": "versão anterior",
 	"harness.accountUnavailable": "Conta indisponível",
 	"harness.allAccounts": "Todas as contas",
+	"harness.filterLabel": "Ver modelos de",
 	"harness.filterModels": "Filtrar modelos por conta",
 	"harness.allModels": "Todos os modelos…",
 	"harness.settingsNextMessage": "O modelo, a conta e o esforço mudam a partir da sua próxima mensagem.",

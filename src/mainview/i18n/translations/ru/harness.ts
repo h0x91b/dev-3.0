@@ -236,6 +236,7 @@ const harness = {
 	"harness.modelOlder": "старая версия",
 	"harness.accountUnavailable": "Аккаунт недоступен",
 	"harness.allAccounts": "Все аккаунты",
+	"harness.filterLabel": "Чьи модели показать",
 	"harness.filterModels": "Фильтр моделей по аккаунту",
 	"harness.allModels": "Все модели…",
 	"harness.settingsNextMessage": "Модель, аккаунт и уровень рассуждений изменятся со следующего сообщения.",
