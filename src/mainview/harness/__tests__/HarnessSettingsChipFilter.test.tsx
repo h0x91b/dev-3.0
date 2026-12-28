@@ -55,6 +55,21 @@ it("keeps the current model and filter across a failed list and cancelled accoun
 	expect(saved).toEqual([]);
 });
 
+it("leads Back from a filtered list to its account, then to the settings, without a loop", async () => {
+	const { user, filter, saved } = await open();
+	await filter();
+	await user.click(screen.getByRole("button", { name: /Other/ }));
+	await filter();
+	await user.keyboard("{Escape}");
+	await user.click(screen.getByTestId("harness-settings-back"));
+	expect(screen.getByRole("button", { current: true }).textContent).toContain("Other");
+	await user.click(screen.getByTestId("harness-settings-back"));
+	expect(screen.getByTestId("harness-model-shortlist")).toBeTruthy();
+	await filter();
+	expect(screen.getByRole("button", { current: true }).textContent).not.toContain("Other");
+	expect(saved).toEqual([]);
+});
+
 it("does not pin a chat on the account default when its own model is clicked under the filter", async () => {
 	const paris = list("Paris", "eu");
 	const { user, filter, saved } = await open({ ...paris, models: [{ ...model("eu"), isDefault: true }] }, null);
