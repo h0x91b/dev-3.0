@@ -9,6 +9,7 @@ import type { Project, Task } from "../../../shared/types";
 import { decisionCount, resetDecisionCounts, setTopicsChat, topicCount, unreadAnswerTopics } from "../../harness/decision-count";
 import { _resetDiscussionStore, keepReplyDraft, markDiscussionSeen, replyDraftOf } from "../../harness/discussion-store";
 import { _resetTopicStore, openTopic, setCoordinatorQuestions } from "../../harness/topic-store";
+import { _resetPickDrafts } from "../../harness/question-answer";
 import { coordinatorTopics, waitingTopicCount } from "../../harness/topics";
 import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
 import { I18nProvider } from "../../i18n";
@@ -67,9 +68,11 @@ beforeEach(() => {
 	localStorage.clear();
 	_resetDiscussionStore();
 	_resetTopicStore();
+	_resetPickDrafts();
 	setCoordinatorQuestions("topics");
 	resetDecisionCounts();
 	vi.mocked(toast.success).mockClear();
+	vi.mocked(toast.error).mockClear();
 	return () => vi.restoreAllMocks();
 });
 
@@ -226,6 +229,8 @@ describe("replying to a question", () => {
 		await user.click(screen.getByTestId("topic-send"));
 		await waitFor(() => expect(answered()).toHaveLength(2));
 		await screen.findByRole("alert");
+		// The comment moved the card, so the failure is said outside it too; the refused comment moved nothing.
+		expect(toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("refused"), { taskId: "t1" });
 		expect(request.replyHarnessDiscussion.mock.invocationCallOrder[1]).toBeLessThan(request.answerHarnessQuestion.mock.invocationCallOrder[0]);
 		expect(radio(/Open it/)).not.toBeChecked();
 		expect(radio(/Write them/)).toBeChecked();
@@ -244,6 +249,41 @@ describe("replying to a question", () => {
 		await waitFor(() => expect(radio(/Open it/)).not.toBeChecked());
 		expect(shownCards()).toEqual(["d-1"]);
 		expect(screen.getByTestId("topic-filter-user")).toHaveTextContent("For you1");
+	});
+
+	const sheet = () => question({ id: "s1", toolCallId: "c4", question: "Two findings", options: [], items: [{ question: "Which suites?", options: ["Unit", "E2E"], multiple: true }, { question: "Name it", options: [] }] });
+	const box = (name: string) => screen.getByRole("checkbox", { name });
+
+	it("sends a question, a finished sheet and the shared comment with one press", async () => {
+		const user = userEvent.setup();
+		await show([thread()], { open: [question(), sheet()], settled: [] });
+		await user.click(radio(/Open it/));
+		await user.click(box("E2E"));
+		await user.click(box("Unit"));
+		await user.type(screen.getByTestId("topic-sheet-words"), " atlas ");
+		await user.type(screen.getByTestId("topic-field"), "Only on staging{Enter}");
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledTimes(2));
+		expect(request.replyHarnessDiscussion).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ discussionId: "d-1", text: "Only on staging" }));
+		expect(request.replyHarnessDiscussion.mock.invocationCallOrder[0]).toBeLessThan(request.answerHarnessQuestion.mock.invocationCallOrder[0]);
+		const ids = { projectId: "p1", taskId: "t1", sendId: expect.any(String), draft: expect.anything() };
+		expect(request.answerHarnessQuestion.mock.calls.map(([params]) => params)).toEqual([
+			{ ...ids, questionId: "q1", option: 0 },
+			{ ...ids, questionId: "s1", picks: [{ options: [0, 1] }, { options: [], text: "atlas" }] },
+		]);
+	});
+
+	it("keeps an unfinished sheet, with its picks and count, while the other answer goes", async () => {
+		const user = userEvent.setup();
+		await show([thread()], { open: [question(), sheet()], settled: [] });
+		await user.click(box("E2E"));
+		// An unfinished sheet alone is nothing to send.
+		expect(screen.getByTestId("topic-send")).toBeDisabled();
+		await user.click(radio(/Open it/));
+		await user.click(screen.getByTestId("topic-send"));
+		await waitFor(() => expect(radio(/Open it/)).not.toBeChecked());
+		expect(answered().map(([id]) => id)).toEqual(["q1"]);
+		expect(box("E2E")).toBeChecked();
+		expect(screen.getByTestId("topic-sheet-progress")).toHaveTextContent("1 of 2");
 	});
 
 	it("closes a waiting question only after a second click", async () => {

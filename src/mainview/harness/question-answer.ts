@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { HarnessQuestionPick } from "../../shared/harness-conversation";
+import type { HarnessQuestion, HarnessQuestionPick } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { DeliveryUnknownError } from "./send-delivery";
 import { type UnsentSend, unsentKey } from "../../shared/unsent-text";
@@ -12,7 +12,9 @@ export type HarnessAnswerChoice = { option: number; text?: string } | { text: st
 export const hasAnswer = (pick: HarnessQuestionPick): boolean => pick.options.length > 0 || !!pick.text?.trim();
 
 const listeners = new Set<() => void>();
+let version = 0;
 const changed = () => {
+	version++;
 	for (const listener of listeners) listener();
 };
 const subscribe = (listener: () => void) => {
@@ -58,11 +60,20 @@ export function usePickDraft(taskId: string, questionId: string, count: number):
 		drafts.set(key, { picks: (drafts.get(key)?.picks ?? empty).map((pick, at) => (at === index ? { ...pick, ...patch } : pick)) });
 		changed();
 	};
-	const forget = () => {
-		drafts.delete(key);
-		changed();
-	};
+	const forget = () => forgetPicks(taskId, questionId);
 	return [picks, change, forget];
+}
+
+/** A sheet that went: every copy of it drops what was picked. */
+export function forgetPicks(taskId: string, questionId: string): void {
+	drafts.delete(picksKey(taskId, questionId));
+	changed();
+}
+
+/** What is picked on each of these sheets, for the reply that sends them; it redraws the caller as that changes. */
+export function useSheetPicks(taskId: string, sheets: readonly HarnessQuestion[]): ReadonlyMap<string, readonly HarnessQuestionPick[]> {
+	useSyncExternalStore(subscribe, () => version);
+	return new Map(sheets.map(({ id, items = [] }) => [id, items.map((_, at) => drafts.get(picksKey(taskId, id))?.picks[at] ?? NO_PICK)]));
 }
 
 /** Sends or closes a question once: two clicks in one render count as one (review 2576 W1). `onDone` runs when it went. */

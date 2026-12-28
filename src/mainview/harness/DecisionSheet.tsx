@@ -13,7 +13,7 @@ import { UserText } from "./UserText";
 const CHOICE = `flex min-h-8 max-w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1 text-sm transition-colors ${TOUCH_TARGET}`;
 
 /** One decision: its options, one or several, and the user's own words beside or instead of them. */
-function SheetItem({ item, index, pick, name, disabled, readOnly, onChange, onKeyDown }: { item: HarnessQuestionItem; index: number; pick: HarnessQuestionPick; name: string; disabled: boolean; readOnly: boolean; onChange: (change: Partial<HarnessQuestionPick>) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void }) {
+function SheetItem({ item, index, pick, name, disabled, onChange, onKeyDown }: { item: HarnessQuestionItem; index: number; pick: HarnessQuestionPick; name: string; disabled: boolean; onChange: (change: Partial<HarnessQuestionPick>) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void }) {
 	const t = useT();
 	const [asked, setAsked] = useState(false);
 	// Words typed in the card's other copy show here too.
@@ -73,7 +73,7 @@ function SheetItem({ item, index, pick, name, disabled, readOnly, onChange, onKe
 				)}
 				{writing && (
 					<div className="flex min-w-0 basis-full">
-						<AnswerField inputRef={field} value={pick.text ?? ""} onChange={(text) => onChange({ text })} onKeyDown={onKeyDown} label={t("harness.sheetOwnWordsLabel", { question: plainRefs(item.question) })} placeholder={t("harness.questionAnswerPlaceholder")} testId="harness-sheet-words" disabled={readOnly} />
+						<AnswerField inputRef={field} value={pick.text ?? ""} onChange={(text) => onChange({ text })} onKeyDown={onKeyDown} label={t("harness.sheetOwnWordsLabel", { question: plainRefs(item.question) })} placeholder={t("harness.questionAnswerPlaceholder")} testId="harness-sheet-words" />
 					</div>
 				)}
 			</div>
@@ -82,7 +82,7 @@ function SheetItem({ item, index, pick, name, disabled, readOnly, onChange, onKe
 }
 
 /** An open decision sheet: every item is answered here, then all of them go to the agent at once. */
-export function DecisionSheetCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked, readOnly = false }: QuestionCardProps) {
+export function DecisionSheetCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked }: QuestionCardProps) {
 	const t = useT();
 	const id = useId();
 	const items = question.items ?? [];
@@ -107,7 +107,6 @@ export function DecisionSheetCard({ question, onAnswer, onDismiss, running = fal
 			projectId={projectId}
 			taskId={taskId}
 			docked={docked}
-			readOnly={readOnly}
 			hint={hint}
 			state={state}
 			actions={
@@ -123,7 +122,7 @@ export function DecisionSheetCard({ question, onAnswer, onDismiss, running = fal
 		>
 			<div className="mt-3 flex flex-col gap-3.5 pb-1">
 				{items.map((item, index) => (
-					<SheetItem key={index} item={item} index={index} pick={picks[index] ?? NO_PICK} name={`${id}-${index}`} disabled={readOnly || state.sending} readOnly={readOnly} onChange={(patch) => change(index, patch)} onKeyDown={onKeyDown} />
+					<SheetItem key={index} item={item} index={index} pick={picks[index] ?? NO_PICK} name={`${id}-${index}`} disabled={state.sending} onChange={(patch) => change(index, patch)} onKeyDown={onKeyDown} />
 				))}
 			</div>
 		</QuestionFrame>

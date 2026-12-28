@@ -1002,9 +1002,10 @@ describe("harness conversations", () => {
 					await turnsEnded(1);
 					await tick();
 					expect(requests).toHaveLength(1);
-					await conversations.answer(project, task, id, { option: 1 });
+					// Words beside a pick reach the agent with it.
+					await conversations.answer(project, task, id, { option: 1, text: "Only on staging, or why not?" });
 					await vi.waitFor(() => expect(requests).toHaveLength(2));
-					expect(requests[1].prompt).toBe(answerText(id, "SQLite"));
+					expect(requests[1].prompt).toBe(answerText(id, "SQLite · “Only on staging, or why not?”"));
 					release();
 					await turnsEnded(2);
 				});

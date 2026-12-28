@@ -553,7 +553,10 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 	const pictures = settled?.pictures ?? 0;
 	// The picks say it all, in their place; the composed text is the agent's.
 	const answer = settled?.outcome === "answered" && !settled.picks ? (settled.answer ?? "") : null;
-	const chosen = answer === null ? -1 : question.options.findIndex((option) => option === answer.trim());
+	// An option with the user's own words beside it.
+	const beside = !settled?.items && !pictures ? settled?.picks?.[0] : undefined;
+	const chosen = beside?.options[0] ?? (answer === null ? -1 : question.options.findIndex((option) => option === answer.trim()));
+	const own = beside?.text ?? (chosen < 0 ? answer : null);
 	const when = settled ? clockMinute(settled.at, locale) : null;
 	const whenKey = settled ? QUESTION_WHEN[settled.outcome] : null;
 	return (
@@ -606,10 +609,10 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg-2"><TaskRefText text={settled.reason} pathLinks={false} /></span>
 				</div>
 			)}
-			{answer !== null && chosen < 0 && (
+			{own !== null && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-accent bg-accent/[0.08] px-2.5 py-1.5" data-testid="harness-question-answer">
 					{!settled?.fromChat && !settled?.by && <span className="shrink-0 whitespace-nowrap text-micro font-bold text-accent-emphasis">{t("harness.questionYourAnswer")}</span>}
-					<UserText text={answer} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />
+					<UserText text={own} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />
 				</div>
 			)}
 			{settled?.by && <AnsweredBy by={settled.by} />}

@@ -283,10 +283,10 @@ describe("a coordinator's chat", () => {
 		showTopics();
 		const card = await screen.findByTestId("topic-card");
 		const dock = screen.getByTestId("harness-dock-scroll");
-		fireEvent.click(within(card).getAllByTestId("harness-sheet-option")[1]);
+		fireEvent.click(within(card).getAllByTestId("topic-option")[1]);
 		expect(within(dock).getAllByTestId("harness-sheet-option")[1]).toBeChecked();
 		// Separate radio groups: the copy it was picked in still shows it.
-		expect(within(card).getAllByTestId("harness-sheet-option")[1]).toBeChecked();
+		expect(within(card).getAllByTestId("topic-option")[1]).toBeChecked();
 		fireEvent.click(within(dock).getByTestId("harness-sheet-send"));
 		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", picks: [{ options: [1] }], draft: expect.anything() }));
 	});

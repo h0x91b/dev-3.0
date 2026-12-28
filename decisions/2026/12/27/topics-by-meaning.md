@@ -1,6 +1,6 @@
 # The agent opens topics by meaning, and a list shows what its counter counts
 
-Supersedes in part `decisions/2026/12/24/coordinator-topics.md`: who opens a topic, the copied reply, and which cards stay on screen.
+Supersedes in part `decisions/2026/12/24/coordinator-topics.md`: who opens a topic, the copied reply, which cards stay on screen, and how a topic's questions are sent.
 
 ## Context
 
@@ -21,7 +21,7 @@ The user saw finished cards under For you while its counter said 0. A topic they
 - **No watcher of its own.** dev3 looks when a prompt closes, a board is saved, a turn starts or the chat opens, and only at chats that hold such an action. An open prompt still does not wake a coordinator (`decisions/2026/12/21/task-watch-wake-event-driven-delivery.md`).
 - **A late answer that needs nothing has its own signal**: a dot on the Topics tab and a line above the message field that opens it. For you does not count it. The user chose this from three pictures over a dot alone and over nothing.
 - **A question answered elsewhere is withdrawn, not settled.** The user may answer in the task's own terminal, where dev3 cannot check the words. The agent withdraws its card with that reason, which grants nothing. pi leaves a tool switched off in a session that once ran without it, so `withdraw_question` is switched on again at every run (`src/bun/harness/active-tools.ts`).
-- **Several questions on one card are answered together.** Each keeps its own pick, and one press sends all of them. The text field is one shared comment: it goes with the answer when a single question is open, else as a message of the topic, so no words are tied to a wrong question. The agent settles from it what it decides.
+- **Several questions on one card are answered together.** Each keeps its own pick, and one press sends all of them. The text field is one shared comment: it goes with the answer when a single question is open, else as a message of the topic, so no words are tied to a wrong question. The agent settles from it what it decides. A decision sheet and a picture question have no Send of their own there: the same press takes a finished sheet, and an unfinished one stays.
 - **A long thread folds here and scrolls in the chat.** A Topics card shows the latest messages and a button for the earlier ones, never a scroll of its own: with twenty cards in one list, a scroll inside each would trap the wheel. The card beside a sentence is alone in focus, so it scrolls. Both draw the same thread.
 - **Old ledgers fold as before.** `topics`, `topic-said` and `topic-next` are read and no longer written. An older dev3 ignores the new records: it shows such a topic without the quoted words.
 

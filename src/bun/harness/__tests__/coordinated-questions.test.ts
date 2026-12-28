@@ -183,9 +183,9 @@ describe("a child's question goes to its coordinator", () => {
 		const first = await held(conversations);
 		const copy = await put(first, "Banner: one file or two?");
 		expect(await own(first)).toMatchObject({ ok: false });
-		await conversations.answer(project, boss, copy, { option: 1 });
+		await conversations.answer(project, boss, copy, { option: 1, text: "Only on staging, or why not?" });
 		await vi.waitFor(() => expect(now(told.child)).toContain("The user answered this in the chat of your coordinator"));
-		expect(now(told.child)).toContain("Two");
+		expect(now(told.child)).toContain("Two · “Only on staging, or why not?”");
 
 		const second = await childAsks({ question: "Keep the old one?" });
 		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(2));

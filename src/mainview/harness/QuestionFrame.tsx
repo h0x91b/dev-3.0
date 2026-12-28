@@ -26,8 +26,6 @@ export interface QuestionCardProps {
 	taskId: string;
 	/** Shown in the decision dock: amber frame, its kind named, its answers pinned. */
 	docked?: boolean;
-	/** Nothing can be answered here: the controls are disabled, with no Send and no Dismiss. */
-	readOnly?: boolean;
 }
 
 export const ANSWER_CONTROL = `min-h-9 text-sm ${TOUCH_TARGET}`;
@@ -35,7 +33,7 @@ export const ANSWER_CONTROL = `min-h-9 text-sm ${TOUCH_TARGET}`;
 export const ANSWER_FIELD_TYPE = "font-mono [font-size:max(16px,calc(1rem*var(--dev3-text-scale,1)))] leading-normal sm:[@media(pointer:fine)]:text-chat";
 const ANSWER_FIELD_MAX_PX = 128;
 
-/** `id`: the card's own `useId`, as one question may be drawn twice. */
+/** `id`: the card's own `useId`. */
 export const questionHeadingId = (id: string): string => `${id}-heading`;
 export const questionHintId = (id: string): string => `${id}-wait`;
 
@@ -82,7 +80,7 @@ export function AnswerField({ value, onChange, onKeyDown, label, describedBy, pl
 }
 
 /** What every open question's card shares: its kind, the question, the actions pinned in the dock, Dismiss and the hint. */
-export function QuestionFrame({ id, question, projectId, taskId, docked = false, readOnly = false, hint, actions, state, children }: Pick<QuestionCardProps, "question" | "projectId" | "taskId" | "docked" | "readOnly"> & { id: string; hint: string | null; actions: ReactNode; state: ReturnType<typeof useQuestionActions>; children?: ReactNode }) {
+export function QuestionFrame({ id, question, projectId, taskId, docked = false, hint, actions, state, children }: Pick<QuestionCardProps, "question" | "projectId" | "taskId" | "docked"> & { id: string; hint: string | null; actions: ReactNode; state: ReturnType<typeof useQuestionActions>; children?: ReactNode }) {
 	const t = useT();
 	const headingId = questionHeadingId(id);
 	const { sending, error, dismiss } = state;
@@ -101,10 +99,8 @@ export function QuestionFrame({ id, question, projectId, taskId, docked = false,
 					{t("harness.questionHeading")}
 				</h4>
 				<PriorityBadge priority={question.priority} />
-				{/* A Topics card is headed by its task already. */}
 				{docked && question.about && <span className="min-w-0 truncate text-xs" data-testid="harness-question-task"><TaskRefText text={formatTaskRefFor(question.about.seq, question.about.projectId, projectId)} pathLinks={false} /></span>}
 			</div>
-			{/* A Topics card, which is not docked, already shows the context where the question was asked. */}
 			{docked && question.context && (
 				<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2 text-pretty" data-testid="harness-question-context">
 					<TaskRefText text={question.context} pathLinks={false} />
@@ -119,8 +115,8 @@ export function QuestionFrame({ id, question, projectId, taskId, docked = false,
 			{/* Docked, a failure shows above the pinned answers, so nothing sits under them. */}
 			{docked && failure}
 			<div role="group" aria-labelledby={headingId} className={`flex flex-wrap gap-2 ${docked ? DOCKED_ACTIONS : "mt-2.5"}`}>
-				{!readOnly && actions}
-				{!readOnly && dismiss && (
+				{actions}
+				{dismiss && (
 					<button type="button" disabled={sending} title={t("harness.questionDismissHint")} onClick={() => void dismiss()} className={`ghost ms-auto ${ANSWER_CONTROL}`} data-testid="harness-question-dismiss">
 						{t("harness.questionDismiss")}
 					</button>

@@ -1,6 +1,6 @@
 # Topics in a coordinator's chat: dev3 opens them, the ledger holds them
 
-Superseded in part on 2026-12-27 by `decisions/2026/12/27/topics-by-meaning.md`: a chat message opens no topic, the reply is not copied, and a card stays only while its list counts it.
+Superseded in part on 2026-12-27 by `decisions/2026/12/27/topics-by-meaning.md`: a chat message opens no topic, the reply is not copied, a card stays only while its list counts it, one press sends every kind of question, and a question without a thread takes words alone.
 
 ## Context
 

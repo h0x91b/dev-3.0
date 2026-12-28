@@ -10,18 +10,15 @@ import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
 import { useChatTextScale } from "../harness/chat-text-size";
-import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
+import { SheetRecord } from "../harness/DecisionSheet";
 import { DiscussionMessageState } from "../harness/DiscussionCard";
 import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedBusy, replyBoxKey, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
 import { useDiscussionPreviews } from "../harness/discussion-preview-store";
 import { HarnessIcon } from "../harness/HarnessIcon";
-import { OptionLabel } from "../harness/OptionText";
-import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
-import { ANSWER_FIELD_TYPE, useQuestionHint } from "../harness/QuestionFrame";
-import PriorityBadge from "../components/PriorityBadge";
-import { QuestionWaits } from "../harness/QuestionWaits";
+import { PictureRecord } from "../harness/PictureQuestion";
+import { ANSWER_FIELD_TYPE } from "../harness/QuestionFrame";
 import { RecordedAnswerNote } from "../harness/RecordedAnswerNote";
-import { answering, type HarnessAnswerChoice } from "../harness/question-answer";
+import { answering, forgetPicks, type HarnessAnswerChoice, hasAnswer, useSheetPicks } from "../harness/question-answer";
 import { DeliveryUnknownError, sendOnce } from "../harness/send-delivery";
 import { clockDated } from "../harness/StreamRow";
 import { TOUCH_TARGET } from "../harness/touch-target";
@@ -35,6 +32,7 @@ import { openTaskBySeq } from "../task-ref-open";
 import { toast } from "../toast";
 import { isTaskDockDrawer, setTaskDockDrawerOpen } from "./dock-store";
 import { showConversation } from "./session-panel";
+import { OpenQuestion, QUOTE } from "./topic-question";
 
 /** How many messages and settled questions a card shows before the older ones fold. */
 export const TOPIC_SHOWN_MESSAGES = 6;
@@ -51,7 +49,6 @@ const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const ICON_BUTTON = `relative grid size-7 shrink-0 place-items-center rounded-lg text-fg-3 transition-colors hover:bg-raised-hover hover:text-fg after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2 ${FOCUS}`;
 const TEXT_BUTTON = `inline-flex min-h-8 items-center rounded-lg px-2 text-sm-plus font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-emphasis disabled:text-fg-muted ${TOUCH_TARGET} ${FOCUS}`;
 const BUBBLE = "max-w-[88%] self-end whitespace-pre-wrap rounded-[10px] bg-accent/[0.16] px-3 py-1 font-mono text-chat [overflow-wrap:anywhere]";
-const QUOTE = "whitespace-pre-wrap border-s-[3px] border-role-agent py-1 ps-3 font-mono text-chat font-semibold [overflow-wrap:anywhere]";
 
 export interface TopicCardProps {
 	topic: Topic;
@@ -158,54 +155,6 @@ function SettledQuestion({ question, discussion, projectId, taskId }: { question
 	);
 }
 
-function OpenQuestion({ question, picked, onPick, writable, sending, running, projectId, taskId, onAnswer }: { question: HarnessQuestion; picked: number | undefined; onPick: (option: number | undefined) => void; writable: boolean; /** The reply's batch is built: a pick changed now would be lost. */ sending: boolean; running: boolean; projectId: string; taskId: string; onAnswer: (questionId: string, choice: HarnessAnswerChoice) => Promise<boolean> }) {
-	const t = useT();
-	const hint = useQuestionHint(question, running);
-	if (question.items || question.pictures) {
-		const Card = question.items ? DecisionSheetCard : PictureQuestionCard;
-		return <Card question={question} onAnswer={onAnswer} running={running} projectId={projectId} taskId={taskId} readOnly={!writable} />;
-	}
-	return (
-		<>
-			<div className="flex items-start gap-2">
-				<span className="flex h-7 items-center"><PriorityBadge priority={question.priority} /></span>
-				<p className={`min-w-0 flex-1 ${QUOTE}`}><TaskRefText text={question.question} pathLinks={false} /></p>
-			</div>
-			<QuestionWaits question={question} />
-			{question.options.length > 0 && (
-				<fieldset disabled={!writable || sending} className="m-0 min-w-0 divide-y divide-edge overflow-hidden rounded-[10px] border border-edge p-0">
-					<legend className="sr-only">{question.question}</legend>
-					{question.options.map((option, at) => {
-						const advised = at === question.recommended;
-						return (
-							<OptionLabel
-								key={at}
-								text={option}
-								detail={question.consequences?.[at]}
-								note={advised ? t("topics.advised") : undefined}
-								noteClassName="ms-auto text-sm-plus text-role-agent"
-								className={`flex min-h-9 cursor-pointer items-center gap-2.5 px-3 py-1.5 font-mono text-chat transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-accent ${picked === at ? "bg-accent/10" : advised ? "bg-role-agent/[0.08]" : "hover:bg-raised-hover"} ${TOUCH_TARGET}`}
-								input={{
-									type: "radio",
-									name: `topic-${question.id}`,
-									checked: picked === at,
-									onChange: () => onPick(at),
-									// A radio cannot be let go by itself: a second click takes the pick back.
-									onClick: () => picked === at && onPick(undefined),
-									// Drawn here: with no color-scheme set, a native radio is a white disc in the dark theme.
-									className: "size-4 shrink-0 appearance-none rounded-full border border-fg-3 bg-transparent transition-colors checked:border-[5px] checked:border-accent",
-									"data-testid": "topic-option",
-								}}
-							/>
-						);
-					})}
-				</fieldset>
-			)}
-			{hint && <p className="text-fg-3" data-testid="topic-wait">{hint}</p>}
-		</>
-	);
-}
-
 /** What only the user can do: shown whole, never folded. */
 function UserAction({ action }: { action: NonNullable<HarnessDiscussion["action"]> }) {
 	const t = useT();
@@ -296,6 +245,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		if (input.scrollHeight) input.style.height = `${Math.min(input.scrollHeight + input.offsetHeight - input.clientHeight, 200)}px`;
 	}, [text, textScale]);
 
+	const failureLine = (cause: unknown, failed: "harness.sendFailed" | "harness.discussionActionFailed") => t(cause instanceof DeliveryUnknownError ? "harness.sendUnknown" : failed, { error: String((cause as Error)?.message ?? cause) });
 	const run = async (action: () => Promise<void>, failed: "harness.sendFailed" | "harness.discussionActionFailed" = "harness.discussionActionFailed") => {
 		if (cardBusy(taskId, draftKey)) return;
 		setCardBusy(taskId, draftKey, true);
@@ -303,7 +253,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		try {
 			await action();
 		} catch (cause) {
-			setError(t(cause instanceof DeliveryUnknownError ? "harness.sendUnknown" : failed, { error: String((cause as Error)?.message ?? cause) }));
+			setError(failureLine(cause, failed));
 		} finally {
 			setCardBusy(taskId, draftKey, false);
 		}
@@ -338,42 +288,31 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		if (!sent.length) return;
 		toast.success(sent.length === 1 ? t("topics.answerSent", { answer: answerLine(sent[0].question, sent[0].choice) }) : t.plural("topics.answersSent", sent.length), { taskId: owner });
 	};
-	/** A sheet's or a picture question's own Send. */
-	const answer = async (questionId: string, choice: HarnessAnswerChoice) => {
-		// With another question still open the topic stays with the user.
-		const to = open.every((each) => each.id === questionId) ? moveOnAnswer : null;
-		const answered = await moving(to, () => deliver(questionId, choice));
-		if (answered) {
-			const question = open.find((each) => each.id === questionId);
-			if (question) toastSent([{ question, choice }]);
-			acted(to);
-		}
-		// Closed elsewhere: this view was behind, so it reads the conversation again.
-		else {
-			onMoving(null);
-			await reload();
-		}
-		return answered;
-	};
 	const write = (value: string) => keepReplyDraft(taskId, draftKey, value);
 
 	// Words go with a topic's only open question; beside several they belong to none and go as a message.
-	const plain = open.filter((question) => !question.items && !question.pictures);
+	const plain = open.filter((question) => !question.items);
+	const sheetPicks = useSheetPicks(taskId, open.filter((question) => question.items));
 	const alone = open.length === 1 ? plain[0] : undefined;
-	const picked = plain.filter((question) => view.picks.has(question.id));
 	const own = text.trim();
 	/** The question the words answer: with no thread to take them, a lone one does even where it offers options. */
 	const spoken = alone && (view.picks.has(alone.id) || (own && (!discussion || !alone.options.length))) ? alone : undefined;
-	const answers = spoken ? [spoken] : picked;
-	const replies = writable && (!!discussion || plain.length > 0);
-	const ready = replies && !sending && (picked.length > 0 || (!!own && (!!discussion || !!alone)));
-	/** The words that answer no question, then the picked answers in the order shown. */
+	/** What this reply answers, in the order shown; an unfinished sheet waits. */
+	const answers = open.filter((question) => (question.items ? sheetPicks.get(question.id)!.every(hasAnswer) : question === spoken || view.picks.has(question.id)));
+	const replies = writable && (!!discussion || open.length > 0);
+	/** Words never answer a sheet, so without a thread there is nowhere for them. */
+	const speaks = !!discussion || plain.length > 0;
+	const ready = replies && !sending && (answers.length > 0 || (!!own && !!discussion));
+	/** The words that answer no question, then the answers in the order shown. */
 	const reply = async () => {
 		const batch = answers.map((question) => {
 			const option = view.picks.get(question.id);
-			const words = question === spoken ? text : "";
-			const note = words.trim();
-			const choice: HarnessAnswerChoice = option === undefined ? { text: note } : { option, ...(note ? { text: note } : {}) };
+			// A sheet's words are its items' own, and its draft goes with it.
+			const words = question.items ? undefined : question === spoken ? text : "";
+			const note = words?.trim() ?? "";
+			const choice: HarnessAnswerChoice = question.items
+				? { picks: sheetPicks.get(question.id)!.map(({ options, text: typed }) => ({ options, ...(typed?.trim() ? { text: typed.trim() } : {}) })) }
+				: option === undefined ? { text: note } : { option, ...(note ? { text: note } : {}) };
 			return { question, words, choice };
 		});
 		const message = own && !spoken ? discussion : undefined;
@@ -389,9 +328,16 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			}
 			try {
 				for (const each of batch) {
-					if (await deliver(each.question.id, each.choice, each.words)) sent.push(each);
+					if (await deliver(each.question.id, each.choice, each.words)) {
+						sent.push(each);
+						if (each.question.items) forgetPicks(taskId, each.question.id);
+					}
 					view.picks.delete(each.question.id);
 				}
+			} catch (cause) {
+				// The comment moved the card away, where the line on it goes unseen.
+				if (message && moveOnMessage) toast.error(failureLine(cause, "harness.sendFailed"), { taskId: owner });
+				throw cause;
 			} finally {
 				toastSent(sent);
 			}
@@ -579,17 +525,17 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 								else view.picks.set(question.id, at);
 								redraw();
 							}}
+							onSubmit={send}
 							writable={writable}
 							sending={sending}
 							running={running}
 							projectId={projectId}
 							taskId={taskId}
-							onAnswer={answer}
 						/>
 					))}
 					{replies && (
-						<div className="flex items-end gap-2" data-topic-reply="">
-							<textarea
+						<div className="flex items-end justify-end gap-2" data-topic-reply="">
+							{speaks && <textarea
 								ref={field}
 								rows={1}
 								value={text}
@@ -598,11 +544,11 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 								onChange={(event) => write(event.target.value)}
 								onKeyDown={onKeyDown}
 								aria-label={t("topics.replyLabel", { name: label })}
-								placeholder={t(plain.some((question) => question.options.length > 0) ? "topics.ownWords" : "topics.replyPlaceholder")}
+								placeholder={t(open.some((question) => question.options.length > 0 || question.items?.some((item) => item.options.length > 0)) ? "topics.ownWords" : "topics.replyPlaceholder")}
 								className={`min-h-[38px] min-w-0 flex-1 resize-none rounded-lg border-0 bg-base px-2.5 py-[7px] ${ANSWER_FIELD_TYPE} text-fg !outline-none ring-1 ring-edge placeholder:text-fg-3 focus:ring-2 focus:ring-accent ${TOUCH_TARGET}`}
 								data-own-size=""
 								data-testid="topic-field"
-							/>
+							/>}
 							<button
 								type="button"
 								// Focus stays in the field: the list holds that in place while the reply arrives.
