@@ -214,7 +214,7 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 			label: "Ask the user",
 			exposure: "model-only",
 			description:
-				"Ask the user a question only they can answer, optionally with up to 6 short answers to pick from. For several related decisions pass items: the user answers them all on one sheet and sends once. To let them choose by eye pass pictures, one image file per option. By default it returns at once with a questionId while the question waits on its card: keep working on what does not depend on it. The answer comes later as a message naming that questionId. With async: false your turn waits up to 5 minutes for the answer; unanswered, it goes on and the question stays open.",
+				"Ask the user a question only they can answer. It returns at once with a questionId while the question waits on its card; the answer comes later as a message naming that questionId. With async: false your turn waits up to 5 minutes for the answer; unanswered, it goes on and the question stays open.",
 			promptSnippet: "Ask the user a question; you go on working while it waits",
 			promptGuidelines: [
 				"After ask_user, go on with work that does not depend on the answer; you may call other tools in the same message and have several questions open. End your turn only when nothing independent is left.",
@@ -234,20 +234,20 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 					items: {
 						type: "array",
 						maxItems: MAX_SHEET_ITEMS,
-						description: "2 to 8 decisions answered together on one sheet; question is then its title. Not with options or pictures",
+						description: "2 to 8 decisions on one sheet, sent once; question is then its title. Not with options or pictures",
 						items: {
 							type: "object",
 							properties: {
 								question: { type: "string", minLength: 1, description: "What to decide, clear on its own" },
 								options: { type: "array", items: { type: "string" }, maxItems: MAX_ASK_USER_OPTIONS, description: "Short answers; omit for the user's own words, which they can always add" },
 								multiple: { type: "boolean", description: "true: any number of options may be picked" },
-								recommended: { type: "string", description: "The option you advise, word for word: marked for the user, never picked for them" },
+								recommended: { type: "string", description: "As below, for this decision" },
 							},
 							required: ["question"],
 							additionalProperties: false,
 						},
 					},
-					async: { type: "boolean", description: "Omit or true: return at once and go on working. false: wait up to 5 minutes for the answer" },
+					async: { type: "boolean", description: "false: wait for the answer" },
 					...PRIORITY_PARAMETERS,
 					...ADVISED_PARAMETER,
 					...(topics ? TOPIC_PARAMETERS : {}),
@@ -273,9 +273,8 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 			label: "Withdraw your question",
 			exposure: "model-only",
 			description:
-				"Withdraw one of your own open questions when it no longer needs an answer: resolved by this conversation, or obsolete. The user sees it closed with your reason. It is not an answer and grants nothing.",
+				"Withdraw one of your own open questions when it no longer needs an answer: resolved by this conversation, or obsolete. The user sees it closed with your reason. It is not an answer and grants nothing: never use it to answer yourself or to assume the user's consent.",
 			promptSnippet: "Withdraw an open question that is no longer needed",
-			promptGuidelines: ["Use withdraw_question only when an open question became unnecessary; never to answer it yourself or to assume the user's consent."],
 			parameters: {
 				type: "object",
 				properties: {

@@ -62,6 +62,7 @@ import { eraseLeftOver, type OpenSession } from "./discussion-erase";
 import { openStoredSession } from "./open-session";
 import { ADDS_NOTHING, previewInPlace, rememberSessionPath } from "./session-path";
 import { keepImagesBeside, slimStoredSession } from "./stored-images";
+import { basePromptExtension } from "./base-prompt";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
@@ -999,6 +1000,7 @@ export function startHarnessTurn(
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				// Before every handler that reads what a compaction summarizes.
 				...(request.subagent ? [] : [{ name: "dev3-discussion-cleanup", factory: discussionCleanup(pi, request.sessionDir, openSession, () => session && refreshContext(session)) }]),
+				{ name: "dev3-base-prompt", factory: basePromptExtension(pi, request.cwd) },
 				{ name: "dev3-system-sections", factory: systemSectionsExtension(system.sections) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
 				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => {

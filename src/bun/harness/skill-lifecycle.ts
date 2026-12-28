@@ -750,7 +750,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 			description:
 				"Load a skill from your catalog by name: its full instructions arrive as this result. If the current text is already in your context, you get a one-line receipt instead of a second copy. An older version in context is followed by the new one. pin: true keeps it through cleanups: dev3 puts it back once each time a context cleanup takes it, unless its file changed.",
 			promptSnippet: "Load a skill's full instructions by name",
-			promptGuidelines: [`Load a skill from <available_skills> with ${SKILL_LOAD_TOOL} rather than read, and ${SKILL_UNLOAD_TOOL} it when its work is done. A summary or a receipt that names a skill is not its text: ${SKILL_STATUS_TOOL} says what you really hold.`],
+			promptGuidelines: [`When a task matches a skill's description in <available_skills>, load it with ${SKILL_LOAD_TOOL} rather than read, and ${SKILL_UNLOAD_TOOL} it when its work is done. A summary or a receipt that names a skill is not its text: ${SKILL_STATUS_TOOL} says what you really hold.`],
 			parameters: { type: "object", properties: { name, pin: { type: "boolean", description: "true to pin, false to unpin; omit to leave as is" } }, required: ["name"], additionalProperties: false } as never,
 			async execute(toolCallId: string, params: { name: string; pin?: boolean }, _signal: unknown, _onUpdate: unknown, ctx: unknown) {
 				return load(toolCallId, params, ctx as ToolContext);
