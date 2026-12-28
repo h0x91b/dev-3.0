@@ -228,6 +228,7 @@ const harness = {
 	"harness.settingsLabel": "{model}, ajustes",
 	"harness.modelWindow": "contexto {tokens}",
 	"harness.modelOlder": "versión anterior",
+	"harness.accountUnavailable": "Cuenta no disponible",
 	"harness.allAccounts": "Todas las cuentas",
 	"harness.filterModels": "Filtrar modelos por cuenta",
 	"harness.allModels": "Todos los modelos…",

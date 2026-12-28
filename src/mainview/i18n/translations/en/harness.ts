@@ -224,6 +224,7 @@ const harness = {
 	"harness.settingsLabel": "{model}, settings",
 	"harness.modelWindow": "{tokens} context",
 	"harness.modelOlder": "older version",
+	"harness.accountUnavailable": "Account unavailable",
 	"harness.allAccounts": "All accounts",
 	"harness.filterModels": "Filter models by account",
 	"harness.allModels": "All models…",

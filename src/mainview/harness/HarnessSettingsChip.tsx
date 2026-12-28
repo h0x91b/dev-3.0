@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "rea
 import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerChoice, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignIn } from "../../shared/harness-accounts";
 import type { AgentRateLimitsReport } from "../../shared/rate-limits";
-import { bedrockModelRegion } from "../../shared/agent-live-models";
+import { bedrockModelRegion, withoutRegionName } from "../../shared/agent-live-models";
 import { useT } from "../i18n";
 import { bedrockGeoLabel } from "../utils/bedrock-geo";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
@@ -105,6 +105,8 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const t = useT();
 	const [view, setView] = useState<SettingsChipOpen["view"] | "accounts">("main");
 	const [scope, setScope] = useState<ModelScope | null>(null);
+	const filterFrom = useRef<"main" | "model">("main");
+	const filterRef = useRef<HTMLButtonElement>(null);
 	const viewRef = useRef(view);
 	viewRef.current = view;
 	const [pendingPick, setPendingPick] = useState<PendingPick | null>(null);
@@ -138,7 +140,11 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 			setOpens((count) => count + 1);
 			onOpen();
 			limitsAsked.current = pending?.view === "context";
-			if (!limitsAsked.current) focusOn(pending?.focus);
+			if (!pending || (pending.view === "main" && !pending.focus)) {
+				requestAnimationFrame(() => {
+					if (document.activeElement === filterRef.current) panelRef.current?.querySelector<HTMLElement>(`[aria-labelledby="${panelId}-model"] [aria-checked="true"]`)?.focus();
+				});
+			} else if (!limitsAsked.current) focusOn(pending.focus);
 		},
 	});
 
@@ -198,8 +204,16 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	}, [known, currentEntry]);
 	const currentRoute = currentEntry?.routes.find((route) => route.account.id === current?.accountId && route.option.provider === current?.model?.provider) ?? null;
 	const visibleLists = useMemo(() => scope ? modelsForSignIn(lists, scope) : lists, [lists, scope]);
-	const visibleEntries = useMemo(() => scope ? modelEntries(visibleLists, current) : entries, [scope, visibleLists, current, entries]);
 	const showsCurrent = !scope || (scope.accountId === current?.accountId && scope.provider === current.model?.provider);
+	const visibleEntries = useMemo(() => {
+		if (!scope) return entries;
+		const scoped = modelEntries(visibleLists, current);
+		const active = visibleLists[0]?.account;
+		if (active && showsCurrent && current?.model && !scoped.some((entry) => entry.key === currentEntry?.key)) {
+			scoped.unshift(lonelyEntry(active, { ...current.model, name: modelName }));
+		}
+		return scoped;
+	}, [scope, entries, visibleLists, current, currentEntry, showsCurrent, modelName]);
 	const regions = useMemo(() => regionEntries(entries, currentEntry), [entries, currentEntry]);
 	const rows = useMemo(() => onePerRegionModel(entries, currentEntry, account?.id ?? null), [entries, currentEntry, account?.id]);
 	const filteredRows = useMemo(() => scope ? onePerRegionModel(visibleEntries, currentEntry, scope.accountId) : rows, [scope, visibleEntries, currentEntry, rows]);
@@ -298,6 +312,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	};
 	const routes = inOrder(currentEntry?.routes ?? []);
 	// As the lists stand now; a typed model no list holds keeps the one route it was typed for.
+	const stepRegion = pendingPick && bedrockModelRegion(pendingPick.entry.option);
 	const stepEntry = pendingPick && (visibleEntries.find((entry) => entry.key === pendingPick.entry.key) ?? null);
 	const typedRoute = pendingPick?.entry.routes.length === 1 && pendingPick.entry.typed ? pendingPick.entry.routes : [];
 	const stepRoutes = inOrder(stepEntry?.routes ?? typedRoute);
@@ -321,11 +336,18 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 		setQuery("");
 		setView("model");
 	};
+	const backFromAccounts = () => {
+		setView(filterFrom.current);
+		requestAnimationFrame(() => filterRef.current?.focus());
+	};
 	const scopedAccount = visibleLists[0]?.account;
 	const accountFilter = (signIns.length > 1 || scope) && (
-		<button type="button" data-popover-keep-open onClick={() => setView("accounts")} className={POPOVER_TOUCH_TARGET} data-testid="harness-model-filter">
+		<button ref={filterRef} type="button" data-popover-keep-open onClick={() => {
+				filterFrom.current = view === "model" ? "model" : "main";
+				setView("accounts");
+			}} className={POPOVER_TOUCH_TARGET} data-testid="harness-model-filter">
 			<span className="min-w-0 truncate text-fg-2">
-				{scope && scopedAccount ? <HarnessAccountName account={scopedAccount} provider={scope.provider} ordinal={accountOrdinal(accounts, scopedAccount, scope.provider)} /> : t(scope ? "harness.routesNone" : "harness.allAccounts")}
+				{scope && scopedAccount ? <HarnessAccountName account={scopedAccount} provider={scope.provider} ordinal={accountOrdinal(accounts, scopedAccount, scope.provider)} /> : t(scope ? "harness.accountUnavailable" : "harness.allAccounts")}
 			</span>
 			<span aria-hidden className="ms-auto text-fg-2">›</span>
 		</button>
@@ -370,7 +392,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 					drillIn(
 						backFromRoute,
 						<div data-testid="harness-route-step">
-							<div className="popover-title !whitespace-normal" id={`${panelId}-route`}>{t("harness.routeChoose", { model: pendingPick.entry.label })}</div>
+							<div className="popover-title !whitespace-normal" id={`${panelId}-route`}>{t("harness.routeChoose", { model: stepRegion?.geo ? `${withoutRegionName(pendingPick.entry.label)} · ${bedrockGeoLabel(stepRegion.geo)}` : pendingPick.entry.label })}</div>
 							{stepRoutes.length > 0 ? (
 								<HarnessRouteList
 									routes={stepRoutes}
@@ -389,7 +411,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 						</div>,
 					)
 				) : view === "accounts" ? (
-					drillIn(() => backToMain("model"), <>
+					drillIn(backFromAccounts, <>
 						<div className="popover-title">{t("harness.filterModels")}</div>
 						<button type="button" data-popover-keep-open className={POPOVER_TOUCH_TARGET} onClick={() => browse(null)}>{t("harness.allAccounts")}</button>
 						{signIns.map(({ item, signIn }) => (
