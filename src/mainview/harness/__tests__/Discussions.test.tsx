@@ -146,6 +146,24 @@ describe("discussing text of a reply", () => {
 		expect(request.discussHarnessReply.mock.calls.map(([params]) => (params as { anchor: { quote: string } }).anchor.quote)).toEqual([QUOTE]);
 	});
 
+	it("keeps a question on its way from being sent again by a chat shown anew, and says why it failed", async () => {
+		const user = userEvent.setup();
+		const view = await show();
+		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss here" }));
+		let refuse = () => {};
+		request.discussHarnessReply.mockImplementation(() => new Promise((_done, fail) => (refuse = () => fail(new Error("offline")))));
+		await user.type(await screen.findByTestId("harness-discussion-field"), "Why?{Enter}");
+		view.unmount();
+		await show();
+		const field = screen.getByTestId("harness-discussion-field");
+		expect(field).toHaveAttribute("readonly");
+		await user.type(field, "{Enter}");
+		expect(request.discussHarnessReply).toHaveBeenCalledTimes(1);
+		await act(async () => refuse());
+		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: offline");
+		expect(field).toHaveValue("Why?");
+	});
+
 	it("leaves the focus in the composer when the user went there before the new discussion was created", async () => {
 		const user = userEvent.setup();
 		await show({ discussions: [thread()] });

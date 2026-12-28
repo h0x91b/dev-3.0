@@ -1440,7 +1440,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		settleOutgoing(from ? recalledKey(taskId) : draftKey(taskId));
 		noteFailure(taskId, null);
 		// Another window's text took the box while this was on its way: none of it went out.
-		if (!from && adoptionsAtSend !== undefined && adoptionsOf(draftKey(taskId)) !== adoptionsAtSend && textDraft(taskId) !== text) return;
+		if (!from && adoptionsAtSend !== undefined && adoptionsOf(draftKey(taskId)) !== adoptionsAtSend && textDraft(taskId) && textDraft(taskId) !== text) return;
 		const held = heldCopies.get(taskId);
 		if (held && held === from) Object.assign(held, cutSnapshot(held, gone));
 		const target = clearTargets.get(taskId);
@@ -1671,6 +1671,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const landed = onSending?.();
 		markSending(taskId, true, from);
 		setError(null);
+		const leaving = taken();
 		// Enter right after a model or account pick sends on that pick: never ahead of its save, never after it failed.
 		const picking = pendingPicks.get(taskId);
 		if (picking && !(await picking.then(() => true, () => false))) {
@@ -1679,7 +1680,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		}
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
-			const result = await sendOnce({ projectId, taskId }, (sendId) => api.request.sendHarnessMessage({ projectId, taskId, text, ...payload(), ...(hibernated ? { wake: true as const } : {}), ...(later ? { later: true as const } : {}), sendId, ...taken() }), () => noteLost(taskId));
+			const result = await sendOnce({ projectId, taskId }, (sendId) => api.request.sendHarnessMessage({ projectId, taskId, text, ...payload(), ...(hibernated ? { wake: true as const } : {}), ...(later ? { later: true as const } : {}), sendId, ...leaving }), () => noteLost(taskId));
 			clearDraft();
 			// A turn this view missed has it, or a restart holds it: the fresh read shows which.
 			if ("queued" in result) {

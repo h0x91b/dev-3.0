@@ -41,6 +41,8 @@ interface Slot {
 	editedAt: number;
 	failed: boolean;
 	sendId?: string;
+	/** Another window's text took the box during that send. */
+	held?: boolean;
 }
 
 const slots = new Map<UnsentKey, Slot>();
@@ -84,6 +86,9 @@ export function registerUnsentKind(kind: string, handler: UnsentKind): void {
 function adopt(key: UnsentKey, value: unknown, leftover = false): void {
 	const handler = kinds.get(parseUnsentKey(key).kind);
 	if (!handler) return void early.set(key, { value, leftover });
+	// Until the send is over dev3 would take our save for the sent words typed on, and cut them.
+	const slot = slots.get(key);
+	if (slot?.sendId) slot.held = true;
 	handler.adopt(key, value, leftover);
 	adoptions.set(key, (adoptions.get(key) ?? 0) + 1);
 	changed();
@@ -129,7 +134,7 @@ function schedule(key: UnsentKey, slot: Slot, ms: number): void {
 
 function save(key: UnsentKey, slot: Slot): Promise<void> {
 	if (slot.saving) return slot.saving;
-	if (!slot.dirty) return Promise.resolve();
+	if (!slot.dirty || slot.held) return Promise.resolve();
 	const run = write(key, slot)
 		.then(() => { slot.failed = false; }, (error) => {
 			if (!slot.failed) console.warn("[unsent-text] could not save", String((error as Error)?.message ?? error));
@@ -207,13 +212,19 @@ export async function sendingUnsent<T>(key: UnsentKey, text: string, send: (draf
 /** The send is over, either way: what the box holds from here is saved as it is. */
 export function settleOutgoing(key: UnsentKey): void {
 	const slot = slots.get(key);
-	if (slot) delete slot.sendId;
+	if (!slot) return;
+	delete slot.sendId;
+	if (!slot.held) return;
+	slot.held = false;
+	// Held boxes only: the others have a save coming, and one now would write sent words back before the caller cuts them.
+	if (slot.dirty) schedule(key, slot, 0);
 }
 
 /** Writes a box that still waits for its pause. False when its text could not be saved. */
 export async function flushUnsent(key: UnsentKey): Promise<boolean> {
 	const slot = slots.get(key);
 	if (slot?.saving) await slot.saving;
+	if (slot?.held && slot.dirty) return false;
 	if (!slot?.dirty || slot.failed) return !slot?.failed;
 	if (slot.timer) clearTimeout(slot.timer);
 	slot.timer = null;

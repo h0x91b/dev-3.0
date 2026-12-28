@@ -37,28 +37,17 @@ function blobsIn(value: unknown, found = new Set<string>()): Set<string> {
 
 const isEmpty = (message: Message) => !(typeof message.text === "string" && message.text.trim()) && !message.images?.length && !message.pastes?.length;
 
-/** Whether `value` holds a message, or a recalled copy, with text other than `words`. */
-function hasOtherText(value: unknown, words: string): boolean {
-	const message = value as Message | null;
-	const all = Array.isArray(message?.copies) ? (message.copies as Message[]) : [message];
-	return all.some((each) => typeof each?.text === "string" && each.text !== words);
-}
-
-/**
- * `value` without what was sent; null when nothing is left. `words`: the sent text itself, known only as it is taken.
- * `theirs`: another window wrote the value, so only words equal to the sent ones are a copy of them.
- */
-function cut(value: unknown, sent: Sent, words?: string, theirs = false): unknown {
+/** `value` without what was sent; null when nothing is left. `words`: the sent text itself, known only as it is taken. */
+function cut(value: unknown, sent: Sent, words?: string): unknown {
 	if (!value || typeof value !== "object") return null;
 	const message = value as Message;
 	if (Array.isArray(message.copies)) {
-		const copies = (message.copies as Message[]).map((copy) => cut(copy, sent, words, theirs)).filter(Boolean);
+		const copies = (message.copies as Message[]).map((copy) => cut(copy, sent, words)).filter(Boolean);
 		return copies.length ? { ...message, copies } : null;
 	}
 	// A pick or another value that is no message goes whole.
 	if (typeof message.text !== "string") return null;
 	const { text } = message;
-	if (theirs && text !== words) return value;
 	const whole = sha(text.slice(0, sent.length)) === sent.hash;
 	// The last save may be a few keys behind what was sent.
 	const behind = !whole && words !== undefined && words.startsWith(text);
@@ -180,17 +169,16 @@ export class UnsentTextStore {
 			hash: sha(send.text),
 			blobs: [...(send.images ?? []).map((image) => sha(image.data)), ...(send.pastes ?? []).map(sha)],
 		};
-		const theirs = before.by !== send.by && before.rev !== send.base;
-		const value = cut(before.value, sent, send.text, theirs);
-		const next = { version: 1 as const, key: send.key, at: before.at, by: before.by, value, sent: [...before.sent, sent].slice(-MAX_SENT) };
-		// A push under the sender's id would hand its page the revision without the text, and its next save would replace it.
-		const spared = theirs && hasOtherText(before.value, send.text);
-		if (spared && JSON.stringify(value) === JSON.stringify(before.value)) {
-			this.write(this.dir(send.key), `${sha(send.key)}.json`, JSON.stringify({ ...next, rev: before.rev }));
+		const sends = [...before.sent, sent].slice(-MAX_SENT);
+		// Another window wrote this since the sender last saw the box: its own words stay, and no push tells the sender.
+		const message = before.value as Message | null;
+		if (before.by !== send.by && before.rev !== send.base && (Array.isArray(message?.copies) || (typeof message?.text === "string" && message.text !== send.text))) {
+			this.write(this.dir(send.key), `${sha(send.key)}.json`, JSON.stringify({ ...before, sent: sends }));
 			return null;
 		}
-		const rev = this.put(before, next);
-		return spared ? null : { key: send.key, rev, value };
+		const value = cut(before.value, sent, send.text);
+		const rev = this.put(before, { version: 1, key: send.key, at: before.at, by: before.by, value, sent: sends });
+		return { key: send.key, rev, value };
 	}
 
 	putBlob(key: UnsentKey, data: string): string {
