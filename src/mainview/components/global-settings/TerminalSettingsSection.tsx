@@ -47,6 +47,7 @@ export default function TerminalSettingsSection({
 	terminalShell,
 	shellAvailability,
 	terminalFullWidth,
+	codexFullScreen,
 	dimInactivePanes,
 	paneTitles,
 	confirmClosePane,
@@ -56,6 +57,7 @@ export default function TerminalSettingsSection({
 	onTerminalPathOpenModeChange,
 	onTerminalShellChange,
 	onTerminalLineLimitToggle,
+	onCodexFullScreenToggle,
 	onDimInactivePanesToggle,
 	onPaneTitlesToggle,
 	onConfirmClosePaneToggle,
@@ -72,6 +74,7 @@ export default function TerminalSettingsSection({
 	terminalShell: ShellFlavor | undefined;
 	shellAvailability: ShellAvailability | null;
 	terminalFullWidth: boolean | undefined;
+	codexFullScreen: boolean | undefined;
 	dimInactivePanes: boolean | undefined;
 	paneTitles: boolean | undefined;
 	confirmClosePane: boolean | undefined;
@@ -81,6 +84,7 @@ export default function TerminalSettingsSection({
 	onTerminalPathOpenModeChange: (mode: TerminalPathOpenMode) => void;
 	onTerminalShellChange: (shell: ShellFlavor | undefined) => void;
 	onTerminalLineLimitToggle: (limited: boolean) => void;
+	onCodexFullScreenToggle: (enabled: boolean) => void;
 	onDimInactivePanesToggle: (enabled: boolean) => void;
 	onPaneTitlesToggle: (enabled: boolean) => void;
 	onConfirmClosePaneToggle: (enabled: boolean) => void;
@@ -127,6 +131,20 @@ export default function TerminalSettingsSection({
 						onLabel={t("settings.on")}
 						offLabel={t("settings.off")}
 						onToggle={() => onTerminalLineLimitToggle(terminalFullWidth === true)}
+					/>
+				</div>
+			</SettingsEntry>
+
+			<SettingsEntry anchor="terminal-codex-full-screen">
+				<div>
+					<p className="block text-fg text-sm font-semibold mb-2">{t("settings.codexFullScreen")}</p>
+					<p className="text-fg-3 text-sm mb-3">{t("settings.codexFullScreenDesc")}</p>
+					<SettingsToggle
+						checked={codexFullScreen !== false}
+						ariaLabel={t("settings.codexFullScreen")}
+						onLabel={t("settings.on")}
+						offLabel={t("settings.off")}
+						onToggle={() => onCodexFullScreenToggle(codexFullScreen === false)}
 					/>
 				</div>
 			</SettingsEntry>

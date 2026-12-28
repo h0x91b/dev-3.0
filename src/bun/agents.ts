@@ -192,6 +192,14 @@ const RETIRED_SHIPPED_PRESETS: Record<string, Pick<AgentConfiguration, "model" |
 	"codex-plan-then-bypass": { model: "gpt-6-sol", groupLabel: "GPT-6 Sol", name: "GPT-6 Sol Plan → Bypass [High]" },
 };
 
+/** Codex presets shipped `--no-alt-screen` until 2026-12-28. A stored row whose args are still exactly what dev3
+ *  shipped follows the new default; a version bump would also reset the args a user wrote. */
+function withoutShippedScrollbackFlag(stored: AgentConfiguration, shipped: AgentConfiguration): AgentConfiguration {
+	const rest = stored.additionalArgs?.filter((arg) => arg !== "--no-alt-screen");
+	if (!rest || rest.length === stored.additionalArgs?.length) return stored;
+	return JSON.stringify(rest) === JSON.stringify(shipped.additionalArgs) ? { ...stored, additionalArgs: rest } : stored;
+}
+
 /** Merge stored agents with defaults. Missing defaults are added; stored versions win.
  *  Stored order is preserved (user can drag-reorder agents and configs).
  *  Newly added defaults (agents or configs) are appended at the end so they
@@ -235,9 +243,10 @@ function mergeAgentWithDefault(
 		storedConfigById.set(storedCfg.id, storedCfg);
 	}
 
-	function mergeConfig(storedCfg: AgentConfiguration): AgentConfiguration {
-		const defCfg = defConfigById.get(storedCfg.id);
-		if (!defCfg) return storedCfg; // user-created config, keep as-is
+	function mergeConfig(storedRow: AgentConfiguration): AgentConfiguration {
+		const defCfg = defConfigById.get(storedRow.id);
+		if (!defCfg) return storedRow; // user-created config, keep as-is
+		const storedCfg = withoutShippedScrollbackFlag(storedRow, defCfg);
 
 		const retiredPreset = RETIRED_SHIPPED_PRESETS[storedCfg.id];
 		if (retiredPreset && isUneditedPreset(storedCfg, { ...defCfg, ...retiredPreset })) return defCfg;
@@ -662,6 +671,7 @@ async function codexLaunchRuntime(): Promise<CodexLaunchRuntime> {
 		themedProfile: getCodexProfileForCurrentUiTheme(),
 		theme: getCodexThemeForCurrentUiTheme(),
 		profileLaunchFlag: await getCodexProfileLaunchFlag(),
+		keepScrollback: (await loadSettings()).codexFullScreen === false,
 	};
 }
 

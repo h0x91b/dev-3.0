@@ -43,6 +43,8 @@ export interface CodexLaunchRuntime {
 	theme: string;
 	/** Flag the installed codex accepts to select a profile file (see issue #611). */
 	profileLaunchFlag: "--profile" | "--profile-v2";
+	/** Print into the terminal's scrollback instead of taking the full screen (global `codexFullScreen: false`). */
+	keepScrollback?: boolean;
 }
 
 /** agy-only launch inputs resolved by the backend. */

@@ -652,6 +652,16 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleCodexFullScreenToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange(
+				{ codexFullScreen: enabled },
+				{ tracking: { setting: "codex_full_screen", value: enabled ? "on" : "off" } },
+			);
+		},
+		[persistSettingChange],
+	);
+
 	const handleDimInactivePanesToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange(
@@ -1214,6 +1224,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleDefaultDiffViewModeChange,
 		handleDeleteExternalApp,
 		handleDigitsFollowSpacesToggle,
+		handleCodexFullScreenToggle,
 		handleDimInactivePanesToggle,
 		handleTerminalLineLimitToggle,
 		handleFocusModeToggle,

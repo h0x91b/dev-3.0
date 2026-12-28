@@ -141,6 +141,16 @@ describe("launchArgs — Codex", () => {
 		// With the flag the installed codex actually accepts.
 		expect(launch("codex", cfg({}), { codex: { ...CODEX_RT, profileLaunchFlag: "--profile-v2" } })).toContain("--profile-v2 dev3-dark");
 	});
+
+	// Codex exits at once on a repeated flag, so a second one would kill every launch.
+	it("asks for the scrollback once, on resume too, and never over a preset's own screen mode", () => {
+		const count = (additionalArgs: string[], options: AdapterLaunchOptions = {}) =>
+			launch("codex", cfg({ additionalArgs }), { codex: { ...CODEX_RT, keepScrollback: true }, ...options }).split("--no-alt-screen").length - 1;
+		expect(count([])).toBe(1);
+		expect(count(["--no-alt-screen"], { resume: true, sessionId: "id" })).toBe(1);
+		expect(count(["-c", 'tui.alternate_screen="always"'])).toBe(0);
+		expect(launch("codex", cfg({}), { codex: CODEX_RT })).not.toContain("--no-alt-screen");
+	});
 });
 
 describe("launchArgs — agy", () => {

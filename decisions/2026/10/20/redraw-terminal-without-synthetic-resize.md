@@ -1,5 +1,7 @@
 # Redraw terminals without synthetic resizing
 
+> Updated on 2026-12-28 by `decisions/2026/12/28/codex-full-screen-by-default.md`: Codex presets no longer pass `--no-alt-screen`. The inline replay described here applies only when Full-screen Codex is off.
+
 ## Context
 
 Opening a terminal and returning to a hidden page used a one-row resize dance to refill the renderer. Inline Codex sessions can respond by printing history again, making the terminal visibly scroll through old output.
