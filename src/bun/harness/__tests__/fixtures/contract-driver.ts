@@ -1564,7 +1564,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			await launch([variant(two)]);
 			wire();
 			const spent = [await launch([variant("auto")]), wire()];
-			claude.answers["sk-ant-oat01-one"] = { headers: limits(1) };
+			// Full, and answered on extra usage the user pays for: that is no room.
+			claude.answers["sk-ant-oat01-one"] = { headers: limits(1, { "anthropic-ratelimit-unified-overage-in-use": "true" }) };
 			await launch([variant(one)]);
 			wire();
 			const none = [await launch([variant("auto")]), wire()];

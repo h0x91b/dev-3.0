@@ -100,12 +100,12 @@ export function dev3LaunchProblem(launch: Dev3Launch, preview: HarnessAutoPrevie
 }
 
 /** True when some dev3 row is known not to start as it stands. The row's Account field says why; the dialog blocks Launch. */
-export function useDev3LaunchBlocked(rows: ReadonlyArray<Pick<LaunchVariant, "agentId" | "accountId" | "configId" | "harnessThinkingLevel">>): boolean {
+export function useDev3LaunchBlocked(rows: ReadonlyArray<Pick<LaunchVariant, "agentId" | "accountId" | "configId" | "harnessThinkingLevel">>, projectId?: string): boolean {
 	const dev3Rows = rows.filter((row) => row.agentId === DEV3_AGENT_ID);
 	const { state, accounts, lists } = useAccountLists(dev3Rows.length > 0);
 	const previews = useAutoPreviews(dev3Rows.map((row) => {
 		const model = launchModelOf(row.configId);
-		return model && isAutoAccountId(row.accountId) ? { model, thinkingLevel: row.harnessThinkingLevel } : null;
+		return model && isAutoAccountId(row.accountId) ? { model, thinkingLevel: row.harnessThinkingLevel, projectId } : null;
 	}));
 	return dev3Rows.some((row, index) => dev3LaunchProblem(launchOf(state, accounts, lists, row), previews[index]) !== null);
 }

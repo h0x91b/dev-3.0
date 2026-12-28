@@ -57,8 +57,8 @@ describe("Auto routing of agy accounts", () => {
 
 	it("waits for the earliest reset when every account is exhausted", () => {
 		const rep = report(
-			dump("a@example.com", { "gemini-5h": 99, "gemini-weekly": 40 }, { resetH: { "gemini-5h": 2 } }),
-			dump("b@example.com", { "gemini-5h": 95, "gemini-weekly": 40 }, { resetH: { "gemini-5h": 1 } }),
+			dump("a@example.com", { "gemini-5h": 100, "gemini-weekly": 40 }, { resetH: { "gemini-5h": 2 } }),
+			dump("b@example.com", { "gemini-5h": 100, "gemini-weekly": 40 }, { resetH: { "gemini-5h": 1 } }),
 		);
 		const result = route([A, B], rep, "gemini-4-neon-high");
 		expect(result.picked).toBe(false);

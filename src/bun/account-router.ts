@@ -1,18 +1,12 @@
 /**
- * Bun-side state for the "Auto" account choice: the in-flight reservations
- * and hysteresis the pure router (src/shared/account-routing.ts) needs to see
- * across launches. In memory on purpose — a restart forgets them, and the next
- * limit reading covers what they predicted.
+ * "Auto" for a terminal launch: which of a harness's logins could run it, and what to do when none has room.
+ * The choice itself is `auto-selector.ts`, the same one dev3 Agent uses.
  */
 import {
-	ROUTING_PARAMS,
 	agyQuotaFamily,
 	autoDefaultApplies,
 	buildRoutableAccounts,
-	coolKey,
-	routeAccount,
 	type AccountPickReason,
-	type AccountReservation,
 	type AutoAccountPreview,
 } from "../shared/account-routing";
 import { homedir } from "node:os";
@@ -20,10 +14,12 @@ import { isAutoAccountId, type RoutableAccountKind } from "../shared/agent-accou
 import { pinnedClaudeConfigDir } from "../shared/claude-config-dir";
 import type { Project } from "../shared/types";
 import { listAgentAccounts } from "./agent-accounts";
+import { selectAutoAccount, subscriptionKeyOf } from "./auto-selector";
 import type { AutoLaunchRoute } from "./agent-launch-availability";
 import { resolveProjectEnv } from "./repo-config";
 import { getAgentRateLimitsReport, getCachedRateLimitsReport } from "./rate-limit-monitor";
 import { loadSettings } from "./settings";
+import { subscriptionRefusedUntil } from "./subscription-usage";
 import { createLogger } from "./logger";
 
 const log = createLogger("account-router");
@@ -51,12 +47,6 @@ export interface AutoAccountPick {
 	accountId: string | null;
 	label: string;
 	reason: AccountPickReason;
-}
-
-interface TaggedReservation extends AccountReservation {
-	key: string;
-	/** Both harnesses' system logins are `accountId: null`, so the scope keeps them apart; agy's two quota families stay apart too. */
-	scope: string;
 }
 
 /** Whether a login can serve this launch at all; null is the system login. */
@@ -88,17 +78,9 @@ export async function autoRoutingContext(
 	};
 }
 
-let reservations: TaggedReservation[] = [];
-const cooling = new Map<string, Set<string>>();
-
-/** Hysteresis is kept per harness; agy's two quota families are separate quotas. */
+/** agy's two quota families are separate quotas. */
 function routingScope(kind: RoutableAccountKind, model?: string | null): string {
 	return kind === "agy" ? `agy:${agyQuotaFamily(model)}` : kind;
-}
-
-function liveReservations(scope: string, now: number): TaggedReservation[] {
-	reservations = reservations.filter((r) => now - r.at < ROUTING_PARAMS.reservationMs);
-	return reservations.filter((r) => r.scope === scope);
 }
 
 /** A project's exclusions only add to the app-wide ones; they never re-admit a login. */
@@ -108,7 +90,12 @@ async function routingInputs(kind: RoutableAccountKind, exclusions: readonly str
 		Promise.resolve(getCachedRateLimitsReport() ?? getAgentRateLimitsReport()),
 		loadSettings(),
 	]);
-	return buildRoutableAccounts(kind, state, report, [...(settings.autoAccountExclusions ?? []), ...exclusions], undefined, model);
+	const now = Date.now();
+	const system = kind === "claude" ? state.claude.systemIdentity : kind === "codex" ? state.codex.currentIdentity : null;
+	return buildRoutableAccounts(kind, state, report, [...(settings.autoAccountExclusions ?? []), ...exclusions], undefined, model).map((account) => {
+		const subscription = subscriptionKeyOf(kind, account.id === null ? system : (state[kind].accounts.find((each) => each.id === account.id)?.identity ?? null));
+		return subscription ? { ...account, dedupeKey: subscription, refusedUntil: subscriptionRefusedUntil(kind, subscription, now) } : account;
+	});
 }
 
 /** Whether a launch left on the default should be routed for this harness. */
@@ -139,13 +126,7 @@ export async function pickAutoAccount(opts: {
 	const usable = canUse ? await Promise.all(all.map((account) => account.metered || account.excluded || canUse(account.id))) : null;
 	// Dropped before ranking, so a login another account duplicates is judged on its own folder.
 	const accounts = usable ? all.filter((_, i) => usable[i]) : all;
-	const now = Date.now();
-	const scope = routingScope(opts.kind, opts.model);
-	const result = routeAccount({ accounts, reservations: liveReservations(scope, now), now, cooling: cooling.get(scope) });
-	// A filtered pass says nothing about the logins it left out: their hysteresis stays as it was.
-	const outKeys = new Set(all.filter((_, i) => usable && !usable[i]).flatMap((account) => [coolKey(account.id, "short"), coolKey(account.id, "weekly")]));
-	const kept = [...(cooling.get(scope) ?? [])].filter((key) => outKeys.has(key));
-	cooling.set(scope, new Set([...kept, ...result.cooling]));
+	const result = selectAutoAccount({ scope: routingScope(opts.kind, opts.model), accounts, now: Date.now(), takeUnmeasured: true, reserveAs: opts.reservationKey });
 	if (!result.picked) {
 		const earliest = result.reason.code === "none" ? result.reason.earliestResetAt : null;
 		// The filter is to blame only when it left no routable login of a pool that had some: waiting cannot fix that.
@@ -154,14 +135,6 @@ export async function pickAutoAccount(opts: {
 		log.info("Auto account: nothing eligible", { kind: opts.kind, earliest, blamesFilter });
 		throw new NoEligibleAccountError(opts.kind, earliest, blamesFilter ? "conversation" : "limits");
 	}
-	reservations.push({
-		key: opts.reservationKey,
-		scope,
-		accountId: result.accountId,
-		at: now,
-		short: ROUTING_PARAMS.reserveShort,
-		weekly: ROUTING_PARAMS.reserveWeekly,
-	});
 	log.info("Auto account picked", { kind: opts.kind, reason: result.reason.code, system: result.accountId === null });
 	return { accountId: result.accountId, label: result.label ?? "", reason: result.reason };
 }
@@ -173,20 +146,8 @@ export async function previewAutoAccount(opts: {
 	model?: string | null;
 }): Promise<AutoAccountPreview> {
 	const accounts = await routingInputs(opts.kind, opts.exclusions ?? [], opts.model);
-	const now = Date.now();
-	const scope = routingScope(opts.kind, opts.model);
-	const result = routeAccount({ accounts, reservations: liveReservations(scope, now), now, cooling: cooling.get(scope) });
+	const result = selectAutoAccount({ scope: routingScope(opts.kind, opts.model), accounts, now: Date.now(), takeUnmeasured: true, reserveAs: null });
 	return { picked: result.picked, accountId: result.accountId, label: result.label, reason: result.reason, assessed: result.assessed };
-}
-
-/** Drop the reservation of a launch that never started. */
-export function releaseAccountReservation(reservationKey: string): void {
-	reservations = reservations.filter((r) => r.key !== reservationKey);
-}
-
-export function resetAccountRouterForTests(): void {
-	reservations = [];
-	cooling.clear();
 }
 
 /**

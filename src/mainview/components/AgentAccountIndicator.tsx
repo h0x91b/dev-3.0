@@ -23,7 +23,6 @@ import type {
 	SpendLimit,
 } from "../../shared/rate-limits";
 import {
-	RATE_LIMIT_DANGER_PERCENT,
 	findAgySnapshotByEmail,
 	findRateLimitSnapshot,
 	formatResetDelta,
@@ -278,7 +277,7 @@ function RowQuota({ usage, now }: { usage: RowUsage; now: number }) {
 	const lines = quotaLines(usage.snap, labelOf, spendDetail);
 	if (lines.length === 0) return null;
 	const launchLines = usage.agyFamily ? quotaLines(narrowAgySnapshot(usage.snap, usage.agyFamily), labelOf, spendDetail) : lines;
-	const exhausted = launchLines.some((line) => line.usedPercent >= RATE_LIMIT_DANGER_PERCENT);
+	const exhausted = launchLines.some((line) => line.usedPercent >= 100);
 	return (
 		<span className="mt-1 block">
 			{lines.map((line) => {

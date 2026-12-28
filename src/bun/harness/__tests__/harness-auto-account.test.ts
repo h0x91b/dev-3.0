@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { HarnessSignIn } from "../../../shared/harness-accounts";
 import type { HarnessModelOption } from "../../../shared/harness-conversation";
+import type { RoutableAccount } from "../../../shared/account-routing";
 import type { HarnessUsageReading } from "../../../shared/harness-usage";
+import { selectAutoAccount } from "../../auto-selector";
 import { _setHarnessAutoDeps, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../auto-account";
 import { _resetUsageReadings } from "../usage-readings";
 
@@ -10,12 +12,14 @@ const HOUR = 3_600_000;
 const OPUS: HarnessModelOption = { provider: "anthropic", id: "claude-opus-5-6", name: "Opus", thinkingLevels: ["off", "low", "high"] };
 const SUBSCRIPTION: HarnessSignIn = { provider: "anthropic", type: "oauth" };
 
-interface Setup { signIns?: HarnessSignIn[]; models?: HarnessModelOption[] | "fails"; used?: number; weekly?: number; age?: number; reset?: number }
+interface Setup { signIns?: HarnessSignIn[]; models?: HarnessModelOption[] | "fails"; used?: number; weekly?: number; age?: number; reset?: number; subscription?: string }
 
 /** Accounts by id; `used` is the five-hour window's percent, absent for no reading. */
-function setup(accounts: Record<string, Setup>): void {
+function setup(accounts: Record<string, Setup>, excluded: string[] = []): void {
 	_setHarnessAutoDeps({
 		now: () => NOW,
+		subscription: (id) => accounts[id].subscription ?? null,
+		excluded: async () => new Set(excluded),
 		accounts: async () => ({ accounts: Object.entries(accounts).map(([id, { signIns }]) => ({ id, label: "Same name", signedIn: true, signIns: signIns ?? [SUBSCRIPTION] })) }),
 		models: async (id) => {
 			const { models = [OPUS] } = accounts[id];
@@ -70,5 +74,28 @@ describe("launches that start together", () => {
 		await pick({ reservationKey: "failed" });
 		releaseHarnessAutoReservation("failed");
 		expect(await pick()).toMatchObject({ accountId: "a" });
+	});
+});
+
+describe("one Auto for chats and terminals", () => {
+	const terminal = (key: string, used: number): RoutableAccount => ({
+		id: `terminal-${key}`, label: key, metered: false, excluded: false, dedupeKey: key,
+		snapshot: { source: "claude", capturedAt: NOW, windows: [{ id: "five_hour", usedPercent: used, resetsAt: NOW + HOUR, windowMinutes: 300 }], creditsBalance: null, monthlyCredits: null, planType: null },
+	});
+
+	it("counts a chat's start against the terminal login of the same subscription, until it is given back", async () => {
+		setup({ a: { used: 10, subscription: "north" }, b: { used: 14, subscription: "south" } });
+		expect(await pick({ reservationKey: "chat" })).toMatchObject({ accountId: "a" });
+		const launch = () => selectAutoAccount({ scope: "claude", accounts: [terminal("north", 10), terminal("south", 14)], now: NOW, reserveAs: null }).accountId;
+		expect(launch()).toBe("terminal-south");
+		releaseHarnessAutoReservation("chat");
+		expect(launch()).toBe("terminal-north");
+	});
+
+	it("keeps a chat off a subscription the user excluded, and says so when none is left", async () => {
+		setup({ a: { used: 5, subscription: "north" }, b: { used: 50, subscription: "south" } }, ["north"]);
+		expect(await pick()).toMatchObject({ ok: true, accountId: "b" });
+		setup({ a: { used: 5, subscription: "north" } }, ["north"]);
+		expect(await pick()).toMatchObject({ ok: false, why: "excluded" });
 	});
 });

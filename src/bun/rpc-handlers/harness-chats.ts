@@ -160,7 +160,7 @@ async function addHarnessChat(params: AddChat) {
 	if (params.closeSource && !params.handoffFromPaneId) throw new Error("Choose the agent to close. Nothing was started.");
 	return withRoutedDev3Launch(
 		[{ agentId: DEV3_AGENT_ID, configId: params.configId, accountId: params.accountId, harnessThinkingLevel: params.thinkingLevel ?? null }],
-		{},
+		{ projectId: project.id },
 		([{ accountId }]) => startHarnessChat({ ...params, accountId }, project, params.accountId),
 	);
 }

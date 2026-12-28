@@ -90,6 +90,8 @@ function writeUsageReadings(accountId: string, root: string, { [CLAUDE]: claude,
 interface Refusal {
 	at: number;
 	until: number;
+	/** Until when the provider itself said the plan is spent. Without, the sign-in may be at fault, which says nothing of another one on the subscription. */
+	limitUntil: number;
 }
 const refusals = new Map<string, Refusal>();
 const refusalKey = (accountId: string, provider: string) => `${accountId}\n${provider}`;
@@ -103,13 +105,19 @@ export function noteHarnessAccountRefused(accountId: string, provider: string, u
 	const key = refusalKey(accountId, provider);
 	const known = refusals.get(key);
 	const until = untilMs && untilMs > at ? untilMs : at + REFUSED_MS;
-	refusals.set(key, { at: Math.max(at, known?.at ?? at), until: Math.max(until, known?.until ?? until) });
+	refusals.set(key, { at: Math.max(at, known?.at ?? at), until: Math.max(until, known?.until ?? until), limitUntil: Math.max(untilMs ?? 0, known?.limitUntil ?? 0) });
 }
 
 /** Until when the account is out after a refusal; null when it is not. */
 export function harnessAccountRefusedUntil(accountId: string, provider: string, now: number = Date.now()): number | null {
 	const until = refusals.get(refusalKey(accountId, provider))?.until;
 	return until !== undefined && until > now ? until : null;
+}
+
+/** Until when the provider named this account's plan as spent; null when it did not. */
+export function harnessLimitRefusedUntil(accountId: string, provider: string, now: number): number | null {
+	const until = refusals.get(refusalKey(accountId, provider))?.limitUntil ?? 0;
+	return until > now ? until : null;
 }
 
 export function isHarnessAccountRefused(accountId: string, provider: string): boolean {

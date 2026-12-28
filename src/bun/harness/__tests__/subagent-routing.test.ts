@@ -39,7 +39,7 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 		chatAccount: null as string | null,
 		opened: [] as [string, string][],
 	};
-	_setHarnessAutoDeps({ accounts: async () => ({ accounts: state.accounts }), models: async (id) => state.models[id] ?? [], reading: (id) => state.readings[id] ?? null });
+	_setHarnessAutoDeps({ accounts: async () => ({ accounts: state.accounts }), models: async (id) => state.models[id] ?? [], reading: (id) => state.readings[id] ?? null, subscription: () => null, excluded: async () => new Set() });
 	const routing = new SubagentRouting({
 		accounts: async () => state.accounts,
 		models: async (id) => state.models[id] ?? [],

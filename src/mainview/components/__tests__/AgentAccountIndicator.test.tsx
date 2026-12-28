@@ -318,12 +318,12 @@ describe("AgentAccountIndicator", () => {
 			const user = userEvent.setup();
 			renderIndicator(agyAgent, { onSelect: vi.fn(), model });
 			await user.click(await screen.findByTestId("agent-account-trigger"));
-			await screen.findByText("95% used");
+			await screen.findByText("100% used");
 		};
 
 		it("warns on a third-party launch when its own window is spent", async () => {
 			await openWith("claude-sonnet-5", [
-				{ id: "3p-5h", usedPercent: 95 },
+				{ id: "3p-5h", usedPercent: 100 },
 				{ id: "gemini-5h", usedPercent: 15 },
 			]);
 			expect(screen.getByText(/this launch will fail/)).toBeTruthy();

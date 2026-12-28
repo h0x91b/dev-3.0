@@ -5,7 +5,8 @@ import * as data from "../../data";
 import * as pty from "../../pty-server";
 import { ptyWsUrl } from "../../pty-server-access";
 import * as agents from "../../agents";
-import { autoRoutingContext, releaseAccountReservation } from "../../account-router";
+import { autoRoutingContext } from "../../account-router";
+import { releaseAutoReservation } from "../../auto-selector";
 import { codexAccountIdForHome, defaultAccountPaths, getActiveClaudeConfigDir } from "../../agent-accounts";
 import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../../../shared/agent-accounts";
 import { chooseTaskCodexConversations, claimCodexChoices, CodexSelectionRefusal, isCodexPane } from "../../codex-task-selection";
@@ -604,7 +605,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					log.warn("Failed to resume extra pane", { taskId: task.id.slice(0, 8), paneIndex: i, error: String(err) });
 					if (reports) reports[i] = { ...reports[i], status: "failed", detail: String(err) };
 				} finally {
-					if (!spawned) releaseAccountReservation(reservationKey);
+					if (!spawned) releaseAutoReservation(reservationKey);
 				}
 			}
 			await restoreWindowSizing();
@@ -615,7 +616,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			 */
 			const discard = async (updates: typeof paneIdUpdates, detail: string, recut: boolean) => {
 				for (const update of updates) {
-					releaseAccountReservation(update.reservationKey);
+					releaseAutoReservation(update.reservationKey);
 					const kill = () => tmux.killPane(update.paneId, { socket }).catch((closeError) => {
 						log.warn("Could not close an unregistered resumed pane", { paneId: update.paneId, error: String(closeError) });
 					});

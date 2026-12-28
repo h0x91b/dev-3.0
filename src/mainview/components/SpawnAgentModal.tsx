@@ -63,7 +63,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 	const [bedrockProfile, setBedrockProfile] = useState<string | null | undefined>(task.bedrockProfile);
 	const [thinkingLevel, setThinkingLevel] = useState<HarnessThinkingLevel | null | undefined>();
 	const nativeChat = agentId === DEV3_AGENT_ID;
-	const accountBlocked = useDev3LaunchBlocked([{ agentId, accountId, configId, harnessThinkingLevel: thinkingLevel }]);
+	const accountBlocked = useDev3LaunchBlocked([{ agentId, accountId, configId, harnessThinkingLevel: thinkingLevel }], project.id);
 	const chatBlocked = accountBlocked;
 	const [spawning, setSpawning] = useState(false);
 	// A double click lands before the disabled state renders; one migration per dialog.

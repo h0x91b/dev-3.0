@@ -91,6 +91,7 @@ const ACCOUNT_REASONS: Record<AccountAsk["code"], (name: string) => string> = {
 	effort: (name) => `the ${name} account they use does not have that effort`,
 	images: () => "the model takes no images",
 	"auto-none": (name) => `no ${name} subscription has the model`,
+	"auto-excluded": (name) => `the ${name} accounts are kept out of Auto`,
 	"auto-no-data": (name) => `the usage of the ${name} accounts is unknown`,
 	"auto-limits": (name) => `every ${name} subscription is at its limit`,
 	failed: (name) => `the ${name} account they use could not be checked`,

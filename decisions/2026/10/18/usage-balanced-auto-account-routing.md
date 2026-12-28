@@ -1,5 +1,8 @@
 # Usage-balanced "Auto" account routing
 
+> **Superseded in part on 2026-12-28** by `decisions/2026/12/28/one-auto-selector.md`: at 90% an account is the last choice, not out, and an
+> unmeasured one is taken only while there is no reading at all.
+
 ## Context
 
 Every launch nobody hand-picked an account for landed on the registry default,

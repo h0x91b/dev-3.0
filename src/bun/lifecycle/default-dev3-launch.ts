@@ -113,7 +113,7 @@ async function settleDev3Auto(adopted: Adopted): Promise<Adopted> {
 	const { agentId, configId, accountId, harnessThinkingLevel } = { ...task, ...event.taskPatch };
 	if (!isDev3Variant({ agentId }) || !isAutoAccountId(accountId)) return adopted;
 	const { routeDev3Launch } = await import("../dev3-launch-accounts");
-	const { variants: [routed] } = await routeDev3Launch([{ agentId, configId, accountId }], { harnessThinkingLevel });
+	const { variants: [routed] } = await routeDev3Launch([{ agentId, configId, accountId }], { harnessThinkingLevel, projectId: task.projectId });
 	return withPatch(adopted, { accountId: routed.accountId, accountPick: routed.accountPick });
 }
 

@@ -34,7 +34,7 @@ function launchName(agents: readonly CodingAgent[], { agentId, configId }: Pick<
 }
 
 /** What a run of `choice` would start on now, before any consent to an API key; kept current with the accounts, null until read. */
-function useLaunchCheck(choice: AutomationAgentChoice): AutomationLaunchCheck | null {
+function useLaunchCheck(choice: AutomationAgentChoice, projectId: string): AutomationLaunchCheck | null {
 	const key = JSON.stringify({ ...choice, apiKeyAccountId: undefined });
 	const [answer, setAnswer] = useState<{ key: string; check: AutomationLaunchCheck } | null>(null);
 	useEffect(() => {
@@ -42,7 +42,7 @@ function useLaunchCheck(choice: AutomationAgentChoice): AutomationLaunchCheck | 
 		const load = () => {
 			const asked = ++latest;
 			Promise.resolve()
-				.then(() => api.request.checkAutomationLaunch({ choice: JSON.parse(key) as AutomationAgentChoice }))
+				.then(() => api.request.checkAutomationLaunch({ choice: JSON.parse(key) as AutomationAgentChoice, projectId }))
 				.then((check) => { if (asked === latest && check) setAnswer({ key, check }); }, () => {});
 		};
 		load();
@@ -51,7 +51,7 @@ function useLaunchCheck(choice: AutomationAgentChoice): AutomationLaunchCheck | 
 			latest = -1;
 			window.removeEventListener("rpc:harnessAccountsChanged", load);
 		};
-	}, [key]);
+	}, [key, projectId]);
 	return answer?.key === key ? answer.check : null;
 }
 
@@ -72,7 +72,7 @@ export default function AutomationAgentField({ saved, choice, onChange, projectI
 	const [availability, setAvailability] = useState<AgentCheckResult[]>([]);
 	const [settings, setSettings] = useState<GlobalSettings | null>(null);
 	const start = settings ? dev3SwitchStart(settings, { coordinator: false }) : undefined;
-	const check = useLaunchCheck(choice);
+	const check = useLaunchCheck(choice, projectId);
 	const mode = automationAgentMode(choice);
 
 	useEffect(() => {

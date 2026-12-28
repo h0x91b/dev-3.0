@@ -17,8 +17,8 @@ vi.resetModules();
 const {
 	NoEligibleAccountError,
 	pickAutoAccount,
-	resetAccountRouterForTests,
 } = await import("../account-router");
+const { _resetAutoSelector } = await import("../auto-selector");
 
 const H = 3_600_000;
 
@@ -64,7 +64,7 @@ function setup(accounts: AgentAccount[], snapshots: AgentRateLimitSnapshot[]): v
 }
 
 beforeEach(() => {
-	resetAccountRouterForTests();
+	_resetAutoSelector();
 	state.settings = {};
 	state.env = {};
 });
@@ -78,7 +78,7 @@ describe("pickAutoAccount", () => {
 	});
 
 	it("never falls back to an API profile", async () => {
-		setup([account("a"), account("api", { auth: "api", identity: null })], [snapshot("a", 95)]);
+		setup([account("a"), account("api", { auth: "api", identity: null })], [snapshot("a", 100)]);
 		await expect(pickAutoAccount({ kind: "claude", reservationKey: "z" })).rejects.toBeInstanceOf(NoEligibleAccountError);
 	});
 });
@@ -114,7 +114,7 @@ function setupAgy(accounts: AgentAccount[], snapshots: AgentRateLimitSnapshot[])
 
 describe("Auto for agy accounts", () => {
 	it("throws, never falling back, when every account is out of room", async () => {
-		setupAgy([agyAccount("a")], [agyDump("a", { "gemini-5h": 97, "gemini-weekly": 30 })]);
+		setupAgy([agyAccount("a")], [agyDump("a", { "gemini-5h": 100, "gemini-weekly": 30 })]);
 		const error = await pickAutoAccount({ kind: "agy", reservationKey: "z" }).catch((e) => e);
 		expect(error).toBeInstanceOf(NoEligibleAccountError);
 		expect((error as InstanceType<typeof NoEligibleAccountError>).earliestResetAt).toBeGreaterThan(Date.now());

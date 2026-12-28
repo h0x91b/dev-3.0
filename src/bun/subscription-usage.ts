@@ -7,8 +7,8 @@
 import { type HarnessUsageReading, spentUntil } from "../shared/harness-usage";
 import { type AgentRateLimitSnapshot, isRateLimitSnapshotRecent, rateLimitActivityAt, rateLimitLoginKey, type RateLimitWindow, windowResetAt, withElapsedResets } from "../shared/rate-limits";
 import { readAllAccountLimits } from "./harness/account-limits";
-import { defaultHarnessAccountsRoot, harnessSubscriptionKeys } from "./harness/accounts";
-import { harnessAccountRefusedUntil } from "./harness/usage-readings";
+import { defaultHarnessAccountsRoot, harnessSubscriptionKeys, registeredHarnessAccountIds } from "./harness/accounts";
+import { harnessAccountRefusedUntil, harnessLimitRefusedUntil } from "./harness/usage-readings";
 
 export interface LoginUsage {
 	login: Pick<AgentRateLimitSnapshot, "source" | "accountId" | "configDir" | "providerId">;
@@ -112,6 +112,13 @@ export function subscriptionReading(accountId: string, provider: string, now: nu
 	const { dev3Agent } = accountUsage(readAllAccountLimits(root), [accountId], now, root);
 	const known = dev3Agent.find((snapshot) => snapshot.accountId === accountId && snapshot.providerId === provider);
 	return known?.windows.length ? { capturedAt: known.capturedAt, windows: known.windows } : null;
+}
+
+/** Until when a provider said, to any dev3 Agent account signed in to it, that a subscription is spent; null when it did not. */
+export function subscriptionRefusedUntil(source: string, subscription: string, now: number, root: string = defaultHarnessAccountsRoot()): number | null {
+	const until = registeredHarnessAccountIds(root).flatMap((id) => Object.entries(harnessSubscriptionKeys(root, id)).flatMap(([provider, key]) =>
+		(key === subscription && (provider === "anthropic" ? "claude" : "codex") === source ? [harnessLimitRefusedUntil(id, provider, now) ?? 0] : [])));
+	return Math.max(0, ...until) || null;
 }
 
 /** Until when a subscription is known to be out, by its last reading or a refusal; null when nothing says so. */

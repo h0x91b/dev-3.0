@@ -202,7 +202,7 @@ function blockedRun(scheduledFor: Date, error: AutomationBlockedError): Automati
 async function fireAutomation(project: Project, automation: Automation, scheduledFor: Date): Promise<{ run: AutomationRun; defaultAccountId?: string }> {
 	const firedAt = new Date().toISOString();
 	try {
-		const { result: task, dev3, defaultAccountId } = await launchAutomation(automation, (variant) => createAutomationTask(project, automation, variant));
+		const { result: task, dev3, defaultAccountId } = await launchAutomation(automation, project.id, (variant) => createAutomationTask(project, automation, variant));
 		log.info("Automation fired", {
 			automationId: automation.id.slice(0, 8),
 			name: automation.name,
