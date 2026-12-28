@@ -10,7 +10,7 @@ import HarnessConversationView from "../../components/HarnessConversationView";
 import { ConfirmHost } from "../../confirm";
 import { I18nProvider } from "../../i18n";
 import { TopicsPanel } from "../../task-panels/topics-panel";
-import { _resetDiscussionStore } from "../discussion-store";
+import { _resetDiscussionStore, keepReplyDraft } from "../discussion-store";
 import { _resetPickDrafts } from "../question-answer";
 import { forgetReplyCommentDrafts } from "../ReplyComments";
 import { _resetTopicStore, setCoordinatorQuestions } from "../topic-store";
@@ -297,6 +297,19 @@ describe("a discussion's card", () => {
 		expect(field).toHaveValue("");
 		expect(field).not.toHaveAttribute("readonly");
 		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps words another window saved while a reply was on its way", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		let deliver = () => {};
+		request.replyHarnessDiscussion.mockImplementationOnce(() => new Promise((done) => (deliver = () => done({ ok: true }))));
+		const field = screen.getByTestId("harness-discussion-field");
+		await user.type(field, "First{Enter}");
+		act(() => keepReplyDraft("t1", "d-1", "From another window"));
+		await act(async () => deliver());
+		await waitFor(() => expect(field).not.toHaveAttribute("readonly"));
+		expect(field).toHaveValue("From another window");
 	});
 
 	it("removes a thread only after a second, deliberate press, and leaves nothing of it", async () => {

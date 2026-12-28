@@ -184,7 +184,7 @@ export function focusStaysIn(card: Element | null | undefined): boolean {
 }
 
 /** The field a discussion is written in: Enter sends where there is a keyboard, and what was typed stays after a failure. */
-export function DiscussionForm({ text, sending = false, onChange, onSend, error, onError, onCancel, onGrow, fieldRef, placeholder }: { text: string; /** A send of these words is under way, maybe one that an earlier form of this thread began. */ sending?: boolean; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; /** Why the last send failed. */ error: string | null; onError: (error: string | null) => void; onCancel?: () => void; /** The field got taller while being typed in. */ onGrow: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
+export function DiscussionForm({ text, sending = false, onChange, onSend, error, onError, onCancel, onReveal, fieldRef, placeholder }: { text: string; /** A send of these words is under way, maybe one that an earlier form of this thread began. */ sending?: boolean; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; /** Why the last send failed. */ error: string | null; onError: (error: string | null) => void; onCancel?: () => void; /** Brings the whole card on screen: the user sends from it. */ onReveal: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
 	const t = useT();
 	const [busy, setBusy] = useState(false);
 	const inFlight = useRef(false);
@@ -192,15 +192,11 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, error,
 	const errorId = useId();
 	const box = useRef<HTMLDivElement>(null);
 	const fittedWidth = useRef(0);
-	const frame = useRef(0);
-	const grew = useRef(onGrow);
-	grew.current = onGrow;
 	const textScale = useChatTextScale();
 	const fit = useCallback(() => {
 		const node = fieldRef.current;
 		const wrap = box.current;
 		if (!node || !wrap) return;
-		const before = node.offsetHeight;
 		// The box keeps its height meanwhile, or the message list would grow and lose its scroll position.
 		wrap.style.height = `${wrap.offsetHeight}px`;
 		// A scrollbar at the temporary height would wrap a line more and leave an empty row.
@@ -211,12 +207,8 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, error,
 		if (height) node.style.height = `${height}px`;
 		wrap.style.height = "";
 		fittedWidth.current = node.clientWidth;
-		if (node.offsetHeight <= before || document.activeElement !== node) return;
-		cancelAnimationFrame(frame.current);
-		frame.current = requestAnimationFrame(() => grew.current());
 	}, [fieldRef]);
 	useLayoutEffect(fit, [text, textScale, fit]);
-	useEffect(() => () => cancelAnimationFrame(frame.current), []);
 	// The card is laid out narrow and widened afterwards: the words wrap anew.
 	useEffect(() => {
 		const node = fieldRef.current;
@@ -240,6 +232,7 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, error,
 		inFlight.current = true;
 		setBusy(true);
 		onError(null);
+		onReveal();
 		try {
 			await onSend(own);
 			if (!isTouchPrimary() && focusStaysIn(box.current)) fieldRef.current?.focus({ preventScroll: true });
@@ -310,11 +303,11 @@ interface DiscussionCardProps {
 	onResolve: (resolved: boolean) => Promise<void>;
 	onRemove: () => Promise<void>;
 	onRetry: (messageId: string) => Promise<void>;
-	onGrow: () => void;
+	onReveal: () => void;
 }
 
 /** One thread: its messages with the newest in view, a follow-up, Resolve, and the removal that cannot be undone. */
-export function DiscussionCard({ cardRef, discussion, projectId, taskId, active, writable, lost, onDraft, onActive, onFold, onSend, onResolve, onRemove, onRetry, onGrow }: DiscussionCardProps) {
+export function DiscussionCard({ cardRef, discussion, projectId, taskId, active, writable, lost, onDraft, onActive, onFold, onSend, onResolve, onRemove, onRetry, onReveal }: DiscussionCardProps) {
 	const t = useT();
 	const text = useSyncExternalStore(subscribeDrafts, () => replyDraftOf(taskId, discussion.id)?.text ?? "");
 	const sending = useSyncExternalStore(subscribeDrafts, () => cardBusy(taskId, discussion.id));
@@ -339,11 +332,6 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 	useReadWhenSeen(answer, projectId, taskId, discussion);
 	// The newest message is the one to read: a long thread opens on it.
 	const { scrolls, handlers } = useListEnd(list, messages.filter((message) => message.from === "user").length, `${messages.length + written.length} ${messages[messages.length - 1]?.state ?? ""}`, written.length > 0);
-	// A card at its cap takes a new message without growing.
-	useEffect(() => {
-		const frame = requestAnimationFrame(onGrow);
-		return () => cancelAnimationFrame(frame);
-	}, [messages.length, onGrow]);
 	const run = async (action: () => Promise<void>) => {
 		if (busy) return;
 		setBusy(true);
@@ -398,7 +386,7 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 					onError={(reason) => setCardFailure(taskId, discussion.id, reason)}
 					placeholder={t("harness.discussionReplyPlaceholder")}
 					onChange={onDraft}
-					onGrow={onGrow}
+					onReveal={onReveal}
 					onSend={async (words) => {
 						const sent = replyDraftOf(taskId, discussion.id)?.messageId;
 						setCardBusy(taskId, discussion.id, true);
