@@ -237,7 +237,7 @@ export async function flushUnsentText(): Promise<void> {
 
 /** Boxes whose text is not on disk and should be by now. */
 export function unsavedKeys(now = Date.now()): UnsentKey[] {
-	return [...slots].flatMap(([key, slot]) => (slot.failed || ((slot.dirty || slot.saving) && now - slot.dirtySince > LATE_MS) ? [key] : []));
+	return [...slots].flatMap(([key, slot]) => (slot.failed || (slot.held && slot.dirty) || ((slot.dirty || slot.saving) && now - slot.dirtySince > LATE_MS) ? [key] : []));
 }
 
 // Attachments go up once, before the first value that names them.

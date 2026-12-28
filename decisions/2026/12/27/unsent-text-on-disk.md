@@ -19,7 +19,7 @@ an update lost it. The user decided it must survive.
 - **Sent text.** The send itself names its box and an id. As the host takes the message it cuts the words from disk and
   keeps the id with a hash of the words, never the words. A save still on its way names the same id and is cut too.
   The send also names the revision its page last saw. What another window wrote after it is cut only when it is an exact
-  copy of what was sent; anything more ("Firstly" after "First", one more picture) is that window's own and stays whole.
+  copy of what was sent; anything more ("Firstly" after "First") is that window's own and stays whole.
   A page whose box took another window's text during a send does not save that box until the send is over, or dev3 would
   cut that save as the sent words typed on.
 - **Moves between boxes** (draft and stash) write the new place first. A kill between the two leaves the text twice, never
