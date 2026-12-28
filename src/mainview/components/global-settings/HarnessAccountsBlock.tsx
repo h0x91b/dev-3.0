@@ -160,10 +160,10 @@ function AccountRow({
 						event.stopPropagation();
 						onAddSignIn();
 					}}
-					aria-label={t("harnessAccounts.addSignInFor", { label })}
+					aria-label={t("harnessAccounts.connectProviderFor", { label })}
 					className={`text-accent hover:text-accent-emphasis text-xs hover:bg-elevated-hover px-1.5 py-0.5 rounded ${PRESS}`}
 				>
-					{t("harnessAccounts.addSignIn")}
+					{t("harnessAccounts.connectProvider")}
 				</button>
 				<button
 					type="button"

@@ -122,7 +122,7 @@ interface UnroutedNotesProps {
 	accounts: readonly HarnessComposerAccount[];
 	/** The model the accounts lack a way to; without it none is `without`. */
 	model?: { label: string; provider: string } | null;
-	/** Opens the sign-in that would make the account serve the model. */
+	/** Opens sign-in for an account that is signed out. */
 	onSignIn: (account: HarnessComposerAccount) => void;
 }
 
@@ -153,9 +153,9 @@ export function HarnessUnroutedNotes({ unrouted, accounts, model, onSignIn }: Un
 								{reason === "signed-out" ? t("harness.accountRowSignedOut") : twin ? t("harness.accountOffersOnBedrock", { model: twin.name }) : reason === "no-sign-in" ? t("harness.withoutSignIn", { provider }) : t("harness.withoutModel", { model: model.label })}
 							</span>
 						</span>
-						{reason !== "no-model" && (
+						{reason === "signed-out" && (
 							<button type="button" onClick={() => onSignIn(account)} className={NOTE_BUTTON} data-testid="harness-account-without-fix">
-								{t(reason === "signed-out" ? "launch.dev3SignIn" : "harnessAccounts.addSignIn")}
+								{t("launch.dev3SignIn")}
 							</button>
 						)}
 					</div>
