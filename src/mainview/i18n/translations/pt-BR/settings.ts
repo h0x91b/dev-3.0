@@ -242,7 +242,7 @@ const settings = {
 	"settings.terminalLineLimit": "Limitar o comprimento da linha do terminal",
 	"settings.terminalLineLimitDesc": "Em telas largas, o terminal tem no máximo 130 caracteres de largura, para que linhas longas continuem legíveis. Desativado: largura total em todas as tarefas. Uma tarefa com painéis lado a lado em qualquer aba sempre usa a largura total.",
 	"settings.codexFullScreen": "Codex em tela cheia",
-	"settings.codexFullScreenDesc": "O Codex recolhe cada turno concluído em uma linha; clique nela para ver os comandos. Desativado: o Codex imprime tudo no histórico do terminal e os turnos ficam expandidos. Vale a partir do próximo início ou retomada de uma sessão do Codex.",
+	"settings.codexFullScreenDesc": "O Codex recolhe cada turno concluído em uma linha; clique nela para ver os comandos. Desativado: o Codex imprime tudo no histórico do terminal, onde a busca do terminal encontra tudo, e os turnos ficam expandidos. Vale a partir do próximo início ou retomada de uma sessão do Codex.",
 	"settings.dimInactivePanes": "Escurecer painéis inativos",
 	"settings.dimInactivePanesDesc": "Escurece todos os painéis divididos, exceto aquele em que você está digitando, para o painel em foco se destacar. Só em terminais tmux.",
 	"settings.paneTitles": "Barras de título dos painéis",

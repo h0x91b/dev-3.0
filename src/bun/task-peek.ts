@@ -185,9 +185,11 @@ async function tmuxPeek(task: Task, params: TaskPeekParams, observedAt: string):
 	// Capture WITH colour (`escapes`) so a dimmed ghost autosuggestion can be told
 	// apart from real unsent input; `dropFaintText` removes it before the tail is
 	// stripped to plain text. See `dropFaintText` in `shared/task-peek`.
+	// Under a full-screen agent the scrollback is what was there before it started: dev3's own launch command.
+	const fullScreen = rows[chosen.index - 1].alternateScreen;
 	const captured = await tmux.capturePane({
 		target: chosen.paneId,
-		startLine: CAPTURE_SCROLLBACK_START_LINE,
+		startLine: fullScreen ? 0 : CAPTURE_SCROLLBACK_START_LINE,
 		escapes: true,
 		socket,
 	});

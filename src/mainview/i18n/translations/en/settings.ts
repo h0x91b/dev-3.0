@@ -242,7 +242,7 @@ const settings = {
 	"settings.terminalLineLimit": "Limit terminal line length",
 	"settings.terminalLineLimitDesc": "On wide screens the terminal is at most 130 characters wide, so long lines stay readable. Off: the full width in all tasks. A task with panes side by side in any tab always uses the full width.",
 	"settings.codexFullScreen": "Full-screen Codex",
-	"settings.codexFullScreenDesc": "Codex folds each finished turn to one line; click the line to see its commands. Off: Codex prints everything into the terminal history, and turns stay unfolded. Applies the next time a Codex session starts or resumes.",
+	"settings.codexFullScreenDesc": "Codex folds each finished turn to one line; click the line to see its commands. Off: Codex prints everything into the terminal history, where terminal search finds all of it, and turns stay unfolded. Applies the next time a Codex session starts or resumes.",
 	"settings.dimInactivePanes": "Dim inactive panes",
 	"settings.dimInactivePanesDesc": "Darken every split except the one you are typing in, so the focused pane stands out. tmux terminals only.",
 	"settings.paneTitles": "Pane title bars",
