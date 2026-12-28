@@ -185,7 +185,7 @@ describe("replying to a question", () => {
 		expect(within(card("d-2")).queryByTestId("question-source")).toBeNull();
 		expect(within(card("d-1")).getByTestId("question-recorded")).toBeInTheDocument();
 		await user.click(within(card("d-1")).getByTestId("question-source"));
-		await waitFor(() => expect(card("d-2")).toHaveFocus());
+		await waitFor(() => expect(within(card("d-2")).getByTestId("topic-field")).toHaveFocus());
 	});
 
 	const several = (): HarnessQuestions => ({ open: [question(), question({ id: "q2", toolCallId: "c2", options: ["Write them", "Later"] }), question({ id: "q3", toolCallId: "c3", options: ["Ship it", "Hold"] })], settled: [] });
@@ -560,7 +560,7 @@ describe("the list", () => {
 		await waitFor(() => expect(field("d-1")).toHaveValue("Mine\nTheirs"));
 		await waitFor(() => expect(field("d-1")).toHaveFocus());
 		act(() => openTopic("t1", "d-2"));
-		await waitFor(() => expect(card("d-1")).toHaveFocus());
+		await waitFor(() => expect(within(card("d-1")).getByTestId("topic-field")).toHaveFocus());
 	});
 
 	it("lines up For you by when the turn came to the user: a topic that comes back goes last", async () => {

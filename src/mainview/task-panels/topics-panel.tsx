@@ -3,7 +3,7 @@ import { answerWithoutNote, type HarnessSettledQuestion } from "../../shared/har
 import { discussionWaits, type FinishedTopicsCursor, type HarnessDiscussion, type TopicTurn } from "../../shared/harness-discussions";
 import { plainRefs } from "../../shared/task-refs";
 import { comparePriority, getTaskTitle, type Task } from "../../shared/types";
-import { isThread, replyDraftOf, subscribeReplyDrafts, topicDraftKey } from "../harness/discussion-store";
+import { isThread, replyDraftOf, subscribeDrafts, topicDraftKey } from "../harness/discussion-store";
 import { TaskMediaContext, useTaskMedia } from "../harness/reply-media";
 import { clockDated } from "../harness/StreamRow";
 import { TOUCH_TARGET } from "../harness/touch-target";
@@ -522,7 +522,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 function FinishedRow({ topic, tasks, projectId, taskId, onOpen }: { topic: Topic; tasks: readonly Task[]; projectId: string; taskId: string; onOpen: (row: Element) => void }) {
 	const t = useT();
 	const [locale] = useLocale();
-	const draft = useSyncExternalStore(subscribeReplyDrafts, () => !!replyDraftOf(taskId, topicDraftKey(topic.key, topic.discussion))?.text.trim());
+	const draft = useSyncExternalStore(subscribeDrafts, () => !!replyDraftOf(taskId, topicDraftKey(topic.key, topic.discussion))?.text.trim());
 	const unread = !!topic.discussion && finishedUnread(taskId, topic.discussion);
 	const seq = topic.discussion?.taskSeq;
 	const task = seq === undefined ? undefined : tasks.find((each) => each.projectId === projectId && each.seq === seq);
