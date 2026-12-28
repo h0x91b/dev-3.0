@@ -1,5 +1,7 @@
 # Auto is a saved default for dev3 Agent, kept in the settings beside the account registry
 
+> Auto here is the account, not a permission mode. The mode a new task starts in is settled in `decisions/2026/12/28/new-dev3-tasks-start-in-bypass.md`.
+
 ## Context
 
 The launch dialog offered Auto (by usage) for dev3 Agent, Settings did not. The default account lived only in the dev3 account registry (`harness-accounts/accounts.json`), whose `defaultId` must name a real account.

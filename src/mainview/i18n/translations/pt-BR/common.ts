@@ -631,6 +631,7 @@ const common = {
 	"sidebar.unknownProject": "Projeto desconhecido",
 	// Readiness-tier headers (built-in tiers; custom columns keep their own name)
 	"sidebar.tier.needsYou": "Precisam de você",
+	"sidebar.tier.working": "Trabalhando",
 	"sidebar.tier.waiting": "Em espera",
 	// Compact per-card status labels (statuses merge within a tier, so each card names its kind)
 

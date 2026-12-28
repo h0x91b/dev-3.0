@@ -2,6 +2,7 @@
 // Uses fetch() instead of gtag.js because WKWebView blocks external
 // script loading from the views:// custom protocol.
 
+import { isBenignError } from "./benign-errors";
 import type { CodingAgent, TelemetryProfile } from "../shared/types";
 import { findAgentConfig } from "../shared/agent-live-models";
 import { BUILD_COMMIT } from "../shared/build-info.generated";
@@ -566,6 +567,7 @@ function setupErrorTracking(): void {
 	// The local log gets the untouched text — it never leaves the machine and is
 	// what makes a bug report useful. Only the GA copy is redacted.
 	window.addEventListener("error", (event) => {
+		if (isBenignError(event.message)) return;
 		const file = extractFilename(event.filename);
 		const description = `${event.message} at ${file}:${event.lineno}:${event.colno}`;
 		trackEvent("app_exception", {

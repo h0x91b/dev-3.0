@@ -71,6 +71,7 @@ import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { deliveryOf, trackDelivery } from "../harness-deliveries";
 import { wakeIfHibernated } from "./tmux-pty/task-state";
 import { isScratchPlaceholderDescription } from "../board-operations/task-metadata";
+import { firstWords } from "../first-words";
 
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
 export function harnessTaskTakesMessages(task: Task): boolean {
@@ -989,7 +990,7 @@ export const harnessConversationHandlers = {
 		if (!harnessTaskTakesMessages(task) || task.draft) throw new Error(`A dev3 task in ${task.status} cannot be restarted`);
 		assertTaskWorkspacePresent(project, task.worktreePath, task);
 		// A scratch task restarts empty, as it launched (review 2585 W2).
-		await conversations.restart(project, task, task.quietStart || isScratchPlaceholderDescription(task.description) ? "" : task.description);
+		await conversations.restart(project, task, isScratchPlaceholderDescription(task.description) ? "" : await firstWords(task));
 		return data.getTask(project, task.id);
 	},
 	async compactHarnessConversation(params: { projectId: string; taskId: string; instructions: string; sendId?: string; draft?: UnsentSend }) {

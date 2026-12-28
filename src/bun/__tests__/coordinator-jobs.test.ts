@@ -1,5 +1,5 @@
+import { rmSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import type { GivenJob } from "../../shared/coordinator-jobs";
 import type { Task } from "../../shared/types";
 import { type Board, createBoard, makeTask } from "./board-operations-harness";
 
@@ -7,10 +7,12 @@ vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWin
 vi.mock("bun:ffi", () => ({ dlopen: vi.fn(), FFIType: {} }));
 const blocked = vi.hoisted(() => ({ why: null as string | null }));
 vi.mock("../coordinator-dev3-readiness", () => ({ readCoordinatorDev3Block: async () => blocked.why }));
-const chat = vi.hoisted(() => ({ open: [] as object[], commands: [] as object[] }));
+const chat = vi.hoisted(() => ({ open: [] as object[], commands: [] as object[], messages: [] as object[] }));
+const sent = vi.hoisted(() => [] as { taskId: string; text: string; id?: string; origin?: unknown }[]);
 vi.mock("../rpc-handlers/harness-conversation", async (original) => ({
 	...(await original<typeof import("../rpc-handlers/harness-conversation")>()),
-	jobConversation: async () => ({ messages: [], runStats: {}, runStarts: {}, approval: null, queued: 0, questions: { open: chat.open }, commands: { active: chat.commands, results: [] } }),
+	enqueueHarnessPrompt: async (task: { id: string }, text: string, options: { id?: string; origin?: unknown }) => (sent.push({ taskId: task.id, text, ...options }), { id: "sent" }),
+	jobConversation: async () => ({ messages: chat.messages, runStats: {}, runStarts: {}, approval: null, queued: 0, questions: { open: chat.open }, commands: { active: chat.commands, results: [] } }),
 }));
 const launched = vi.hoisted(() => [] as { taskId: string; targetStatus: string }[]);
 vi.mock("../rpc-handlers/task-lifecycle", async (original) => ({
@@ -26,7 +28,9 @@ vi.mock("../rpc-handlers/task-lifecycle", async (original) => ({
 
 const originalHome = process.env.HOME;
 let board: Board | null = null;
-let give: (ask: string) => Promise<GivenJob>;
+type Ids = { projectId: string; taskId: string };
+/** What a coordinator does with a job: the first call opens it. */
+let give: (ask: string) => Promise<{ coordinator: Ids; job: Ids }>;
 let tasks: () => Promise<Task[]>;
 
 // One board for all: `importOriginal` keeps the storage of the first one.
@@ -34,11 +38,15 @@ beforeAll(async () => {
 	board = await createBoard({ tasks: [makeTask({ id: "plain", seq: 1, title: "Other work", status: "todo" })] });
 	(await import("../harness-visibility")).setOwnHarnessEnabled(true);
 	const data = await import("../data");
-	const { giveJob } = await import("../coordinator-jobs");
-	give = (ask) => giveJob({ projectId: "proj-1", ask, coordinatorTitle: "Quotes: coordinator" });
+	const { askCoordinator, startAskedJob } = await import("../coordinator-jobs");
+	give = async (ask) => {
+		const coordinator = await askCoordinator({ projectId: "proj-1", ask, coordinatorTitle: "Quotes: coordinator" });
+		await startAskedJob(coordinator, { words: ask, job: ask });
+		return { coordinator, job: { projectId: "proj-1", taskId: (await tasks()).find((task) => task.coordinatorJob && task.description === ask)!.id } };
+	};
 	tasks = async () => data.loadTasks(await data.getProject("proj-1"));
 });
-beforeEach(() => void (launched.length = 0));
+beforeEach(() => void (launched.length = sent.length = 0));
 afterAll(async () => {
 	await vi.dynamicImportSettled();
 	board?.cleanup();
@@ -46,16 +54,34 @@ afterAll(async () => {
 });
 
 // Twice the click must not be twice the work, or a second coordinator over the same folder.
-it("runs a job once, below one coordinator that gets no message", async () => {
-	const [first, again] = await Promise.all([give("Compare the offers"), give("Compare the offers")]);
-	const next = await give("Write to Cedar");
+it("gives the words to one coordinator once, and leaves the job to it", async () => {
+	const { askCoordinator } = await import("../coordinator-jobs");
+	const ask = (words: string) => askCoordinator({ projectId: "proj-1", ask: words, coordinatorTitle: "Quotes: coordinator" });
+	const [first, again] = await Promise.all([ask("Compare the offers"), ask("Compare the offers")]);
 
 	expect(again).toEqual(first);
-	expect(next.coordinator).toEqual(first.coordinator);
-	const all = await tasks();
-	expect(all).toHaveLength(4);
-	expect(all.find((task) => task.id === first.coordinator?.taskId)).toMatchObject({ taskType: "coordinator", quietStart: true, status: "in-progress" });
-	expect(launched.filter(({ targetStatus }) => targetStatus === "in-progress").map(({ taskId }) => taskId)).toEqual([first.job.taskId, next.job.taskId]);
+	expect((await tasks()).filter((task) => task.id !== "plain")).toEqual([expect.objectContaining({ id: first.taskId, taskType: "coordinator", quietStart: true, description: "Compare the offers", status: "in-progress" })]);
+	expect(launched).toEqual([{ taskId: first.taskId, targetStatus: "in-progress" }]);
+	expect(await ask("What is this about?")).toEqual(first);
+	expect(sent).toEqual([{ taskId: first.taskId, text: "What is this about?", origin: "user" }]);
+});
+
+// Without it the coordinator never answers; as the user's own words it could start jobs by itself.
+it("wakes the coordinator with a finished job's answer, under one id and as the task's message", async () => {
+	const data = await import("../data");
+	const { jobsMoved } = await import("../coordinator-card");
+	const { coordinator, job } = await give("Compare the paper prices");
+	await jobsMoved(job);
+	expect(sent.filter(({ id }) => id)).toEqual([]);
+	chat.messages = [{ id: "m1", role: "assistant", blocks: [{ kind: "text", text: "Birch is the cheapest." }] }];
+	chat.open = [{ id: "q1" }];
+	await jobsMoved(job);
+	expect(sent.filter(({ id }) => id)).toEqual([]);
+	chat.open = [];
+	await jobsMoved(job);
+	chat.messages = [];
+	expect(sent.filter(({ id }) => id)).toEqual([expect.objectContaining({ taskId: coordinator.taskId, id: `job-result-${job.taskId}`, text: expect.stringContaining("Birch is the cheapest."), origin: expect.objectContaining({ kind: "agent-message" }) })]);
+	await data.updateTask(await data.getProject("proj-1"), job.taskId, { status: "completed" });
 });
 
 it("starts a job moved back to To Do only from its own card, and never another task", async () => {
@@ -65,7 +91,7 @@ it("starts a job moved back to To Do only from its own card, and never another t
 	await data.updateTask(await data.getProject("proj-1"), job.taskId, { status: "todo" });
 	launched.length = 0;
 
-	expect((await coordinatorJobs(coordinator!))?.find(({ taskId }) => taskId === job.taskId)).toMatchObject({ state: "new", startable: true });
+	expect((await coordinatorJobs(coordinator))?.find(({ taskId }) => taskId === job.taskId)).toMatchObject({ state: "new", startable: true });
 	await expect(startJob({ projectId: "proj-1", taskId: "plain" })).rejects.toThrow();
 	expect(launched).toEqual([]);
 	await startJob(job);
@@ -92,28 +118,37 @@ it("lets the next job in the same folder begin only once the first is done with 
 	expect(launched.filter(({ taskId }) => taskId === second.job.taskId)).toHaveLength(1);
 });
 
-// The folder holds the only copy, so a loose default must not reach it.
-it("asks before changes where the project says so, whatever the default is", async () => {
+it("starts a coordinator and its jobs in Bypass without a choice, and in the mode picked in Settings", async () => {
 	const data = await import("../data");
-	await data.updateProject("proj-1", { askBeforeChanges: true });
 	const { startAskedJob } = await import("../coordinator-jobs");
 	for (const task of await tasks()) if (task.coordinatorJob || task.taskType === "coordinator") await data.updateTask(await data.getProject("proj-1"), task.id, { status: "completed" });
 	const { coordinator, job } = await give("Fix the price list");
-	await startAskedJob(coordinator!, { words: "yes", job: "Now write to each supplier" });
+	await startAskedJob(coordinator, { words: "yes", job: "Now write to each supplier" });
 
 	const all = await tasks();
 	const mode = (id?: string) => all.find((task) => task.id === id)?.configId;
-	expect([mode(coordinator?.taskId), mode(job.taskId)]).toEqual(["dev3-ask-changes", "dev3-ask-changes"]);
+	expect([mode(coordinator.taskId), mode(job.taskId)]).toEqual(["dev3-never-ask", "dev3-never-ask"]);
 	const second = all.find((task) => task.description === "Now write to each supplier");
-	expect(second).toMatchObject({ status: "todo", coordinatorJobWaits: true, origin: { taskId: coordinator?.taskId } });
+	expect(second).toMatchObject({ status: "todo", coordinatorJobWaits: true, origin: { taskId: coordinator.taskId } });
 	await data.deleteTask(await data.getProject("proj-1"), second!.id);
+
+	const settingsFile = `${(await import("../paths")).DEV3_HOME}/settings.json`;
+	const { forgetSettingsInMemory } = await import("../settings-memory");
+	const { startJob } = await import("../coordinator-jobs");
+	writeFileSync(settingsFile, JSON.stringify({ defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes" }));
+	forgetSettingsInMemory();
+	await data.updateTask(await data.getProject("proj-1"), job.taskId, { status: "todo" });
+	await startJob(job);
+	rmSync(settingsFile);
+	forgetSettingsInMemory();
+	expect((await tasks()).find((task) => task.id === job.taskId)?.configId).toBe("dev3-ask-changes");
 });
 
 it("closes a job for its seen result only when nothing of the user's or the agent's is open, and never another task", async () => {
 	const data = await import("../data");
 	const { seeJob } = await import("../coordinator-jobs");
 	const project = await data.getProject("proj-1");
-	const job = (await tasks()).find((task) => task.description === "Fix the price list")!;
+	const job = (await tasks()).find((task) => task.coordinatorJob && task.description === "Fix the price list")!;
 	const see = async (taskId: string, unsent: boolean) => {
 		await data.updateTask(project, taskId, { status: "review-by-user" });
 		await seeJob({ projectId: "proj-1", taskId, unsent });
@@ -136,8 +171,9 @@ it("still runs the job when no coordinator can", async () => {
 	const project = await data.getProject("proj-1");
 	for (const task of await tasks()) if (task.taskType === "coordinator") await data.updateTask(project, task.id, { status: "completed" });
 	blocked.why = "no-account";
-	const given = await give("Count the boxes");
+	const { askCoordinator } = await import("../coordinator-jobs");
+	const { taskId } = await askCoordinator({ projectId: "proj-1", ask: "Count the boxes", coordinatorTitle: "Quotes: coordinator" });
 
-	expect(given.coordinator).toBeNull();
-	expect((await tasks()).find((task) => task.id === given.job.taskId)).toMatchObject({ description: "Count the boxes", status: "in-progress" });
+	expect((await tasks()).find((task) => task.id === taskId)).toMatchObject({ description: "Count the boxes", status: "in-progress" });
+	expect((await tasks()).find((task) => task.id === taskId)?.taskType).not.toBe("coordinator");
 });

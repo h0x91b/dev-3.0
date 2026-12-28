@@ -5,7 +5,7 @@ import { type ExternalSenderRequester, isExternalSenderRequester } from "../../s
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchTimes, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
 import { coordinatorDev3Default, coordinatorStartDefault, dev3Start } from "../../shared/coordinator-launch";
 import { withoutHiddenLogin } from "../../shared/agent-live-models";
-import { askingWhereSet, DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { noticeLaunchLimitPassed } from "../launch-limit-notice";
@@ -464,8 +464,7 @@ export async function requestAgentLaunchApproval(opts: {
 	// A coordinator starts on its own setting, whether or not anybody watches the dialog.
 	const coordinatorChoice = !opts.suggested && isCoordinatorTask(task) ? await coordinatorStart(task) : null;
 	const named = (opts.suggested ? await heldToForeignMode(task, opts.suggested) : coordinatorChoice) ?? storedForeignChoice(task);
-	const start = named ?? await askFirstStart(opts.project, task);
-	const suggested = start && askingWhereSet(await onSettingsAccount(task, start), opts.project);
+	const suggested = named && await onSettingsAccount(task, named);
 	if (isExternalSenderRequester(requester) && opts.launcherNote) {
 		throw new Error("--handoff-file does not apply with --as-sender: a sender's launch gets no handoff note.");
 	}
@@ -482,7 +481,7 @@ export async function requestAgentLaunchApproval(opts: {
 		// An auto-approval with no client watching carries no launch choice at all —
 		// one default variant, and the inherited priority must still apply, so it is
 		// resolved here, not in the dialog.
-		choice = answer.launch ?? { variants: [(opts.project.askBeforeChanges && suggested) || { agentId: null, configId: null }] };
+		choice = answer.launch ?? { variants: [{ agentId: null, configId: null }] };
 		limitPassed = answer.limitPassed === true;
 	}
 	return performApprovedLaunch(opts, choice, defaultPriority, limitPassed);
@@ -501,13 +500,6 @@ async function heldToForeignMode(task: Task, suggested: LaunchVariant): Promise<
 	const settings = await loadSettings();
 	const held = parseDev3ConfigId(storedDev3Config(task) ?? (isCoordinatorTask(task) ? coordinatorDev3Default(settings, true) : savedDev3Config(settings)));
 	return held ? { ...suggested, configId: dev3ConfigId(held.mode, wanted.model) } : suggested;
-}
-
-/** In a project that asks before changes, a start nobody named must not fall back to a looser default. */
-async function askFirstStart(project: Project, task: Task): Promise<LaunchVariant | null> {
-	if (!project.askBeforeChanges || isCoordinatorTask(task)) return null;
-	const start = launchDefault(await loadSettings(), isOwnHarnessEnabled());
-	return start.agentId === DEV3_AGENT_ID ? start : null;
 }
 
 /** A dev3 start with no account of its own takes the one set in Settings, watched or not; a chat being reopened keeps its account. */

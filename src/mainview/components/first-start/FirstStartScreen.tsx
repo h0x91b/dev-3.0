@@ -7,7 +7,7 @@ import { HarnessIcon } from "../../harness/HarnessIcon";
 import { useHarnessSignIn } from "../../harness/use-harness-sign-in";
 import { useT, type TFunction, type TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
-import type { AppAction, Route } from "../../state";
+import { type AppAction, getTaskOpenMode, type Route, taskOpenRoute } from "../../state";
 import SignInChoiceButton from "../global-settings/SignInChoiceButton";
 import { SignInProviderMark } from "../global-settings/SignInProviderMark";
 import AiNeedsDialog from "./AiNeedsDialog";
@@ -18,7 +18,7 @@ import { setFirstStartOpen } from "./open-store";
 type Step = "shown" | "ai" | "folder" | "started" | "start_failed" | "skipped" | "own_projects" | "sample_code" | "sample_files" | "example";
 const track = (step: Step) => trackEvent("first_start", { step });
 
-const EXAMPLES = ["documents", "research", "video", "data", "code"] as const;
+const EXAMPLES = ["question", "documents", "research", "video", "data", "code"] as const;
 const LINK = "inline-flex items-center min-h-[44px] md:min-h-[32px] text-accent text-sm font-medium rounded-md hover:text-accent-emphasis hover:underline underline-offset-2 disabled:opacity-50";
 const PRIMARY = "inline-flex items-center justify-center gap-2 px-6 min-h-[44px] md:min-h-[40px] rounded-xl bg-accent-fill text-white text-sm font-semibold hover:bg-accent-fill-hover transition-[background-color,transform] active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed";
 const SECONDARY = "secondary-lift inline-flex items-center justify-center gap-2 px-4 min-h-[44px] md:min-h-[38px] bg-raised border border-edge rounded-xl text-fg text-sm font-medium hover:border-edge-active transition-colors";
@@ -153,13 +153,13 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 		}
 		track("started");
 		dispatch({ type: "addProject", project: result.project });
-		navigate({ screen: "task", ...(result.given.coordinator ?? result.given.job) });
+		navigate(taskOpenRoute(result.taskId, result.project.id, getTaskOpenMode(), false));
 	}
 
 	const example = (id: (typeof EXAMPLES)[number]) => t(`firstStart.example.${id}.ask`);
 	// A click may replace an example, never a word of theirs.
 	const examplesShown = !ask.trim() || EXAMPLES.some((id) => example(id) === ask);
-	const how = !folder ? null : folder.kind === "repo" ? t("firstStart.ownCopy") : ai?.kind === "cli" ? t("firstStart.cliAsks", { name: ai.name }) : t("firstStart.asksFirst");
+	const how = !folder ? null : folder.kind === "repo" ? t("firstStart.ownCopy") : ai?.kind === "cli" ? t("firstStart.cliAsks", { name: ai.name }) : t("firstStart.neverAsks");
 
 	if (exampleOpen) {
 		return (

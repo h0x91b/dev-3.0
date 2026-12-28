@@ -433,7 +433,7 @@ export interface Task {
 	coordinatorJob?: boolean;
 	/** This job waits in To Do for another one that works in the same folder. Additive. */
 	coordinatorJobWaits?: boolean;
-	/** dev3 opened this coordinator with no first message: its brief goes in the system prompt. Additive, set at creation. */
+	/** dev3 opened this coordinator from its first screen with the user's own words: its brief goes in the system prompt. Additive, set at creation. */
 	quietStart?: boolean;
 	/**
 	 * Virtual ("Operations") tasks only: absolute top level of a local git repo the

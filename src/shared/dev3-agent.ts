@@ -157,12 +157,6 @@ export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boo
 	return { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
 }
 
-/** A dev3 start in a project that asks before changes never starts looser. The user may still pick another mode in the dialog. */
-export function askingWhereSet<V extends { agentId: string | null; configId: string | null }>(start: V, project: { askBeforeChanges?: boolean } | null | undefined): V {
-	if (!project?.askBeforeChanges || start.agentId !== DEV3_AGENT_ID) return start;
-	return { ...start, configId: dev3ConfigId(DEV3_MODE_ASK_CHANGES, parseDev3ConfigId(start.configId)?.model ?? null) };
-}
-
 /** The dev3 preset saved in Settings, else Bypass. An Ask there was picked by hand: dev3 itself only ever saves Never ask. */
 export function savedDev3Config(settings: LaunchDefaultSettings): string {
 	const own = launchDefault(settings, true);

@@ -1,4 +1,4 @@
-import { DEV3_AGENT_ID, type Dev3Start, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "./dev3-agent";
+import { DEV3_AGENT_ID, type Dev3Start, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "./dev3-agent";
 import { findAgentConfig } from "./agent-live-models";
 import { dev3FallbackAccount } from "./harness-accounts";
 import { type HarnessComposerAccount, type HarnessModelOption, modelOnAccount } from "./harness-conversation";
@@ -83,12 +83,6 @@ export function coordinatorDev3Config(configId: string | null | undefined, setti
 	const picked = parseDev3ConfigId(configId);
 	if (!picked) throw new Error("Select a dev3 mode.");
 	return dev3ConfigId(picked.mode, picked.model);
-}
-
-/** What Migrate to dev3 proposes. A review starts on the Settings preset, else Bypass. */
-export function migrationDev3Start(settings: CoordinatorSettings, coordinator: boolean, review = false): Dev3Start {
-	if (coordinator || review || launchDefault(settings, true).agentId === DEV3_AGENT_ID) return dev3Start(settings, { coordinator, foreignCode: review });
-	return { configId: DEV3_MODE_ASK_CHANGES };
 }
 
 /** Why a dev3 start would fail now: nobody is signed in, the account it starts on is signed out, or that account lacks the model. */
