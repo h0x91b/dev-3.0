@@ -7,7 +7,7 @@ import { sendingUnsent } from "../unsent-text";
 import { plainRefs } from "../../shared/task-refs";
 import { getTaskTitle, type Task } from "../../shared/types";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
-import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
+import { hasTextRefs, TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
 import { useChatTextScale } from "../harness/chat-text-size";
 import { SheetRecord } from "../harness/DecisionSheet";
@@ -156,10 +156,10 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 	const label = ownTitle ?? name;
 	const messages = discussion?.messages ?? [];
 	const written = useDiscussionPreviews(projectId, taskId, discussion);
-	// A topic the user started without a task is headed by their own words: short ones are not repeated below.
+	// A topic the user started without a task is headed by their own words: short ones are not repeated below, unless they hold a link.
 	const first = messages[0];
 	const short = name.length <= 80 && !/[\r\n]/.test(first?.text.trim() ?? "");
-	const headed = !task && short && first?.from === "user" && first.text.replace(/\s+/g, " ").trim() === name ? first : undefined;
+	const headed = seq === undefined && short && first?.from === "user" && !hasTextRefs(first.text) && first.text.replace(/\s+/g, " ").trim() === name ? first : undefined;
 	// What the user must know about an open question stands where it was asked, so later words follow it.
 	const entries: { at: string; message?: HarnessDiscussionMessage; question?: HarnessSettledQuestion; context?: { id: string; text: string } }[] = [
 		...open.flatMap((question) => (question.context ? [{ at: question.at ?? "", context: { id: question.id, text: question.context } }] : [])),

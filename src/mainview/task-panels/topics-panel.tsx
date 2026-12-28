@@ -111,6 +111,8 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 	const held = useRef<Held | null>(null);
 	/** The card the user's act is taking out of this list: its top is held where the act found it, moved only by scrolling. */
 	const ending = useRef<{ key: string; top: number; scrolled: number } | null>(null);
+	/** That card until it is gone: its push and the call's end may come together, and both marks are cleared by then. */
+	const taken = useRef<string | null>(null);
 	/** What each card folded in this visit of the tab. */
 	const folds = useRef(new Map<string, ReadonlySet<string>>());
 	const placed = useRef(false);
@@ -273,7 +275,8 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		} else restore();
 		if (currentKey) view.current = currentKey;
 		// The user's own act took a card, and the focus with it: the next card's reply field takes it.
-		const took = before.some((key) => !order.current.includes(key) && (acts.current.has(key) || ending.current?.key === key));
+		const took = !!taken.current && before.includes(taken.current) && !order.current.includes(taken.current);
+		if (took) taken.current = null;
 		if (took && currentKey && inList.current && document.activeElement === document.body && !touched.current) {
 			const card = cards.current.get(currentKey);
 			// A sheet with no thread has no reply field: the card itself, where no key changes a pick.
@@ -304,9 +307,10 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		if (!conversation) return;
 		const key = takeWantedTopic(taskId);
 		const node = key ? cards.current.get(holder(key)) : undefined;
-		node?.scrollIntoView?.({ block: "nearest" });
-		node?.focus({ preventScroll: true });
-		if (node) remember();
+		if (!node) return;
+		node.scrollIntoView?.({ block: "nearest" });
+		if (touched.current || !focusReply(node)) node.focus({ preventScroll: true });
+		remember();
 	}, [version, !conversation, taskId]);
 
 	// A card also grows without the list being drawn again: a reply's Markdown arrives late.
@@ -427,7 +431,10 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 				const node = cards.current.get(topic.key);
 				const box = list.current;
 				// Pinned only where the move takes the card out of this list: words leave For you, not In progress.
-				if (to && (to === "none" || view.filter === "user") && node && box) ending.current = { key: topic.key, top: offset(node), scrolled: box.scrollTop };
+				const leaves = !!to && (to === "none" || view.filter === "user");
+				if (leaves) taken.current = topic.key;
+				else if (taken.current === topic.key) taken.current = null;
+				if (leaves && node && box) ending.current = { key: topic.key, top: offset(node), scrolled: box.scrollTop };
 				else if (ending.current?.key === topic.key) ending.current = null;
 				holdCard(topic.key);
 			}}

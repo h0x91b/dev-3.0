@@ -410,6 +410,11 @@ describe("the list", () => {
 		expect(document.body).toHaveFocus();
 		outside.remove();
 		// The button is disabled while the close is on its way.
+		// Nor does it matter that the host's list says so together with the call's end.
+		request.resolveHarnessDiscussion.mockImplementationOnce(async () => {
+			const discussions = [thread({ ...said("d-3", 3), turn: "none", resolvedAt: at(9) }), said("d-4", 4)];
+			window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { projectId: "p1", taskId: "t1", runId: "", kind: "discussions", discussions } }));
+		});
 		await user.click(within(card("d-3")).getByTestId("topic-close"));
 		await waitFor(() => expect(field("d-4")).toHaveFocus());
 	});
