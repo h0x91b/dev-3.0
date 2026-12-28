@@ -1456,7 +1456,7 @@ describe("taking a pending steer back for editing", () => {
 		conversations.takeQueued(project, task, queued, true);
 		const { conversations: next } = service();
 		// No restart may count the withdrawn words as said: they could then be quoted as consent.
-		expect(readLedger(taskDir()).filter((record) => record.type === "steers-returned").flatMap((record) => record.inbox)).toEqual([steer]);
+		expect(ledger().filter((record) => record.type === "steers-returned").flatMap((record) => record.inbox)).toEqual([steer]);
 		expect(next.recalledWaiting(project, task).map(({ id, message }) => [id, message.text])).toEqual([[steer, "typed"], [queued, "waiting"]]);
 		for (const id of [steer, queued]) next.releaseRecalled(project, task, id);
 		expect(next.recalledWaiting(project, task)).toEqual([]);

@@ -833,6 +833,7 @@ export function discussionsAfter(records: readonly LedgerRecord[], at: string): 
 	const since = Date.parse(at);
 	const current = currentConversation(records);
 	const ends = new Map(current.flatMap((record) => (record.type === "run-end" ? [[record.runId, record] as const] : [])));
+	const returned = steerReturned(current);
 	const anchored = discussionThreads(records).flatMap((thread) => (thread.anchorAt && Date.parse(thread.anchorAt) >= since ? [thread.id] : []));
 	const later: string[] = [];
 	let brought: string[] = [];
@@ -845,7 +846,7 @@ export function discussionsAfter(records: readonly LedgerRecord[], at: string): 
 			// A run that sends no message of its own only carries earlier words: it brought none. A retry may send it again.
 			if ((parked || record.longRetry || record.continuation) && ids.every((id) => seen.has(id))) ids = [];
 			parked = !!ends.get(record.runId)?.parked;
-		} else if (record.type === "steer" && (record.said || record.topic) && !ends.get(record.runId)?.steersUndelivered?.includes(record.inbox)) ids = [record.said, record.topic].flatMap((words) => words?.id ?? []);
+		} else if (record.type === "steer" && (record.said || record.topic) && !ends.get(record.runId)?.steersUndelivered?.includes(record.inbox) && !returned(record.runId, record.inbox)) ids = [record.said, record.topic].flatMap((words) => words?.id ?? []);
 		else {
 			if (record.type === "topic-opened" && Date.parse(record.at) >= since) later.push(record.id);
 			continue;

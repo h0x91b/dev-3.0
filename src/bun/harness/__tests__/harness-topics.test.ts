@@ -54,6 +54,9 @@ describe("the user's words from the chat", () => {
 		const edited = [...filed, end("r1"), start("r2", 10, [], { droppedDiscussions: discussionsAfter(filed, at(2)) })];
 		expect(texts(edited)).toEqual([["d-1", []]]);
 		expect(userWrote(edited, "ship it and squash", [question(1)])).toBeNull();
+		// A steer the user took back did not bring the message under edit: the words before it did.
+		const takenBack: LedgerRecord[] = [...filed, { type: "steers-returned", runId: "r1", at: at(6), inbox: ["m1"] }, end("r1")];
+		expect(discussionsAfter(takenBack, at(7))).toContain("w-1");
 	});
 
 	it("never come from a run the model did not get, and count once when they are sent again", () => {

@@ -273,8 +273,8 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 	const reply = async () => {
 		const batch = answers.map((question) => {
 			const option = optionOf(question);
-			// A sheet's words are its items' own, and its draft goes with it.
-			const words = question.items ? undefined : question === spoken ? text : "";
+			// Without words from the reply field an answer takes its own draft off the disk.
+			const words = question === spoken && own ? text : undefined;
 			const note = [waitingWordsOf(question), words?.trim()].filter(Boolean).join("\n\n");
 			const choice: HarnessAnswerChoice = question.items
 				? sheetChoice(drafted.get(question.id)!)

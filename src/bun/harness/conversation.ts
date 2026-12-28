@@ -1895,7 +1895,7 @@ export class HarnessConversations {
 		const entry = this.turns.get(task.id);
 		const steer = entry?.steers.get(id);
 		// Not this turn's steer (any more): pi never took it if it waits in the queue again, as a run-end hands back.
-		if (!entry || !steer) return this.recallQueued(project, task, id);
+		if (!entry?.runId || !steer) return this.recallQueued(project, task, id);
 		if (steer.delivered) return { status: "delivered" };
 		if (steer.agent || steer.notice) throw new Error("Only your own message is yours to take back");
 		// Recalled, and a view already released it.
@@ -1905,7 +1905,7 @@ export class HarnessConversations {
 		if (!filed) return { status: "gone" };
 		const message = ownMessage(filed);
 		// A closed turn ended in the worker already: what pi did not take by then it never takes.
-		if (!entry.closed && entry.worker && entry.runId) {
+		if (!entry.closed && entry.worker) {
 			const outcome = await entry.worker.cancelSteer(entry.runId, id).catch(() => "not-running" as const);
 			if (outcome === "taken") return { status: "delivered" };
 		}
@@ -1917,7 +1917,7 @@ export class HarnessConversations {
 		keepTakenBack(dir, id, message);
 		removeInboxMessages(dir, [id]);
 		// A planned restart forgets the recalled steer, and the words would count as said from then on.
-		if (entry.runId) appendLedger(dir, { type: "steers-returned", runId: entry.runId, at: new Date().toISOString(), inbox: [id] });
+		appendLedger(dir, { type: "steers-returned", runId: entry.runId, at: new Date().toISOString(), inbox: [id] });
 		this.pushQueued(project, task);
 		return { status: "recalled", message };
 	}
