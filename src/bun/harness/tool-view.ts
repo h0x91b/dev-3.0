@@ -12,6 +12,7 @@ import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentStart, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_BATCH_REASON } from "./ask-user";
 import { CANCELLED_TOOL_REASON, USER_ABORTED_DETAIL } from "./tool-abort";
+import { RULES_HELD_NOTE } from "./rules-on-time";
 
 /** Results dev3's own extensions give a call they held back. */
 const NOT_RUN_REASONS: ReadonlySet<string> = new Set([
@@ -168,7 +169,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 	const userAborted = isError && details?.[USER_ABORTED_DETAIL] === true;
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
-	const notRun = isError && NOT_RUN_REASONS.has(text);
+	const notRun = isError && (NOT_RUN_REASONS.has(text) || text.endsWith(RULES_HELD_NOTE));
 	const isSubagent = toolName === SUBAGENT_TOOL;
 	const subagent = isSubagent ? subagentSummary(details, entryId) : undefined;
 	const subagentStarted = isSubagent && !isError ? subagentStart(details) : undefined;

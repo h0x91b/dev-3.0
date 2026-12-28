@@ -41,7 +41,8 @@ const HEAD: Readonly<Record<HarnessLaterRule, string>> = {
 	attention: "[dev3 rules: the user's attention]",
 	issue: "[dev3 rules: a public issue about dev3]",
 };
-const HELD_NOTE = "Nothing in this call ran. dev3 holds the first one of this kind in a chat so that you read its rules before you act. If they allow it, make the same call again: it goes straight through. If they do not, leave it.";
+/** Ends the result of a call held for its rules: the card shows it as not run, not as a failure. */
+export const RULES_HELD_NOTE = "Nothing in this call ran. dev3 holds the first one of this kind in a chat so that you read its rules before you act. If they allow it, make the same call again: it goes straight through. If they do not, leave it.";
 
 /** Commands that only show or look for the words after them. */
 const PRINTS: ReadonlySet<string> = new Set(["echo", "printf", "which", "type", "man", "grep", "rg"]);
@@ -185,7 +186,7 @@ export function rulesOnTimeExtension(chat: LaterRules, added: (chars: number) =>
 			const rules = heldRules(chat, ctx.sessionManager, event.toolCallId, event.toolName, event.input);
 			if (!rules.length) return undefined;
 			for (const rule of rules) sent.add(rule);
-			const reason = [...rules.map(text), HELD_NOTE].join("\n\n");
+			const reason = [...rules.map(text), RULES_HELD_NOTE].join("\n\n");
 			added(reason.length);
 			return { block: true, reason };
 		});
