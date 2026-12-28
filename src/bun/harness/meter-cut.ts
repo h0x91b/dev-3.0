@@ -1,7 +1,8 @@
 /**
  * Which past meter lines a request leaves out. A committed `context_edit` or `context_fold` makes the provider re-read
  * everything after the earliest entry it changed, so the old lines in that part go with it at no further cost; a line
- * before that entry stays, as the cached prefix does. The first call after an edit pins where its cut starts in its
+ * before that entry stays, as the cached prefix does. After a pause that outlived the cache the same holds from the
+ * chat's first entry on (`meterExtension`). The first call after an edit pins where its cut starts in its
  * stamp: every later request, a retry and a restart leave out the same lines, and an edit from before this rule cuts none.
  */
 import { branchFacts, firstFrom } from "./branch-facts";

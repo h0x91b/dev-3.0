@@ -59,15 +59,24 @@ makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
   the stamp written before its own reply (`stampAtLines`), so a new timezone, clock or wording rewrites no sent line.
 - `time 14:03:22` is the machine's local time, with no offset. `YYYY-MM-DD` comes before it only on a chat's first call
   and on a new local day; a first call that failed says it again, as its line left the context.
-- `turn 2m14s` counts from the start of the run, waits included. A planned restart, a retry and a crash continuation go
+- `turn 2m14s` counts from the start of the run, waits included, and is left out of a turn's first line (2026-12-28). A planned restart, a retry and a crash continuation go
   on with the start their turn already had (`resumedTurnStart`).
-- `user last active now` / `37m ago` / `unknown`: a coordinator's primary conversation only. The worker asks the host
+- `user away 37m` / `1h 20m`: a coordinator's primary conversation only, and only past ten minutes away; silence means here, or
+  not known (changed 2026-12-28: `now` stood on nearly every line). The worker asks the host
   over the `task_watch` channel (`user-idle`), and the host answers with `getUserIdleSeconds`, what `dev3 ui state`
-  prints. No answer within a second reads `unknown`; the call never waits longer.
+  prints. The call never waits longer than a second for it.
 - Cost left the line: it told the model nothing it could act on. `/usage`, the turn footer and the account totals are
   computed elsewhere and did not change. An unstamped line keeps its cost, so an old chat's prefix holds.
 - The stamp moves the session's leaf after a batch, where crash recovery had noted its continuation point. `turn.ts`
   notes it again after each stamp; without that, a crash while the model is thinking could not be continued.
+
+## The short line (2026-12-28)
+
+The user asked for the reminders at a turn's start only, whoever started it. A turn's first call has the whole line. Later calls
+have `context 196k of 400k · time 13:17`, plus what needs acting on when it applies: a cleanup and its target, the limit, the
+hint to delegate, the reminder to update the user. `briefLine` decides it and the call's stamp pins it (`brief`), so lines of
+older builds keep their words. The whole line comes again inside a turn when the model no longer has it (a failed first call, a
+compaction, a cut of lines) and after a message of the user's own, an answer or a discussion included.
 
 ## Risks
 
@@ -79,7 +88,7 @@ makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
 - Anything that rewrites a message must keep its timestamp or branch the session (H8 E): a replacement with a new
   timestamp reads as an omission plus a new message, and shifts every line after it.
 - A compaction, or a fold of the first exchange, takes the day's date out of view until the next local day.
-- The user's presence is this Mac's keyboard and mouse: elsewhere it is `unknown`, and someone working from a remote
+- The user's presence is this Mac's keyboard and mouse: elsewhere it is unknown and unsaid, and someone working from a remote
   browser reads as away, as in `dev3 ui state`.
 - When the agent drops a reply, the next call's line stands where that reply's stood, with its own time, so the shared
   prefix ends one short line earlier than the edit itself.

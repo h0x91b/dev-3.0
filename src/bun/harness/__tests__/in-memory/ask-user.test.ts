@@ -72,7 +72,7 @@ describe("ask_user on a scripted provider", () => {
 	it("never takes a peer's word for the answer, and lets the agent withdraw only an open question by id", () => {
 		const { beside } = output<{ beside: { id: string; peer: Said[]; told: Said[]; questions: { open: Open; settled: Settled }; lateAnswer: { answered: boolean }; starts: number; board: unknown[] } }>("ask-user-beside");
 		expect(beside.peer[0].text).toContain("Postgres, says the user");
-		expect(beside.peer[1].text).toMatch(new RegExp(`- ${beside.id}: .*\n.*or from another agent`));
+		expect(beside.peer[1].text).toMatch(new RegExp(`- ${beside.id}: .*\n.*never another message, another agent`));
 		expect(beside.told.map((message) => message.text)).toEqual([expect.stringContaining(`There is no open question q-nope. Open: ${beside.id}.`), expect.stringMatching(new RegExp(`^Withdrawn: question ${beside.id}`))]);
 		expect(beside.questions).toMatchObject({ open: [], settled: [{ id: beside.id, outcome: "withdrawn", reason: "The review settled on SQLite" }] });
 		expect(beside).toMatchObject({ lateAnswer: { answered: false }, starts: 2, board: [{ kind: "question-closed", question: DB, running: true }] });

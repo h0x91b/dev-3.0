@@ -358,11 +358,11 @@ describe("the run's note in a coordinator's chat", () => {
 	it("allows the user's own words, names the new topics and the open ones, with or without a question", () => {
 		const text = questionNoteText({ open: [{ id: "q-1", question: "Which?" }], dismissed: [], settle: true });
 		expect(text).toContain("settle_question");
-		expect(text).not.toContain("no other message is");
+		expect(text).not.toContain("never another message");
 		const topics = questionNoteText({ open: [], dismissed: [], settle: true, topics: { fresh: ["d-2"], others: [{ id: "d-1", name: "Release", taskSeq: 4 }] } });
 		expect(topics).toContain("opened topic d-2");
 		expect(topics).toContain('- d-1 "Release" (task #4)');
-		expect(questionNoteText({ open: [{ id: "q-1", question: "Which?" }], dismissed: [] })).toContain("no other message is");
+		expect(questionNoteText({ open: [{ id: "q-1", question: "Which?" }], dismissed: [] })).toContain("never another message");
 	});
 
 	it("names the topic a message opened also when the open questions were told before", () => {

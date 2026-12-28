@@ -2,6 +2,8 @@
 
 Extended on 2026-12-22 by `decisions/2026/12/22/superseded-system-text-leaves-the-request.md`: superseded system text goes with the same edit, pinned in the same stamp.
 
+Extended on 2026-12-28: a pause that outlived the provider's cache (`cacheRanOut`: over an hour on Anthropic, a day elsewhere) takes every old line out too, since all of it is read anew anyway. It is pinned as `cut` from the chat's first entry. Models that withhold earlier thinking after an edit (`dropsReasoningAfterEdit`) are left out: there the cut would cost thinking. Shorter Anthropic caches (5 minutes) are not used as the limit: a cut inside a live hour cache would re-write it.
+
 ## Context
 
 Each model call leaves its meter line in every later request. In one long chat `context_list` counted about 13,200 tokens of them out of 214k, all "fixed". Taking them out on any call would re-send the conversation; a `context_edit` or `context_fold` already does that for everything after the earliest entry it changes.
