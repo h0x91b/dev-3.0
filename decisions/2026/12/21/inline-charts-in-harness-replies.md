@@ -38,7 +38,7 @@ from declarative options; the chat had nothing comparable.
   becoming the stored one, or a theme flipped back, never redraws or jumps.
 - **ECharts** (`echarts-option.ts`, `EChartsBlock.tsx`): a ```echarts fence holds one JSON option (comments and
   trailing commas tolerated). The walk drops images, links, CSS-bearing strings, `extraCssText`, `dataView` and
-  `saveAsImage`, escapes a tooltip template's own markup, resolves `$viz-1`-style colour tokens, and makes inside
+  `saveAsImage`, escapes a tooltip template's own markup, resolves `$viz-1`-style colour tokens under colour and style keys (elsewhere `$100` is text), and makes inside
   zoom and roam leave the chat's wheel alone: zoom waits for ⌃ and `EChartsBlock` stops a plain wheel in capture
   before ECharts sees it. Without an array of grids, the chart's grid is fitted (`fittedGrid`) under the author's
   own sides; reduced motion turns effects off; `fittedLineAxes` fills the bounds a `lines` grid left out. Figures are
