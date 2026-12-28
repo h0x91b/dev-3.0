@@ -170,13 +170,14 @@ export class UnsentTextStore {
 			blobs: [...(send.images ?? []).map((image) => sha(image.data)), ...(send.pastes ?? []).map(sha)],
 		};
 		const sends = [...before.sent, sent].slice(-MAX_SENT);
-		// Another window wrote this since the sender last saw the box: its own words stay, and no push tells the sender.
-		const message = before.value as Message | null;
-		if (before.by !== send.by && before.rev !== send.base && (Array.isArray(message?.copies) || (typeof message?.text === "string" && message.text !== send.text))) {
+		const theirs = before.by !== send.by && before.rev !== send.base;
+		const value = cut(before.value, sent, theirs ? undefined : send.text);
+		// Another window wrote this since the sender last saw the box, and it is more than a copy of what was sent: it stays
+		// whole. No push: under the sender's id it would hand over the revision without the text.
+		if (theirs && value !== null) {
 			this.write(this.dir(send.key), `${sha(send.key)}.json`, JSON.stringify({ ...before, sent: sends }));
 			return null;
 		}
-		const value = cut(before.value, sent, send.text);
 		const rev = this.put(before, { version: 1, key: send.key, at: before.at, by: before.by, value, sent: sends });
 		return { key: send.key, rev, value };
 	}
