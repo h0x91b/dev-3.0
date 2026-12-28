@@ -41,6 +41,14 @@ the server on the LAN. For example, `dev3 local install-service --port 8090` wri
 systemd unit. There is still one server: `dev3 local stop`, `status` and `restart` act on whichever one
 is running, including a tunnelled server started with plain `dev3 remote`.
 
+## Keep the desktop app off the network
+
+The desktop app listens on the local network from launch, with sign-in required. Settings → System →
+**Local network access** turns that off: the app then listens on `127.0.0.1` only, at once, and devices on
+the network are disconnected. The public link is separate and does not change: it reaches the app
+through this computer, opens with the Remote Access window as before, and its sessions reconnect. `dev3 remote` and `dev3 local` ignore the switch and
+follow their own flags.
+
 ## Background lifecycle (for SSH boxes)
 
 `dev3 remote` backgrounds the server by default, so it survives your SSH session. From any

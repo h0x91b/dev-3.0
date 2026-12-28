@@ -475,6 +475,11 @@ export interface GlobalSettings {
 	 */
 	remotePort?: number;
 	/**
+	 * Whether the desktop app listens on the local network. Only an explicit false
+	 * keeps it on loopback; absent or broken means on. `dev3 remote` ignores it.
+	 */
+	localNetworkAccess?: boolean;
+	/**
 	 * Custom text the PR review preset in the create-task popup injects into the
 	 * description. Absent/blank ⇒ the localized built-in prompt. A project can
 	 * override it; see resolvePresetPrompt.

@@ -1,9 +1,9 @@
 /** The three steps of a first start: whether they are needed, what AI is there, and what the picked folder is. */
-import { readdir, realpath } from "node:fs/promises";
+import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { DEV3_AGENT_ID, launchDefault } from "../shared/dev3-agent";
-import type { FirstStart, FirstStartAi, PickedFolder } from "../shared/first-start";
+import { type FirstStart, type FirstStartAi, type PickedFolder, SAMPLE_OFFERS } from "../shared/first-start";
 import { dev3FallbackAccount } from "../shared/harness-accounts";
 import type { GlobalSettings, HarnessReadinessReport } from "../shared/types";
 import * as data from "./data";
@@ -68,4 +68,29 @@ export async function inspectPickedFolder(picked: string): Promise<PickedFolder>
 	} catch {
 		return { ok: false, reason: "unreadable" };
 	}
+}
+
+const MOST_SAMPLE_FOLDERS = 20;
+
+/**
+ * Three files to try a first job on, in a folder of their own in the home folder, where they are easy to find and to
+ * delete. One made before is used as it is; a folder of that name with anything else in it is never written to.
+ */
+export async function makeSampleFolder({ name, texts }: { name: string; texts: string[] }): Promise<PickedFolder> {
+	const base = basename(name.trim());
+	if (!base || base.startsWith(".") || texts.length !== SAMPLE_OFFERS.length) throw new Error("A sample folder needs a name and its texts");
+	for (let n = 1; n <= MOST_SAMPLE_FOLDERS; n++) {
+		const path = join(homedir(), n === 1 ? base : `${base} ${n}`);
+		try {
+			await mkdir(path);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			const there = await readdir(path).catch(() => [] as string[]);
+			if (SAMPLE_OFFERS.every((file) => there.includes(file))) return inspectPickedFolder(path);
+			continue;
+		}
+		await Promise.all(SAMPLE_OFFERS.map((file, index) => writeFile(join(path, file), texts[index], { flag: "wx" })));
+		return inspectPickedFolder(path);
+	}
+	throw new Error(`Folders named "${base}" are in the way`);
 }

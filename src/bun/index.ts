@@ -686,7 +686,8 @@ import("./account-login-terminal").then(({ setAccountLoginPush }) => {
 	setAccountLoginPush(pushEverywhere);
 }).catch((err) => log.warn("account-login push hook setup failed", { error: String(err) }));
 
-// Start remote access server (serves UI + RPC + PTY proxy on LAN).
+// Start remote access server (serves UI + RPC + PTY proxy on LAN, or on loopback
+// only when the localNetworkAccess setting is off).
 //
 // Guarded, and that guard is load-bearing: `Bun.serve` throws synchronously on a
 // taken port, and this is a top-level await, so an unguarded throw skips every

@@ -19,7 +19,7 @@ import * as spacesData from "../spaces-data";
 import { pushSpacesUpdated } from "./spaces";
 import * as git from "../git";
 import { gitInstalled } from "../git-binary";
-import { inspectPickedFolder } from "../first-start";
+import { inspectPickedFolder, makeSampleFolder } from "../first-start";
 import type { FirstJobStart } from "../../shared/first-start";
 import * as pty from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
@@ -1299,6 +1299,7 @@ export const appHandlers = {
 	addProject: (params: { path: string; name?: string; gitWorkflow?: boolean; autoConfigure?: boolean; boardCopy?: boolean }) => addProjectImpl(params, { offerGitInit: true }),
 	restoreBoardCopy: (params: { projectId: string }) => restoreBoardCopy(params.projectId),
 	inspectPickedFolder: (params: { path: string }) => inspectPickedFolder(params.path),
+	makeSampleFolder,
 	startFirstJob,
 	createSandboxProject,
 	addVirtualProject,

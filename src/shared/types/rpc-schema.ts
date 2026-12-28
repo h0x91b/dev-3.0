@@ -470,10 +470,14 @@ export type AppRPCSchema = {
 					| { ok: true; restored: number; missing: number }
 					| { ok: false; reason: "no-copy" | "invalid" | "unsupported-version" | "board-not-empty"; version?: string };
 			};
-			/** Create (or re-open) the throwaway sandbox repo dev3 owns, under `~/.dev3.0/sandbox`. */
 			/** What a folder picked at the first start is; nothing is added or written. */
 			inspectPickedFolder: {
 				params: { path: string };
+				response: PickedFolder;
+			};
+			/** Writes three sample files into a new folder in the home folder, or finds the one made before. */
+			makeSampleFolder: {
+				params: { name: string; texts: string[] };
 				response: PickedFolder;
 			};
 			/** Adds the folder and runs the job below its coordinator. */
@@ -481,6 +485,7 @@ export type AppRPCSchema = {
 				params: { path: string; ask: string; coordinatorTitle: string };
 				response: FirstJobStart;
 			};
+			/** Create (or re-open) the throwaway sandbox repo dev3 owns, under `~/.dev3.0/sandbox`. */
 			createSandboxProject: {
 				params: void;
 				response: { ok: true; project: Project } | { ok: false; error: string };

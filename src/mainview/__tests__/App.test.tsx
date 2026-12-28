@@ -109,7 +109,7 @@ vi.mock("../rpc", () => ({
 				selectedHost: "127.0.0.1",
 				staticCodeActive: false,
 				signInLink: null,
-				serverStatus: { running: true, port: 51473, failure: null },
+				serverStatus: { running: true, port: 51473, failure: null, localNetwork: "on" },
 			}),
 			stopTunnel: vi.fn().mockResolvedValue(undefined),
 			readArtifactContent: vi.fn().mockResolvedValue({ html: "<p>artifact</p>", assets: [] }),
@@ -1549,7 +1549,7 @@ describe("App keyboard shortcuts", () => {
 				selectedHost: "192.168.0.1",
 				staticCodeActive: false,
 				signInLink: null,
-				serverStatus: { running: true, port: 51473, failure: null },
+				serverStatus: { running: true, port: 51473, failure: null, localNetwork: "on" },
 			});
 
 			window.dispatchEvent(new CustomEvent("rpc:showRemoteAccessQR", {

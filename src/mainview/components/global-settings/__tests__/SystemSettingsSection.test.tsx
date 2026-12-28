@@ -24,6 +24,7 @@ function renderSection(settings: Partial<GlobalSettings> = {}) {
 				onUpdateChannelChange={vi.fn()}
 				onRemoteTunnelChange={onRemoteTunnelChange}
 				onRemotePortChange={onRemotePortChange}
+				onLocalNetworkAccessToggle={vi.fn()}
 				onRemoteSilentUpdateToggle={vi.fn()}
 				onRemoteConfirmTabCloseToggle={vi.fn()}
 				onRemoteAutoFullscreenToggle={vi.fn()}
