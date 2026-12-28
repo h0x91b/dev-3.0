@@ -1161,14 +1161,14 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		onPageMove(direction);
 	}, [onPageMove]);
 	const extent = { held: paging.window?.messages.length ?? 0, hasOlder, hasNewer, older: paging.window?.older ?? null, newer: paging.window?.newer ?? 0 };
-	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
+	const { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
 	const shownSteps = useMemo(() => new Set<string>(), [taskId]);
 	// `stuck` renews it: a run that waited while the reader was in the history rolls once they are back at the end.
 	const storyPlace = useMemo<StoryPlace>(() => ({ following: isFollowing, shown: shownSteps }), [isFollowing, shownSteps, stuck]);
 	view.current ??= { isFollowing, centre, landOn, room, jumpToLatest, scroller: () => scrollRef.current, stream: () => scrollRef.current?.querySelector<HTMLElement>('[data-testid="harness-stream"]') ?? null };
 	const showLatest = useCallback(() => paging.toLatest(), [paging.toLatest]);
 	const { onMove: onJumpMove, ...userJump } = useUserJump({
-		projectId, taskId, paging, view, atEnd: stuck && !hasNewer,
+		projectId, taskId, paging, view, atEnd: (stuck || nearEnd) && !hasNewer,
 		onFailed: (side) => toast.error(t(side === "previous" ? "harness.olderFailed" : "harness.newerFailed")),
 		onLanded: (place) => setAnnouncement(`${t("harness.you")}: ${(place.querySelector("p") ?? place).textContent?.trim().slice(0, 120) ?? ""}`),
 	});
@@ -2005,7 +2005,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			{!empty && !handoffAlone && (
 				// In the composer's own bottom padding, always there: nothing shifts when the pill shows.
 				<div className={`${HARNESS_COLUMN} dev3-ui -mt-5 flex shrink-0 items-center justify-end gap-3 py-1 max-sm:-mt-3 [@media(pointer:coarse)]:-mt-3`} data-testid="harness-jump-row">
-					{((!stuck && !markerInView) || hasNewer) && (
+					{((!stuck && !nearEnd && !markerInView) || hasNewer) && (
 						<button type="button" onClick={showLatest} className={`h-6 rounded-full px-2.5 !py-0 text-xs ${PILL_HIT_TARGET}`} data-testid="harness-jump-latest">
 							{t("harness.jumpToLatest")}
 						</button>

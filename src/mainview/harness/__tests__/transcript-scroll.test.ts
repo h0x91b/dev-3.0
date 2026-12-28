@@ -118,7 +118,11 @@ describe("useTranscriptScroll", () => {
 		view.rest();
 		view.page(80);
 		expect(view.left()).toBe(30);
+		// Text that comes under the reader's hand takes the view along once they stop.
+		view.wheel(-1);
 		view.text(80);
+		expect(view.left()).toBe(30);
+		act(() => void vi.advanceTimersByTime(200));
 		expect(view.left()).toBe(0);
 	});
 

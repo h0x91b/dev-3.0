@@ -18,7 +18,7 @@ The note, reason and warnings open on mouse hover, or from the chevron, which is
 
 ## Risks
 
-On a narrow chat the spacer moves a reader who is at the end by about 50 px once, as a new message would. A reader further up keeps their line. Over the diff, the buttons cover the bottom-right corner of the last lines until the user scrolls or answers.
+In a chat the spacer moves a reader who is at the end by about 50 px once, as a new message would. A reader further up keeps their line. Over the diff, the buttons cover the bottom-right corner of the last lines until the user scrolls or answers.
 
 ## Alternatives considered
 

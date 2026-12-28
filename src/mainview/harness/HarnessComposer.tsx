@@ -499,6 +499,8 @@ const STEER_ACTION =
 	"flex h-8 shrink-0 items-center justify-center gap-1.5 !rounded-full !px-3 !py-0 text-sm [@container(max-width:34rem)]:!w-8 [@container(max-width:34rem)]:!px-0 [@container(max-width:34rem)]:max-sm:!w-[36px] [@container(max-width:34rem)]:[@media(pointer:coarse)]:!w-[36px] max-sm:after:-inset-x-[5px] [@media(pointer:coarse)]:after:-inset-x-[5px]";
 const STEER_WORD = "[@container(max-width:34rem)]:sr-only";
 const STEER_KEY = "rounded px-1 font-sans text-micro max-sm:hidden [@media(pointer:coarse)]:hidden [@container(max-width:42rem)]:hidden";
+/** A line in the composer's bottom padding, beside the jump buttons. */
+const UNDER_BOX = "absolute end-[min(60%,max(17rem,220px))] start-0 top-full mt-1";
 const HINT_KEY = "me-1 rounded border border-edge/70 px-1 font-sans text-fg-2";
 const NO_QUEUE: HarnessQueue = { items: [], together: true, held: false, waitsFor: null };
 
@@ -2130,7 +2132,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				</div>
 				{/* Lies in the composer's own bottom padding, beside the jump buttons, one line, so its coming and going moves nothing. */}
 				{steering && choice && !shownError && !skillsNote && (
-					<p className="absolute end-[min(60%,max(17rem,220px))] start-0 top-full mt-1 flex h-4 flex-wrap gap-x-3.5 overflow-hidden whitespace-nowrap px-3 text-micro leading-4 text-fg-3 max-sm:hidden [@media(pointer:coarse)]:hidden" data-testid="harness-steer-hints">
+					<p className={`${UNDER_BOX} flex h-4 flex-wrap gap-x-3.5 overflow-hidden whitespace-nowrap px-3 text-micro leading-4 text-fg-3 max-sm:hidden [@media(pointer:coarse)]:hidden`} data-testid="harness-steer-hints">
 						<span aria-hidden="true"><kbd className={HINT_KEY}>↵</kbd>{t("harness.hintSteer")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>⇥</kbd>{t("harness.hintQueue")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>⇧↵</kbd>{t("harness.hintNewline")}</span>
@@ -2141,7 +2143,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				<p
 					aria-live="polite"
 					title={skillsNote ?? undefined}
-					className="absolute end-[min(60%,max(17rem,220px))] start-0 top-full mt-1 h-4 truncate px-3 text-micro leading-4 text-fg-2 empty:h-0 max-sm:mt-0 max-sm:h-3 max-sm:leading-3 [@media(pointer:coarse)]:mt-0 [@media(pointer:coarse)]:h-3 [@media(pointer:coarse)]:leading-3"
+					className={`${UNDER_BOX} h-4 truncate px-3 text-micro leading-4 text-fg-2 empty:h-0 max-sm:mt-0 max-sm:h-3 max-sm:leading-3 [@media(pointer:coarse)]:mt-0 [@media(pointer:coarse)]:h-3 [@media(pointer:coarse)]:leading-3`}
 					data-testid="harness-skills-note"
 				>
 					{skillsNote}

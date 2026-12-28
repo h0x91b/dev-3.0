@@ -50,6 +50,8 @@ interface Layout {
 const NOWHERE: Layout = { margin: false, view: 0, items: {} };
 /** A thread that hangs on a reply's text; a coordinator's topic without one is never a margin card. */
 type Anchored = HarnessDiscussion & { anchor: HarnessDiscussionAnchor };
+/** What a card keeps free under it at the chat's end: a gap, and the place of a completion offer. */
+const endRoom = (scroller: HTMLElement) => CARD_STACK_GAP + (scroller.querySelector<HTMLElement>(".harness-clearance")?.offsetHeight ?? 0);
 const isAnchored = (discussion: HarnessDiscussion): discussion is Anchored => !!discussion.anchor;
 export const flat = (quote: string) => {
 	const line = quote.replace(/\s+/g, " ").trim();
@@ -84,7 +86,7 @@ interface LayerProps {
 	writable: boolean;
 	scrollRef: RefObject<HTMLDivElement | null>;
 	textScale: number;
-	/** A completion offer floats over the chat's end. */
+	/** A completion offer floats over the chat's end. Only a reason to draw again: `endRoom` reads its place. */
 	offer: boolean;
 	/** The thread to bring forward, whether that waits on the user still being in its card, and a count that changes with each request. */
 	focus: { id: string; onlyIfStayed: boolean; asked: number } | null;
@@ -101,7 +103,7 @@ interface LayerProps {
 }
 
 /** Paints the threads over the transcript: the marked words, the cards, their leaders and the folded ones' markers. */
-const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discussions, shown, draft, writable, scrollRef, textScale, offer, focus, revision, onShown, onOpen, onDraftClose, onDraftSend, onSend, onResolve, onRemove, onRetry }: LayerProps) {
+const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discussions, shown, draft, writable, scrollRef, textScale, focus, revision, onShown, onOpen, onDraftClose, onDraftSend, onSend, onResolve, onRemove, onRetry }: LayerProps) {
 	const t = useT();
 	const [layout, setLayout] = useState<Layout>(NOWHERE);
 	/** The thread the user is in: its card keeps its place. Pointing at one only lights it up, so nothing moves under the pointer. */
@@ -135,8 +137,6 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		styled.current = next;
 	}, []);
 
-	/** What a card keeps free under it at the chat's end: a gap, and the place of a completion offer. */
-	const endRoom = useCallback(() => CARD_STACK_GAP + (offer ? scrollRef.current?.querySelector<HTMLElement>(".harness-clearance")?.offsetHeight ?? 0 : 0), [offer, scrollRef]);
 	const measure = useCallback(() => {
 		const scroller = scrollRef.current;
 		const stream = scroller?.querySelector<HTMLElement>(STREAM);
@@ -195,7 +195,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			});
 			// A card lower than the last reply counts as content, so a chat that rests on its end shows the card's field.
 			const end = Math.max(...tops.map((top, index) => top + open[index].height));
-			if (open.length > 0) give(stream, { minHeight: `${Math.round(end + endRoom() - toY(stream.getBoundingClientRect().top))}px` });
+			if (open.length > 0) give(stream, { minHeight: `${Math.round(end + endRoom(scroller) - toY(stream.getBoundingClientRect().top))}px` });
 		} else {
 			const taken = new Map<HTMLElement, number>();
 			for (const item of open) {
@@ -222,7 +222,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		applyStyles(styles);
 		const view = scroller.clientHeight;
 		setLayout((current) => (current.margin === margin && current.view === view && JSON.stringify(current.items) === JSON.stringify(result) ? current : { margin, view, items: result }));
-	}, [scrollRef, applyStyles, endRoom]);
+	}, [scrollRef, applyStyles]);
 
 	/** Brings a card into view with as little movement as it takes: the words it is about stay on screen, if both fit. */
 	const showCard = useCallback((id: string) => {
@@ -232,13 +232,13 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const view = scroller.getBoundingClientRect();
 		const box = card.getBoundingClientRect();
 		const words = found.current.get(id)?.ranges[0]?.getBoundingClientRect?.();
-		const clear = endRoom();
+		const clear = endRoom(scroller);
 		const over = box.bottom + clear - view.bottom;
 		const wordsTop = words?.top ?? box.top;
 		const top = box.bottom + clear - (wordsTop - 24) > view.height ? box.top : Math.min(box.top, wordsTop);
 		if (over > 0) scroller.scrollTop += Math.min(over, Math.max(0, top - view.top - 24));
 		onShown();
-	}, [scrollRef, onShown, endRoom]);
+	}, [scrollRef, onShown]);
 
 	const fieldEnds = useRef(new WeakMap<Element, number>());
 	/** The user writes in a card and it grew: if its field was wholly on screen, the card comes back whole. One they scrolled away does not call them back. */
@@ -246,7 +246,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const scroller = scrollRef.current;
 		if (!scroller) return;
 		const view = scroller.getBoundingClientRect().bottom;
-		const clear = endRoom();
+		const clear = endRoom(scroller);
 		for (const [id, card] of cards.current) {
 			const input = card.querySelector("textarea");
 			if (!input) continue;
@@ -257,7 +257,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			fieldEnds.current.set(card, end);
 			if (input === document.activeElement && moved > 0 && box.bottom + clear > view && bottom - moved <= view) showCard(id);
 		}
-	}, [scrollRef, showCard, endRoom]);
+	}, [scrollRef, showCard]);
 
 	// Each change of what is shown is placed before it paints; afterwards, whenever a card or the text changes size.
 	useLayoutEffect(measure);
