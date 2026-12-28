@@ -41,6 +41,8 @@ interface Slot {
 	editedAt: number;
 	failed: boolean;
 	sendId?: string;
+	/** Another window's text took the box during that send. */
+	held?: boolean;
 }
 
 const slots = new Map<UnsentKey, Slot>();
@@ -86,14 +88,20 @@ export function registerUnsentKind(kind: string, handler: UnsentKind): void {
 function adopt(key: UnsentKey, value: unknown, leftover = false): void {
 	const handler = kinds.get(parseUnsentKey(key).kind);
 	if (!handler) return void early.set(key, { value, leftover });
+	// Until the send is over dev3 would take our save for the sent words typed on, and cut them.
+	const slot = slots.get(key);
+	if (slot?.sendId) slot.held = true;
 	handler.adopt(key, value, leftover);
 	adoptions.set(key, (adoptions.get(key) ?? 0) + 1);
 	changed();
 }
 
-/** Counts how often another window changed this box, for a field that reads its text only as it mounts. */
+/** How often another window changed this box. */
+export const adoptionsOf = (key: UnsentKey): number => adoptions.get(key) ?? 0;
+
+/** {@link adoptionsOf}, for a field that reads its text only as it mounts. */
 export function useAdoptions(key: UnsentKey): number {
-	return useSyncExternalStore(onUnsentTextChanged, () => adoptions.get(key) ?? 0);
+	return useSyncExternalStore(onUnsentTextChanged, () => adoptionsOf(key));
 }
 
 /** The user changed this box. `now`: nothing is typed on after this (sent, cleared, set aside), so it is written at once. */
@@ -128,7 +136,7 @@ function schedule(key: UnsentKey, slot: Slot, ms: number): void {
 
 function save(key: UnsentKey, slot: Slot): Promise<void> {
 	if (slot.saving) return slot.saving;
-	if (!slot.dirty) return Promise.resolve();
+	if (!slot.dirty || slot.held) return Promise.resolve();
 	const run = write(key, slot)
 		.then(() => { slot.failed = false; }, (error) => {
 			if (!slot.failed) console.warn("[unsent-text] could not save", String((error as Error)?.message ?? error));
@@ -190,8 +198,9 @@ async function write(key: UnsentKey, slot: Slot): Promise<void> {
 /** What goes with a send, so dev3 cuts these words from disk as it takes them. Ends with {@link settleOutgoing}. */
 export function outgoing(key: UnsentKey, text: string): UnsentSend {
 	const id = randomUUID();
-	slotOf(key).sendId = id;
-	return { key, text, id, by: pageId() };
+	const slot = slotOf(key);
+	slot.sendId = id;
+	return { key, text, id, by: pageId(), base: slot.rev };
 }
 
 export async function sendingUnsent<T>(key: UnsentKey, text: string, send: (draft: UnsentSend) => Promise<T>): Promise<T> {
@@ -205,13 +214,19 @@ export async function sendingUnsent<T>(key: UnsentKey, text: string, send: (draf
 /** The send is over, either way: what the box holds from here is saved as it is. */
 export function settleOutgoing(key: UnsentKey): void {
 	const slot = slots.get(key);
-	if (slot) delete slot.sendId;
+	if (!slot) return;
+	delete slot.sendId;
+	if (!slot.held) return;
+	slot.held = false;
+	// Held boxes only: the others have a save coming, and one now would write sent words back before the caller cuts them.
+	if (slot.dirty) schedule(key, slot, 0);
 }
 
 /** Writes a box that still waits for its pause. False when its text could not be saved. */
 export async function flushUnsent(key: UnsentKey): Promise<boolean> {
 	const slot = slots.get(key);
 	if (slot?.saving) await slot.saving;
+	if (slot?.held && slot.dirty) return false;
 	if (!slot?.dirty || slot.failed) return !slot?.failed;
 	if (slot.timer) clearTimeout(slot.timer);
 	slot.timer = null;
@@ -224,7 +239,7 @@ export async function flushUnsentText(): Promise<void> {
 
 /** Boxes whose text is not on disk and should be by now. */
 export function unsavedKeys(now = Date.now()): UnsentKey[] {
-	return [...slots].flatMap(([key, slot]) => (slot.failed || ((slot.dirty || slot.saving) && now - slot.dirtySince > LATE_MS) ? [key] : []));
+	return [...slots].flatMap(([key, slot]) => (slot.failed || (slot.held && slot.dirty) || ((slot.dirty || slot.saving) && now - slot.dirtySince > LATE_MS) ? [key] : []));
 }
 
 // Attachments go up once, before the first value that names them.

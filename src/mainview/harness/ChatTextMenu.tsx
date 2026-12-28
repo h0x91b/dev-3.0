@@ -85,6 +85,8 @@ interface UseChatTextMenuOptions {
 	onComment: (excerpt: string) => void;
 	/** Starts a discussion on the text; absent where none can be started. */
 	onDiscuss?: (range: Range, excerpt: string) => void;
+	/** A new discussion is still on its way: the item waits for it. */
+	discussSending?: boolean;
 }
 
 const replyOf = (range: Range): Element | null => (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)?.closest(`[${REPLY_QUOTE_ATTR}]`) ?? null;
@@ -96,7 +98,7 @@ const inStoredReply = (range: Range): boolean => !!replyOf(range)?.hasAttribute(
  * selection keeps it; anywhere else it acts on the clicked block and leaves nothing selected.
  * A finished selection made by the user is copied as plain text by itself unless that is off.
  */
-export function useChatTextMenu({ taskId, scrollRef, onComment, onDiscuss }: UseChatTextMenuOptions): { menu: ReactNode; isOpen: boolean; close: () => void } {
+export function useChatTextMenu({ taskId, scrollRef, onComment, onDiscuss, discussSending = false }: UseChatTextMenuOptions): { menu: ReactNode; isOpen: boolean; close: () => void } {
 	const t = useT();
 	const [locale] = useLocale();
 	const [state, setState] = useState<MenuState | null>(null);
@@ -385,7 +387,7 @@ export function useChatTextMenu({ taskId, scrollRef, onComment, onDiscuss }: Use
 	};
 
 	const discuss = () => {
-		if (stateRef.current?.stored && onDiscuss) quote(onDiscuss);
+		if (stateRef.current?.stored && !discussSending && onDiscuss) quote(onDiscuss);
 	};
 
 	const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -477,7 +479,7 @@ export function useChatTextMenu({ taskId, scrollRef, onComment, onDiscuss }: Use
 					{state.quotable && (
 						<div role="presentation" className="mt-1 border-t border-edge pt-1 [container-type:inline-size]">
 							<div role="presentation" className="grid auto-cols-fr grid-flow-col gap-1 [@container(max-width:280px)]:grid-flow-row">
-								{onDiscuss && tile("discuss", t(state.stored ? "harness.chatTextDiscussHint" : "harness.chatTextDiscussWaits"), tooLong || !state.stored, discuss)}
+								{onDiscuss && tile("discuss", t(discussSending ? "harness.chatTextDiscussSending" : state.stored ? "harness.chatTextDiscussHint" : "harness.chatTextDiscussWaits"), tooLong || !state.stored || discussSending, discuss)}
 								{tile("comment", t("harness.chatTextCommentHint"), tooLong, () => quote((_range, excerpt) => onComment(excerpt)))}
 							</div>
 							<p id={`${tileId}-note`} data-testid="chat-text-note" className="text-pretty px-2 pb-0.5 pt-1 text-micro text-fg-3 max-sm:text-[11px]">

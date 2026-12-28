@@ -517,6 +517,7 @@ const harness = {
 	"harness.chatTextDiscussHint": "Respuesta junto al texto",
 	"harness.chatTextMemory": "El agente recuerda ambas cosas",
 	"harness.chatTextDiscussWaits": "Cuando el agente termine este mensaje",
+	"harness.chatTextDiscussSending": "Tu última pregunta aún se está enviando",
 	"harness.discussionLabel": "Debate sobre «{quote}»",
 	"harness.discussionQuote": "Debate: «{quote}»",
 	"harness.discussionMemory": "El agente también lo recuerda en el chat",

@@ -18,11 +18,16 @@ an update lost it. The user decided it must survive.
   on ⌘/Ctrl, a click, a lost focus or a hidden page, so ⌘Q does not race the pause.
 - **Sent text.** The send itself names its box and an id. As the host takes the message it cuts the words from disk and
   keeps the id with a hash of the words, never the words. A save still on its way names the same id and is cut too.
+  The send also names the revision its page last saw. What another window wrote after it is cut only when it is an exact
+  copy of what was sent; anything more ("Firstly" after "First") is that window's own and stays whole.
+  A page whose box took another window's text during a send does not save that box until the send is over, or dev3 would
+  cut that save as the sent words typed on.
 - **Moves between boxes** (draft and stash) write the new place first. A kill between the two leaves the text twice, never
   nowhere.
 - **Two windows.** Every box has a revision; a save names the one it started from. A box nobody typed in follows the other
   window live. When both typed, the later keystroke wins the box, by idle time and not by clock, and the other text goes
-  to the chat's stash. It is never overwritten silently.
+  to the chat's stash. It is never overwritten silently. A send that leaves another window's text on disk is not
+  pushed: the sender would take the revision without the text and write over it.
 - **An edit of a sent message, a changed recalled prompt and a New Task form belong to one window.** They come back only
   when no living page (heartbeat) holds them. An edit whose message can no longer be edited goes to the stash.
 - **Removal.** With the task when it completes, is cancelled or deleted; a start sweeps tasks another dev3 closed. A task

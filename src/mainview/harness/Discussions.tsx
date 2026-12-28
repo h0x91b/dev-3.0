@@ -8,8 +8,8 @@ import { api } from "../rpc";
 import { chatTextScaleStyle } from "./chat-text-size";
 import { anchorOf, anchorRanges, replyRoots } from "./discussion-anchor";
 import { CARD_GAP, CARD_HEAD_CENTRE, CARD_MIN_WIDTH, CARD_STACK_GAP, cardWidth, leaderPath, lineRects, MARGIN_MIN_WIDTH, type Rect, stackCards } from "./discussion-layout";
-import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepNewDiscussionText, keepReplyDraft, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf, subscribeDrafts } from "./discussion-store";
-import { sendingUnsent, useAdoptions } from "../unsent-text";
+import { cardBusy, cardFailure, discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepNewDiscussionText, keepReplyDraft, NEW_DISCUSSION, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf, setCardBusy, setCardFailure, subscribeDrafts } from "./discussion-store";
+import { sendingUnsent } from "../unsent-text";
 import { isTouchPrimary } from "../utils/platform";
 import { DiscussionCard, DiscussionForm, DiscussionFrame, focusStaysIn } from "./DiscussionCard";
 import { openTopic } from "./topic-store";
@@ -70,10 +70,13 @@ function blockUnder(range: Range, root: HTMLElement): HTMLElement {
 }
 
 /** The field of a discussion not sent yet. */
-function NewDiscussionForm({ taskId, ...form }: { taskId: string } & Omit<Parameters<typeof DiscussionForm>[0], "text" | "onChange" | "error" | "onError">) {
-	const [error, setError] = useState<string | null>(null);
+function NewDiscussionForm({ taskId, ...form }: { taskId: string } & Omit<Parameters<typeof DiscussionForm>[0], "text" | "sending" | "onChange" | "error" | "onError">) {
+	// Kept by the message that failed: a draft that took its place does not show it.
+	const messageId = useSyncExternalStore(subscribeDrafts, () => newDiscussionOf(taskId)?.messageId ?? "");
+	const error = useSyncExternalStore(subscribeDrafts, () => cardFailure(taskId, messageId));
 	const text = useSyncExternalStore(subscribeDrafts, () => newDiscussionOf(taskId)?.text ?? "");
-	return <DiscussionForm {...form} text={text} onChange={(words) => keepNewDiscussionText(taskId, words)} error={error} onError={setError} />;
+	const sending = useSyncExternalStore(subscribeDrafts, () => cardBusy(taskId, NEW_DISCUSSION));
+	return <DiscussionForm {...form} text={text} sending={sending} onChange={(words) => keepNewDiscussionText(taskId, words)} error={error} onError={(reason) => setCardFailure(taskId, messageId, reason)} />;
 }
 
 interface LayerProps {
@@ -106,8 +109,10 @@ interface LayerProps {
 const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discussions, shown, draft, writable, scrollRef, textScale, focus, revision, onShown, onOpen, onDraftClose, onDraftSend, onSend, onResolve, onRemove, onRetry }: LayerProps) {
 	const t = useT();
 	const [layout, setLayout] = useState<Layout>(NOWHERE);
-	/** The thread the user is in: its card keeps its place. Pointing at one only lights it up, so nothing moves under the pointer. */
+	/** The thread the user is in: lit and in front. Pointing at one only lights it up, so nothing moves under the pointer. */
 	const [active, setActive] = useState<string | null>(null);
+	/** The thread whose card keeps its place beside its words. One pressed while they are off screen does not take it. */
+	const [beside, setBeside] = useState<string | null>(null);
 	const [pointed, setPointed] = useState<string | null>(null);
 	const lit = pointed ?? active;
 	const cards = useRef(new Map<string, HTMLElement>());
@@ -125,8 +130,8 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 	anyOpenRef.current = anyOpen;
 	const itemsRef = useRef(items);
 	itemsRef.current = items;
-	const activeRef = useRef(active);
-	activeRef.current = active;
+	const besideRef = useRef(beside);
+	besideRef.current = beside;
 	const found = useRef(new Map<string, { anchor: HarnessDiscussionAnchor; ranges: Range[]; roots: HTMLElement[]; text: string }>());
 	/** Inline styles this layer put on the reply's own elements: no node is ever added there, so React keeps its tree. */
 	const styled = useRef(new Map<HTMLElement, LaidStyles>());
@@ -187,7 +192,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const result: Record<string, Placed> = {};
 		const open = boxes.filter((item) => item.open);
 		if (margin) {
-			const tops = stackCards(open.map((item) => ({ wanted: (item.lines[0]?.bottom ?? item.top) - CARD_HEAD_CENTRE - 12, height: item.height })), open.findIndex((item) => item.id === activeRef.current));
+			const tops = stackCards(open.map((item) => ({ wanted: (item.lines[0]?.bottom ?? item.top) - CARD_HEAD_CENTRE - 12, height: item.height })), open.findIndex((item) => item.id === besideRef.current));
 			open.forEach((item, index) => {
 				const card = { left: Math.round(textRight + CARD_GAP), top: Math.round(tops[index]), width: marginCardWidth };
 				const line = item.lines[0];
@@ -311,29 +316,52 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		(field ?? card ?? markers.current.get(id))?.focus({ preventScroll: true });
 	}, []);
 
+	/** Brought forward by the app: lit, and its card takes its place beside its words. */
+	const bringForward = useCallback((id: string) => {
+		setActive(id);
+		setBeside(id);
+	}, []);
+	const layoutRef = useRef(layout);
+	layoutRef.current = layout;
+	/** Whether the first line of a thread's words is on screen. */
+	const inView = useCallback((id: string) => {
+		const scroller = scrollRef.current;
+		const line = layoutRef.current.items[id]?.lines[0];
+		return !!scroller && !!line && line.bottom > scroller.scrollTop && line.top < scroller.scrollTop + scroller.clientHeight;
+	}, [scrollRef]);
+	/** A press or focus of the user's: with the words off screen, lining the card up with them would take it off too. */
+	const enter = (id: string) => {
+		setActive(id);
+		if (inView(id)) setBeside(id);
+	};
+
 	const draftKey = draftHere ? `${draftHere.entryId}:${draftHere.nth}:${draftHere.quote}` : null;
 	useEffect(() => {
 		if (!draftKey) return;
-		setActive(NEW);
+		bringForward(NEW);
 		// A frame later: a card is not visible, so takes no focus, until it was measured.
 		const frame = requestAnimationFrame(() => {
 			field.current?.focus({ preventScroll: true });
 			showCard(NEW);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [draftKey, showCard]);
+	}, [draftKey, showCard, bringForward]);
 	useEffect(() => {
 		if (!focus) return;
 		const hasLeft = () => focus.onlyIfStayed && !focusStaysIn(cards.current.get(focus.id));
 		const inAnotherCard = hasLeft() && [...cards.current.values()].some((card) => card.contains(document.activeElement));
-		if (!inAnotherCard) setActive(focus.id);
+		if (!inAnotherCard) {
+			setActive(focus.id);
+			// After the user's own action on a card (Resolve, a send) it moves only to words they can see.
+			if (!focus.onlyIfStayed || inView(focus.id)) setBeside(focus.id);
+		}
 		const frame = requestAnimationFrame(() => {
 			if (hasLeft()) return onShown();
 			focusThread(focus.id);
 			showCard(focus.id);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [focus, focusThread, showCard, onShown]);
+	}, [focus, focusThread, showCard, onShown, inView]);
 
 	const fold = useCallback((discussion: HarnessDiscussion, open: boolean) => {
 		onOpen(discussion, open);
@@ -343,12 +371,10 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			focusThread(discussion.id);
 			showCard(discussion.id);
 		}));
-		if (open) setActive(discussion.id);
-	}, [onOpen, focusThread, showCard]);
+		if (open) bringForward(discussion.id);
+	}, [onOpen, focusThread, showCard, bringForward]);
 
 	// A click on marked words opens their thread. The marks take no pointer events, so the text stays selectable.
-	const layoutRef = useRef(layout);
-	layoutRef.current = layout;
 	useEffect(() => {
 		const scroller = scrollRef.current;
 		if (!scroller || threads.length === 0) return;
@@ -404,7 +430,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 								writable={writable}
 								lost={placed !== undefined && placed.lines.length === 0}
 								onDraft={(text) => keepReplyDraft(taskId, discussion.id, text)}
-								onActive={() => setActive(discussion.id)}
+								onActive={() => enter(discussion.id)}
 								onFold={() => fold(discussion, false)}
 								onSend={(text) => onSend(discussion.id, text)}
 								onResolve={(resolved) => onResolve(discussion, resolved)}
@@ -431,7 +457,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 						onClick={() => fold(discussion, true)}
 						onPointerEnter={() => setPointed(discussion.id)}
 						onPointerLeave={() => setPointed(null)}
-						onFocus={() => setActive(discussion.id)}
+						onFocus={() => bringForward(discussion.id)}
 						style={placed?.marker ? { left: placed.marker.left, top: placed.marker.top } : { visibility: "hidden" }}
 						data-testid="harness-discussion-marker"
 						data-discussion-id={discussion.id}
@@ -446,7 +472,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			})}
 			{draftHere && (
 				<div key={NEW} className="absolute" style={box(place(NEW))} data-front={active === NEW || undefined}>
-					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onCancel={onDraftClose} onActive={() => setActive(NEW)} testId="harness-discussion-new">
+					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onCancel={onDraftClose} onActive={() => enter(NEW)} testId="harness-discussion-new">
 						<div className="shrink-0 pt-2">
 							<NewDiscussionForm key={draftKey} taskId={taskId} fieldRef={field} placeholder={t("harness.discussionPlaceholder")} onCancel={onDraftClose} onSend={onDraftSend} onReveal={() => showCard(NEW)} />
 						</div>
@@ -489,17 +515,14 @@ interface UseDiscussionsOptions {
  * Discussions beside a reply's text (bible §12.3): the user selects words in a reply, asks about them, and the agent
  * answers there. The host owns every thread; this places them and sends what the user writes.
  */
-export function useDiscussions({ projectId, taskId, discussions: known, messages, liveEntries, writable, loaded, scrollRef, textScale, offer, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[]; has: (discussionId: string) => boolean } {
+export function useDiscussions({ projectId, taskId, discussions: known, messages, liveEntries, writable, loaded, scrollRef, textScale, offer, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; /** A new discussion is on its way: none can be started until it lands. */ sending: boolean; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[]; has: (discussionId: string) => boolean } {
 	const t = useT();
 	const discussions = known ?? NONE;
-	const [draft, setDraft] = useState<HarnessDiscussionAnchor | null>(() => newDiscussionOf(taskId)?.anchor ?? null);
-	const adopted = useAdoptions(openingKey(taskId));
-	useEffect(() => {
-		if (adopted) setDraft(newDiscussionOf(taskId)?.anchor ?? null);
-	}, [adopted, taskId]);
-	/** The words on their way: the card of their thread can come back before the request does, and then it stands for the draft. */
-	const [sending, setSending] = useState<string | null>(null);
-	const arrived = sending !== null && draft !== null && discussions.some((each) => each.anchor?.entryId === draft.entryId && each.anchor.nth === draft.nth && each.anchor.quote === draft.quote && each.messages[0]?.text === sending);
+	const draft = useSyncExternalStore(subscribeDrafts, () => newDiscussionOf(taskId)?.anchor ?? null);
+	/** A new discussion is on its way. Kept in the store: a chat shown again must not send the words twice. */
+	const sending = useSyncExternalStore(subscribeDrafts, () => cardBusy(taskId, NEW_DISCUSSION));
+	// The thread's card can come back before the request does, and then it stands for the draft.
+	const arrived = sending && discussions.some((each) => each.messages[0]?.id === newDiscussionOf(taskId)?.messageId);
 	const [revision, setRevision] = useState(0);
 	const [focus, setFocus] = useState<LayerProps["focus"]>(null);
 	// A live row that becomes the stored one changes this too: its words are then looked up in the new row.
@@ -515,28 +538,23 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		hold();
 		// The words already typed stay when the user only picks another place for them.
 		keepNewDiscussion(taskId, { anchor, text: newDiscussionOf(taskId)?.text ?? "", messageId: crypto.randomUUID() });
-		setDraft(anchor);
 	}, [scrollRef, taskId, hold]);
 	const closeDraft = useCallback(() => {
 		hold();
 		keepNewDiscussion(taskId, null);
-		setDraft(null);
 		composerInput.current?.focus({ preventScroll: true });
 	}, [taskId, composerInput, hold]);
 	const sendDraft = useCallback(async (text: string) => {
 		const kept = newDiscussionOf(taskId);
 		if (!kept) return;
-		setSending(text);
+		setCardBusy(taskId, NEW_DISCUSSION, true);
 		try {
 			const { discussionId } = await sendingUnsent(openingKey(taskId), kept.text, (outgoing) => api.request.discussHarnessReply({ projectId, taskId, anchor: kept.anchor, text, messageId: kept.messageId, draft: outgoing }));
 			if (!list.current.some((each) => each.id === discussionId)) await reload();
-			if (newDiscussionOf(taskId) === kept) {
-				keepNewDiscussion(taskId, null);
-				setDraft(null);
-			}
+			if (newDiscussionOf(taskId) === kept) keepNewDiscussion(taskId, null);
 			bring(discussionId, true);
 		} finally {
-			setSending(null);
+			setCardBusy(taskId, NEW_DISCUSSION, false);
 		}
 	}, [projectId, taskId, reload, bring]);
 	const send = useCallback(async (discussionId: string, text: string) => {
@@ -600,7 +618,7 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	const has = useCallback((id: string) => !known || known.some((each) => isThread(each, id)), [known]);
 	// A topic's part stays when the host no longer sends the topic: only an anchored thread can be gone.
 	const standing = useCallback((parts: readonly HarnessDiscussionPart[]) => parts.filter((part) => !part.removed && (!part.entryId || has(part.id))), [has]);
-	return { layer, start: writable ? start : undefined, show, standing, has };
+	return { layer, start: writable ? start : undefined, sending, show, standing, has };
 }
 
 /** One line of the main conversation that leads to a thread. */

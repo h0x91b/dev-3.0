@@ -157,8 +157,11 @@ export class UnsentTextStore {
 		return { rev: this.put(before, { version: 1, key, at, by: String(by), value: next, sent: before.sent }) };
 	}
 
-	/** dev3 took this message: its words leave the disk now, and a save still on its way cannot bring them back. */
-	take(send: UnsentSend & { images?: readonly { data: string }[]; pastes?: readonly string[] }): UnsentEntry {
+	/**
+	 * dev3 took this message: its words leave the disk now, and a save still on its way cannot bring them back.
+	 * Null: the box holds another window's own text, which its sender must not be told about.
+	 */
+	take(send: UnsentSend & { images?: readonly { data: string }[]; pastes?: readonly string[] }): UnsentEntry | null {
 		const before = this.read(send.key);
 		const sent: Sent = {
 			id: String(send.id),
@@ -166,8 +169,16 @@ export class UnsentTextStore {
 			hash: sha(send.text),
 			blobs: [...(send.images ?? []).map((image) => sha(image.data)), ...(send.pastes ?? []).map(sha)],
 		};
-		const value = cut(before.value, sent, send.text);
-		const rev = this.put(before, { version: 1, key: send.key, at: before.at, by: before.by, value, sent: [...before.sent, sent].slice(-MAX_SENT) });
+		const sends = [...before.sent, sent].slice(-MAX_SENT);
+		const theirs = before.by !== send.by && before.rev !== send.base;
+		const value = cut(before.value, sent, theirs ? undefined : send.text);
+		// Another window wrote this since the sender last saw the box, and it is more than a copy of what was sent: it stays
+		// whole. No push: under the sender's id it would hand over the revision without the text.
+		if (theirs && value !== null) {
+			this.write(this.dir(send.key), `${sha(send.key)}.json`, JSON.stringify({ ...before, sent: sends }));
+			return null;
+		}
+		const rev = this.put(before, { version: 1, key: send.key, at: before.at, by: before.by, value, sent: sends });
 		return { key: send.key, rev, value };
 	}
 

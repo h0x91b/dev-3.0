@@ -65,4 +65,6 @@ export interface UnsentSend {
 	/** Names this send to a save of the same box that arrives after it. */
 	id: string;
 	by: string;
+	/** The revision of the box its page last saw: a later write by another page is that page's own text. */
+	base: number;
 }
