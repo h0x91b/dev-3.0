@@ -24,6 +24,7 @@ vi.mock("../../../rpc", () => ({
 			toggleFavoriteAgent: vi.fn(() => Promise.resolve({})),
 			// The preset editor asks for the model catalog; an empty one keeps the
 			// roles block hidden, which is this suite's subject.
+			listBedrockAccounts: vi.fn(async () => []),
 			listAwsProfiles: vi.fn(() => Promise.resolve({ profiles: [], source: { kind: "default" } })),
 			modelCatalogGet: vi.fn(() => Promise.resolve({ providers: [], models: [] })),
 		},

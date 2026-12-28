@@ -13,7 +13,7 @@ const WAYS: { id: string; mark: ReactNode; title: TranslationKey; detail: Transl
 	{ id: "openrouter", mark: <SignInProviderMark providerId="openrouter" />, title: "firstStart.needs.byUse", detail: "firstStart.needs.byUseDetail", url: "https://openrouter.ai/" },
 ];
 
-export default function AiNeedsDialog({ onClose }: { onClose: () => void }) {
+export default function AiNeedsDialog({ onClose, onExample }: { onClose: () => void; onExample: () => void }) {
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	useEscapeKey(onClose);
@@ -36,8 +36,9 @@ export default function AiNeedsDialog({ onClose }: { onClose: () => void }) {
 						</li>
 					))}
 				</ul>
-				<div className="flex justify-end mt-6">
+				<div className="flex flex-wrap-reverse justify-end gap-2.5 mt-6">
 					<button type="button" onClick={onClose} className="secondary-lift px-4 min-h-[44px] md:min-h-[38px] bg-raised border border-edge rounded-xl text-fg-2 text-sm font-medium hover:border-edge-active hover:text-fg transition-colors">{t("firstStart.needs.back")}</button>
+					<button type="button" onClick={onExample} data-testid="first-start-example-open" className="px-5 min-h-[44px] md:min-h-[38px] rounded-xl bg-accent-fill text-white text-sm font-semibold hover:bg-accent-fill-hover transition-[background-color,transform] active:scale-[0.96]">{t("firstStart.needs.example")}</button>
 				</div>
 			</div>
 		</div>,

@@ -55,6 +55,7 @@ export default function AwsProfilesEditor({
 			awsProfile,
 			// Never the previous profile's: it belongs to another account.
 			region: files.find((file) => file.name === awsProfile)?.region,
+			awsFiles: undefined,
 			...(named ? {} : { name: freeProfileName(others, awsProfile) }),
 		});
 	}

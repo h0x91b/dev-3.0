@@ -6,7 +6,8 @@ import { normalizeAutoHibernateMinutes, normalizeAutoHibernateConfirmMinutes } f
 import type { GlobalSettings, ShortcutOverride } from "../shared/types";
 import { DEFAULT_AGENTS, DEFAULT_CLAUDE_CONFIG_ID, DEFAULT_RESOURCE_LEVELS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../shared/types";
 import { hasEnvLineBreak, sanitizeEnvMap } from "../shared/env-text";
-import { recordFavoriteUsage, sanitizeFavorites, type FavoriteEffort } from "../shared/favorites";
+import { NO_AWS_PROFILE_ACCOUNT, recordFavoriteUsage, sanitizeFavorites, type FavoriteEffort } from "../shared/favorites";
+import { agentAwsProvider, resolveBedrockProfile } from "../shared/llm-provider";
 import { coerceUpdateChannel, DEFAULT_UPDATE_CHANNEL } from "../shared/update-channel";
 import { canaryPublishesFor, hostOsName } from "../shared/canary-publish";
 import {
@@ -563,20 +564,33 @@ export async function saveSettings(
  * which is acceptable for a best-effort usage counter.
  */
 export async function recordFavoriteUsages(
-	pairs: Array<{ agentId: string | null | undefined; configId: string | null | undefined; harnessThinkingLevel?: FavoriteEffort }>,
+	pairs: Array<{ agentId: string | null | undefined; configId: string | null | undefined; harnessThinkingLevel?: FavoriteEffort; bedrockProfile?: string | null; accountId?: string | null }>,
 ): Promise<void> {
 	try {
 		const clean = pairs.filter(
-			(p): p is { agentId: string; configId: string; harnessThinkingLevel?: FavoriteEffort } => !!p.agentId && !!p.configId,
+			(p): p is (typeof pairs)[number] & { agentId: string; configId: string } => !!p.agentId && !!p.configId,
 		);
 		if (clean.length === 0) return;
-		const settings = await loadSettings();
+		let settings = await loadSettings();
 		let favorites = settings.favorites ?? [];
 		if (favorites.length === 0) return;
+		// A launch that names no profile runs on the agent's default one; without a default, on None.
+		const unnamed = clean.some((pair) => pair.agentId !== DEV3_AGENT_ID && pair.bedrockProfile === undefined && favorites.some((f) => f.agentId === pair.agentId && f.account));
+		const agents = unnamed ? await (await import("./agents")).getAllAgents() : [];
+		if (unnamed) {
+			// Read again: the save below writes every setting, also one changed while the agents were read.
+			settings = await loadSettings();
+			favorites = settings.favorites ?? [];
+		}
+		const fallbackProfile = (agentId: string) => {
+			const agent = agents.find(({ id }) => id === agentId);
+			return resolveBedrockProfile(agentAwsProvider(agent), agent?.providerConfig, undefined).profile?.name;
+		};
 		const now = Date.now();
 		let changed = false;
-		for (const { agentId, configId, harnessThinkingLevel } of clean) {
-			const next = recordFavoriteUsage(favorites, agentId, configId, now, harnessThinkingLevel);
+		for (const { agentId, configId, harnessThinkingLevel, bedrockProfile, accountId } of clean) {
+			const account = agentId === DEV3_AGENT_ID ? accountId : ((bedrockProfile === undefined ? fallbackProfile(agentId) : bedrockProfile) ?? NO_AWS_PROFILE_ACCOUNT);
+			const next = recordFavoriteUsage(favorites, agentId, configId, now, harnessThinkingLevel, account);
 			if (next !== favorites) {
 				favorites = next;
 				changed = true;

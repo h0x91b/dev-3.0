@@ -6,8 +6,11 @@
 import type { AwsProfileList } from "../../shared/aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../../shared/harness-context-limits";
+import type { BedrockAccount } from "../../shared/bedrock-accounts";
 import { listAwsProfiles } from "../aws-profiles";
+import { addBedrockAccount, listBedrockAccounts, type NewBedrockAccount } from "../bedrock-accounts";
 import { isOwnHarnessEnabled } from "../harness-visibility";
+import { signOutWithoutRuntime } from "../harness/account-dir";
 import { fillProfiles } from "../harness/account-profile";
 import {
 	defaultHarnessAccountsRoot,
@@ -106,6 +109,14 @@ function changed(): HarnessAccountsState {
 	return listHarnessAccounts(deps.root);
 }
 
+async function dropAccount(accountId: string): Promise<void> {
+	requireAccount(accountId);
+	await signIns.closeForAccount(accountId);
+	await stopHarnessAccountWorker(accountId, "its dev3 harness account was removed");
+	removeHarnessAccount(accountId, deps.root);
+	forgetUsageReadings(accountId, deps.root);
+}
+
 export const harnessAccountsHandlers = {
 	async listHarnessAccounts(): Promise<HarnessAccountsState> {
 		requireOn();
@@ -136,11 +147,7 @@ export const harnessAccountsHandlers = {
 	},
 	async removeHarnessAccount(params: { accountId: string }): Promise<HarnessAccountsState> {
 		requireOn();
-		requireAccount(params.accountId);
-		await signIns.closeForAccount(params.accountId);
-		await stopHarnessAccountWorker(params.accountId, "its dev3 harness account was removed");
-		removeHarnessAccount(params.accountId, deps.root);
-		forgetUsageReadings(params.accountId, deps.root);
+		await dropAccount(params.accountId);
 		return changed();
 	},
 	/**
@@ -184,6 +191,33 @@ export const harnessAccountsHandlers = {
 		// Terminal agents read the default files too; a file of its own belongs to a dev3 Agent sign-in.
 		if (params.configFile) requireOn();
 		return listAwsProfiles(params.configFile);
+	},
+	async listBedrockAccounts(): Promise<BedrockAccount[]> {
+		return listBedrockAccounts(deps.root);
+	},
+	async addBedrockAccount(params: NewBedrockAccount): Promise<BedrockAccount> {
+		const account = addBedrockAccount(params, deps.root);
+		getPushMessage()?.("harnessAccountsChanged", {});
+		return account;
+	},
+	/** Takes only the Bedrock sign-in from an account that holds others: they are not this list's to delete. */
+	async removeBedrockAccount(params: { accountId: string }): Promise<void> {
+		const account = listHarnessAccounts(deps.root).accounts.find(({ id }) => id === params.accountId);
+		// Removed in another window, or signed in with a key since: no longer one of this list's.
+		if (!account?.signIns.some(({ provider, awsProfile }) => provider === "amazon-bedrock" && awsProfile)) return void changed();
+		if (account.signIns.length > 1) {
+			if (isOwnHarnessEnabled()) {
+				await harnessAccountsHandlers.signOutHarnessProvider({ accountId: account.id, providerId: "amazon-bedrock" });
+				return;
+			}
+			// No runtime runs while dev3 Agent is off, so no other writer holds the file.
+			signOutWithoutRuntime(harnessAccountDir(deps.root, account.id), "amazon-bedrock");
+			forgetUsageReadings(account.id, deps.root);
+			changed();
+			return;
+		}
+		await dropAccount(account.id);
+		changed();
 	},
 	async cancelHarnessSignIn(params: { sessionId: string }): Promise<void> {
 		signIns.cancel(params.sessionId);

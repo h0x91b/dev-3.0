@@ -697,6 +697,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, no "Runs in" on New Task. `dev3-harness-is-a-launch-variant`.
 2026-12-18 — dev3 composer: one settings chip; popover = every account's models, accounts serving the pick (`chat-model-first-picker`), effort slider, Context limits row, text size. Rejected: four limit rows. `harness-composer-settings-chip`, `context-limits-in-tokens-for-every-chat`.
+2026-12-26 - One Bedrock account: an Accounts block below the logins, offered in every Bedrock agent and dev3 Agent; a refusal card offers at most two other regions and never moves by itself. `one-bedrock-account`.
 2026-12-21 — dev3 chat text size: A−/100%/A+ in the settings chip + ⇧⌘P; 15px prose, 13px tools. Rejected: toolbar, Settings.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
 2026-12-16 — Requests bundled in one CLI call (`--task a,b,c`) share one checklist modal, per-row exclude; unbundled keep the pager. `batch-agent-approvals`.

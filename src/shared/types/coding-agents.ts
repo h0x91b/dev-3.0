@@ -69,6 +69,8 @@ export interface CodingAgent {
 	name: string;
 	baseCommand: string;
 	isDefault?: boolean;
+	/** A built-in agent whose presets this one follows, so new models reach it too. */
+	presetsFrom?: string;
 	configurations: AgentConfiguration[];
 	defaultConfigId?: string;
 	installCommand?: string;
@@ -798,4 +800,6 @@ export interface FavoriteAgentConfig {
 	lastUsedAt: number;
 	/** dev3's own harness only: the effort saved with the combo. Absent = Default. Part of the identity. */
 	harnessThinkingLevel?: HarnessThinkingLevel;
+	/** The account it runs on: a Bedrock agent's AWS profile entry by name (`NO_AWS_PROFILE_ACCOUNT` for None), or a dev3 account's id. Absent = the launch's own. Part of the identity. */
+	account?: string;
 }

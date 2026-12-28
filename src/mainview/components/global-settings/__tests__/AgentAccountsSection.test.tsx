@@ -9,6 +9,7 @@ vi.mock("../../../rpc", () => ({
 	isElectrobun: false,
 	api: {
 		request: {
+			listBedrockAccounts: vi.fn(async () => []),
 			listAgentAccounts: vi.fn(),
 			importAgentAccount: vi.fn(),
 			addAgentApiProfile: vi.fn(),
@@ -87,7 +88,7 @@ function makeState(overrides?: Partial<AgentAccountsState>): AgentAccountsState 
 
 function Harness({ ownHarness }: { ownHarness?: boolean }) {
 	const t = useT();
-	return <AgentAccountsSection t={t} ownHarness={ownHarness} />;
+	return <AgentAccountsSection t={t} ownHarness={ownHarness} agents={[]} onAgentsChange={() => {}} />;
 }
 
 function renderSection(ownHarness?: boolean) {
