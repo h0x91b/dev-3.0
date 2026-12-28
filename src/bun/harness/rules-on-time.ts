@@ -43,6 +43,9 @@ const HEAD: Readonly<Record<HarnessLaterRule, string>> = {
 };
 const HELD_NOTE = "Nothing in this call ran. dev3 holds the first one of this kind in a chat so that you read its rules before you act. If they allow it, make the same call again: it goes straight through. If they do not, leave it.";
 
+/** Commands that only show or look for the words after them. */
+const PRINTS: ReadonlySet<string> = new Set(["echo", "printf", "which", "type", "man", "grep", "rg"]);
+
 /** The value of an option, as `--name value` or `--name=value`. */
 function option(words: readonly string[], name: string): string | undefined {
 	const at = words.findIndex((word) => word === name || word.startsWith(`${name}=`));
@@ -82,9 +85,12 @@ function dev3Task(words: readonly string[], own: readonly string[]): RuleTrigger
 
 function triggersOf(command: readonly string[], own: readonly string[]): RuleTrigger[] {
 	const [program, ...words] = command;
+	if (PRINTS.has(program)) return [];
+	// `T gh pr merge 5` and `wix pr merge 5`: agents wrap gh in a shell function of their own that carries a token.
+	if (/^(?:.*\/)?(?:gh|dev3)$/.test(words[0] ?? "")) return triggersOf([words[0].replace(/^.*\//, ""), ...words.slice(1)], own);
 	// `$DEV3 task move …`: only the shell knows the program, its words are clear enough.
-	const could = (name: string) => program === name || program.startsWith("$");
-	if (words.some((word) => word === "--help" || word === "-h")) return [];
+	const could = (name: string) => program === name || program.startsWith("$") || (name === "gh" && program !== "dev3" && words[0] === "pr");
+	if (words.some((word) => word === "--help" || word === "-h" || word === "--dry-run")) return [];
 	if (could("gh")) {
 		const merge = runs(words, "pr", "merge");
 		if (merge) return merge.includes("--disable-auto") ? [{ rule: "pr", target: "own" }] : [{ rule: "merge", target: number(merge) }];
@@ -102,7 +108,7 @@ function triggersOf(command: readonly string[], own: readonly string[]): RuleTri
 		const auto = runs(words, "pr", "auto-merge");
 		if (auto) return [{ rule: auto.includes("--off") ? "pr" : "merge", target: option(auto, "--pr") ?? number(auto) }];
 		const create = runs(words, "pr", "create");
-		if (create) return [{ rule: "pr", target: "own" }, ...(create.includes("--auto-merge") ? [{ rule: "merge" as const, target: "own" }] : [])];
+		if (create) return [{ rule: "pr", target: "own" }, ...(create.includes("--auto-merge") ? [{ rule: "merge" as const, target: `new ${option(create, "--title") ?? ""}` }] : [])];
 		if (runs(words, "pr", "watch")) return [{ rule: "pr", target: "own" }];
 		const task = dev3Task(words, own);
 		if (task.length) return task;
@@ -117,7 +123,7 @@ export function ruleTriggers(tool: string, input: unknown, own: readonly string[
 	const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
 	// A GitHub MCP server's own tool, whatever prefix its server has.
 	if (/(^|_)(merge_pull_request|enable_pull_request_auto_merge)$/.test(tool)) return [{ rule: "merge", target: String(args.pullNumber ?? args.pull_number ?? "api") }];
-	if (tool !== "bash" || typeof args.command !== "string" || !/gh|dev3|DEV3|\$/.test(args.command)) return [];
+	if (tool !== "bash" || typeof args.command !== "string" || !/gh|dev3|DEV3|\$|\bpr\b/.test(args.command)) return [];
 	return shellCommands(args.command).flatMap((command) => triggersOf(command, own));
 }
 

@@ -37,7 +37,7 @@ const DESCRIPTION = " With background: true it returns a handle at once and goes
 const MOVES = " A call that takes over 2 minutes moves to the background by itself.";
 
 const GUIDELINES = [
-	"Run a server, a watcher or anything long with bash background: true, never with nohup or &. Its end wakes you: never sleep or poll for it. If nothing is left to do until then, say what runs and end your turn: your task stays in progress until then. For what never ends by itself (a server, a watcher) add service: true: nobody waits for its end. Give a finite job that may run over 2 hours, or 30 minutes without output, a generous timeout of its own: that keeps your task in progress for it.",
+	"Run a server, a watcher or anything long with bash background: true, never with nohup or &. Its end wakes you: never sleep or poll for it. Nothing left to do until then: say what runs and end your turn; your task stays in progress. Add service: true for what never ends by itself. Give a job that may run over 2 hours, or 30 minutes without output, a generous timeout of its own.",
 	`Stop a server with ${BACKGROUND_COMMAND_TOOL} once nobody needs it.`,
 ];
 

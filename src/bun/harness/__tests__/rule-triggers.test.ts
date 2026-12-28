@@ -13,7 +13,9 @@ describe("which commands bring their rules", () => {
 		["gh api -X PUT repos/a/b/pulls/9/merge", ["merge:9"]],
 		["gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'", ["merge:api"]],
 		["dev3 pr auto-merge --pr 5", ["merge:5"]],
-		["dev3 pr create --title x --auto-merge", ["pr:own", "merge:own"]],
+		["dev3 pr create --title x --auto-merge", ["pr:own", "merge:new x"]],
+		['T(){ GH_TOKEN="$(gh auth token)" "$@"; }; T gh pr merge 8', ["merge:8"]],
+		["source ./env.sh; h pr merge 6 --squash", ["merge:6"]],
 		["~/.dev3.0/bin/dev3 task move --task seq:7 --status=completed", ["completion:own"]],
 		["dev3 task move --task seq:5,seq:6 --status completed", ["tasks:seq:5,seq:6"]],
 		["dev3 task update --task 0123456789 --title x && dev3 task hibernate --task seq:5", ["tasks:new"]],
@@ -25,6 +27,7 @@ describe("which commands bring their rules", () => {
 		"cat > notes.md <<'EOF'\ngh pr merge 4\nEOF",
 		"gh api repos/a/b/pulls/9/merge",
 		"gh pr merge --help",
+		"echo gh pr merge 3",
 		"dev3 task move --status in-progress",
 	])("lets %s run", (command) => expect(rules(command)).toEqual([]));
 });

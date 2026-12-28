@@ -769,9 +769,9 @@ interface ToolSessionContext {
  * starts at the soft limit goes on until a meter reading at its target. The agent has no way to compact by itself.
  */
 export const CLEANUP_POLICY =
-	"Over the soft limit a cleanup is on, across calls and turns, until the meter reads its target: falling back under the soft limit does not end it. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start here, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first. Keep every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, open work and the next step. " +
-	"The meter line after a batch estimates how far the target is; only a confirmed reading ends the cleanup, so never stop because of what a batch was to free, and clear nothing more once the line says reached or about there. If nothing more is safe to clear, carry on: the meter pauses by itself and says why. " +
-	"You cannot summarise the whole conversation: pi does it near the hard limit. If the user asks for that, tell them to send /compact.";
+	"Over the soft limit a cleanup is on, across turns, until the meter reads its target, not just the soft limit. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start here, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first. Keep every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, open work and the next step. " +
+	"After a batch the meter estimates how far the target is: go by that line, not by what a batch was to free, and clear nothing more once it says reached or about there. Nothing more safe to clear: carry on, the meter pauses by itself. " +
+	"You cannot summarise the whole conversation; a user who asks for that sends /compact.";
 
 /** The context tools, and the boundary that commits what `context_edit` queued before the next model call. */
 export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: RequestLedger = { last: null }, discussions: RemovedDiscussions = NO_DISCUSSIONS): ExtensionFactory {

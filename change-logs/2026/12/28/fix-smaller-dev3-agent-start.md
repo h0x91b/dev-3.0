@@ -1,1 +1,1 @@
-A new dev3 Agent chat starts with about 13,000 fewer tokens: dev3's own instructions no longer say the same thing twice, and the rules for pull requests, merging, other tasks and artifacts arrive when the agent needs them, as do the tools that only make sense later.
+A new dev3 Agent chat starts with about 14,500 fewer tokens: dev3's own instructions no longer say the same thing twice, and the rules for pull requests, merging, other tasks and artifacts arrive when the agent needs them, as do the tools that only make sense later.
