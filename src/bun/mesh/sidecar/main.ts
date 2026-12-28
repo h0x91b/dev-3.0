@@ -111,6 +111,7 @@ function watchAttempts({ dht }: Hyperswarm): void {
 
 let randomized = false;
 let portsCheckedAt = 0;
+let portsKnown = false;
 let reportNetwork = () => {};
 
 /**
@@ -124,7 +125,12 @@ async function checkPorts(): Promise<void> {
 	const { socket } = dht;
 	const seen = await Promise.all(dht.toArray({ limit: PORT_WITNESSES }).map((node) => dht.ping(node, { socket, retry: false }).then(({ to }) => to.port, () => null)));
 	const ports = seen.filter((port) => port !== null);
-	if (ports.length < 3) return;
+	if (ports.length < 3) {
+		// Right after the start few nodes are known, so the next poll asks again.
+		portsCheckedAt = 0;
+		return;
+	}
+	portsKnown = true;
 	randomized = new Set(ports).size === ports.length;
 	reportNetwork();
 }
@@ -141,10 +147,14 @@ function watchNetwork({ dht }: Hyperswarm): void {
 	dht.on("ready", () => void checkPorts());
 	dht.on("network-change", () => {
 		portsCheckedAt = 0;
+		portsKnown = false;
 		void checkPorts();
 	});
 	for (const event of ["ready", "network-change", "network-update", "nat-update", "persistent", "ephemeral"]) dht.on(event, report);
-	setInterval(report, NETWORK_POLL_MS);
+	setInterval(() => {
+		if (!portsKnown) void checkPorts();
+		report();
+	}, NETWORK_POLL_MS);
 }
 
 function opened(stream: NoiseConnection): void {
