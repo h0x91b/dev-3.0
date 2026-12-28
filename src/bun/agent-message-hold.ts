@@ -64,9 +64,8 @@
  *    Only the agent's hooks, the pane dying, or the user's "send now" open the gate
  *    ({@link sendHeldAgentMessagesNow}); a hook claim is not gated — no tool runs while
  *    its agent is in a prompt.
- *  - In-memory and deliberately not persisted. If the app dies inside the window the
- *    message is LOST, and nothing is left in the input box either. Accepted; see
- *    `decisions/2026/08/23/hold-the-agent-message-not-just-its-enter.md`.
+ *  - In memory. What the USER wrote also has a copy on disk (`held-copies.ts`), told
+ *    through {@link HeldMessageFate}; an agent's message is lost with the app.
  *
  * Only `dev3 message` (immediate and "Send later") is held. Button hand-offs — Create
  * PR, commit, rebase, bug-hunter prompts — type and submit at once, except into a pane
@@ -130,6 +129,16 @@ export interface HeldMessageBatch {
 	discard?: () => void | Promise<void>;
 }
 
+/** What became of one held message. `held` is told at once, then `landed` or `lost`; never both. */
+export interface HeldMessageFate {
+	/** This process holds it now. Never told for a pane another dev3 process owns. */
+	held?: () => void;
+	/** The text was typed and submitted, or a hook took it. */
+	landed?: () => void;
+	/** It was dropped, or its Enter failed. */
+	lost?: () => void;
+}
+
 /** One message waiting for a pane: how to type it, how big it is, and how to submit the burst. */
 export interface HeldAgentMessage {
 	/** The message's own text, without separator — what a submission must contain to release a stranded turn. */
@@ -179,8 +188,7 @@ export interface HeldAgentMessage {
 	 * {@link HELD_MESSAGE_WITHDRAWN} drops it without a report.
 	 */
 	verify?: () => Promise<string | null>;
-	/** Called once the text was typed and submitted, or a hook took it. Never for a message that was dropped or lost. */
-	landed?: () => void;
+	fate?: HeldMessageFate;
 	/**
 	 * Present when the agent's own PostToolUse hook may take this message instead of
 	 * the pane. Absent means typed only (external senders, other harnesses).
@@ -210,7 +218,7 @@ export interface HookDeliverable {
  * One typing step. A batch pointer is one step that stands for `originals`: those are
  * what goes back in the queue when the pointer was never typed.
  */
-type HeldDelivery = Pick<HeldAgentMessage, "deliver" | "bytes" | "text" | "verify" | "hook" | "landed"> & {
+type HeldDelivery = Pick<HeldAgentMessage, "deliver" | "bytes" | "text" | "verify" | "hook" | "fate"> & {
 	originals?: HeldDelivery[];
 	path?: string;
 	discard?: HeldMessageBatch["discard"];
@@ -226,12 +234,12 @@ function unfold(deliveries: readonly HeldDelivery[]): HeldDelivery[] {
 	return deliveries.flatMap((d) => d.originals ?? [d]);
 }
 
-function announceLanded(hold: Hold, deliveries: readonly HeldDelivery[]): void {
+function announce(fate: keyof HeldMessageFate, hold: Hold, deliveries: readonly HeldDelivery[]): void {
 	for (const delivery of unfold(deliveries)) {
 		try {
-			delivery.landed?.();
+			delivery.fate?.[fate]?.();
 		} catch (err) {
-			log.warn("held agent message landing callback failed", { ...hold.context, error: String(err) });
+			log.warn("held agent message fate callback failed", { ...hold.context, fate, error: String(err) });
 		}
 	}
 }
@@ -402,6 +410,7 @@ async function probe(key: string, hold: Hold): Promise<void> {
 		why: "the agent pane is gone",
 		paths: batchPaths([...hold.stranded, ...hold.deliveries]),
 	});
+	announce("lost", hold, [...hold.stranded, ...hold.deliveries]);
 }
 
 /**
@@ -432,8 +441,9 @@ export function holdAgentMessage(key: string, message: HeldAgentMessage, context
 		text: message.text,
 		verify: message.verify,
 		...(message.hook ? { hook: message.hook } : {}),
-		...(message.landed ? { landed: message.landed } : {}),
+		...(message.fate ? { fate: message.fate } : {}),
 	});
+	announce("held", hold, hold.deliveries.slice(-1));
 	hold.epilogue = message.epilogue;
 	hold.submit = message.submit;
 	hold.alive = message.alive;
@@ -531,7 +541,7 @@ export function releaseStrandedAgentMessagesOnSubmission(taskId: string, submitt
 			...hold.context,
 			waiting: String(hold.deliveries.length),
 		});
-		announceLanded(hold, hold.stranded);
+		announce("landed", hold, hold.stranded);
 		hold.stranded = null;
 		hold.modeDeferred = false;
 		hold.firstAt = Date.now();
@@ -611,6 +621,7 @@ export async function claimHeldAgentMessagesForHook(key: string, budgetChars: nu
 		}
 		log.warn("hook-claimed agent message dropped: its agent is not the one in this pane", { ...hold.context, why: refusal });
 		report(hold, { kind: "dropped", messages: 1, why: refusal });
+		announce("lost", hold, [delivery]);
 	}
 	if (kept.length === 0) return null;
 	const claimId = crypto.randomUUID();
@@ -650,7 +661,7 @@ export function acknowledgeHookClaim(claimId: string): boolean {
 			log.warn("hook delivery receipt failed", { ...pending.hold.context, error: String(err) });
 		}
 	}
-	announceLanded(pending.hold, pending.deliveries);
+	announce("landed", pending.hold, pending.deliveries);
 	return true;
 }
 
@@ -865,6 +876,7 @@ async function typeTurn(key: string, hold: Hold): Promise<void> {
 	const landed = landedSteps.length > 0;
 
 	if (deferredAt >= 0) {
+		announce("lost", hold, going.slice(0, deferredAt).filter((step) => !landedSteps.includes(step)));
 		// A pointer that never reached the box goes back as the messages it stood for;
 		// the next release writes them again.
 		const rest = [...unfold(going.slice(deferredAt)), ...waiting];
@@ -881,6 +893,7 @@ async function typeTurn(key: string, hold: Hold): Promise<void> {
 	if (!landed) {
 		log.warn("held agent message landed nowhere; sending no Enter", hold.context);
 		report(hold, { kind: "dropped", messages: messageCount(going), why: "no text reached the agent pane", paths: batchPaths(going) });
+		announce("lost", hold, going);
 		if (waiting.length > 0) requeue(key, hold, waiting, { stranded: null, modeDeferred: false });
 		return;
 	}
@@ -904,7 +917,8 @@ async function typeTurn(key: string, hold: Hold): Promise<void> {
 		strand(key, hold, landedSteps, waiting, "the pane went into copy mode before the Enter");
 		return;
 	}
-	if (submitted === "landed") announceLanded(hold, landedSteps);
+	announce(submitted === "landed" ? "landed" : "lost", hold, landedSteps);
+	announce("lost", hold, going.filter((step) => !landedSteps.includes(step)));
 	if (waiting.length > 0) {
 		log.info("held agent message burst split to stay inside one terminal read", {
 			...hold.context,
@@ -948,6 +962,7 @@ function dropGoneHold(key: string, hold: Hold): void {
 		why: "the agent pane is gone",
 		paths: batchPaths(hold.deliveries),
 	});
+	announce("lost", hold, hold.deliveries);
 	publishPromptHeldCount(taskOfKey(key));
 }
 
@@ -1041,6 +1056,7 @@ async function dropUnverified(hold: Hold): Promise<void> {
 		}
 		log.warn("held agent message dropped: its agent is not the one in this pane", { ...hold.context, why: refusal });
 		report(hold, { kind: "dropped", messages: 1, why: refusal });
+		announce("lost", hold, [delivery]);
 	}
 	hold.deliveries = kept;
 }

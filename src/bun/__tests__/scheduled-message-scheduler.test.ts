@@ -445,7 +445,7 @@ describe("message draft (#2281)", () => {
 	it("sends an armed draft through the hold when the agent stops, then clears it", async () => {
 		const state = statefulTask({ status: "review-by-user", messageDraft: { text: "next: rebase", sendOnStop: true, updatedAt: "t0" } });
 		await fireArmedMessageDraft(project, "task-12345678");
-		expect(holdMessageForPane).toHaveBeenCalledWith(expect.anything(), "%1", "next: rebase", expect.any(Function), undefined, undefined);
+		expect(holdMessageForPane).toHaveBeenCalledWith(expect.anything(), "%1", "next: rebase", expect.any(Function), undefined, undefined, expect.anything());
 		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
 		expect(sendPromptToPane).not.toHaveBeenCalled();
 		expect(state.current.messageDraft).toBeNull();
@@ -505,7 +505,7 @@ describe("message draft (#2281)", () => {
 			expect(pushFn).toHaveBeenCalledWith("cliToast", expect.objectContaining({ messageKey: "kanban.handoffHeldBehindPrompt" }));
 
 			closePrompt();
-			await vi.waitFor(() => expect(holdMessageForPane).toHaveBeenCalledWith(expect.anything(), "%1", "go on", expect.any(Function), undefined, undefined));
+			await vi.waitFor(() => expect(holdMessageForPane).toHaveBeenCalledWith(expect.anything(), "%1", "go on", expect.any(Function), undefined, undefined, expect.anything()));
 			expect(state.current.messageDraft).toBeNull();
 		});
 	});

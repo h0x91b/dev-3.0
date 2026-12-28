@@ -1,0 +1,1 @@
+A message you sent to a terminal agent is no longer lost when dev3 or the agent's pane closes before it was typed. It comes back as the task's draft, marked "Not sent", and you decide whether to send it.

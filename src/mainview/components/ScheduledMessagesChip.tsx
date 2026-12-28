@@ -106,7 +106,7 @@ function ScheduledMessagesChip({ task, project, dispatch, placement = "up", onOp
 		return editing ? createPortal(<ScheduleMessageModal task={task} project={project} dispatch={dispatch} onClose={() => setEditing(false)} />, document.body) : null;
 	}
 	const soonest = sorted.length ? new Date(sorted[0].at).getTime() : null;
-	const draftLabel = draft?.sendOnStop ? t("task.draftOnStop") : t("task.draft");
+	const draftLabel = draft?.notSent ? t("task.draftNotSent") : draft?.sendOnStop ? t("task.draftOnStop") : t("task.draft");
 
 	async function cancelMessage(e: React.MouseEvent, messageId: string) {
 		e.stopPropagation();

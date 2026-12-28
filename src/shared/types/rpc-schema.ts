@@ -109,6 +109,7 @@ export type CliToastMessageKey =
 	| "kanban.launchAwsProfileMissing"
 	| "kanban.awsProfilesChangedFromCli"
 	| "kanban.handoffHeldBehindPrompt"
+	| "kanban.heldMessageBackInDraft"
 	| "kanban.cleanupFailed"
 	| "kanban.cleanupFailedDeleted"
 	| "kanban.cleanupTimedOut"

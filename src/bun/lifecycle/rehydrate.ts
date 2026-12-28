@@ -184,6 +184,8 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 		}
 	}
 	await Promise.all(work);
+	void import("../held-copies").then(({ returnHeldCopies }) => returnHeldCopies())
+		.catch((error) => log.warn("Could not return the messages a closed dev3 held", { error: String(error) }));
 	void import("../message-offers/service").then(({ releaseHeldOffers }) => releaseHeldOffers())
 		.catch((error) => log.warn("Could not send the messages a restart held", { error: String(error) }));
 }

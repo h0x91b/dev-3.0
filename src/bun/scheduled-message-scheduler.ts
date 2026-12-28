@@ -32,7 +32,8 @@ import type { ExternalSender } from "../shared/external-senders";
 import { type AgentMessageEnvelope, discardMessageBody, pointerSource, saveMessageBody, spillOversizedAgentMessage } from "./agent-message-spill";
 import { deliverClaudePeerMessage, replyMayStillArrive, resolveClaudePeerRoute, settleEndedClaudeSessions, takePeerTurn } from "./claude-peer-delivery";
 import { appendAgentMessageLog, appendAgentMessageLogReceipt } from "./agent-message-log";
-import { AGENT_MESSAGE_HOOK_MAX_CHARS, HELD_MESSAGE_WITHDRAWN } from "./agent-message-hold";
+import { heldCopyFate } from "./held-copies";
+import { AGENT_MESSAGE_HOOK_MAX_CHARS, HELD_MESSAGE_WITHDRAWN, type HeldMessageFate } from "./agent-message-hold";
 import { readFile } from "node:fs/promises";
 import { resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
 import { type AgentPaneRole, agentPaneRoles, isSoleMainAgent } from "./agent-message-target";
@@ -315,7 +316,7 @@ async function deliverInTurn(
 			delivered: () => recordHookDelivery(task, message),
 		}
 		: undefined;
-	const landed = message.resolves
+	const settle = message.resolves
 		? () => {
 			// Taken while the turn still holds the restart, so none slips in before the reminder ends on disk.
 			const lease = restartGate.hold(`reply-reminder:${message.id}`);
@@ -324,11 +325,12 @@ async function deliverInTurn(
 				.finally(() => lease.release());
 		}
 		: undefined;
+	const fate: HeldMessageFate | undefined = settle ? { landed: settle } : message.origin === "user" ? heldCopyFate(task, atRest.text) : undefined;
 	const harnessOrigin = harness ? fromPage ? "user" : harnessMessageOrigin(task, message, sender) : undefined;
 	const bodyPath = mod ? sized.stored ?? await saveMessageBody(task, message.text) : sized.stored;
 	const answer = mod
 		? await deliverClaudePeerMessage(task, mod, { id: message.id, text: await withEpilogue(text, epilogue), bodyPath }, releaseCheck, turn?.release)
-		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck, ...(landed ? { landed } : {}), ...(harness ? { messageId: message.id } : {}), ...(message.composed ? { composed: true as const } : {}) });
+		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck, ...(fate ? { fate } : {}), ...(harness ? { messageId: message.id } : {}), ...(message.composed ? { composed: true as const } : {}) });
 	// Until Claude confirms it, the saved text is the only whole copy, so the log row has to name it.
 	const kept = mod && bodyPath && answer.status !== "delivered";
 	const delivery = kept ? { ...answer, detail: `${answer.detail ?? "not confirmed"}. Its full text is in ${bodyPath}` } : answer;

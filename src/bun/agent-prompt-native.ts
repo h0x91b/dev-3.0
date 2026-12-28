@@ -37,7 +37,7 @@ import { NATIVE_FIRST_PANE_ID } from "../shared/split-tree";
 import { AGENT_PROMPT_HELD_BY_PEER, type AgentPromptDelivery, agentPromptHeld } from "../shared/agent-prompt-delivery";
 import { AGENT_MESSAGE_HOLD_IDLE_MS } from "../shared/agent-message-hold-timing";
 import { scheduleAgentPromptSubmit, scheduleQueuedPromptSteer } from "./agent-prompt";
-import { agentMessageHeldBehindPrompt, agentMessageHoldKey, holdAgentMessage, type HeldMessageBatch } from "./agent-message-hold";
+import { agentMessageHeldBehindPrompt, agentMessageHoldKey, holdAgentMessage, type HeldMessageBatch, type HeldMessageFate } from "./agent-message-hold";
 import { noteDev3TypedPrompt, retractDev3TypedPrompt } from "./agent-typed-prompt-claims";
 import { createLogger } from "./logger";
 import { forwardToOwner, resolvePaneOwner } from "./native-pane-owner";
@@ -146,7 +146,7 @@ function performNativeDelivery(
 	hold: boolean,
 	task?: Task,
 	verify?: () => Promise<string | null>,
-	landed?: () => void,
+	fate?: HeldMessageFate,
 ): AgentPromptDelivery {
 	if (!hold) {
 		terminal.write(prompt);
@@ -172,7 +172,7 @@ function performNativeDelivery(
 			bytes: utf8Length(prompt),
 			...(task ? { batch: nativeBatch(terminal, task) } : {}),
 			...(verify ? { verify } : {}),
-			...(landed ? { landed } : {}),
+			...(fate ? { fate } : {}),
 			// The same gap a hand-off leaves: a CR written straight after the last paste
 			// is read as part of it, and the burst never gets submitted.
 			submit: () => {
@@ -289,8 +289,7 @@ export async function sendPromptToNativePane(
 		verify?: () => Promise<string | null>;
 		/** The caller's check must run at release, which a forwarded delivery cannot do: refuse a peer-owned pane. */
 		localRelease?: boolean;
-		/** Called once a held text was typed here. A peer-owned pane never calls it. */
-		landed?: () => void;
+		fate?: HeldMessageFate;
 	} = {},
 ): Promise<AgentPromptDelivery> {
 	const hold = opts.hold === true;
@@ -302,12 +301,12 @@ export async function sendPromptToNativePane(
 
 	switch (owner.kind) {
 		case "local":
-			return performNativeDelivery(terminal, task.id, paneId, prompt, hold, task, opts.verify, opts.landed);
+			return performNativeDelivery(terminal, task.id, paneId, prompt, hold, task, opts.verify, opts.fate);
 
 		case "vacant": {
 			// Nobody is typing — take the lease and deliver here.
 			if ((await terminal.claimHostWriter()) === "writer") {
-				return performNativeDelivery(terminal, task.id, paneId, prompt, hold, task, opts.verify, opts.landed);
+				return performNativeDelivery(terminal, task.id, paneId, prompt, hold, task, opts.verify, opts.fate);
 			}
 			log.info("Writer lease was taken while claiming it; not delivering", context);
 			return notDelivered("read-only", "another process took the pane's writer lease while claiming it");
