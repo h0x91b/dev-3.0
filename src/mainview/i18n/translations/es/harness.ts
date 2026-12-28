@@ -228,6 +228,8 @@ const harness = {
 	"harness.settingsLabel": "{model}, ajustes",
 	"harness.modelWindow": "contexto {tokens}",
 	"harness.modelOlder": "versión anterior",
+	"harness.allAccounts": "Todas las cuentas",
+	"harness.filterModels": "Filtrar modelos por cuenta",
 	"harness.allModels": "Todos los modelos…",
 	"harness.settingsNextMessage": "El modelo, la cuenta y el esfuerzo cambian a partir de tu próximo mensaje.",
 	"harness.routeChoose": "Elige una cuenta para {model}",

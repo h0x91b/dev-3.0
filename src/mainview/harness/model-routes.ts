@@ -39,6 +39,15 @@ export interface CurrentRoute {
 	model: HarnessModelRef | null;
 }
 
+export type ModelScope = { accountId: string } & Pick<HarnessSignIn, "provider" | "type">;
+
+/** Filter before merging equivalent models. A sign-in removed during a pick must never widen the choice. */
+export function modelsForSignIn(lists: readonly AccountModelList[], scope: ModelScope): AccountModelList[] {
+	const list = lists.find(({ account }) => account.id === scope.accountId && account.signedIn);
+	if (!list?.account.signIns?.some(({ provider, type }) => provider === scope.provider && type === scope.type)) return [];
+	return [{ ...list, models: list.models?.filter((model) => model.provider === scope.provider) ?? null }];
+}
+
 /** The model's identity across accounts. */
 export const modelKey = (model: HarnessModelRef): string => `${providerFamily(model.provider)}/${model.id}`;
 
