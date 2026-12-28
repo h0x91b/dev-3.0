@@ -11,7 +11,7 @@ import { answerKey, answerWords, hasAnswer, NO_PICK, usePickDraft } from "../har
 import { TOUCH_TARGET } from "../harness/touch-target";
 import { useT } from "../i18n";
 
-export const QUOTE = "whitespace-pre-wrap border-s-[3px] border-role-agent py-1 ps-3 font-mono text-chat font-semibold [overflow-wrap:anywhere]";
+export const QUOTE = "whitespace-pre-wrap border-s-[3px] border-role-agent py-1 ps-3 font-mono text-chat [overflow-wrap:anywhere]";
 // Drawn here: with no color-scheme set, a native control is a white box in the dark theme.
 const CONTROL = "size-4 shrink-0 appearance-none border border-fg-3 bg-transparent transition-colors";
 const RADIO = `${CONTROL} rounded-full checked:border-[5px] checked:border-accent`;
@@ -56,11 +56,11 @@ function SheetItem({ item, index, pick, name, disabled, onChange, onSubmit }: { 
 	const t = useT();
 	return (
 		<div className="flex flex-col gap-1.5">
-			<p className="flex gap-2 font-mono text-chat font-semibold [overflow-wrap:anywhere]">
+			<p className="flex gap-2 font-mono text-chat [overflow-wrap:anywhere]">
 				<span aria-hidden="true" className="shrink-0 tabular-nums text-fg-3">{index + 1}</span>
 				<span className="min-w-0 whitespace-pre-wrap">
 					<TaskRefText text={item.question} pathLinks={false} />
-					{item.multiple && <span className="font-normal text-fg-3"> {t("harness.sheetMultiple")}</span>}
+					{item.multiple && <span className="text-fg-3"> {t("harness.sheetMultiple")}</span>}
 				</span>
 			</p>
 			{item.options.length > 0 && (
