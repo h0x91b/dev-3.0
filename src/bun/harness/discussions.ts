@@ -823,33 +823,29 @@ function wholeWords(quote: string): RegExp | null {
 const places = (message: { text: string; pieces?: readonly string[] }, pattern: RegExp) =>
 	(message.pieces ?? [message.text]).flatMap((text, piece) => [...text.matchAll(pattern)].map((match) => ({ piece, start: match.index, end: match.index + match[0].length, words: match[0] })));
 
-/** `quote` as one of these messages spells it, or null; one or two words must be the whole message. */
-export function wordsIn(messages: readonly string[], quote: string): string | null {
+/** `quote` as one of these messages spells it, or null; one or two words must be the whole message, which no `partial` text is. */
+export function wordsIn(messages: readonly string[], quote: string, partial = false): string | null {
 	const wanted = unquoted(quote);
 	const pattern = wholeWords(quote);
 	const short = wordCount(wanted) <= 2;
 	if (!pattern || wanted.length < MIN_SETTLE_QUOTE_CHARS) return null;
-	return messages.flatMap((text) => places({ text }, pattern).flatMap(({ words }) => (!short || bare(text) === words ? [words] : [])))[0] ?? null;
+	return messages.flatMap((text) => places({ text }, pattern).flatMap(({ words }) => (!short || (!partial && bare(text) === words) ? [words] : [])))[0] ?? null;
 }
 
-/** What the user wrote in the chat from `since` on, piece by piece. */
-export function writtenInChat(records: readonly LedgerRecord[], since: string): { pieces: readonly string[]; at: string }[] {
-	return [...foldThreads(currentConversation(records)).said.values()].flatMap((message) => {
-		const at = message.wrote ?? message.at;
-		return message.topic || message.quoted || at < since ? [] : [{ pieces: message.pieces ?? [message.text], at }];
-	});
+/** What the user wrote in the chat, oldest first. Not an older dev3's message, which has its own topic, nor text that holds no words of theirs. */
+export function writtenInChat(records: readonly LedgerRecord[]): { id: string; pieces: readonly string[]; /** The pieces are parts of one message. */ partial?: true; at: string }[] {
+	return [...foldThreads(currentConversation(records)).said.values()]
+		.flatMap((message) => (message.topic || message.quoted ? [] : [{ id: message.id, ...(message.pieces ? { pieces: message.pieces, partial: true as const } : { pieces: [message.text] }), at: message.wrote ?? message.at }]))
+		.sort(byTime);
 }
 
 /** The newest chat message of the user's holding `quote`, the words as they spelt them and when they wrote it. */
 export function quotedMessage(records: readonly LedgerRecord[], quote: string): { message: string; text: string; wrote: string } | null {
 	const pattern = wholeWords(quote);
 	if (!pattern) return null;
-	const newestLast = [...foldThreads(currentConversation(records)).said.values()].sort((a, b) => (a.wrote ?? a.at).localeCompare(b.wrote ?? b.at));
-	for (const message of newestLast.reverse()) {
-		// Not an older dev3's message, which has its own topic, nor text that holds no words of theirs.
-		if (message.topic || message.quoted) continue;
-		const [found] = places(message, pattern);
-		if (found) return { message: message.id, text: found.words, wrote: message.wrote ?? message.at };
+	for (const { id, pieces, at } of writtenInChat(records).reverse()) {
+		const [found] = pieces.flatMap((text) => places({ text }, pattern));
+		if (found) return { message: id, text: found.words, wrote: at };
 	}
 	return null;
 }

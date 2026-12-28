@@ -44,12 +44,12 @@ const PARAMETERS = {
 	additionalProperties: false,
 } as const;
 
-function taskAnswer(params: AnswerParams): TaskAnswer {
+export function taskAnswer(params: AnswerParams): TaskAnswer {
 	const questionId = params.questionId.trim();
 	if (params.by === "user_answer") {
 		const conditions = (params.conditions ?? []).map((words) => words.trim());
 		if (conditions.some((words) => !words)) throw new Error("Not answered: every condition needs words");
-		if (params.quote ?? params.answers ?? params.why ?? params.kinds) throw new Error("Not answered: user_answer takes only conditions, the user's exact words");
+		if ([params.quote, params.answers, params.why, params.kinds].some((field) => field !== undefined)) throw new Error("Not answered: user_answer takes only conditions, the user's exact words");
 		return { questionId, by: "user_answer", conditions };
 	}
 	if (params.conditions) throw new Error("Not answered: conditions go only with user_answer");

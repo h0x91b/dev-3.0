@@ -36,30 +36,38 @@ export function besideAnswer(records: readonly LedgerRecord[], { id, at, answer,
 /** An answer as the task that asked gets it. */
 export const passedAnswer = ({ answer, beside }: HarnessSettledQuestion): string => withConditions(answer ?? "", beside ?? []);
 
-/** What the user themselves gave as an answer: the options they picked and their words, never the question's. */
-function givenWords({ picks, items, options, answer }: HarnessSettledQuestion): string[] {
-	const given = picks ? picks.flatMap((pick, at) => [...pick.options.map((option) => (items?.[at]?.options ?? options)?.[option]), pick.text]) : [answer];
-	return given.filter((words): words is string => !!words);
+/** What the user themselves gave as an answer, piece by piece: the options they picked and their words, never the question's. */
+function givenWords(records: readonly LedgerRecord[], { id, picks, items, pictures, option, answer = "" }: HarnessSettledQuestion): string[] {
+	const options = askedRecord(records, id)?.options ?? [];
+	const pieces = picks ? picks.flatMap((pick, at) => [...pick.options.map((each) => (items?.[at]?.options ?? options)[each]), pick.text])
+		// Given on the task's own card, the answer is one text, with a sheet's questions or a picture's path in it.
+		: items || pictures ? []
+		: option === undefined ? [answer] : [options[option], answer.slice(`${options[option]} · “`.length, -1)];
+	return pieces.filter((words): words is string => !!words);
 }
 
 /** A held answer with the conditions the coordinator chose, as the user spelt them; null when they did not write one of them since the question. */
 export function clearedAnswer(records: readonly LedgerRecord[], copy: HarnessSettledQuestion, conditions: readonly string[]): string | null {
 	const since = askedAt(records, copy.id);
 	// Asked what they meant, they may say it anywhere: in the topic, in the chat, or as an answer to that question. The newest counts.
-	const said = [
+	const said: { pieces: readonly string[]; partial?: true; at: string }[] = [
 		...(copy.topicId ? typedInTopic(records, copy.topicId, since).map(({ text, at }) => ({ pieces: [text], at })) : []),
-		...writtenInChat(records, since),
-		...questionState(records).settled.flatMap((each) => (each.outcome === "answered" && each.id !== copy.id && each.at >= since ? [{ pieces: givenWords(each), at: each.at }] : [])),
+		...writtenInChat(records).filter(({ at }) => at >= since),
+		...questionState(records).settled.flatMap((each) => (each.outcome === "answered" && !each.fromChat && each.id !== copy.id && each.at >= since ? [{ pieces: givenWords(records, each), at: each.at }] : [])),
 	].sort((a, b) => b.at.localeCompare(a.at));
 	const before: string[] = [];
 	const after: string[] = [];
 	for (const quote of conditions) {
-		const found = said.find(({ pieces }) => wordsIn(pieces, quote));
-		const words = found && wordsIn(found.pieces, quote);
-		if (!words) return null;
-		(found.at > copy.at ? after : before).push(words);
+		const [found] = said.flatMap(({ pieces, partial, at }) => {
+			const words = wordsIn(pieces, quote, partial);
+			return words ? [{ words, at }] : [];
+		});
+		if (!found) return null;
+		(found.at > copy.at ? after : before).push(found.words);
 	}
-	return withConditions(copy.answer ?? "", before) + (after.length ? `\n\nAFTER this answer the user wrote, and where it differs from the answer it is what counts:\n${quoted(after)}` : "");
+	const answer = withConditions(copy.answer ?? "", before);
+	// The later word comes first: an earlier yes is no permission once they said no.
+	return after.length ? `The user wrote this AFTER the answer below. Where the two differ, this is what counts, and the answer permits nothing:\n${quoted(after)}\n\nTheir earlier answer:\n${answer}` : answer;
 }
 
 /** The answer to the coordinator's question `asked` while it is held. */

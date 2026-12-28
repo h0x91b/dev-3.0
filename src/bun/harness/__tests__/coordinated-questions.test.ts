@@ -234,7 +234,7 @@ describe("a child's question goes to its coordinator", () => {
 			expect(await answer({ questionId: id, by: "user_answer", conditions: ["only on staging", ...later] })).toMatchObject({ ok: true });
 			await vi.waitFor(() => expect(now(told.child)).toContain(picks));
 			// A change of mind is not one more condition of the old answer.
-			for (const text of later) expect(now(told.child).split("AFTER this answer")[1]).toContain(`“${text}”`);
+			for (const text of later) expect(now(told.child)).toMatch(new RegExp(`AFTER the answer below[^]*“${text}”[^]*Their earlier answer:\\n1\\. Merge`));
 		}
 		await vi.waitFor(() => expect(now(told.child)).toContain(picks));
 		expect(now(told.child)).toContain("“Only on staging”");
