@@ -123,7 +123,11 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 			inList.current = event.target instanceof Node && !!list.current?.contains(event.target);
 			if (event.type === "pointerdown") touched.current = (event as PointerEvent).pointerType !== "mouse";
 		};
-		const typed = () => void (touched.current = false);
+		const typed = (event: Event) => {
+			touched.current = false;
+			// A press elsewhere may have left the caret here, as dragging the panel's edge does.
+			inList.current ||= event.target instanceof Node && !!list.current?.contains(event.target);
+		};
 		document.addEventListener("pointerdown", went, true);
 		document.addEventListener("focusin", went, true);
 		document.addEventListener("keydown", typed, true);
