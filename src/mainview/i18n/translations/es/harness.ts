@@ -523,7 +523,6 @@ const harness = {
 	"harness.discussionField": "Mensaje en este debate",
 	"harness.discussionPlaceholder": "Pregunta sobre este texto",
 	"harness.discussionReplyPlaceholder": "Escribe una respuesta",
-	"harness.discussionReply": "Responder",
 	"harness.discussionSend": "Enviar",
 	"harness.discussionCancel": "Cancelar",
 	"harness.discussionFold": "Plegar el debate",

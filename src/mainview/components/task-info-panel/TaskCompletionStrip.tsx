@@ -29,10 +29,9 @@ export const CompletionViewCoveredContext = createContext(false);
 /** Always the same wrapper, so splitting, zooming or switching windows never remounts the buttons. */
 const HOST = "pointer-events-none absolute flex items-end justify-end [&>*]:pointer-events-auto";
 
-/** The chat floats them over the row above its composer; without the room, over the end of the transcript, which `CHAT_STRIP_CLEARANCE` keeps free. */
-const CHAT_HOST = `${HOST} inset-x-4 bottom-full sm:inset-x-6 md:[@container(min-width:40rem)]:inset-x-0 md:[@container(min-width:40rem)]:bottom-0`;
-export const CHAT_STRIP_SLOT = "min-w-0 flex-1 self-stretch md:[@container(min-width:40rem)]:relative";
-export const CHAT_STRIP_CLEARANCE = "harness-clearance h-10 shrink-0 md:[@container(min-width:40rem)]:hidden";
+/** The chat floats them over the end of the transcript, which `CHAT_STRIP_CLEARANCE` keeps free. */
+const CHAT_HOST = `${HOST} inset-x-4 bottom-1 sm:inset-x-6`;
+export const CHAT_STRIP_CLEARANCE = "harness-clearance h-10 shrink-0 max-md:h-14";
 
 /**
  * The task's waiting merge or agent completion offer: buttons floating at the bottom of

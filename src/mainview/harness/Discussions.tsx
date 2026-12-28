@@ -1,5 +1,5 @@
 import "./discussions.css";
-import { memo, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { discussionNeedsRetry, type HarnessDiscussion, type HarnessDiscussionAnchor, type HarnessDiscussionPart } from "../../shared/harness-discussions";
@@ -7,10 +7,11 @@ import { useT } from "../i18n";
 import { api } from "../rpc";
 import { chatTextScaleStyle } from "./chat-text-size";
 import { anchorOf, anchorRanges, replyRoots } from "./discussion-anchor";
-import { CARD_GAP, CARD_HEAD_CENTRE, CARD_STACK_GAP, CARD_WIDTH, leaderPath, lineRects, MARGIN_MIN_WIDTH, type Rect, stackCards } from "./discussion-layout";
-import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepReplyDraft, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf } from "./discussion-store";
+import { CARD_GAP, CARD_HEAD_CENTRE, CARD_MIN_WIDTH, CARD_STACK_GAP, cardWidth, leaderPath, lineRects, MARGIN_MIN_WIDTH, type Rect, stackCards } from "./discussion-layout";
+import { discussionOpen, discussionUnread, forgetDiscussion, isThread, keepDiscussionOpen, keepNewDiscussion, keepNewDiscussionText, keepReplyDraft, newDiscussionOf, openingKey, replyBoxKey, replyDraftOf, subscribeDrafts } from "./discussion-store";
 import { sendingUnsent, useAdoptions } from "../unsent-text";
-import { DiscussionCard, DiscussionForm, DiscussionFrame } from "./DiscussionCard";
+import { isTouchPrimary } from "../utils/platform";
+import { DiscussionCard, DiscussionForm, DiscussionFrame, focusStaysIn } from "./DiscussionCard";
 import { openTopic } from "./topic-store";
 import { topicName } from "./topics";
 import { HarnessIcon } from "./HarnessIcon";
@@ -18,6 +19,7 @@ import { StreamRow } from "./StreamRow";
 import { ROWS_MOVED_EVENT } from "./transcript-scroll";
 
 const STREAM = '[data-testid="harness-stream"]';
+type LaidStyles = Partial<Record<"marginBlockEnd" | "minHeight" | "paddingInlineEnd", string>>;
 /** The id a discussion not sent yet goes by in the layout. */
 const NEW = "new";
 const MEASURE_REM = 48;
@@ -40,12 +42,16 @@ interface Placed {
 
 interface Layout {
 	margin: boolean;
+	/** The height of the transcript's window: cards and their fields are capped by a share of it. */
+	view: number;
 	items: Record<string, Placed>;
 }
 
-const NOWHERE: Layout = { margin: false, items: {} };
+const NOWHERE: Layout = { margin: false, view: 0, items: {} };
 /** A thread that hangs on a reply's text; a coordinator's topic without one is never a margin card. */
 type Anchored = HarnessDiscussion & { anchor: HarnessDiscussionAnchor };
+/** What a card keeps free under it at the chat's end: a gap, and the place of a completion offer. */
+const endRoom = (scroller: HTMLElement) => CARD_STACK_GAP + (scroller.querySelector<HTMLElement>(".harness-clearance")?.offsetHeight ?? 0);
 const isAnchored = (discussion: HarnessDiscussion): discussion is Anchored => !!discussion.anchor;
 export const flat = (quote: string) => {
 	const line = quote.replace(/\s+/g, " ").trim();
@@ -63,6 +69,13 @@ function blockUnder(range: Range, root: HTMLElement): HTMLElement {
 	return block ?? root;
 }
 
+/** The field of a discussion not sent yet. */
+function NewDiscussionForm({ taskId, ...form }: { taskId: string } & Omit<Parameters<typeof DiscussionForm>[0], "text" | "onChange" | "error" | "onError">) {
+	const [error, setError] = useState<string | null>(null);
+	const text = useSyncExternalStore(subscribeDrafts, () => newDiscussionOf(taskId)?.text ?? "");
+	return <DiscussionForm {...form} text={text} onChange={(words) => keepNewDiscussionText(taskId, words)} error={error} onError={setError} />;
+}
+
 interface LayerProps {
 	projectId: string;
 	taskId: string;
@@ -73,8 +86,10 @@ interface LayerProps {
 	writable: boolean;
 	scrollRef: RefObject<HTMLDivElement | null>;
 	textScale: number;
-	/** The thread to bring forward, and a count that changes with each request. */
-	focus: { id: string; asked: number } | null;
+	/** A completion offer floats over the chat's end. Only a reason to draw again: `endRoom` reads its place. */
+	offer: boolean;
+	/** The thread to bring forward, whether that waits on the user still being in its card, and a count that changes with each request. */
+	focus: { id: string; onlyIfStayed: boolean; asked: number } | null;
 	/** Changes when the user folds or opens a thread. */
 	revision: number;
 	onShown: () => void;
@@ -114,9 +129,9 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 	activeRef.current = active;
 	const found = useRef(new Map<string, { anchor: HarnessDiscussionAnchor; ranges: Range[]; roots: HTMLElement[]; text: string }>());
 	/** Inline styles this layer put on the reply's own elements: no node is ever added there, so React keeps its tree. */
-	const styled = useRef(new Map<HTMLElement, Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>>());
+	const styled = useRef(new Map<HTMLElement, LaidStyles>());
 
-	const applyStyles = useCallback((next: Map<HTMLElement, Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>>) => {
+	const applyStyles = useCallback((next: Map<HTMLElement, LaidStyles>) => {
 		for (const [element, styles] of styled.current) for (const key of Object.keys(styles) as (keyof typeof styles)[]) if (next.get(element)?.[key] === undefined) element.style[key] = "";
 		for (const [element, styles] of next) for (const key of Object.keys(styles) as (keyof typeof styles)[]) if (element.style[key] !== styles[key]) element.style[key] = styles[key] as string;
 		styled.current = next;
@@ -136,8 +151,8 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const host = scroller.getBoundingClientRect();
 		const toX = (x: number) => x - host.left + scroller.scrollLeft;
 		const toY = (y: number) => y - host.top + scroller.scrollTop;
-		const styles = new Map<HTMLElement, Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>>();
-		const give = (element: HTMLElement, style: Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>) => styles.set(element, { ...styles.get(element), ...style });
+		const styles = new Map<HTMLElement, LaidStyles>();
+		const give = (element: HTMLElement, style: LaidStyles) => styles.set(element, { ...styles.get(element), ...style });
 		const pad = Number.parseFloat(getComputedStyle(stream).paddingLeft) || 0;
 		const width = stream.clientWidth - pad * 2;
 		const left = toX(stream.getBoundingClientRect().left) + pad;
@@ -155,7 +170,8 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const gutter = places[0] ? toX(places[0].roots[0].getBoundingClientRect().left) - left : 0;
 		const measured = MEASURE_REM * (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
 		const reserve = margin && anyOpenRef.current;
-		const textRight = left + gutter + Math.min(measured, (reserve ? width - CARD_WIDTH - CARD_GAP : width) - gutter);
+		const marginCardWidth = cardWidth(width - gutter - measured - CARD_GAP);
+		const textRight = left + gutter + Math.min(measured, (reserve ? width - marginCardWidth - CARD_GAP : width) - gutter);
 		stream.toggleAttribute(CARDS_BESIDE_ATTR, reserve);
 		if (reserve) give(stream, { paddingInlineEnd: `${Math.round(left + width - textRight + pad)}px` });
 		const tight = !margin && width - gutter < measured + LANE;
@@ -173,10 +189,13 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		if (margin) {
 			const tops = stackCards(open.map((item) => ({ wanted: (item.lines[0]?.bottom ?? item.top) - CARD_HEAD_CENTRE - 12, height: item.height })), open.findIndex((item) => item.id === activeRef.current));
 			open.forEach((item, index) => {
-				const card = { left: Math.round(textRight + CARD_GAP), top: Math.round(tops[index]), width: CARD_WIDTH };
+				const card = { left: Math.round(textRight + CARD_GAP), top: Math.round(tops[index]), width: marginCardWidth };
 				const line = item.lines[0];
 				result[item.id] = { lines: item.lines, card, ...(line ? { leader: leaderPath({ x: Math.round(line.right), y: Math.round(line.bottom) }, { x: card.left, y: card.top + CARD_HEAD_CENTRE }) } : {}) };
 			});
+			// A card lower than the last reply counts as content, so a chat that rests on its end shows the card's field.
+			const end = Math.max(...tops.map((top, index) => top + open[index].height));
+			if (open.length > 0) give(stream, { minHeight: `${Math.round(end + endRoom(scroller) - toY(stream.getBoundingClientRect().top))}px` });
 		} else {
 			const taken = new Map<HTMLElement, number>();
 			for (const item of open) {
@@ -185,9 +204,8 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 				const block = last ? blockUnder(last, root) : root;
 				const before = taken.get(block) ?? 0;
 				const bottom = toY(block.getBoundingClientRect().bottom);
-				const room = width - gutter;
-				const own = Math.round(Math.min(450, room));
-				result[item.id] = { lines: item.lines, card: { left: Math.round(left + gutter + Math.min(room, measured) - own), top: Math.round(bottom + CARD_STACK_GAP + before), width: own } };
+				const own = Math.round(Math.min(width - gutter, measured));
+				result[item.id] = { lines: item.lines, card: { left: Math.round(left + gutter), top: Math.round(bottom + CARD_STACK_GAP + before), width: own } };
 				taken.set(block, before + item.height + CARD_STACK_GAP);
 			}
 			for (const [block, height] of taken) give(block, { marginBlockEnd: `${Math.round(height + CARD_STACK_GAP * 2)}px` });
@@ -202,8 +220,44 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			result[item.id] = { lines: item.lines, marker: { left: Math.round(right), top: Math.round(top) } };
 		}
 		applyStyles(styles);
-		setLayout((current) => (current.margin === margin && JSON.stringify(current.items) === JSON.stringify(result) ? current : { margin, items: result }));
+		const view = scroller.clientHeight;
+		setLayout((current) => (current.margin === margin && current.view === view && JSON.stringify(current.items) === JSON.stringify(result) ? current : { margin, view, items: result }));
 	}, [scrollRef, applyStyles]);
+
+	/** Brings a card into view with as little movement as it takes: the words it is about stay on screen, if both fit. */
+	const showCard = useCallback((id: string) => {
+		const scroller = scrollRef.current;
+		const card = cards.current.get(id);
+		if (!scroller || !card) return onShown();
+		const view = scroller.getBoundingClientRect();
+		const box = card.getBoundingClientRect();
+		const words = found.current.get(id)?.ranges[0]?.getBoundingClientRect?.();
+		const clear = endRoom(scroller);
+		const over = box.bottom + clear - view.bottom;
+		const wordsTop = words?.top ?? box.top;
+		const top = box.bottom + clear - (wordsTop - 24) > view.height ? box.top : Math.min(box.top, wordsTop);
+		if (over > 0) scroller.scrollTop += Math.min(over, Math.max(0, top - view.top - 24));
+		onShown();
+	}, [scrollRef, onShown]);
+
+	const fieldEnds = useRef(new WeakMap<Element, number>());
+	/** The user writes in a card and it grew: if its field was wholly on screen, the card comes back whole. One they scrolled away does not call them back. */
+	const keepCardInView = useCallback(() => {
+		const scroller = scrollRef.current;
+		if (!scroller) return;
+		const view = scroller.getBoundingClientRect().bottom;
+		const clear = endRoom(scroller);
+		for (const [id, card] of cards.current) {
+			const input = card.querySelector("textarea");
+			if (!input) continue;
+			const bottom = input.getBoundingClientRect().bottom;
+			const box = card.getBoundingClientRect();
+			const end = bottom - box.top;
+			const moved = end - (fieldEnds.current.get(card) ?? end);
+			fieldEnds.current.set(card, end);
+			if (input === document.activeElement && moved > 0 && box.bottom + clear > view && bottom - moved <= view) showCard(id);
+		}
+	}, [scrollRef, showCard]);
 
 	// Each change of what is shown is placed before it paints; afterwards, whenever a card or the text changes size.
 	useLayoutEffect(measure);
@@ -219,7 +273,10 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			if (scroller.clientWidth !== width && entries.some((entry) => entry.target === scroller)) measure();
 			width = scroller.clientWidth;
 			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(measure);
+			frame = requestAnimationFrame(() => {
+				measure();
+				keepCardInView();
+			});
 		});
 		// The rows moved in the content and kept their size: the cards go with them before it paints.
 		const onRowsMoved = (event: Event) => ((event as CustomEvent<boolean>).detail ? measure() : flushSync(measure));
@@ -234,7 +291,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			cancelAnimationFrame(frame);
 			watch.disconnect();
 		};
-	}, [scrollRef, measure, none]);
+	}, [scrollRef, measure, keepCardInView, none]);
 	useEffect(() => () => applyStyles(new Map()), [applyStyles]);
 
 	const cardRef = (id: string) => (node: HTMLElement | null) => {
@@ -247,20 +304,13 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		} else cards.current.delete(id);
 	};
 
-	/** Brings a card into view with as little movement as it takes: the words it is about stay on screen. */
-	const showCard = useCallback((id: string) => {
-		const scroller = scrollRef.current;
+	/** A thread's field, else its card, else its marker. A phone's keyboard is not raised unasked. */
+	const focusThread = useCallback((id: string) => {
 		const card = cards.current.get(id);
-		if (!scroller || !card) return onShown();
-		const view = scroller.getBoundingClientRect();
-		const box = card.getBoundingClientRect();
-		const words = found.current.get(id)?.ranges[0]?.getBoundingClientRect?.();
-		const over = box.bottom + 12 - view.bottom;
-		if (over > 0) scroller.scrollTop += Math.min(over, Math.max(0, Math.min(box.top, words?.top ?? box.top) - view.top - 24));
-		onShown();
-	}, [scrollRef, onShown]);
+		const field = isTouchPrimary() ? null : card?.querySelector("textarea");
+		(field ?? card ?? markers.current.get(id))?.focus({ preventScroll: true });
+	}, []);
 
-	const adopted = useAdoptions(openingKey(taskId));
 	const draftKey = draftHere ? `${draftHere.entryId}:${draftHere.nth}:${draftHere.quote}` : null;
 	useEffect(() => {
 		if (!draftKey) return;
@@ -274,23 +324,27 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 	}, [draftKey, showCard]);
 	useEffect(() => {
 		if (!focus) return;
-		setActive(focus.id);
+		const hasLeft = () => focus.onlyIfStayed && !focusStaysIn(cards.current.get(focus.id));
+		const inAnotherCard = hasLeft() && [...cards.current.values()].some((card) => card.contains(document.activeElement));
+		if (!inAnotherCard) setActive(focus.id);
 		const frame = requestAnimationFrame(() => {
-			(cards.current.get(focus.id) ?? markers.current.get(focus.id))?.focus({ preventScroll: true });
+			if (hasLeft()) return onShown();
+			focusThread(focus.id);
 			showCard(focus.id);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [focus, showCard]);
+	}, [focus, focusThread, showCard, onShown]);
 
 	const fold = useCallback((discussion: HarnessDiscussion, open: boolean) => {
 		onOpen(discussion, open);
 		// The control the user pressed is gone: focus goes to what took its place.
 		requestAnimationFrame(() => requestAnimationFrame(() => {
-			(open ? cards.current.get(discussion.id) : markers.current.get(discussion.id))?.focus({ preventScroll: true });
-			if (open) showCard(discussion.id);
+			if (!open) return markers.current.get(discussion.id)?.focus({ preventScroll: true });
+			focusThread(discussion.id);
+			showCard(discussion.id);
 		}));
 		if (open) setActive(discussion.id);
-	}, [onOpen, showCard]);
+	}, [onOpen, focusThread, showCard]);
 
 	// A click on marked words opens their thread. The marks take no pointer events, so the text stays selectable.
 	const layoutRef = useRef(layout);
@@ -314,9 +368,10 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 	if (items.length === 0) return null;
 	const place = (id: string) => layout.items[id];
 	// Until it is measured a card is laid out but not seen, so its height is right the first time it paints.
-	const box = (placed: Placed | undefined) => (placed?.card ? { left: placed.card.left, top: placed.card.top, width: placed.card.width } : { left: 0, top: 0, width: CARD_WIDTH, visibility: "hidden" as const });
+	const box = (placed: Placed | undefined) => (placed?.card ? { left: placed.card.left, top: placed.card.top, width: placed.card.width } : { left: 0, top: 0, width: CARD_MIN_WIDTH, visibility: "hidden" as const });
+	const rootStyle = { ...chatTextScaleStyle(textScale), ...(layout.view > 0 ? { "--discussion-view": `${layout.view}px` } : {}) } as CSSProperties;
 	return (
-		<div className="harness-discussions pointer-events-none absolute start-0 top-0 z-[5] h-0 w-full" style={chatTextScaleStyle(textScale)} data-mode={layout.margin ? "margin" : "text"} data-testid="harness-discussions">
+		<div className="harness-discussions pointer-events-none absolute start-0 top-0 z-[5] h-0 w-full" style={rootStyle} data-mode={layout.margin ? "margin" : "text"} data-testid="harness-discussions">
 			<svg aria-hidden className="absolute start-0 top-0 h-px w-px overflow-visible" fill="none">
 				{items.map(({ id }) => {
 					const placed = place(id);
@@ -355,6 +410,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 								onResolve={(resolved) => onResolve(discussion, resolved)}
 								onRemove={() => onRemove(discussion.id)}
 								onRetry={(messageId) => onRetry(discussion.id, messageId)}
+								onReveal={() => showCard(discussion.id)}
 							/>
 						</div>
 					);
@@ -390,12 +446,9 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			})}
 			{draftHere && (
 				<div key={NEW} className="absolute" style={box(place(NEW))} data-front={active === NEW || undefined}>
-					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onActive={() => setActive(NEW)} testId="harness-discussion-new">
-						<div className="pt-2">
-							<DiscussionForm key={`${draftKey}:${adopted}`} fieldRef={field} initial={newDiscussionOf(taskId)?.text ?? ""} placeholder={t("harness.discussionPlaceholder")} onChange={(text) => {
-								const kept = newDiscussionOf(taskId);
-								if (kept) keepNewDiscussion(taskId, { ...kept, text });
-							}} onCancel={onDraftClose} onSend={onDraftSend} />
+					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onCancel={onDraftClose} onActive={() => setActive(NEW)} testId="harness-discussion-new">
+						<div className="shrink-0 pt-2">
+							<NewDiscussionForm key={draftKey} taskId={taskId} fieldRef={field} placeholder={t("harness.discussionPlaceholder")} onCancel={onDraftClose} onSend={onDraftSend} onReveal={() => showCard(NEW)} />
 						</div>
 					</DiscussionFrame>
 				</div>
@@ -419,6 +472,8 @@ interface UseDiscussionsOptions {
 	loaded: boolean;
 	scrollRef: RefObject<HTMLDivElement | null>;
 	textScale: number;
+	/** A completion offer floats over the chat's end. */
+	offer: boolean;
 	/** Keeps the reader's line where it is while a card opens in the text above or below it. */
 	hold: () => void;
 	reload: () => Promise<void>;
@@ -434,7 +489,7 @@ interface UseDiscussionsOptions {
  * Discussions beside a reply's text (bible §12.3): the user selects words in a reply, asks about them, and the agent
  * answers there. The host owns every thread; this places them and sends what the user writes.
  */
-export function useDiscussions({ projectId, taskId, discussions: known, messages, liveEntries, writable, loaded, scrollRef, textScale, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[]; has: (discussionId: string) => boolean } {
+export function useDiscussions({ projectId, taskId, discussions: known, messages, liveEntries, writable, loaded, scrollRef, textScale, offer, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[]; has: (discussionId: string) => boolean } {
 	const t = useT();
 	const discussions = known ?? NONE;
 	const [draft, setDraft] = useState<HarnessDiscussionAnchor | null>(() => newDiscussionOf(taskId)?.anchor ?? null);
@@ -446,12 +501,12 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	const [sending, setSending] = useState<string | null>(null);
 	const arrived = sending !== null && draft !== null && discussions.some((each) => each.anchor?.entryId === draft.entryId && each.anchor.nth === draft.nth && each.anchor.quote === draft.quote && each.messages[0]?.text === sending);
 	const [revision, setRevision] = useState(0);
-	const [focus, setFocus] = useState<{ id: string; asked: number } | null>(null);
+	const [focus, setFocus] = useState<LayerProps["focus"]>(null);
 	// A live row that becomes the stored one changes this too: its words are then looked up in the new row.
 	const shown = useMemo(() => [...messages.map((message) => message.id), ...(liveEntries ?? []).flatMap((id) => (id ? [`live ${id}`] : []))].join(" "), [messages, liveEntries]);
 	const list = useRef(discussions);
 	list.current = discussions;
-	const bring = useCallback((id: string) => setFocus((current) => ({ id, asked: (current?.asked ?? 0) + 1 })), []);
+	const bring = useCallback((id: string, onlyIfStayed = false) => setFocus((current) => ({ id, onlyIfStayed, asked: (current?.asked ?? 0) + 1 })), []);
 
 	const start = useCallback((range: Range, excerpt: string) => {
 		const stream = scrollRef.current?.querySelector(STREAM);
@@ -479,7 +534,7 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 				keepNewDiscussion(taskId, null);
 				setDraft(null);
 			}
-			bring(discussionId);
+			bring(discussionId, true);
 		} finally {
 			setSending(null);
 		}
@@ -498,14 +553,14 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		hold();
 		await api.request.resolveHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, resolved });
 		announce(t(resolved ? "harness.discussionResolvedAnnounce" : "harness.discussionReopenedAnnounce"));
-		bring(discussion.id);
+		bring(discussion.id, true);
 	}, [projectId, taskId, announce, bring, hold, t]);
 	const remove = useCallback(async (discussionId: string) => {
 		hold();
 		await api.request.removeHarnessDiscussion({ projectId, taskId, discussionId });
 		forgetDiscussion(taskId, discussionId);
 		announce(t("harness.discussionRemovedAnnounce"));
-		composerInput.current?.focus({ preventScroll: true });
+		if (focusStaysIn(document.querySelector(`section[data-discussion-id="${discussionId}"]`))) composerInput.current?.focus({ preventScroll: true });
 	}, [projectId, taskId, announce, composerInput, hold, t]);
 	const retry = useCallback(async (discussionId: string, messageId: string) => {
 		await api.request.retryHarnessDiscussion({ projectId, taskId, discussionId, messageId });
@@ -539,7 +594,7 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	}, [discussions, loaded, announce, t]);
 
 	const layer = (
-		<DiscussionLayer projectId={projectId} taskId={taskId} discussions={discussions} shown={shown} draft={writable && !arrived ? draft : null} writable={writable} scrollRef={scrollRef} textScale={textScale} focus={focus} revision={revision} onShown={settle} onOpen={open} onDraftClose={closeDraft} onDraftSend={sendDraft} onSend={send} onResolve={resolve} onRemove={remove} onRetry={retry} />
+		<DiscussionLayer projectId={projectId} taskId={taskId} discussions={discussions} shown={shown} draft={writable && !arrived ? draft : null} writable={writable} scrollRef={scrollRef} textScale={textScale} offer={offer} focus={focus} revision={revision} onShown={settle} onOpen={open} onDraftClose={closeDraft} onDraftSend={sendDraft} onSend={send} onResolve={resolve} onRemove={remove} onRetry={retry} />
 	);
 	// Until the conversation is read, every thread counts as there.
 	const has = useCallback((id: string) => !known || known.some((each) => isThread(each, id)), [known]);

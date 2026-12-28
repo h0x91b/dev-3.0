@@ -20,6 +20,16 @@
 	background-color: var(--chat-solid, rgb(var(--surface-raised) / 0.85));
 }
 
+/* The transcript runs down to the frame of what stands under it: cut in the empty ground between, it reads as clipped.
+   What starts without a frame of its own (`data-chat-edge`) gets a line. */
+.harness-chat-view + [data-chat-edge="frame"] {
+	padding-top: 0;
+}
+
+.harness-chat-view + [data-chat-edge="line"] {
+	border-top: 1px solid rgb(var(--border-default));
+}
+
 /* WebKit can treat both the preference and its negation as unknown. */
 @media (prefers-reduced-transparency: reduce) {
 	[data-theme="dark"] .harness-chat {

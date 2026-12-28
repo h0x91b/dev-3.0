@@ -55,15 +55,15 @@ function chat() {
 	const newerEdge = document.createElement("div");
 	newerEdge.setAttribute("data-page-edge", "newer");
 	const extent = (from: number, newer: number): ChatExtent => ({ held: 140 - from, hasOlder: from > 0, hasNewer: newer > 0, older: from, newer });
-	const hook = renderHook(({ from, newer }) => {
-		const scroll = useTranscriptScroll({ messages: from, live: null, tools: null, ended: null, textScale: 1, extent: extent(from, newer), onMove: () => {} });
+	const hook = renderHook(({ from, newer, live }) => {
+		const scroll = useTranscriptScroll({ messages: from, newest: "m139", live, tools: null, ended: null, textScale: 1, extent: extent(from, newer), onMove: () => {} });
 		if (!scroll.scrollRef.current) {
 			(scroll.scrollRef as { current: HTMLDivElement | null }).current = scroller;
 			(scroll.floorRef as { current: HTMLDivElement | null }).current = floor;
 			scroll.contentRef(stream);
 		}
 		return scroll;
-	}, { initialProps: { from: 100, newer: 0 } });
+	}, { initialProps: { from: 100, newer: 0, live: 0 } });
 	written.length = 0;
 	return {
 		written,
@@ -74,14 +74,18 @@ function chat() {
 		}),
 		page: (from: number) => {
 			draw(from, 140);
-			hook.rerender({ from, newer: 0 });
+			hook.rerender({ from, newer: 0, live: 0 });
 		},
 		/** Rows at the newest end were let go, or are all back. */
 		newer: (count: number) => {
 			if (count > 0) scroller.append(newerEdge);
 			else newerEdge.remove();
-			hook.rerender({ from: 100, newer: count });
+			hook.rerender({ from: 100, newer: count, live: 0 });
 		},
+		text: (from: number) => hook.rerender({ from, newer: 0, live: 1 }),
+		rest: () => act(() => hook.result.current.rest(false)),
+		wheel: (deltaY: number) => act(() => hook.result.current.onWheel({ deltaY } as never)),
+		left: () => scroller.scrollHeight - top - VIEW,
 		latest: () => act(() => hook.result.current.jumpToLatest()),
 		floor: () => px(floor.style.height),
 		line: (id: string) => stream.querySelector(`[data-entry-id="${id}"]`)!.getBoundingClientRect().top,
@@ -104,6 +108,22 @@ describe("useTranscriptScroll", () => {
 		act(() => void vi.advanceTimersByTime(2_000));
 		expect(view.line("m128")).toBe(before);
 		expect(view.room()).toBe(0);
+	});
+
+	it("stays where the reader stopped short of the end until new text comes", () => {
+		const view = chat();
+		view.wheel(-30);
+		view.flick(-30);
+		act(() => void vi.advanceTimersByTime(2_000));
+		view.rest();
+		view.page(80);
+		expect(view.left()).toBe(30);
+		// Text that comes under the reader's hand takes the view along once they stop.
+		view.wheel(-1);
+		view.text(80);
+		expect(view.left()).toBe(30);
+		act(() => void vi.advanceTimersByTime(200));
+		expect(view.left()).toBe(0);
 	});
 
 	it("leaves no empty room below the newest message once the view is back at it", () => {

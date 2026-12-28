@@ -13,7 +13,7 @@ export function TopicsWaiting({ taskId }: { taskId: string }) {
 	const count = useSyncExternalStore(subscribeDecisionCounts, () => topicCount(taskId));
 	if (count === 0 || shown) return null;
 	return (
-		<div className={`${HARNESS_COLUMN} flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 pt-2`} data-testid="topics-waiting">
+		<div className={`${HARNESS_COLUMN} flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 pt-2`} data-testid="topics-waiting" data-chat-edge="line">
 			<p className="flex min-w-0 flex-1 items-center gap-2 text-sm-plus font-semibold text-warning-strong">
 				<HarnessIcon name="bell" className="size-3.5 shrink-0" />
 				<span>{t.plural("topics.badge", count)}</span>
