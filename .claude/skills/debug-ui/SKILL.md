@@ -197,6 +197,8 @@ at them, but a script that names `/Users/<you>/.claude` in full can still open i
 - **No `DEV3_PORT0`?** (portCount 0, or an older worktree where it was never allocated) — run
   your own fixed-port server instead:
   `dev3 remote --no-detach --no-tunnel --static-code $CODE --port 47823` → `:47823/?token=$CODE`.
+- **UI video:** Record in real time with a hardware encoder at no more than twice the final clip’s width and height.
+  Never assemble video from screenshots. Get the user’s approval before a longer or heavier capture.
 - **Every screenshot in streamer mode — no exceptions by default.** The app shows the
   developer's REAL identity (account emails, orgs, home-dir paths, tunnel URLs, QR codes), and
   a QA screenshot easily ends up in a PR/issue/recording. `&streamer=on` in the URL forces the

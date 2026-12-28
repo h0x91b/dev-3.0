@@ -1,0 +1,1 @@
+The UI guide and debug-ui skill now require real-time hardware video encoding instead of capturing screenshots frame by frame. They cap recording at twice the final clip dimensions and require approval for longer or heavier captures.
