@@ -6,7 +6,7 @@ The account list is scoped to the selected model. A signed-in account missing th
 
 ## Decision
 
-`HarnessUnroutedNotes`, shared by chat and launch, offers Sign in only for a signed-out account. If the account is signed in to another provider, the picker points to choosing a model it offers. Settings → Accounts keeps the existing provider chooser on each account, named Connect a provider.
+`HarnessUnroutedNotes`, shared by chat and launch, offers Sign in only for a signed-out account. A row with no sign-in for the model's provider points to choosing a model the account offers; a known Bedrock equivalent still names that model instead. Settings → Accounts keeps the existing provider chooser on each account, named Connect a provider.
 
 ## Trade-off
 
