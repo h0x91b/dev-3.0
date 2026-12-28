@@ -671,6 +671,18 @@ ${SKILL_COORDINATOR_AUTHORITY}
 `;
 }
 
+/** How to do the work itself. For people who do not write code too: a result may be a file, a table or a text. */
+const HARNESS_WORK = `
+## Doing the work
+
+- **Before you change something, find what else uses it**: code, files, formulas, people's links. Go through those places again with your change in hand.
+- **Do all of what was asked, and only that.** Mention what else you noticed instead of doing it.
+- **Try the result the way its user will**: open the page, run the command, read the file as they get it. Passing tests show that code runs, not that this works.
+- **Say plainly what failed, what you skipped and what you did not check.**
+- **Unsafe code you wrote** (a leaked secret, unchecked input, lost data) is fixed now, not listed for later.
+- **A subagent's summary is a claim**: look at the files or output it produced before you rely on it.
+`;
+
 const harnessDaily = (artifactsOff: boolean): string => `
 ## Tasks, notes and the user
 
@@ -690,7 +702,7 @@ Tells its maintainer what dev3 cannot count: contradicting instructions, a missi
 `;
 
 const renderHarness = (mode: ProtocolMode, artifactsOff = false): string =>
-	skillHeader(mode) + SKILL_BUG_HUNTER_HARNESS + harnessStart(mode) + harnessDelivery(mode) + harnessDaily(artifactsOff);
+	skillHeader(mode) + SKILL_BUG_HUNTER_HARNESS + harnessStart(mode) + HARNESS_WORK + harnessDelivery(mode) + harnessDaily(artifactsOff);
 
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.
