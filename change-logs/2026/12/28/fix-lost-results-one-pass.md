@@ -1,0 +1,1 @@
+Long dev3 Agent chats no longer hold up the whole app for a moment each time a reply starts or ends: looking for results the agent never got now reads the chat's log once instead of once for every message.
