@@ -11,6 +11,8 @@ vi.mock("../focus-tracker", () => ({
 	startFocusTracker: record("startFocusTracker"),
 	stopFocusTracker: record("stopFocusTracker"),
 }));
+vi.mock("../mesh-service", () => ({ meshService: { startIfWanted: async () => {}, stop: async () => {} } }));
+
 vi.mock("../automations-scheduler", () => ({
 	startAutomationsScheduler: record("startAutomationsScheduler"),
 	stopAutomationsScheduler: record("stopAutomationsScheduler"),

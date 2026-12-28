@@ -88,6 +88,7 @@ export class MeshService {
 	unlock(): Promise<void> {
 		return this.inTurn(async () => {
 			await saveMeshState({ ...(await loadMeshState()) ?? newMeshState(), unlocked: true });
+			this.push();
 		});
 	}
 

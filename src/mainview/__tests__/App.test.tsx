@@ -98,6 +98,7 @@ vi.mock("../rpc", () => ({
 			markAgentRequestShown: vi.fn().mockResolvedValue({ autoApproveAt: null }),
 			holdAgentLaunchAutoApprove: vi.fn().mockResolvedValue(undefined),
 			checkAgentAvailability: vi.fn().mockResolvedValue([]),
+			getMesh: vi.fn().mockResolvedValue(null),
 			getRemoteAccessQR: vi.fn().mockResolvedValue({
 				qrDataUrl: "data:image/png;base64,test",
 				accessUrl: "http://127.0.0.1:1234/?token=test",

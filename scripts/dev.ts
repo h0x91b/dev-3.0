@@ -86,6 +86,7 @@ export function devPlan(mode: DevMode, execPath: string, shell: DevShell = "desk
 		}
 		// The own harness loads pi from dist/harness; without it every harness turn is `chunk-missing`.
 		steps.push({ label: "harness pi chunk", command: [execPath, "scripts/build-harness-chunk.ts"] });
+		steps.push({ label: "mesh sidecar", command: [execPath, "scripts/build-mesh-sidecar.ts"] });
 		return steps;
 	}
 	steps.push(
@@ -132,6 +133,7 @@ export function headlessRunEnv(root: string, port0: string | undefined): Record<
 		DEV3_REMOTE_PORT: port0?.trim() || "0",
 		DEV3_VIEWS_DIR: join(root, "dist"),
 		DEV3_VIEWS_DIR_AUTO: "",
+		DEV3_MESH_SIDECAR_DIR: join(root, "dist", "mesh"),
 	};
 }
 
