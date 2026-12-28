@@ -71,7 +71,7 @@ import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { deliveryOf, trackDelivery } from "../harness-deliveries";
 import { wakeIfHibernated } from "./tmux-pty/task-state";
 import { isScratchPlaceholderDescription } from "../board-operations/task-metadata";
-import { firstWords } from "../harness-launch-prompt";
+import { firstWords } from "../first-words";
 
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
 export function harnessTaskTakesMessages(task: Task): boolean {

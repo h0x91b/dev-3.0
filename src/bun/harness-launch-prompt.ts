@@ -1,8 +1,7 @@
-import { isCoordinatorTask, presetPromptForTaskType, type Task, withoutPresetPrompt } from "../shared/types";
+import type { Task } from "../shared/types";
 import { isScratchPlaceholderDescription } from "./board-operations/task-metadata";
-import * as data from "./data";
+import { firstWords } from "./first-words";
 import { createLogger } from "./logger";
-import { loadSettings } from "./settings";
 
 const log = createLogger("harness-launch-prompt");
 
@@ -33,13 +32,6 @@ function recordLaunchPrompt(runId: string, outcome: LaunchPromptOutcome): void {
 export async function queueHarnessLaunchPrompt(task: Task, run: { runId: string; withDescription: boolean }): Promise<void> {
 	const outcome = await sendLaunchPrompt(task, run.withDescription);
 	recordLaunchPrompt(run.runId, outcome);
-}
-
-/** A dev3 coordinator has its brief in every turn's system prompt, so a description that starts with that very text is sent without it. */
-export async function firstWords(task: Task): Promise<string> {
-	if (!isCoordinatorTask(task)) return task.description;
-	const brief = presetPromptForTaskType("coordinator", await data.getProject(task.projectId), await loadSettings());
-	return withoutPresetPrompt(task.description, brief).trim() || task.description;
 }
 
 async function sendLaunchPrompt(task: Task, withDescription: boolean): Promise<LaunchPromptOutcome> {

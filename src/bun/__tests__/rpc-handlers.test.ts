@@ -1559,10 +1559,14 @@ describe("handlers.moveTask", () => {
 		expect(pty.createSession).toHaveBeenCalled();
 	});
 
-	it("starts a dev3 variant with a folder and no PTY, then queues its description as the first message", async () => {
+	// A coordinator has its brief in the system prompt, so only the user's own words go out.
+	it.each([
+		{ taskType: "coordinator" as const, description: withPresetPrompt("Manage delivery", presetPromptForTaskType("coordinator", makeProject(), null)), sent: "Manage delivery" },
+		{ taskType: undefined, description: "Fix the total", sent: "Fix the total" },
+	])("starts a dev3 variant with a folder and no PTY, then queues its first message ($taskType)", async ({ taskType, description, sent }) => {
 		const project = makeProject();
-		const description = withPresetPrompt("Manage delivery", presetPromptForTaskType("coordinator", project, null));
-		const task = makeTask({ taskType: "coordinator", description, status: "todo", worktreePath: null, agentId: "builtin-dev3", configId: "dev3-never-ask" });
+		vi.mocked(enqueueHarnessPrompt).mockClear();
+		const task = makeTask({ taskType, description, status: "todo", worktreePath: null, agentId: "builtin-dev3", configId: "dev3-never-ask" });
 
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
@@ -1572,7 +1576,7 @@ describe("handlers.moveTask", () => {
 		expect(result.status).toBe("in-progress");
 		// The description goes out once the folder exists, ahead of anything queued meanwhile (decision B).
 		await vi.waitFor(() => expect(enqueueHarnessPrompt).toHaveBeenCalledWith(
-			expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), description, { first: true },
+			expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), sent, { first: true },
 		));
 		expect(git.createWorktree).toHaveBeenCalled();
 		expect(pty.createSession).not.toHaveBeenCalled();
