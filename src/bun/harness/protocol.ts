@@ -3,6 +3,7 @@
  * worker (`src/bun/workers/harness-worker.ts`). Plain data only: they cross `postMessage`.
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
+import type { ProtocolMode } from "../../shared/types/project";
 import type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
@@ -118,6 +119,8 @@ export interface HarnessTurnRequest {
 	mcpSecrets?: string[];
 	/** dev3's system prompt sections, each named so the Context tab can say whose it is. */
 	appendSystemPrompt?: HarnessSystemPart[];
+	/** The chat's agent speaks for its task: it gets the rest of the protocol's rules when they matter (`rules-on-time.ts`), for where the task runs. */
+	laterRules?: ProtocolMode;
 	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
 	responseStyle?: HarnessResponseStyle;

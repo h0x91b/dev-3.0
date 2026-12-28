@@ -93,6 +93,8 @@ export const DENIED_BATCH_REASON =
 	"Not run: the user declined another call in this message, so none of it ran. Go on without them, or use ask_user if you cannot.";
 export const CHANGED_AFTER_APPROVAL_REASON =
 	"Not run: its arguments changed after the user approved them. Go on without it, or use ask_user if you cannot.";
+/** A gated call beside one dev3 held to show its rules (`rules-on-time.ts`). */
+export const RULES_FIRST_REASON = "Not run: dev3 held another call of this message to show you its rules first. Call this one again if you still need it.";
 /** A gated call with no approval of its own. */
 export const NEVER_ASKED_REASON =
 	"Not run: the user was never asked about this call. Go on without it, or use ask_user if you cannot.";
@@ -247,11 +249,12 @@ const UNMATCHABLE = "";
  * A Run approves the tool and arguments the card showed, taken before it asks; `approved` checks both where the
  * call executes.
  */
-export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args, policy: true | Int32Array = true, approved: ApprovedCalls = new ApprovedCalls()): ExtensionFactory {
+export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args, policy: true | Int32Array = true, approved: ApprovedCalls = new ApprovedCalls(), heldFirst: (callId: string, name: string, input: unknown) => boolean = () => false): ExtensionFactory {
 	return (pi) => {
 		const parked = new Map<string, boolean>();
 		const denied = new Map<string, boolean>();
 		const interrupted = new Set<string>();
+		const besideHeld = new Set<string>();
 		pi.on("turn_start", (_event, ctx) => {
 			if (parked.size > 0) ctx.abort();
 		});
@@ -269,6 +272,12 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
 			const gated = calls.map((call) => isGatedTool(call.name, sources.get(call.name)));
 			if (!gated.some(Boolean)) return;
+			// dev3 answers such a call with its rules instead of running it: the user is asked once it is made again.
+			const held = calls.map((call) => heldFirst(call.id, call.name, call.arguments));
+			if (held.some(Boolean)) {
+				calls.forEach((call, index) => gated[index] && !held[index] && besideHeld.add(call.id));
+				return;
+			}
 			const batch = calls.map((call, index) => ({ toolCallId: call.id, name: call.name, argsHash: argsHash(call.arguments), gated: gated[index], summary: callSummary(call.name, call.arguments), ...sourceOf(sources.get(call.name)) }));
 			const bound = calls.map((call) => ({ toolCallId: call.id, name: call.name, source: sources.get(call.name), argsHash: validatedHash(validate, call) }));
 			// Fail closed: a confirm that throws parks, it never runs.
@@ -281,12 +290,13 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 				for (const call of calls) interrupted.add(call.id);
 				return;
 			}
-			const held = answer === "deny" ? denied : parked;
-			calls.forEach((call, index) => held.set(call.id, gated[index]));
+			const undecided = answer === "deny" ? denied : parked;
+			calls.forEach((call, index) => undecided.set(call.id, gated[index]));
 			if (answer === "park") onPark(batch);
 		});
 		pi.on("tool_call", (event) => {
 			if (interrupted.has(event.toolCallId)) return { block: true, reason: INTERRUPTED_REASON };
+			if (besideHeld.has(event.toolCallId)) return { block: true, reason: RULES_FIRST_REASON };
 			const deniedGated = denied.get(event.toolCallId);
 			if (deniedGated !== undefined) return { block: true, reason: deniedGated ? DENIED_REASON : DENIED_BATCH_REASON };
 			const gated = parked.get(event.toolCallId);
