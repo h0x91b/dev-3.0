@@ -223,7 +223,7 @@ export const MAX_TOPIC_SECTION_CHARS = 2_000;
 
 /**
  * A finished topic folded into one summary: `from` carries it, every other entry of the range is dropped. The user's
- * instructions in `keep` are copied into the carrier by the host, word for word.
+ * messages in `keep` are copied into the carrier by the host, word for word.
  */
 export interface TopicFoldRecord {
 	kind: "topic";
@@ -264,7 +264,7 @@ export function topicHead(record: Pick<TopicFoldRecord, "from" | "entries" | "us
 		`Decided: ${record.decided || "nothing"}`,
 		`Still open: ${record.open || "nothing"}`,
 	];
-	if (record.keep.length) sections.push("[The user's instructions from that topic that still apply, word for word:]");
+	if (record.keep.length) sections.push("[The user's messages kept word for word:]");
 	return sections.join("\n");
 }
 

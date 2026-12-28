@@ -261,6 +261,12 @@ class ContextView {
 		return [...this.topics].reverse().find((topic) => topic.from === entryId);
 	}
 
+	/** A user message's own words with its block folds, whatever a topic fold put in its place. */
+	ownContent(entryId: string): unknown {
+		const content = this.byId.get(entryId)?.sourceEntry.message?.content;
+		return foldedContent(entryId, content, this.foldsOf(entryId)) ?? content;
+	}
+
 	/** `ids` with each earlier topic's carrier opened into every message that topic covers, in order, each once. */
 	covered(ids: readonly string[], seen = new Set<string>()): string[] {
 		const out: string[] = [];
@@ -490,6 +496,8 @@ export function staleLists(entries: readonly ContextProjectedEntry[], pending: r
 
 export interface TurnItem {
 	id: string;
+	/** When its last message was written: what the rule of the last two hours is read from. */
+	endedAt?: string;
 	entries: number;
 	tokens: number;
 	preview: string;
@@ -509,7 +517,8 @@ function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextV
 	const listed = largest(turns.filter((turn) => picked.has(turn)), picked.size, order).map(({ id, range, tokens }) => {
 		const first = range[0].messages[0] as ProjectedMessage;
 		const last = range.reverse().find((entry) => view.role(entry.sourceEntry.id) === "assistant")?.messages[0] as ProjectedMessage | undefined;
-		return { id, entries: range.length, tokens, preview: range.some((entry) => removed.has(entry.sourceEntry.id)) ? "holds a discussion the user removed: drop that first" : turnPreview(first.role === "user" ? first.content : undefined, last?.role === "assistant" ? last.content : undefined) };
+		const endedAt = view.covered(range.map((entry) => entry.sourceEntry.id)).flatMap((each) => view.byId.get(each)?.sourceEntry.timestamp ?? []).sort().pop();
+		return { id, ...(endedAt ? { endedAt } : {}), entries: range.length, tokens, preview: range.some((entry) => removed.has(entry.sourceEntry.id)) ? "holds a discussion the user removed: drop that first" : turnPreview(first.role === "user" ? first.content : undefined, last?.role === "assistant" ? last.content : undefined) };
 	});
 	return { turns: listed, finishedTurns: turns.length, finishedTokens: turns.reduce((sum, turn) => sum + turn.tokens, 0) };
 }
@@ -560,14 +569,21 @@ function sectionLines(use: ContextUse): string[] {
 	];
 }
 
-export function formatContextList(list: ReturnType<typeof listContext>): string {
+/** ` · 5h old`, or nothing for a turn without a time. */
+function ageOf(at: string | undefined, now: number): string {
+	const minutes = Math.max(0, Math.floor((now - Date.parse(at ?? "")) / 60_000));
+	if (Number.isNaN(minutes)) return "";
+	return ` · ${minutes < 60 ? `${minutes}m` : minutes < 48 * 60 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`} old`;
+}
+
+export function formatContextList(list: ReturnType<typeof listContext>, now = Date.now()): string {
 	const order = list.order === "size" ? "largest first" : list.order === "type" ? "by type, oldest first within type" : "oldest first";
 	const head = `${list.editable} entries (~${short(list.editableTokens)} tokens) can be edited or folded. The ${list.items.length} largest, ${order}:`;
 	const lines = list.items.map((item) => `[${item.id}] ${item.kind} · ~${item.tokens} tokens · ${item.preview}`);
 	const turns = list.turns.length
 		? [
 				`Finished turns for context_fold, from one id to another${list.turns.length < list.finishedTurns ? `: the first, the last and the largest of ${list.finishedTurns}` : ""} (~${short(list.finishedTokens)} tokens in all):`,
-				...list.turns.map((turn) => `[${turn.id}] turn · ${turn.entries} entries · ~${turn.tokens} tokens · ${turn.preview}`),
+				...list.turns.map((turn) => `[${turn.id}] turn${ageOf(turn.endedAt, now)} · ${turn.entries} entries · ~${turn.tokens} tokens · ${turn.preview}`),
 			]
 		: [];
 	return [
@@ -769,9 +785,9 @@ interface ToolSessionContext {
  * starts at the soft limit goes on until a meter reading at its target. The agent has no way to compact by itself.
  */
 export const CLEANUP_POLICY =
-	"Over the soft limit a cleanup is on, across turns, until the meter reads its target, not just the soft limit. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start here, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first. Keep every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, open work and the next step. " +
-	"After a batch the meter estimates how far the target is: go by that line, not by what a batch was to free, and clear nothing more once it says reached or about there. Nothing more safe to clear: carry on, the meter pauses by itself. " +
-	"You cannot summarise the whole conversation; a user who asks for that sends /compact.";
+	"Over the soft limit a cleanup is on, across turns, until the meter reads its target. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start here, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first. Of the talk with the user, the last two hours and everything unfinished or unanswered stay word for word; older, finished talk becomes a summary that keeps every active instruction. Keep exact facts, ids and paths, evidence you still need and the next step. " +
+	"After a batch go by the meter's estimate and clear nothing more once it says reached or about there. Nothing more safe to clear: carry on, the meter pauses by itself. " +
+	"Only the user can summarise the whole conversation, with /compact.";
 
 /** The context tools, and the boundary that commits what `context_edit` queued before the next model call. */
 export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: RequestLedger = { last: null }, discussions: RemovedDiscussions = NO_DISCUSSIONS): ExtensionFactory {
@@ -871,17 +887,17 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			label: "Fold a finished topic",
 			exposure: "model-only",
 			description:
-				`Fold a finished topic into one summary in your context: whole turns, from the user message \`from\` to the end of the turn \`to\` starts, both listed by context_list. Say what was done, decided and is still open, each in at most ${MAX_TOPIC_SECTION_CHARS} characters (about 300 words), at least one of them; all of it must be shorter than the topic. Skills you loaded stay: skill_unload first what you no longer follow. The user's history is kept, and context_read reads any folded message back. It re-sends everything after \`from\` once, so do it in the same cleanup pass as your other edits. Fold only a topic you have finished, keep every user instruction that still applies, and keep working from the summary instead of redoing what it says is done.`,
+				`Fold a finished topic into one summary in your context: whole turns, from the user message \`from\` to the end of the turn \`to\` starts, both listed by context_list. Say what was done, decided and is still open, at least one of them, shorter than the topic. An active instruction, an unanswered request or an approval with its scope never gets lost or changes its meaning. An earlier folded topic folds again, alone or with later turns. Skills you loaded stay: skill_unload first what you no longer follow. context_read reads any folded message back. It re-sends everything after \`from\` once, so do it together with your other edits. Never redo what the summary says is done.`,
 			promptSnippet: "Fold a finished topic into one summary of what was done, decided and still open",
 			parameters: {
 				type: "object",
 				properties: {
-					from: { type: "string", description: "The id of the user message that opens the topic" },
-					to: { type: "string", description: "The id of the user message that starts its last turn (from again for one turn)" },
+					from: { type: "string", description: "The id of its first user message" },
+					to: { type: "string", description: "The id of the user message that starts its last turn (may equal from)" },
 					done: { type: "string", description: `At most ${MAX_TOPIC_SECTION_CHARS} characters` },
-					decided: { type: "string", description: `With the why that matters later; at most ${MAX_TOPIC_SECTION_CHARS}` },
+					decided: { type: "string", description: `With the why; the user's decisions and standing rules, in their words where wording matters; at most ${MAX_TOPIC_SECTION_CHARS}` },
 					open: { type: "string", description: `At most ${MAX_TOPIC_SECTION_CHARS}` },
-					keep: { type: "array", items: { type: "string" }, description: "Ids of its user messages whose instructions still apply: they stay word for word" },
+					keep: { type: "array", items: { type: "string" }, description: "Ids of its user messages to keep word for word: of the last two hours, or unfinished" },
 				},
 				required: ["from", "to"],
 				additionalProperties: false,
@@ -1041,12 +1057,14 @@ export function planTopicFold(entries: readonly ContextProjectedEntry[], pending
 
 	const notes: string[] = [];
 	const keep = new Set<string>();
+	const reach = new Set(view.covered(range.map((entry) => entry.sourceEntry.id)));
 	for (const id of new Set(request.keep ?? [])) {
 		const at = view.position.get(id);
 		if (at === undefined || view.role(id) !== "user") return refuse(`[${id}]: keep takes ids of user messages; put what matters of anything else into done, decided or open`);
-		if (at < fromAt || at >= next) notes.push(`[${id}] in keep is outside the topic: it stays as it is.`);
-		else if (view.carrier(id)) return refuse(`[${id}]: it is an earlier folded topic; take it out of keep and repeat what still applies in done, decided or open`);
-		else keep.add(id);
+		// Also a message an earlier fold took: its original is copied, or its words would be lost without a word.
+		if (reach.has(id)) keep.add(id);
+		else if (at < fromAt || at >= next) notes.push(`[${id}] in keep is outside the topic: it stays as it is.`);
+		else return refuse(`[${id}]: it is not in your context; take it out of keep`);
 	}
 	const sections = { done: (request.done ?? "").trim(), decided: (request.decided ?? "").trim(), open: (request.open ?? "").trim() };
 	if (!sections.done && !sections.decided && !sections.open) return refuse("a topic fold needs a summary: done, decided or open");
@@ -1066,6 +1084,8 @@ export function planTopicFold(entries: readonly ContextProjectedEntry[], pending
 		else for (const each of caller === undefined ? [id] : [caller, ...view.resultsOf(caller)]) stay.add(each);
 		if (skill) notes.push(`Skill ${skill} is loaded, so its text stays in your context; skill_unload it first if you are done with it.`);
 	}
+	const summarized = range.flatMap(({ sourceEntry }) => view.carrier(sourceEntry.id)?.keep ?? []).filter((id) => !keep.has(id));
+	if (summarized.length) notes.push(`No longer word for word: ${summarized.map((id) => `[${id}]`).join(", ")}. If one still applies and your summary does not say so, context_read it.`);
 	const style = [...entries].reverse().find((entry) => entry.messages.length > 0 && entry.sourceEntry.customType === RESPONSE_STYLE_MESSAGE_TYPE);
 	if (style) stay.add(style.sourceEntry.id);
 
@@ -1077,12 +1097,12 @@ export function planTopicFold(entries: readonly ContextProjectedEntry[], pending
 		kind: "topic",
 		from: request.from,
 		entries: covered,
-		keep: ids.filter((id) => keep.has(id)),
+		keep: covered.filter((id) => keep.has(id)),
 		...sections,
 		userMessages: covered.filter((id) => view.role(id) === "user").length,
 		freedTokens: 0,
 	};
-	const content = carrierContent(record, folded);
+	const content = carrierContent(record, view);
 	const before = ids.reduce((sum, id) => sum + view.tokens(id), 0);
 	const after = view.replacedTokens(request.from, content);
 	if (after >= before) return refuse(`the summary, with what it keeps, must be shorter than what it folds (~${before} tokens): shorten it or keep less`, ...notes);
@@ -1099,13 +1119,10 @@ export function planTopicFold(entries: readonly ContextProjectedEntry[], pending
 	};
 }
 
-/** The carrier: the head and summary, then each kept message exactly as the model sees it now, images included. */
-function carrierContent(record: TopicFoldRecord, range: readonly ContextProjectedEntry[]): EditContent {
+/** The carrier: the head and summary, then each kept message as the model saw it before any topic fold, images included. */
+function carrierContent(record: TopicFoldRecord, view: ContextView): EditContent {
 	const parts: Block[] = [{ type: "text", text: topicHead(record) }];
-	for (const entry of range) {
-		if (!record.keep.includes(entry.sourceEntry.id)) continue;
-		parts.push({ type: "text", text: `[User message ${entry.sourceEntry.id}:]` }, ...blocksOf((entry.messages[0] as { content?: unknown }).content));
-	}
+	for (const id of record.keep) parts.push({ type: "text", text: `[User message ${id}:]` }, ...blocksOf(view.ownContent(id)));
 	parts.push({ type: "text", text: TOPIC_END });
 	if (parts.every((part) => part.type === "text")) return parts.map((part) => String(part.text)).join("\n");
 	return parts.map((part) => (part.type === "text" ? { type: "text", text: String(part.text) } : (part as never)));
