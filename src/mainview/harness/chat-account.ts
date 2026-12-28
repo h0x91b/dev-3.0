@@ -1,0 +1,33 @@
+import { useSyncExternalStore } from "react";
+
+/** Whose plan the next message of a chat spends, as its composer shows it. */
+export interface ChatAccount {
+	accountId: string;
+	provider: string;
+	team: string | null;
+	/** Its email, else the label dev3 keeps. */
+	name: string | null;
+}
+
+/** By conversation. It outlives the view: a dev3 task's Terminal tab is still that chat's task. */
+const accounts = new Map<string, ChatAccount>();
+const listeners = new Set<() => void>();
+
+export function noteChatAccount(conversation: string, account: ChatAccount | null): void {
+	const known = accounts.get(conversation);
+	if (known?.accountId === account?.accountId && known?.provider === account?.provider && known?.team === account?.team && known?.name === account?.name) return;
+	if (account) accounts.set(conversation, account);
+	else accounts.delete(conversation);
+	for (const listener of [...listeners]) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
+export function useChatAccount(conversation: string | null): ChatAccount | null {
+	return useSyncExternalStore(subscribe, () => (conversation ? (accounts.get(conversation) ?? null) : null));
+}
