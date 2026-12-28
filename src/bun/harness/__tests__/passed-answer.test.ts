@@ -42,6 +42,8 @@ describe("an answer held for the coordinator", () => {
 		const no = { type: "discussion-message", at: at(7), text: "No", notice: "n-7" };
 		expect(cleared([...heldYes, ...elsewhere, { ...no, id: "d-2" } as LedgerRecord], "No")).toBeNull();
 		expect(cleared([...heldYes, { ...no, id: "d-1" } as LedgerRecord], "No")).toContain("“No”");
+		expect(cleared(answers(heldYes, 7, "other", "No"), "No")).toBeNull();
+		expect(cleared([...heldYes, wrote(7, { text: "No" })], "No")).toBeNull();
 	});
 
 	it("stays held when an edit of the chat takes the other question away", () => {

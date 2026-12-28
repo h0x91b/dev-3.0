@@ -3149,7 +3149,7 @@ export class HarnessConversations {
 		const copy = heldAnswer(records, coordinator?.asked);
 		if (!coordinator || !copy) return { ok: false, error: `Not answered: no answer of the user's to ${question.id} waits for you. "user_answer" only hands over one that dev3 held back` };
 		const text = clearedAnswer(records, copy, conditions);
-		if (text === null) return { ok: false, error: "Not answered: a condition is not in what the user wrote since the question was asked. Quote each exactly; one or two words only as their whole message" };
+		if (text === null) return { ok: false, error: "Not answered: a condition is not in what the user wrote since the question was asked. Quote each exactly; one or two words only as their whole message in that question's own topic" };
 		if (text.length > MAX_ANSWER_CHARS) return { ok: false, error: "Not answered: too long for one answer. Quote only the condition" };
 		if (this.desk.answerThrough(this.questionChat(about.project, about.task), question.id, text, { projectId: project.id, seq: coordinator.seq, title: coordinator.title, words: "asked", ...askedAs(records, copy.id, question.question) }) === null) return { ok: false, error: "Not answered: the question no longer waits" };
 		this.told(about.project, about.task, question.id, question.question);

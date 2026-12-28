@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { answerWithoutNote, type HarnessQuestion, type HarnessQuestionPick, type HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { discussionWaits, type HarnessDiscussion, type HarnessDiscussionMessage, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
@@ -30,6 +30,7 @@ import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { openTaskBySeq } from "../task-ref-open";
 import { toast } from "../toast";
+import { isTouchPrimary } from "../utils/platform";
 import { isTaskDockDrawer, setTaskDockDrawerOpen } from "./dock-store";
 import { showConversation } from "./session-panel";
 import { OpenQuestion, QUOTE } from "./topic-question";
@@ -49,9 +50,6 @@ const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const ICON_BUTTON = `relative grid size-7 shrink-0 place-items-center rounded-lg text-fg-3 transition-colors hover:bg-raised-hover hover:text-fg after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2 ${FOCUS}`;
 const TEXT_BUTTON = `inline-flex min-h-8 items-center rounded-lg px-2 text-sm-plus font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-emphasis disabled:text-fg-muted ${TOUCH_TARGET} ${FOCUS}`;
 const BUBBLE = "max-w-[88%] self-end whitespace-pre-wrap rounded-[10px] bg-accent/[0.16] px-3 py-1 font-mono text-chat [overflow-wrap:anywhere]";
-
-/** Touch: a field focused by dev3 would open the on-screen keyboard over what is being read. */
-export const coarsePointer = (): boolean => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 export interface TopicCardProps {
 	topic: Topic;
@@ -368,22 +366,10 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.nativeEvent.isComposing || event.key !== "Enter") return;
-		if (!(event.metaKey || event.ctrlKey) && (coarsePointer() || event.shiftKey || event.altKey)) return;
+		if (!(event.metaKey || event.ctrlKey) && (isTouchPrimary() || event.shiftKey || event.altKey)) return;
 		event.preventDefault();
-		send();
-	};
-
-	/** A click on an option or the card's plain area leads on to typing: the caret goes to the reply field. */
-	const clicked = (event: MouseEvent<HTMLElement>) => {
-		onCurrent();
-		const target = event.target as Element;
-		// No click count: the keyboard's, and arrows and Tab stay on the radios. A portal's content is not the card.
-		if (event.detail === 0 || !event.currentTarget.contains(target) || coarsePointer() || window.getSelection()?.toString()) return;
-		if (target.closest("button, a, textarea, input:not([type=radio]):not([type=checkbox])")) return;
-		// A frame later: a label focuses its own input after this handler. A field reached meanwhile keeps the focus.
-		requestAnimationFrame(() => {
-			if (!(document.activeElement instanceof HTMLTextAreaElement)) field.current?.focus({ preventScroll: true });
-		});
+		// Held down, it would go on to the next card, whose field takes the focus.
+		if (!event.repeat) send();
 	};
 
 	const resolve = (resolved: boolean) => api.request.resolveHarnessDiscussion({ projectId, taskId, discussionId: discussion!.id, resolved });
@@ -444,7 +430,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 				ref={cardRef}
 				tabIndex={-1}
 				aria-label={label}
-				onClick={clicked}
+				onClick={onCurrent}
 				onFocus={onCurrent}
 				className="flex shrink-0 scroll-my-3 flex-col rounded-xl border border-edge bg-elevated text-sm text-fg outline-none focus-within:border-accent"
 				data-testid="topic-card"
@@ -577,7 +563,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 								// Focus stays in the field: the list holds that in place while the reply arrives.
 								onMouseDown={(event) => event.preventDefault()}
 								onClick={() => {
-									field.current?.focus({ preventScroll: true });
+									if (!isTouchPrimary()) field.current?.focus({ preventScroll: true });
 									send();
 								}}
 								disabled={!ready}

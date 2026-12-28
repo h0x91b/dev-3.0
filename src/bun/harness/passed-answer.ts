@@ -49,13 +49,15 @@ function givenWords(records: readonly LedgerRecord[], { id, picks, items, option
 /** A held answer with the conditions the coordinator chose, as the user spelt them; null when they did not write one of them since the question. */
 export function clearedAnswer(records: readonly LedgerRecord[], copy: HarnessSettledQuestion, conditions: readonly string[]): string | null {
 	const since = askedAt(records, copy.id);
+	const task = sourceOfQuestion(records, copy.id)?.taskId;
 	// Asked what they meant, they may say it anywhere: in a topic, in the chat, or as an answer to that question. The newest counts.
-	// A bare Yes out of a sheet or of another topic does not say what it is about: a part, as one paste of a message is.
+	// A bare Yes from a sheet, the chat or another topic does not say so: a part, as one paste of a message is. What they answered another task is about that task.
+	const others = (id: string) => (sourceOfQuestion(records, id)?.taskId ?? task) !== task;
 	const part = (alone: boolean) => (alone ? {} : { partial: true as const });
 	const said: { pieces: readonly string[]; partial?: true; at: string }[] = [
 		...typedInTopics(records, since).map(({ topicId, text, at }) => ({ pieces: [text], at, ...part(topicId === copy.topicId) })),
-		...writtenInChat(records).filter(({ at }) => at >= since),
-		...questionState(records).settled.flatMap((each) => (each.outcome === "answered" && !each.fromChat && each.id !== copy.id && each.at >= since ? [{ pieces: givenWords(records, each), at: each.at, ...part(!each.items && each.topicId === copy.topicId) }] : [])),
+		...writtenInChat(records).flatMap(({ pieces, at }) => (at >= since ? [{ pieces, at, ...part(false) }] : [])),
+		...questionState(records).settled.flatMap((each) => (each.outcome === "answered" && !each.fromChat && each.id !== copy.id && !others(each.id) && each.at >= since ? [{ pieces: givenWords(records, each), at: each.at, ...part(!each.items && each.topicId === copy.topicId) }] : [])),
 	].sort((a, b) => b.at.localeCompare(a.at));
 	const before: string[] = [];
 	const after: string[] = [];

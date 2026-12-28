@@ -323,15 +323,22 @@ describe("replying to a question", () => {
 		expect(screen.getByTestId("topic-sheet-progress")).toHaveTextContent("1 of 2");
 	});
 
-	it("puts the caret in the reply field after a click on an option, and leaves an arrow key on the radios", async () => {
+	it("puts the caret in the reply field after a click on the only question's option, and leaves an arrow key on the radios", async () => {
 		const user = userEvent.setup();
-		await show([thread()], { open: [question()], settled: [] });
+		const frame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+		const { unmount } = await show([thread()], { open: [question()], settled: [] });
 		await user.click(radio(/Open it/));
 		await waitFor(() => expect(screen.getByTestId("topic-field")).toHaveFocus());
 		act(() => radio(/Open it/).focus());
 		await user.keyboard("{ArrowDown}");
-		await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+		await frame();
 		expect(radio(/Not yet/)).toHaveFocus();
+		unmount();
+		// With a second question to answer, Enter in the field would send the first alone.
+		await show([thread()], several());
+		await user.click(radio(/Write them/));
+		await frame();
+		expect(radio(/Write them/)).toHaveFocus();
 	});
 
 	it("closes a waiting question only after a second click", async () => {
@@ -368,7 +375,7 @@ describe("the list", () => {
 		expect(shownCards()).toEqual([]);
 	});
 
-	it("gives the next card's field the focus after an answer, unless the user is in another one", async () => {
+	it("gives the next card's field the focus after an answer, unless the user has turned to something else", async () => {
 		const user = userEvent.setup();
 		const said = (id: string, minute: number) => thread({ id, at: at(minute), messages: [{ id: `${id}-m`, at: at(minute), from: "agent", text: id }] });
 		await show([said("d-1", 1), said("d-2", 2), said("d-3", 3)]);
@@ -379,11 +386,11 @@ describe("the list", () => {
 		let deliver = () => {};
 		request.replyHarnessDiscussion.mockReturnValueOnce(new Promise((done) => (deliver = () => done({ ok: true }))));
 		await user.type(field("d-2"), "Later{Enter}");
-		const outside = document.body.appendChild(document.createElement("input"));
+		const outside = document.body.appendChild(document.createElement("p"));
 		await user.click(outside);
 		act(() => deliver());
 		await waitFor(() => expect(shownCards()).toEqual(["d-3"]));
-		expect(outside).toHaveFocus();
+		expect(document.body).toHaveFocus();
 		outside.remove();
 	});
 

@@ -16,7 +16,7 @@ import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { FailedLine } from "./panel-cards";
 import type { TaskPanelProps } from "./registry";
-import { coarsePointer, TopicCard } from "./topics-card";
+import { TopicCard } from "./topics-card";
 
 export { TOPICS_PANEL_ID } from "../harness/topic-store";
 
@@ -114,6 +114,10 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 	/** What each card folded in this visit of the tab. */
 	const folds = useRef(new Map<string, ReadonlySet<string>>());
 	const placed = useRef(false);
+	/** The focus is in the list, or left it only with a card that was taken out: React tells of no blur then. */
+	const inList = useRef(false);
+	/** The last press was a finger's: a field focused by dev3 would open the on-screen keyboard. */
+	const touched = useRef(false);
 	/** "Show more" pressed from the keyboard: the first new row takes the focus. */
 	const more = useRef<{ from: number; button: Element } | null>(null);
 
@@ -251,7 +255,11 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		if (currentKey) view.current = currentKey;
 		// The user's own act took a card, and the focus with it: the next card's reply field takes it.
 		const took = before.some((key) => !order.current.includes(key) && (acts.current.has(key) || ending.current?.key === key));
-		if (took && currentKey && document.activeElement === document.body && !coarsePointer()) focusReply(cards.current.get(currentKey));
+		if (took && currentKey && inList.current && document.activeElement === document.body && !touched.current) {
+			const card = cards.current.get(currentKey);
+			// A sheet with no thread has no reply field.
+			if (!focusReply(card)) card?.querySelector<HTMLInputElement>("fieldset:enabled input")?.focus({ preventScroll: true });
+		}
 		remember();
 	});
 	useLayoutEffect(() => {
@@ -316,6 +324,23 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		field?.focus({ preventScroll: true });
 		return field;
 	};
+	/** A click on an option or a card's plain area leads on to typing: the caret goes to the reply field. */
+	const clicked = (event: MouseEvent<HTMLElement>) => {
+		const target = event.target as Element;
+		const card = target.closest<HTMLElement>("[data-topic]");
+		// No click count: the keyboard's, and arrows and Tab stay on the radios. A portal's content is not in the list.
+		if (event.detail === 0 || touched.current || !card || !event.currentTarget.contains(card) || window.getSelection()?.toString()) return;
+		if (target.closest("button, a, summary, audio, video, textarea, input:not([type=radio]):not([type=checkbox])")) return;
+		const option = target.closest("label")?.control ?? target;
+		// With more to answer in the card, the next pick comes first: Enter in the field would send this one alone.
+		const { open = [] } = byKey.get(card.dataset.topic ?? "")?.topic ?? {};
+		if (option instanceof HTMLInputElement && (open.length > 1 || open[0]?.items)) return;
+		// A frame later: a label focuses its own input after this handler. Whatever the user reached meanwhile keeps the focus.
+		requestAnimationFrame(() => {
+			const { activeElement } = document;
+			if (activeElement === option || activeElement === card || activeElement === document.body) focusReply(card);
+		});
+	};
 	/** `from`: the field that left, whose caret and selection the new one takes. */
 	const follow = (key: string, from?: HTMLTextAreaElement) => {
 		view.current = key;
@@ -344,7 +369,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		view.current = key;
 		holdAt(row, row);
 		redraw();
-		requestAnimationFrame(() => focusReply(cards.current.get(key)));
+		if (!touched.current) requestAnimationFrame(() => focusReply(cards.current.get(key)));
 	};
 	const showMore = (event: MouseEvent<HTMLButtonElement>) => {
 		if (pages.loading || !pages.next) return;
@@ -425,7 +450,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 				})}
 			</div>
 			<OpenableTopics.Provider value={[...(conversation?.discussions ?? []), ...rows]}>
-			<div ref={list} onScroll={scrolled} onFocus={remember} onBlur={remember} className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [overflow-anchor:none]" style={chatTextScaleStyle(textScale)} data-testid="topic-list">
+			<div ref={list} onScroll={scrolled} onFocus={() => { inList.current = true; remember(); }} onBlur={() => { inList.current = false; remember(); }} onClick={clicked} onPointerDownCapture={(event) => void (touched.current = event.pointerType === "touch")} className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [overflow-anchor:none]" style={chatTextScaleStyle(textScale)} data-testid="topic-list">
 				{state.status === "loading" && <p className="text-sm-plus text-fg-3">{t("sessionPanel.loading")}</p>}
 				{state.status === "failed" && <FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />}
 				{!inFinished && cardList.map(drawCard)}
