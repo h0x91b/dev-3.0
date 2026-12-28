@@ -3684,11 +3684,12 @@ export class HarnessConversations {
 		const after = readLedger(dir);
 		const left = leftToAnswer(after, runId, pending).filter((id) => !call.rest?.includes(id));
 		const only = (entry.replied ?? this.discussionsOnly(dir, after, runId, shown)) && [...entry.steers.values()].every((steer) => steer.delivered);
-		const owed = entry.topics && call.next === "none" ? owedAnswer(after, thread.id) : null;
-		const done = only && left.length === 0 && !call.moreWork && !owed;
+		// An answer owed in any topic keeps the run: another reply of the same batch may have just named it.
+		const done = only && left.length === 0 && !call.moreWork && !heldAnswers(after).length;
 		const more = left.length ? ` Still to answer: ${left.join(", ")}.` : done ? "" : " Go on with the rest of your work, if any is left.";
 		const action = entry.topics && call.next === "none" ? threadOf(after, thread.id)?.action : undefined;
 		const stays = action?.event ? ` The topic stays with the user: its action (${action.where}) is still open, and next "none" does not end it.` : "";
+		const owed = entry.topics && call.next === "none" ? owedAnswer(after, thread.id) : null;
 		const waits = owed ? ` The topic still waits for you: ${owed}.` : "";
 		const told = seen
 			? `The user sees your answer in discussion ${thread.id}.${more} Do not repeat it in the main conversation.${stays}${waits}`
