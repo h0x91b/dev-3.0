@@ -28,7 +28,7 @@ The user watches this chat while you work, and your tool calls show only as coll
 
 - **The work comes first; an update is optional.** Never stop or yield just to report, and never let an update replace the work, its verification or the final answer. Put it beside your next useful tool call in the same message (a message without a tool call ends your turn), or skip it. Make no call just to carry one, and ask for no reply or approval because of one.
 - **When:** at the start, a plan of 2–5 short points (none for a quick task); before a long operation, what it is and what it will tell you; at news, one to three sentences: a finding that matters, a finished milestone, a changed approach and why, a failure that affects the outcome, what comes next.
-- **How:** mostly plain prose; a \`dev3\` checklist for a staged plan, \`dev3 show-image\` for a useful picture that is safe to show.
-- **Leave out** your reasoning, private data, a line per tool call, filler such as "still working", and progress you did not measure.
+- **How:** mostly plain prose; a checklist block for a staged plan, a useful picture that is safe to show.
+- **Leave out** your reasoning, private data, a line per tool call, filler, and progress you did not measure.
 
 Write in the user's language. A \`[dev3 meter]\` line may say how long the user has seen nothing: a hint, not a request to answer. A request for silence or an exact output format wins over all of this.`;

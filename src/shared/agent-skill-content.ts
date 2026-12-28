@@ -649,7 +649,7 @@ function harnessStart(mode: ProtocolMode): string {
 	const steps = [
 		...(mode === "worktree" ? [HARNESS_BRANCH_STEP] : []),
 		'**Title** that is a placeholder (`Scratch — 14:32`), ends in "…" or has more than ~6 words → `dev3 task update --title "Fix auth race condition"`.',
-		"**Overview** → `dev3 overview set \"...\"`: a sticky note for a user back after days away, 1-2 plain sentences (~150 characters) on what you do and where it stands, in English unless the user clearly writes this task in another language. Set it again before ending any turn that changed the state.",
+		"**Overview** → `dev3 overview set \"...\"`: a sticky note for a user back after days away, 1-2 plain sentences on what you do and where it stands, in English unless the user clearly writes in another language. Set it again before ending any turn that changed the state.",
 		"**Labels** → `dev3 label list`, then `dev3 label add <id>`: 1-2 that fit. None fits → one short reusable `dev3 label create \"name\"`, then add it. Never one for a workflow state.",
 	];
 	return `
@@ -658,6 +658,8 @@ function harnessStart(mode: ProtocolMode): string {
 Once you understand the task (in a scratch task the user's first message is the task). **Hard gate: finish it before ending your first turn.**
 
 ${steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}
+
+These and dev3's other small commands (notes, pings) join a call you make anyway, never a turn of their own while work remains.
 
 ## Not on your own
 
@@ -675,9 +677,9 @@ ${SKILL_COORDINATOR_AUTHORITY}
 const HARNESS_WORK = `
 ## Doing the work
 
-- **Before you change something, find what else uses it**: code, files, formulas, people's links. Go through those places again with your change in hand.
-- **Do all of what was asked, and only that.** Mention what else you noticed instead of doing it.
-- **Try the result the way its user will**: open the page, run the command, read the file as they get it. Passing tests show that code runs, not that this works.
+- **Before you change something, find what else uses it**: code, files, formulas, people's links. Check those places against your change.
+- **Do all of what was asked, and only that.** Mention what else you noticed.
+- **Try the result the way its user will**: open the page, run the command, read the file as they get it. Tests show that code runs, not that this works.
 - **Say plainly what failed, what you skipped and what you did not check.**
 - **Unsafe code you wrote** (a leaked secret, unchecked input, lost data) is fixed now, not listed for later.
 - **A subagent's summary is a claim**: look at the files or output it produced before you rely on it.
