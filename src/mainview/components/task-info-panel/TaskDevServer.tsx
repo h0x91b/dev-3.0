@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type R
 import { HarnessIcon } from "../../harness/HarnessIcon";
 import { toast } from "../../toast";
 import { createPortal } from "react-dom";
-import type { DevServerStatus, Project, Task } from "../../../shared/types";
+import type { DevServerEntry, DevServerStatus, Project, Task } from "../../../shared/types";
 import { formatDevServerArgs, resolveDevServers } from "../../../shared/dev-servers";
 import { api } from "../../rpc";
 import { isDev3Variant } from "../../../shared/dev3-agent";
@@ -128,19 +128,6 @@ function DevServerMenu({ position, scriptArgs, onRestart, onStop, onClose, onSho
 }
 
 
-interface DevServerListProps {
-	position: { top: number; left: number };
-	servers: Array<{ name: string; title: string; isDefault: boolean }>;
-	status: DevServerStatus | null;
-	busy: string | null;
-	onStart: (name: string) => void;
-	onStop: (name: string) => void;
-	onRestart: (name: string) => void;
-	onStartAll: () => void;
-	onStopAll: () => void;
-	onClose: () => void;
-}
-
 /**
  * Keyboard focus ring shared by every actionable row in the dev-server panels.
  * Hover/focus fills use `fg/10`: `elevated-hover` is within a few RGB steps of `overlay` and vanished.
@@ -201,6 +188,9 @@ interface DevServerListProps {
 	servers: Array<{ name: string; title: string; isDefault: boolean }>;
 	status: DevServerStatus | null;
 	busy: string | null;
+	/** A dev3 task's servers with a recorded run, live or ended: only those have output to show. */
+	withOutput: ReadonlySet<string>;
+	onShowOutput: (name: string) => void;
 	onStart: (name: string) => void;
 	onStop: (name: string) => void;
 	onRestart: (name: string) => void;
@@ -214,18 +204,20 @@ interface DevServerListProps {
  * start/stop/restart. The toolbar keeps ONE button however many servers a
  * project declares — that is what this list is for.
  *
- * A stopped server's whole row is its Start button. A running row is NOT one
+ * A stopped server's row is its Start button, beside Show output once it has run. A running row is NOT one
  * button: the only one-click action there would be Stop, which kills the user's
  * process, so it keeps separate Restart/Stop controls.
  */
-function DevServerList({ position, servers, status, busy, onStart, onStop, onRestart, onStartAll, onStopAll, onClose }: DevServerListProps) {
+function DevServerList({ position, servers, status, busy, withOutput, onShowOutput, onStart, onStop, onRestart, onStartAll, onStopAll, onClose }: DevServerListProps) {
 	const t = useT();
 	const menuRef = useRef<HTMLDivElement>(null);
-	const argsKey = status?.servers.map((entry) => (entry.running ? formatDevServerArgs(entry.scriptArgs) : "")).join("\n");
-	const { position: menuPos, visible } = useViewportClamp(menuRef, position, argsKey);
+	const portOf = (entry: DevServerEntry | undefined) => entry?.devPorts[0]?.port ?? entry?.publishedPorts[0]?.port ?? null;
+	// Everything that arrives after opening and changes the list's width.
+	const rowsKey = JSON.stringify([busy, [...withOutput], status?.servers.map((entry) => entry.running && [portOf(entry), entry.scriptArgs])]);
+	const { position: menuPos, visible } = useViewportClamp(menuRef, position, rowsKey);
 
 	useEscapeKey(onClose);
-	useArrowKeyFocus(menuRef, visible, `${argsKey}|${status?.servers.map((entry) => entry.running).join(",")}|${busy}`);
+	useArrowKeyFocus(menuRef, visible, rowsKey);
 
 	const anyRunning = status?.servers.some((entry) => entry.running) === true;
 
@@ -238,7 +230,7 @@ function DevServerList({ position, servers, status, busy, onStart, onStop, onRes
 			role="group"
 			aria-labelledby="dev-server-list-title"
 			onKeyDown={(event) => moveFocusWithArrows(event, menuRef.current)}
-			className="fixed z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[17rem] select-none"
+			className="fixed z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[17rem] w-max max-w-[min(30rem,calc(100vw-1rem))] select-none"
 			style={{ top: menuPos.top, left: menuPos.left, visibility: visible ? "visible" : "hidden" }}
 			onClick={(event) => event.stopPropagation()}
 		>
@@ -248,7 +240,7 @@ function DevServerList({ position, servers, status, busy, onStart, onStop, onRes
 			{servers.map((server) => {
 				const entry = status?.servers.find((candidate) => candidate.name === server.name);
 				const running = entry?.running === true;
-				const port = entry?.devPorts[0]?.port ?? entry?.publishedPorts[0]?.port ?? null;
+				const port = portOf(entry);
 				const argsText = running && entry && entry.scriptArgs.length > 0 ? formatDevServerArgs(entry.scriptArgs) : null;
 				const isBusy = busy === server.name;
 				const dot = (
@@ -258,15 +250,24 @@ function DevServerList({ position, servers, status, busy, onStart, onStop, onRes
 					/>
 				);
 				const name = <span className="flex-1 min-w-0 truncate text-sm text-fg-2 group-hover:text-fg" title={server.title}>{server.name}</span>;
+				const showOutput = withOutput.has(server.name) && (
+					<button
+						type="button"
+						onClick={() => onShowOutput(server.name)}
+						data-testid={`dev-server-output-${server.name}`}
+						className={`flex-shrink-0 text-xs text-fg-3 hover:text-fg px-1.5 py-0.5 rounded hover:bg-fg/10 ${FOCUS_CHIP}`}
+					>
+						{t("taskOutput.show")}
+					</button>
+				);
 				if (!running) {
-					return (
+					const start = (
 						<button
-							key={server.name}
 							type="button"
 							data-testid={`dev-server-row-${server.name}`}
 							onClick={() => onStart(server.name)}
 							disabled={isBusy}
-							className={`group w-full flex items-center gap-x-2 px-3 py-1.5 text-left cursor-pointer hover:bg-fg/10 transition-colors disabled:cursor-progress disabled:opacity-60 ${FOCUS_ROW}`}
+							className={`group flex-1 min-w-0 flex items-center gap-x-2 px-3 py-1.5 text-left cursor-pointer hover:bg-fg/10 transition-colors disabled:cursor-progress disabled:opacity-60 ${FOCUS_ROW}`}
 						>
 							{dot}
 							{name}
@@ -274,6 +275,12 @@ function DevServerList({ position, servers, status, busy, onStart, onStop, onRes
 								{isBusy ? t("header.devServerStarting") : t("header.devServerStart")}
 							</span>
 						</button>
+					);
+					return (
+						<div key={server.name} className={`flex items-center ${showOutput ? "pr-3" : ""}`}>
+							{start}
+							{showOutput}
+						</div>
 					);
 				}
 				return (
@@ -290,6 +297,7 @@ function DevServerList({ position, servers, status, busy, onStart, onStop, onRes
 								:{port}
 							</button>
 						)}
+						{showOutput}
 						<button
 							type="button"
 							onClick={() => onRestart(server.name)}
@@ -363,6 +371,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 	const [devServerListPos, setDevServerListPos] = useState({ top: 0, left: 0 });
 	const [devStatus, setDevStatus] = useState<DevServerStatus | null>(null);
 	const [busyServer, setBusyServer] = useState<string | null>(null);
+	const [serversWithOutput, setServersWithOutput] = useState<ReadonlySet<string>>(new Set());
 
 	// A dev3 task has no viewer pane to focus: starting a server brings its Output tab forward instead.
 	const headless = isDev3Variant(task);
@@ -371,7 +380,18 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 		const name = server ?? declaredServers.find((entry) => entry.isDefault)?.name ?? declaredServers[0]?.name;
 		if (!name) return;
 		// Starting a server shows its state in the header anyway; only an explicit ask needs an answer on a narrow layout.
-		if (!showTaskRunOutput(task.id, { kind: "dev-server", name }) && asked) toast.info(t("taskOutput.devServerOffscreen"), { taskId: task.id });
+		if (!showTaskRunOutput(task.id, { kind: "dev-server", name }) && asked) toast.info(t("taskOutput.devServerOffscreen", { name }), { taskId: task.id });
+	}
+
+	/** Which rows offer their output; a failed read leaves the last known ones. */
+	async function refreshServersWithOutput() {
+		if (!headless) return;
+		try {
+			const runs = await api.request.listDev3Runs({ taskId: task.id, projectId: project.id });
+			setServersWithOutput(new Set(runs.filter((run) => run.kind === "dev-server").map((run) => run.name)));
+		} catch {
+			// display only
+		}
 	}
 
 	async function refreshDevStatus() {
@@ -391,6 +411,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 		}
 		setDevServerListOpen(true);
 		void refreshDevStatus();
+		void refreshServersWithOutput();
 	}
 
 	/** One server's start/stop/restart from the list, then a fresh read. */
@@ -411,6 +432,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 			void refreshDevStatus();
 		} finally {
 			setBusyServer(null);
+			void refreshServersWithOutput();
 		}
 	}
 
@@ -785,6 +807,12 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 					servers={declaredServers}
 					status={devStatus}
 					busy={busyServer}
+					withOutput={serversWithOutput}
+					onShowOutput={(name) => {
+						setDevServerListOpen(false);
+						devServerBtnRef.current?.focus();
+						showOutput(name, true);
+					}}
 					onStart={(name) => actOnServer("start", name)}
 					onStop={(name) => actOnServer("stop", name)}
 					onRestart={(name) => actOnServer("restart", name)}

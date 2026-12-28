@@ -11,7 +11,7 @@ A dev3 task has no terminal and must never start a tmux server (`dev3-task-ordin
 - The dev server's wrapper runs with `headless`: no "press any key" (stdin is closed), and it exits with the script's own code, which the run then reports.
 - On a dev server Stop, the port-ownership reap spares this app's children: a dev3 task's scripts and its agent's tool calls (harness worker threads) live there, not in a tmux session.
 - The dev server keeps the dev-servers.ts machinery (ports, `--wait`, `dev3 dev-server logs/status/stop`) behind a `headless` context flag. Its status reports `backend: "headless"`, and a dev3 task never takes the native-pane path, whatever its identity says.
-- The renderer reads the output in a read-only **Output** dock tab (`task-panels/output-panel.tsx`), polled only while it is on screen. Stop is the only action; stdin is closed. Starting a script, or starting or restarting the dev server, brings the tab forward on that run.
+- The renderer reads the output in a read-only **Output** dock tab (`task-panels/output-panel.tsx`), polled only while it is on screen. Stop is the only action; stdin is closed. Starting a script, or starting or restarting the dev server, brings the tab forward on that run. An agent's start through the CLI does not steal the tab; with several servers, each row of the Dev Server list that has a run record offers Show output.
 - **Find bugs stays hidden** for dev3 tasks. Bug Hunter needs extra agents talking in parallel conversations beside the main one, and a dev3 task has exactly one conversation, owned by the harness. It comes back when dev3 can run an independent second conversation.
 
 ## Risks

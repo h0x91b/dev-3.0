@@ -1276,7 +1276,7 @@ const common = {
 	"taskOutput.stopFailed": "No se pudo detener: {error}",
 	"taskOutput.show": "Mostrar salida",
 	"taskOutput.runningOffscreen": "Ejecutando {name}. La salida está en la pestaña Salida en una ventana más ancha.",
-	"taskOutput.devServerOffscreen": "La salida del servidor de desarrollo está en la pestaña Salida en una ventana más ancha, o en `dev3 dev-server logs`.",
+	"taskOutput.devServerOffscreen": "La salida del servidor de desarrollo está en la pestaña Salida en una ventana más ancha, o en `dev3 dev-server logs {name}`.",
 	"artifactViewer.themeMode": "Tema del artefacto: {mode}",
 	"artifactViewer.themeFollow": "Seguir dev3",
 	"artifactViewer.themeLight": "Claro",

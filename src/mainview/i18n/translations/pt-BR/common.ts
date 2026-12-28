@@ -1274,7 +1274,7 @@ const common = {
 	"taskOutput.stopFailed": "Não foi possível parar: {error}",
 	"taskOutput.show": "Mostrar saída",
 	"taskOutput.runningOffscreen": "Executando {name}. A saída fica na aba Saída, numa janela mais larga.",
-	"taskOutput.devServerOffscreen": "A saída do dev server fica na aba Saída, numa janela mais larga, ou em `dev3 dev-server logs`.",
+	"taskOutput.devServerOffscreen": "A saída do dev server fica na aba Saída, numa janela mais larga, ou em `dev3 dev-server logs {name}`.",
 	"artifactViewer.themeMode": "Tema do artefato: {mode}",
 	"artifactViewer.themeFollow": "Seguir o dev3",
 	"artifactViewer.themeLight": "Claro",
