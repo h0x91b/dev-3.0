@@ -337,6 +337,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 				? d.agentLaunchLimitMinutes
 				: undefined,
 		// Default-on toggle — only an explicit false is a stored opt-out.
+		startJobsAtOnce: d.startJobsAtOnce === true ? true : undefined,
+		// Default-on toggle — only an explicit false is a stored opt-out.
 		confirmExtraAgentClose: d.confirmExtraAgentClose === false ? false : undefined,
 		resourceLevels: sanitizeResourceLevels(d.resourceLevels),
 		// Default-on toggle — only an explicit false is a stored opt-out.

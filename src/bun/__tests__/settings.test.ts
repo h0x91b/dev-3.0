@@ -220,6 +220,7 @@ describe("saveSettings", () => {
 			localNetworkAccess: false,
 			agentLaunchAutoApproveMinutes: 2,
 			agentLaunchLimitMinutes: 0,
+			startJobsAtOnce: true,
 			confirmExtraAgentClose: false,
 			resourceLevels: { cpuBusyWarnPercent: 70, diskCriticalGb: 10 },
 			autoHibernateMinutes: 60,

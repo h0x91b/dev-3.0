@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { Task } from "../../shared/types";
 import { type Board, createBoard, makeTask } from "./board-operations-harness";
@@ -40,12 +40,18 @@ beforeAll(async () => {
 	const data = await import("../data");
 	const { askCoordinator, startAskedJob } = await import("../coordinator-jobs");
 	give = async (ask) => {
-		const coordinator = await askCoordinator({ projectId: "proj-1", ask, coordinatorTitle: "Quotes: coordinator" });
+		const coordinator = await askCoordinator({ projectId: "proj-1", ask, coordinatorTitle: "Quotes: coordinator", work: false });
 		await startAskedJob(coordinator, { words: ask, job: ask });
 		return { coordinator, job: { projectId: "proj-1", taskId: (await tasks()).find((task) => task.coordinatorJob && task.description === ask)!.id } };
 	};
 	tasks = async () => data.loadTasks(await data.getProject("proj-1"));
+	await jobsAtOnce(true);
 });
+/** Off, the second job on shows the launch dialog. */
+const jobsAtOnce = async (startJobsAtOnce: boolean) => {
+	writeFileSync(`${(await import("../paths")).DEV3_HOME}/settings.json`, JSON.stringify({ startJobsAtOnce }));
+	(await import("../settings-memory")).forgetSettingsInMemory();
+};
 beforeEach(() => void (launched.length = sent.length = 0));
 afterAll(async () => {
 	await vi.dynamicImportSettled();
@@ -56,7 +62,7 @@ afterAll(async () => {
 // Twice the click must not be twice the work, or a second coordinator over the same folder.
 it("gives the words to one coordinator once, and leaves the job to it", async () => {
 	const { askCoordinator } = await import("../coordinator-jobs");
-	const ask = (words: string) => askCoordinator({ projectId: "proj-1", ask: words, coordinatorTitle: "Quotes: coordinator" });
+	const ask = (words: string) => askCoordinator({ projectId: "proj-1", ask: words, coordinatorTitle: "Quotes: coordinator", work: false });
 	const [first, again] = await Promise.all([ask("Compare the offers"), ask("Compare the offers")]);
 
 	expect(again).toEqual(first);
@@ -139,8 +145,7 @@ it("starts a coordinator and its jobs in Bypass without a choice, and in the mod
 	forgetSettingsInMemory();
 	await data.updateTask(await data.getProject("proj-1"), job.taskId, { status: "todo" });
 	await startJob(job);
-	rmSync(settingsFile);
-	forgetSettingsInMemory();
+	await jobsAtOnce(true);
 	expect((await tasks()).find((task) => task.id === job.taskId)?.configId).toBe("dev3-ask-changes");
 });
 
@@ -166,13 +171,81 @@ it("closes a job for its seen result only when nothing of the user's or the agen
 	expect(await see(job.id, false)).toBe("completed");
 });
 
+// A dialog on the first job would undo the instant start; a countdown that ran on under his hand would start what he was still choosing.
+it("starts the first job at once, the next after its dialog's ten seconds, and one he touched only on his word", async () => {
+	const data = await import("../data");
+	const { startAskedJob } = await import("../coordinator-jobs");
+	const { holdAgentRequestAutoApprove, markAgentRequestShown, resolveAgentRequest } = await import("../agent-requests");
+	const project = await data.getProject("proj-1");
+	for (const task of await tasks()) if (task.coordinatorJob || task.taskType === "coordinator") await data.updateTask(project, task.id, { status: "completed" });
+	const dialogs: { requestId: string; taskId: string; job?: object }[] = [];
+	(await import("../rpc-handlers/shared-pure")).setPushMessage((name, payload) => { if (name === "agentLaunchRequested") dialogs.push(payload); });
+	await jobsAtOnce(false);
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
+	try {
+		const { coordinator, job } = await give("Sort the letters by date");
+		expect(dialogs).toEqual([]);
+		await data.updateTask(project, job.taskId, { status: "review-by-user" });
+		const status = async (id: string) => (await tasks()).find((task) => task.id === id)?.status;
+
+		const second = startAskedJob(coordinator, { words: "Name each letter", job: "Name each letter" });
+		await vi.waitFor(() => expect(dialogs).toHaveLength(1));
+		expect(dialogs[0].job).toEqual({ first: true });
+		markAgentRequestShown(dialogs[0].requestId);
+		await vi.advanceTimersByTimeAsync(9_000);
+		expect(await status(dialogs[0].taskId)).toBe("todo");
+		await vi.advanceTimersByTimeAsync(1_100);
+		expect(await second).toMatchObject({ text: expect.stringContaining("has started") });
+		expect(await status(dialogs[0].taskId)).toBe("in-progress");
+
+		const third = startAskedJob(coordinator, { words: "Throw out the copies", job: "Throw out the copies" });
+		await vi.waitFor(() => expect(dialogs).toHaveLength(2));
+		markAgentRequestShown(dialogs[1].requestId);
+		holdAgentRequestAutoApprove(dialogs[1].requestId);
+		await vi.advanceTimersByTimeAsync(60 * 60_000);
+		expect(await third).toMatchObject({ text: expect.stringContaining("waits in the launch window") });
+		expect(await status(dialogs[1].taskId)).toBe("todo");
+		resolveAgentRequest(dialogs[1].requestId, { approved: false }, "launch");
+		await vi.advanceTimersByTimeAsync(100);
+		expect(await status(dialogs[1].taskId)).toBe("todo");
+	} finally {
+		vi.useRealTimers();
+		await jobsAtOnce(true);
+	}
+});
+
+// The user's own folder has nothing to remove: a dialog there made no sense, and a job must not end before its answer.
+it("ends a job in the user's folder once its answer is delivered, and never asks to complete it", async () => {
+	const data = await import("../data");
+	const { askCoordinator } = await import("../coordinator-jobs");
+	const { jobsMoved } = await import("../coordinator-card");
+	const { requestDestructiveApproval } = await import("../cli-socket/approvals");
+	const project = await data.getProject("proj-1");
+	for (const task of await tasks()) if (task.coordinatorJob) await data.updateTask(project, task.id, { status: "completed" });
+	// A ready example that names work is a job, whatever the model would do.
+	await askCoordinator({ projectId: "proj-1", ask: "Compare the three offers", coordinatorTitle: "Quotes: coordinator", work: true });
+	const job = (await tasks()).find((task) => task.coordinatorJob && task.description === "Compare the three offers")!;
+	expect(job.status).toBe("in-progress");
+	const ids = { projectId: "proj-1", taskId: job.id };
+
+	await expect(requestDestructiveApproval("complete", { ...ids, sourceTaskId: job.id })).rejects.toThrow("closes this task by itself");
+	await data.updateTask(project, job.id, { status: "review-by-user" });
+	await jobsMoved(ids);
+	expect((await tasks()).find((task) => task.id === job.id)?.status).toBe("review-by-user");
+	chat.messages = [{ id: "m1", role: "assistant", blocks: [{ kind: "text", text: "Birch is the cheapest." }] }];
+	await jobsMoved(ids);
+	chat.messages = [];
+	expect(sent.filter(({ id }) => id === `job-result-${job.id}`)).toHaveLength(1);
+	expect((await tasks()).find((task) => task.id === job.id)?.status).toBe("completed");
+});
+
 it("still runs the job when no coordinator can", async () => {
 	const data = await import("../data");
 	const project = await data.getProject("proj-1");
 	for (const task of await tasks()) if (task.taskType === "coordinator") await data.updateTask(project, task.id, { status: "completed" });
 	blocked.why = "no-account";
 	const { askCoordinator } = await import("../coordinator-jobs");
-	const { taskId } = await askCoordinator({ projectId: "proj-1", ask: "Count the boxes", coordinatorTitle: "Quotes: coordinator" });
+	const { taskId } = await askCoordinator({ projectId: "proj-1", ask: "Count the boxes", coordinatorTitle: "Quotes: coordinator", work: false });
 
 	expect((await tasks()).find((task) => task.id === taskId)).toMatchObject({ description: "Count the boxes", status: "in-progress" });
 	expect((await tasks()).find((task) => task.id === taskId)?.taskType).not.toBe("coordinator");

@@ -481,9 +481,9 @@ export type AppRPCSchema = {
 				params: { name: string; texts: string[] };
 				response: PickedFolder;
 			};
-			/** Adds the folder and runs the job below its coordinator. */
+			/** Adds the folder and gives the words to its coordinator. `work`: a ready example that names a job, so dev3 starts it itself. */
 			startFirstJob: {
-				params: { path: string; ask: string; coordinatorTitle: string };
+				params: { path: string; ask: string; coordinatorTitle: string; work: boolean };
 				response: FirstJobStart;
 			};
 			/** Create (or re-open) the throwaway sandbox repo dev3 owns, under `~/.dev3.0/sandbox`. */

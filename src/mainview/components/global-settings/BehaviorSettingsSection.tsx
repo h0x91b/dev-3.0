@@ -188,6 +188,7 @@ interface BehaviorSettingsSectionProps {
 	onAgentLaunchAutoApproveChange: (minutes: number) => void;
 	/** Minutes a launch waits at most for a busy user; 0 = no limit. */
 	onAgentLaunchLimitChange: (minutes: number) => void;
+	onStartJobsAtOnceToggle: (enabled: boolean) => void;
 	onConfirmExtraAgentCloseToggle: (enabled: boolean) => void;
 	onAutoHibernateChange: (minutes: number) => void;
 	onAutoHibernateConfirmChange: (minutes: number) => void;
@@ -218,6 +219,7 @@ export default function BehaviorSettingsSection({
 	onPrOriginTaskLinkToggle,
 	onAgentLaunchAutoApproveChange,
 	onAgentLaunchLimitChange,
+	onStartJobsAtOnceToggle,
 	onConfirmExtraAgentCloseToggle,
 	onAutoHibernateChange,
 	onAutoHibernateConfirmChange,
@@ -374,6 +376,20 @@ export default function BehaviorSettingsSection({
 				unavailable={launchDelayMinutes <= 0}
 				onChange={onAgentLaunchLimitChange}
 			/>
+			</SettingsEntry>
+
+			<SettingsEntry anchor="start-jobs-at-once">
+			<div>
+				<p className="block text-fg text-sm font-semibold mb-2">{t("settings.startJobsAtOnce")}</p>
+				<p className="text-fg-3 text-sm mb-3">{t("settings.startJobsAtOnceDesc")}</p>
+				<SettingsToggle
+					checked={globalSettings.startJobsAtOnce === true}
+					ariaLabel={t("settings.startJobsAtOnce")}
+					onLabel={t("settings.on")}
+					offLabel={t("settings.off")}
+					onToggle={() => onStartJobsAtOnceToggle(globalSettings.startJobsAtOnce !== true)}
+				/>
+			</div>
 			</SettingsEntry>
 
 			<SettingsEntry anchor="confirm-extra-agent-close">

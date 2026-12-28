@@ -1800,9 +1800,11 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		<JobCard key={`job:${job.taskId}`} job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} onAccounts={() => mendAccount(job)} />
 	);
 	// A job's card stands where it was given, between the messages around it; one older than this page is on that page.
-	const jobRows = messages.map((message, index) => jobs.filter((job) => job.at < message.at && (index === 0 ? !hasOlder : job.at >= messages[index - 1].at)).map(jobCard));
-	const latestJobs = hasNewer ? [] : jobs.filter((job) => messages.length === 0 || job.at >= messages[messages.length - 1].at);
-	const startedInTurn = (job: CoordinatorJob) => !!live?.startedAt && job.at >= live.startedAt;
+	// dev3 starts a ready example before the words reach this chat: its card still stands below them.
+	const jobAt = ({ at }: CoordinatorJob) => (!hasOlder && messages[0]?.role === "user" && at < messages[0].at ? messages[0].at : at);
+	const jobRows = messages.map((message, index) => jobs.filter((job) => jobAt(job) < message.at && (index === 0 ? !hasOlder : jobAt(job) >= messages[index - 1].at)).map(jobCard));
+	const latestJobs = hasNewer ? [] : jobs.filter((job) => messages.length === 0 || jobAt(job) >= messages[messages.length - 1].at);
+	const startedInTurn = (job: CoordinatorJob) => !!live?.startedAt && (job.at >= live.startedAt || (messages.length === 0 && !hasOlder));
 	const streamRows = groupTopics(messages, gapRows.map((row, index) => (jobRows[index].length ? <Fragment key={`jobs:${messages[index].id}`}>{jobRows[index]}{row}</Fragment> : row)));
 	const showLivePrompt = livePrompt !== null && !liveFolded && !quietLive;
 	const livePromptTime = showLivePrompt ? timeOf(live?.startedAt) : null;

@@ -19,6 +19,8 @@ type Step = "shown" | "ai" | "folder" | "started" | "start_failed" | "skipped" |
 const track = (step: Step) => trackEvent("first_start", { step });
 
 const EXAMPLES = ["question", "documents", "research", "video", "data", "code"] as const;
+/** The ones that name a piece of work: that the model might answer them itself would hide what a job is. */
+const WORK_EXAMPLES = EXAMPLES.filter((id) => id !== "question");
 const LINK = "inline-flex items-center min-h-[44px] md:min-h-[32px] text-accent text-sm font-medium rounded-md hover:text-accent-emphasis hover:underline underline-offset-2 disabled:opacity-50";
 const PRIMARY = "inline-flex items-center justify-center gap-2 px-6 min-h-[44px] md:min-h-[40px] rounded-xl bg-accent-fill text-white text-sm font-semibold hover:bg-accent-fill-hover transition-[background-color,transform] active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed";
 const SECONDARY = "secondary-lift inline-flex items-center justify-center gap-2 px-4 min-h-[44px] md:min-h-[38px] bg-raised border border-edge rounded-xl text-fg text-sm font-medium hover:border-edge-active transition-colors";
@@ -143,7 +145,7 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 		if (missing || !folder || starting) return;
 		setStarting(true);
 		setError(null);
-		const result = await api.request.startFirstJob({ path: folder.path, ask, coordinatorTitle: t("firstStart.coordinatorTitle", { folder: folder.name }) })
+		const result = await api.request.startFirstJob({ path: folder.path, ask, coordinatorTitle: t("firstStart.coordinatorTitle", { folder: folder.name }), work: WORK_EXAMPLES.some((id) => example(id) === ask.trim()) })
 			.catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
 		if (!result.ok) {
 			track("start_failed");
