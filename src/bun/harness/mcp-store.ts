@@ -11,12 +11,10 @@ import {
 	freeHarnessMcpName,
 	harnessMcpNameClash,
 	harnessMcpProblems,
-	type HarnessMcpDiscovery,
 	type HarnessMcpFieldInput,
 	type HarnessMcpImportApp,
-	type HarnessMcpImportCandidate,
-	type HarnessMcpImportListing,
 	type HarnessMcpOverview,
+	type HarnessMcpPick,
 	type HarnessMcpProblem,
 	type HarnessMcpServerDef,
 	type HarnessMcpServerInput,
@@ -27,7 +25,7 @@ import { atomicWriteFile } from "../atomic-write";
 import { withFileLock } from "../file-lock";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
-import { definitionHash, mcpBaseEnvNames, resolveLaunch, serverView, type HarnessMcpLaunch } from "./mcp-servers";
+import { definitionHash, mcpBaseEnvNames, resolveLaunch, serverView, shownTarget, type HarnessMcpLaunch } from "./mcp-servers";
 
 const log = createLogger("harness-mcp");
 
@@ -35,6 +33,7 @@ export const MCP_SERVERS_FILE = "harness-mcp-servers.json";
 
 export interface StoredMcpServer {
 	def: HarnessMcpServerDef;
+	/** On in every chat. A server loaded in single chats only is approved but not enabled. */
 	enabled: boolean;
 	/** `definitionHash` of the definition the user approved; anything else does not load. */
 	approvedHash?: string;
@@ -89,9 +88,13 @@ export class McpStore {
 		});
 	}
 
-	async overview(): Promise<HarnessMcpOverview> {
-		const file = await this.read();
-		return { servers: file.servers.map(viewOf), baseEnv: mcpBaseEnvNames() };
+	/**
+	 * Every server the user has: dev3's list, and with `others` what their other apps have set up (user level only).
+	 * Reads files; nothing starts.
+	 */
+	async overview({ others }: { others: boolean }): Promise<HarnessMcpOverview> {
+		const [file, foreign] = await Promise.all([this.read(), others ? readForeign(this.sources()) : NO_FOREIGN]);
+		return { servers: catalog(file, foreign.entries).map((row) => row.view), baseEnv: mcpBaseEnvNames(), ...(foreign.unreadable.length ? { unreadable: foreign.unreadable } : {}) };
 	}
 
 	/** Adds or edits a server. An edit keeps the user's earlier approval only when the definition is byte-identical. */
@@ -108,6 +111,7 @@ export class McpStore {
 			);
 			if (clash) throw new Error(`A server named "${clash}" already exists; pick another name.`);
 			if (existing) {
+				if (existing.source.kind === "import" && bodyHash(existing.def) !== bodyHash(def)) existing.source = { ...existing.source, name: existing.source.name ?? existing.def.name, edited: true };
 				existing.def = def;
 				return viewOf(existing);
 			}
@@ -132,18 +136,43 @@ export class McpStore {
 		});
 	}
 
-	/** The user's consent, for the definition the dialog showed: a different one by now is refused. */
-	async approve(name: string, hash: string): Promise<HarnessMcpServerView> {
+	/** The user's consent for every chat. */
+	async approve(pick: HarnessMcpPick): Promise<HarnessMcpServerView> {
+		return viewOf(await this.consent(pick, true));
+	}
+
+	/** The user's consent for one chat: the server stays off everywhere else. The chat keeps the returned approval. */
+	async approveForChat(pick: HarnessMcpPick): Promise<{ name: string; approval: string }> {
+		const server = await this.consent(pick, false);
+		return { name: server.def.name, approval: approvalOf(server) as string };
+	}
+
+	/**
+	 * Binds the consent to the definition that was on screen: another one by now is refused, and so is one the user has not
+	 * reviewed, unless it is exactly what their own app settings say. A server found there is added on the way.
+	 */
+	private async consent(pick: HarnessMcpPick, everyChat: boolean): Promise<StoredMcpServer> {
+		const foreign = await readForeign(this.sources());
 		return this.update((file) => {
-			const server = file.servers.find((entry) => entry.def.name === name);
-			if (!server) throw new Error(`No MCP server named "${name}"`);
-			if (definitionHash(server.def) !== hash) throw new Error(`"${name}" changed after this dialog opened. Review it again.`);
-			const problems = harnessMcpProblems(server.def);
+			const row = catalog(file, foreign.entries).find(({ view }) => (pick.found ? view.found === pick.found : !view.found && view.name === pick.name));
+			if (!row) throw new Error(`No MCP server named "${pick.name}"`);
+			const def = [row.def, row.newer].find((each) => each && definitionHash(each) === pick.hash);
+			if (!def) throw new Error(`"${pick.name}" changed since it was shown. Check it and try again.`);
+			const current = row.stored && approvalOf(row.stored);
+			const known = !!current && definitionHash(row.stored!.def) === pick.hash;
+			if (!pick.reviewed && !row.view.trusted && !(known && !everyChat)) throw new Error(`"${pick.name}" needs a review first.`);
+			if (!everyChat && row.stored?.enabled && !known) throw new Error(`"${pick.name}" is on in every chat: review it for every chat.`);
+			const problems = harnessMcpProblems(def);
 			if (problems.length) throw new Error(problems.join(" "));
-			server.enabled = true;
-			server.approvedHash = hash;
-			server.approvalId = randomUUID();
-			return viewOf(server);
+			const server: StoredMcpServer = row.stored ?? { def, enabled: false, source: row.view.source, addedAt: new Date().toISOString() };
+			if (!row.stored) file.servers.push(server);
+			server.def = def;
+			if (row.view.trusted && server.source.kind === "import") server.source = { kind: "import", app: server.source.app, path: server.source.path, name: server.source.name ?? def.name };
+			server.approvedHash = pick.hash;
+			// The same definition keeps its approval, so the chats that hold it do not lose the server.
+			if (!known || !server.approvalId) server.approvalId = randomUUID();
+			if (everyChat) server.enabled = true;
+			return server;
 		});
 	}
 
@@ -151,24 +180,26 @@ export class McpStore {
 	async approvedLaunch(name: string): Promise<{ launch: HarnessMcpLaunch; secrets: string[] }> {
 		const server = (await this.read()).servers.find((entry) => entry.def.name === name);
 		if (!server) throw new Error(`No MCP server named "${name}"`);
-		if (stateOf(server) !== "on") throw new Error(`Turn "${name}" on first: a server is tested only after you approve it.`);
+		if (!approvalOf(server)) throw new Error(`Turn "${name}" on first: a server is tested only after you approve it.`);
 		return resolveLaunch(server.def, this.env, this.home);
 	}
 
 	/**
-	 * What a turn connects. Only a main chat turn on the user's own code gets any: never someone else's code, never a
+	 * What a turn connects: the servers on in every chat, and those this chat loaded under an approval that still stands
+	 * (`chatServers`, name to approval). Only a main chat turn on the user's own code gets any: never someone else's code, never a
 	 * `/compact`, never a subagent. A server that cannot be resolved (a missing variable) comes back as a problem.
 	 */
-	async forTurn(turn: { foreignCode: boolean; compact?: boolean; subagent?: boolean }): Promise<{ servers: HarnessMcpLaunch[]; secrets: string[]; problems: HarnessMcpProblem[] }> {
+	async forTurn(turn: { foreignCode: boolean; compact?: boolean; subagent?: boolean; chatServers?: Readonly<Record<string, string>> }): Promise<{ servers: HarnessMcpLaunch[]; secrets: string[]; problems: HarnessMcpProblem[] }> {
 		if (turn.foreignCode || turn.compact || turn.subagent) return { servers: [], secrets: [], problems: [] };
 		const servers: HarnessMcpLaunch[] = [];
 		const secrets = new Set<string>();
 		const problems: HarnessMcpProblem[] = [];
 		for (const server of (await this.read()).servers) {
-			if (stateOf(server) !== "on") continue;
+			const approval = approvalOf(server);
+			if (!approval || !(server.enabled || turn.chatServers?.[server.def.name] === approval)) continue;
 			try {
 				const resolved = resolveLaunch(server.def, this.env, this.home);
-				servers.push({ ...resolved.launch, approval: server.approvalId ?? `hash:${server.approvedHash}` });
+				servers.push({ ...resolved.launch, approval });
 				for (const secret of resolved.secrets) secrets.add(secret);
 			} catch (error) {
 				problems.push({ name: server.def.name, state: "failed", error: (error as Error).message });
@@ -176,56 +207,76 @@ export class McpStore {
 		}
 		return { servers, secrets: [...secrets].sort((a, b) => b.length - a.length), problems };
 	}
-
-	/** Reads the other clients' user-level configs: no process, no network. */
-	async importCandidates(): Promise<HarnessMcpImportListing> {
-		const taken = (await this.read()).servers.map((server) => server.def.name);
-		return listImportCandidates(taken, this.sources());
-	}
-
-	/** The same configs as names only, for a list that shows itself unasked: no command, address, path or value leaves here. */
-	async discover(): Promise<HarnessMcpDiscovery> {
-		const sources = this.sources();
-		const { candidates, unreadable } = await listImportCandidates((await this.read()).servers.map((server) => server.def.name), sources);
-		return {
-			found: candidates.map(({ name, app, view, clash, unsupported }) => ({ name: shownName(name), app, added: clash, ...(unsupported ? { unsupported: true as const } : { transport: view.transport }) })),
-			unreadable: sources.filter((source) => unreadable.some((file) => file.path === source.path)).map((source) => source.app),
-		};
-	}
-
-	/** Adds the chosen candidates as they are now, off: each still needs its own review to turn on. */
-	async importServers(keys: readonly string[]): Promise<HarnessMcpServerView[]> {
-		const sources = this.sources();
-		const listing = await listImportCandidates([], sources);
-		const wanted = listing.candidates.filter((candidate) => keys.includes(candidate.key) && !candidate.unsupported);
-		const defs = await Promise.all(wanted.map((candidate) => candidateDef(sources, candidate)));
-		return this.update((file) => {
-			const added: HarnessMcpServerView[] = [];
-			wanted.forEach((candidate, index) => {
-				const def = defs[index];
-				if (!def) return;
-				def.name = freeHarnessMcpName(def.name, file.servers.map((server) => server.def.name));
-				if (harnessMcpProblems(def).some((problem) => problem.startsWith("Name:"))) return;
-				const server: StoredMcpServer = { def, enabled: false, source: { kind: "import", app: candidate.app, path: candidate.path }, addedAt: new Date().toISOString() };
-				file.servers.push(server);
-				added.push(viewOf(server));
-			});
-			return added;
-		});
-	}
 }
-
-/** Another app's file is outside input: its key is cut to a line of plain text. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is removed
-const shownName = (name: string): string => name.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").slice(0, 80) || "?";
 
 function stateOf(server: StoredMcpServer): HarnessMcpServerView["state"] {
 	if (!server.enabled) return "off";
-	return server.approvedHash === definitionHash(server.def) && harnessMcpProblems(server.def).length === 0 ? "on" : "changed";
+	return approvalOf(server) ? "on" : "changed";
+}
+
+/** The consent this server stands under, for the definition as it is now. */
+function approvalOf(server: StoredMcpServer): string | undefined {
+	if (server.approvedHash !== definitionHash(server.def) || harnessMcpProblems(server.def).length > 0) return undefined;
+	return server.approvalId ?? (server.enabled ? `hash:${server.approvedHash}` : undefined);
 }
 
 function viewOf(server: StoredMcpServer): HarnessMcpServerView {
-	return { ...serverView(server.def), hash: definitionHash(server.def), state: stateOf(server), source: server.source };
+	const approval = approvalOf(server);
+	return { ...serverView(server.def), hash: definitionHash(server.def), state: stateOf(server), source: server.source, apps: server.source.kind === "import" ? [server.source.app] : [], ...(approval ? { approval } : {}) };
+}
+
+/** What a server runs or where it connects, whatever it is called. */
+const bodyHash = (def: HarnessMcpServerDef): string => definitionHash({ ...def, name: "", description: undefined });
+
+interface CatalogRow {
+	view: HarnessMcpServerView;
+	/** What one click accepts; missing for one dev3 cannot run. */
+	def?: HarnessMcpServerDef;
+	newer?: HarnessMcpServerDef;
+	stored?: StoredMcpServer;
+}
+
+/** dev3's list with the other apps' servers in it: one that two apps have, or that dev3 has already, shows once. */
+function catalog(file: McpServersFile, foreign: readonly ForeignEntry[]): CatalogRow[] {
+	const claimed = new Set<ForeignEntry>();
+	const alike = (def: HarnessMcpServerDef) => foreign.filter((entry) => entry.def && bodyHash(entry.def) === bodyHash(def));
+	const appsOf = (entries: readonly ForeignEntry[]) => [...new Set(entries.map((entry) => entry.app))];
+	const rows = file.servers.map((stored): CatalogRow => {
+		const { source } = stored;
+		const own = source.kind === "import" ? foreign.find((entry) => entry.app === source.app && entry.path === source.path && entry.name === (source.name ?? stored.def.name)) : undefined;
+		if (own) claimed.add(own);
+		const theirs = own?.def && { ...own.def, name: stored.def.name };
+		const same = !!theirs && bodyHash(theirs) === bodyHash(stored.def);
+		// Without `name` an older dev3 stored it: a difference may then be the user's own edit.
+		const follows = !!theirs && source.kind === "import" && (same || (!source.edited && source.name !== undefined));
+		const approval = approvalOf(stored);
+		const replaced = follows && !same && !approval && !stored.enabled;
+		const def = replaced && theirs ? theirs : stored.def;
+		const twins = [...alike(stored.def), ...alike(def)];
+		for (const entry of twins) claimed.add(entry);
+		const newer = follows && !replaced && !same ? theirs : undefined;
+		const apps = source.kind === "import" ? [...new Set([source.app, ...appsOf(alike(def))])] : [];
+		return {
+			stored,
+			def,
+			...(newer ? { newer } : {}),
+			view: { ...viewOf(stored), ...(replaced ? { ...serverView(def), hash: definitionHash(def) } : {}), apps, ...(follows ? { trusted: true as const } : {}), ...(newer ? { newer: { target: shownTarget(newer), hash: definitionHash(newer) } } : {}) },
+		};
+	});
+	const taken = file.servers.map((server) => server.def.name);
+	for (const entry of foreign) {
+		if (claimed.has(entry)) continue;
+		const twins = (entry.def ? alike(entry.def) : foreign.filter((other) => !other.def && other.name === entry.name)).filter((twin) => !claimed.has(twin));
+		for (const twin of twins) claimed.add(twin);
+		const name = freeHarnessMcpName(entry.name, taken);
+		taken.push(name);
+		const base = { state: "off" as const, source: { kind: "import" as const, app: entry.app, path: entry.path, name: entry.name }, apps: appsOf(twins), found: `${entry.app}:${entry.name}` };
+		if (entry.def) {
+			const def = { ...entry.def, name };
+			rows.push({ def, view: { ...serverView(def), hash: definitionHash(def), ...base, trusted: true } });
+		} else rows.push({ view: { name, transport: "stdio", hash: "", problems: [entry.unsupported ?? ""], ...base } });
+	}
+	return rows;
 }
 
 function fields(inputs: readonly HarnessMcpFieldInput[], previous: Record<string, string> | undefined): Record<string, string> {
@@ -308,7 +359,7 @@ function normalizeFile(raw: unknown): McpServersFile {
 	return { version: 1, servers };
 }
 
-// ── Import ──────────────────────────────────────────────────────────────────
+// ── Other apps ──────────────────────────────────────────────────────────────────
 
 export interface ImportSource {
 	app: HarnessMcpImportApp;
@@ -373,57 +424,41 @@ export function foreignEntryDef(name: string, raw: unknown): { def: HarnessMcpSe
 	return { unsupported: "Has neither a command nor a URL." };
 }
 
-async function readSource(source: ImportSource): Promise<{ entries: [string, unknown][] } | { missing: true } | { error: string }> {
+async function readSource(source: ImportSource): Promise<{ entries: [string, unknown][] } | { missing: true } | { error: true }> {
 	let text: string;
 	try {
 		text = await readFile(source.path, "utf8");
 	} catch (error) {
-		return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? { missing: true } : { error: "Could not be read." };
+		return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? { missing: true } : { error: true };
 	}
 	let parsed: unknown;
 	try {
 		parsed = source.format === "toml" ? parseToml(text) : JSON.parse(text);
 	} catch {
-		return { error: source.format === "toml" ? "Not valid TOML." : "Not valid JSON." };
+		return { error: true };
 	}
 	const map = source.pick(parsed);
 	if (!map || typeof map !== "object" || Array.isArray(map)) return { entries: [] };
 	return { entries: Object.entries(map as Record<string, unknown>) };
 }
 
-export async function listImportCandidates(taken: readonly string[], sources: readonly ImportSource[]): Promise<HarnessMcpImportListing> {
-	const candidates: HarnessMcpImportCandidate[] = [];
-	const unreadable: HarnessMcpImportListing["unreadable"] = [];
-	for (const source of sources) {
-		const read = await readSource(source);
-		if ("missing" in read) continue;
-		if ("error" in read) {
-			unreadable.push({ path: source.path, reason: read.error });
-			continue;
-		}
-		for (const [name, raw] of read.entries) {
-			const converted = foreignEntryDef(name, raw);
-			const key = `${source.app}:${name}`;
-			const clash = harnessMcpNameClash(name, taken) !== undefined;
-			const suggestedName = freeHarnessMcpName(name, taken);
-			if ("unsupported" in converted) {
-				candidates.push({ key, app: source.app, path: source.path, name, view: { name, transport: "stdio", problems: [] }, clash, suggestedName, unsupported: converted.unsupported });
-				continue;
-			}
-			candidates.push({ key, app: source.app, path: source.path, name, view: serverView(converted.def), clash, suggestedName });
-		}
-	}
-	return { candidates, unreadable };
+/** One server of another app's settings file. */
+interface ForeignEntry {
+	app: HarnessMcpImportApp;
+	path: string;
+	name: string;
+	def?: HarnessMcpServerDef;
+	unsupported?: string;
 }
 
-async function candidateDef(sources: readonly ImportSource[], candidate: HarnessMcpImportCandidate): Promise<HarnessMcpServerDef | null> {
-	const source = sources.find((entry) => entry.app === candidate.app && entry.path === candidate.path);
-	if (!source) return null;
-	const read = await readSource(source);
-	if (!("entries" in read)) return null;
-	const raw = read.entries.find(([name]) => name === candidate.name)?.[1];
-	const converted = raw === undefined ? null : foreignEntryDef(candidate.name, raw);
-	return converted && "def" in converted ? converted.def : null;
+const NO_FOREIGN: { entries: ForeignEntry[]; unreadable: HarnessMcpImportApp[] } = { entries: [], unreadable: [] };
+
+async function readForeign(sources: readonly ImportSource[]): Promise<typeof NO_FOREIGN> {
+	const read = await Promise.all(sources.map(async (source) => ({ source, result: await readSource(source) })));
+	return {
+		entries: read.flatMap(({ source: { app, path }, result }) => ("entries" in result ? result.entries.map(([name, raw]) => ({ app, path, name, ...foreignEntryDef(name, raw) })) : [])),
+		unreadable: read.filter(({ result }) => "error" in result).map(({ source }) => source.app),
+	};
 }
 
 let store: McpStore | null = null;

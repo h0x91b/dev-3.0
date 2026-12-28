@@ -6,6 +6,8 @@
 >
 > `decisions/2026/12/22/harness-context-choices.md` adds a switch per chat below the approval, and looks for servers in other apps when the section opens (names only) instead of on a click.
 
+> **Partly superseded by `decisions/2026/12/28/one-click-mcp-servers.md`:** there is no import, a server found in the user's other apps needs one click and no dialog, and a server may be on in a single chat. The definition hash, approval ids, launch and redaction rules still hold.
+
 ## Context
 Users asked for MCP tools in dev3's own harness. pi 1.7 ships an MCP extension, but its defaults are wrong for dev3: a stdio server inherits the worker's whole environment (account keys included), values expand `!cmd` and `${VAR}`, it reads and writes `mcp.json`, `mcp-auth.json` and `mcp.log` in the account folder, and failures stay silent in a headless turn. `harness-trusted-tier-extensions.md` and review 2591 already ruled out reading project or account MCP files.
 

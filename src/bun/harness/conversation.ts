@@ -16,7 +16,7 @@ import type { HarnessProviderFailure } from "../../shared/harness-provider-failu
 import { questionOrder } from "../../shared/question-order";
 import type { HarnessContextChange, HarnessContextChoices, HarnessContextChoicesState } from "../../shared/harness-context-choices";
 import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
-import { forgetSessionChoices, markChoicesApplied, readContextChoices, saveContextChange } from "./context-choices";
+import { forgetSessionChoices, markChoicesApplied, readContextChoices, saveContextChange, saveServerLoad } from "./context-choices";
 import { type ChatPayment, dev3FallbackAccount, type HarnessSignIn, type HarnessSignInKind, hasSubscription, isSubscriptionSignIn, type PaymentKind, paymentNow } from "../../shared/harness-accounts";
 import { activeBudget, budgetOnModel, budgetProblems, type HarnessContextBudget, type HarnessContextBudgets, type ModelContext, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
@@ -718,7 +718,7 @@ export interface ConversationDeps {
 	/** The installed agent extensions a turn of that kind may load; absent means none. Only `turnAgentExtensions` reads it. */
 	agentExtensions?: (turn: { foreignCode: boolean }) => Promise<ActiveAgentExtension[]>;
 	/** The MCP servers a turn of that kind connects (`McpStore.forTurn`); absent means none. */
-	mcpServers?: (turn: { foreignCode: boolean; compact: boolean }) => Promise<NonNullable<HarnessTaskTurn["mcp"]>>;
+	mcpServers?: (turn: { foreignCode: boolean; compact: boolean; chatServers: Readonly<Record<string, string>> }) => Promise<NonNullable<HarnessTaskTurn["mcp"]>>;
 	push: (event: HarnessConversationEvent) => void;
 	/** The bundled pi's version, or null when this build has no chunk (then nothing is refused up front). */
 	bundledPiVersion: () => string | null;
@@ -2318,15 +2318,23 @@ export class HarnessConversations {
 	/** One click in the Context tab: it waits for the next message; the running turn keeps what it went out with. */
 	async changeContext(project: StorageProject & { id: string }, task: ConversationTask, change: HarnessContextChange): Promise<HarnessContextChoicesState> {
 		this.assertEnabled();
-		const choices = await saveContextChange(this.dir(project, task.id), change);
+		return this.tellChoices(project, task, await saveContextChange(this.dir(project, task.id), change));
+	}
+
+	/** An MCP server for this chat alone, from its next message on, under the approval the user just gave. */
+	async loadServer(project: StorageProject & { id: string }, task: ConversationTask, server: { name: string; approval: string }): Promise<HarnessContextChoicesState> {
+		this.assertEnabled();
+		return this.tellChoices(project, task, await saveServerLoad(this.dir(project, task.id), server.name, server.approval));
+	}
+
+	private tellChoices(project: { id: string }, task: ConversationTask, choices: HarnessContextChoicesState): HarnessContextChoicesState {
 		this.deps.push({ projectId: project.id, taskId: task.id, runId: "", kind: "context-choices", choices });
 		return choices;
 	}
 
 	private async markSent(project: StorageProject & { id: string }, task: ConversationTask, sent: HarnessContextChoices): Promise<void> {
 		try {
-			const choices = await markChoicesApplied(this.dir(project, task.id), sent);
-			this.deps.push({ projectId: project.id, taskId: task.id, runId: "", kind: "context-choices", choices });
+			this.tellChoices(project, task, await markChoicesApplied(this.dir(project, task.id), sent));
 		} catch (error) {
 			log.warn("Could not store a chat's context choices", { taskId: task.id.slice(0, 8), error: String(error) });
 		}
@@ -4094,7 +4102,7 @@ export class HarnessConversations {
 			if (!options.retry && !options.planned) await this.fixAccount(project, task, account, choice.model);
 			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
 			// A broken list never blocks the chat: the turn runs without MCP.
-			entry.mcp = await this.deps.mcpServers?.({ foreignCode: task.foreignCode === true, compact: entry.compact !== undefined }).catch(() => undefined);
+			entry.mcp = await this.deps.mcpServers?.({ foreignCode: task.foreignCode === true, compact: entry.compact !== undefined, chatServers: entry.context.sent.serversOn }).catch(() => undefined);
 			if (entry.mcp && entry.context.sent.serversOff.length) {
 				const off = new Set(entry.context.sent.serversOff);
 				entry.mcp = { ...entry.mcp, servers: entry.mcp.servers.filter((server) => !off.has(server.name)), problems: entry.mcp.problems.filter((problem) => !off.has(problem.name)) };

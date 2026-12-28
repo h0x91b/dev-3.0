@@ -16,6 +16,8 @@ import type { HarnessApproval, HarnessConversation, HarnessInboxOrigin, HarnessM
 import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
+import type { HarnessMcpPick } from "../../shared/harness-mcp";
+import { isRemoteRpcCall } from "../rpc-origin";
 import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import type { FinishedTopicsCursor, HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import { inPlainWords } from "../plain-approval";
@@ -1011,6 +1013,20 @@ export const harnessConversationHandlers = {
 		return inChoiceOrder(params, async () => {
 			const { project, task } = await harnessTask(params);
 			return conversations.changeContext(project, task, params.change);
+		});
+	},
+	/**
+	 * One click on an MCP server in the Context tab: it loads in this chat alone, from its next message on. The click is the
+	 * consent, so it is the desktop's (D12), and there is none to give on someone else's code.
+	 */
+	async loadHarnessMcpServer(params: { projectId: string; taskId: string; server: HarnessMcpPick }): Promise<{ name: string }> {
+		if (isRemoteRpcCall()) throw new Error("Loading MCP servers is available in the desktop app only");
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			if (task.foreignCode) throw new Error("MCP servers never start on someone else's code");
+			const loaded = await (await import("../harness/mcp-store")).harnessMcpStore().approveForChat(params.server);
+			await conversations.loadServer(project, task, loaded);
+			return { name: loaded.name };
 		});
 	},
 	async getHarnessContext(params: { projectId: string; taskId: string }) {

@@ -6,7 +6,7 @@ import type { AgentLossNotice } from "../agent-loss";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
-import type { HarnessMcpDiscovery, HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
+import type { HarnessMcpOverview, HarnessMcpPick, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
 import type { RestartChat, QuitWork, RestartWaitState } from "../restart-wait";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
@@ -285,9 +285,9 @@ export type AppRPCSchema = {
 				params: { server: HarnessMcpServerInput; previousName?: string };
 				response: HarnessMcpServerView;
 			};
-			/** The consent: `hash` is the one the dialog showed, a definition that changed since is refused. Desktop only. */
+			/** The consent for every chat, bound to the definition the click was made on. Desktop only. */
 			approveHarnessMcpServer: {
-				params: { name: string; hash: string };
+				params: HarnessMcpPick;
 				response: HarnessMcpServerView;
 			};
 			disableHarnessMcpServer: {
@@ -297,21 +297,6 @@ export type AppRPCSchema = {
 			removeHarnessMcpServer: {
 				params: { name: string };
 				response: void;
-			};
-			/** Reads other MCP clients' user-level configs: parses files only, runs and contacts nothing. Desktop only. */
-			listHarnessMcpImports: {
-				params: void;
-				response: HarnessMcpImportListing;
-			};
-			/** Adds the chosen candidates, off. Desktop only. */
-			/** Names of the servers other apps have set up; nothing of what they run. Desktop only. */
-			discoverHarnessMcpServers: {
-				params: void;
-				response: HarnessMcpDiscovery;
-			};
-			importHarnessMcpServers: {
-				params: { keys: string[] };
-				response: HarnessMcpServerView[];
 			};
 			/** Connects one approved server once and lists its tools. Desktop only. */
 			testHarnessMcpServer: {
@@ -1110,6 +1095,11 @@ export type AppRPCSchema = {
 			changeHarnessContext: {
 				params: { projectId: string; taskId: string; change: HarnessContextChange };
 				response: HarnessContextChoicesState;
+			};
+			/** The consent for one chat: the server loads there from its next message on. Desktop only. */
+			loadHarnessMcpServer: {
+				params: { projectId: string; taskId: string; server: HarnessMcpPick };
+				response: { name: string };
 			};
 			getHarnessContext: {
 				params: { taskId: string; projectId: string };

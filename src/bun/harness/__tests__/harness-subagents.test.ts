@@ -22,7 +22,7 @@ const PARENT: HarnessTurnRequest = {
 	claudeDir: "/home/.claude-pinned",
 	extensionPaths: ["/dev3/ext.ts"],
 	skillPaths: ["/dev3/harness-skills"],
-	contextChoices: { hiddenSkills: ["secret-sauce"], serversOff: ["docs"], skills: { release: { id: "c1", text: "loaded" } }, tools: { mcp__docs__search: { id: "c2", loaded: false, server: "docs" } } },
+	contextChoices: { hiddenSkills: ["secret-sauce"], serversOff: ["docs"], serversOn: {}, skills: { release: { id: "c1", text: "loaded" } }, tools: { mcp__docs__search: { id: "c2", loaded: false, server: "docs" } } },
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: [{ part: "protocol", text: "the dev3 task protocol" }],
 	responseStyle: "rich",
