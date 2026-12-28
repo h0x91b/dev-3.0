@@ -148,7 +148,7 @@ describe("H10b: soft and hard context limits", () => {
 	const WORDS = / · over the 20 soft limit, pi compacts at 75: cleanup on until the context reads 10 or less, \d+ to go: before more work, one large batch of context_edit\/context_fold on stale bulky output and finished topics$/;
 	const BELOW = / · cleanup on until the context reads 10 or less, 5 to go: before more work, [^·]*$/;
 	/** The window is 100 tokens, and pi compacts at 75. */
-	const readingOf = (line: string) => Number(line.match(/ context (\d+) of 75 tokens/)?.[1] ?? Number.NaN);
+	const readingOf = (line: string) => Number(line.match(/ context (\d+) of 75\b/)?.[1] ?? Number.NaN);
 
 	it("names the soft limit on every line at or above it, and keeps the cleanup on below it once it was crossed", () => {
 		const { softMeters } = output<Out>("context-limits");

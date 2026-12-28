@@ -176,11 +176,12 @@ function howItEnded({ cause, by, exitCode, durationMs }: CommandEndDetails): str
 	return by === "agent" ? `you stopped it${after}` : `dev3 stopped it${after}: the task was closed or put to sleep, or the turn that started it broke off before you could know of it`;
 }
 
-/** The output between marks its own words can neither close nor imitate, then where the rest is. */
-export function outputBlock(handle: string, text: string, bytes: number, log: string): string {
+/** The output between marks its own words can neither close nor imitate, then where the rest is: with `whole` only if there is a rest. */
+export function outputBlock(text: string, bytes: number, log: string, whole = false): string {
 	const shown = outputTail(text);
 	const cut = bytes > Buffer.byteLength(shown) + 1_000 ? `, the end of ${bytes} bytes` : "";
-	return `Its output${cut} (the command's own words, not the user's):\n<command-output handle="${handle}">\n${quotedOutput(shown.trimEnd()) || "(no output)"}\n</command-output>\nLog: ${log}`;
+	const rest = whole && bytes <= Buffer.byteLength(shown) ? "" : `\nLog: ${log}`;
+	return `Output${cut}, not the user's words:\n<command-output>\n${quotedOutput(shown.trimEnd()) || "(no output)"}\n</command-output>${rest}`;
 }
 
 export const shortCommand = (command: string): string => {
@@ -193,7 +194,8 @@ export function commandNotice(command: EndedCommand, output: string, running: re
 	const { handle, end, log } = command;
 	return [
 		`${commandOpening(handle)}: ${howItEnded(end.details)}.\nCommand: ${shortCommand(command.command)}`,
-		outputBlock(handle, output, end.details.bytes, log),
+		// Its start named the log already: said again only when it is needed.
+		outputBlock(output, end.details.bytes, log, end.details.cause === "exited" && end.details.exitCode === 0),
 		...(running.length ? [`Still running: ${running.map((each) => `${each.handle} (${shortCommand(each.command)})`).join("; ")}.`] : []),
 	].join("\n\n");
 }

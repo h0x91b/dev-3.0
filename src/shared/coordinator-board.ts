@@ -91,12 +91,18 @@ export interface BoardSnapshot {
 /** Titles are short imperatives by convention; this only catches the outliers. */
 const MAX_TITLE = 64;
 
+/**
+ * How to read a board, said on the whole one only. It goes there and not just into `COORDINATOR_PROMPT`: a user can
+ * replace that prompt, and a whole board is what every recipient gets first and again after a compaction dev3 sees.
+ */
 const INSTRUCTION =
-	"Board state as of this message — read it instead of running `dev3 task list`. Later messages carry only the rows that change. "
-	+ "It does NOT arrive when the user types to you directly, so re-read the board before answering him after a silence. "
-	+ "Name a task by its `<seq:N>` token; a variant shows `v<index> (id)` and is addressed by that id. "
-	+ "The `P0`…`P4` cell is the task's priority, and the rows are sorted by it — highest first, exactly as the board ranks them. "
-	+ "The last column is when the task landed in the column it is in — not how busy its agent is.";
+	"Use this instead of `dev3 tasks list`. Highest priority first; the last column is when the task entered its column, not how busy its agent is. "
+	+ "Later boards list only changed rows. None comes when the user types to you: after a silence, page `dev3 tasks list --open`.";
+
+/** Only a board that shows such a row says how to address it. */
+const VARIANT_INSTRUCTION = " Address a `v<index> (id)` row by that id.";
+
+const instruction = (text: string, rows: BoardRow[]): string => text + (rows.some((row) => row.seqShared) ? VARIANT_INSTRUCTION : "");
 
 /**
  * How a coordinator must name and address this task. A plain task travels as
@@ -183,9 +189,8 @@ export interface BoardDelta {
 	omitted: number;
 }
 
-const DELTA_INSTRUCTION =
-	"Board CHANGES since your board of the `since` time: only rows that changed are listed, every other row is as it was. "
-	+ "Counts are for the whole board. If that earlier board is not in your context, page `dev3 tasks list --open`.";
+/** Must stand alone: an agent can lose the earlier board and its explanation without dev3 knowing (Codex compacts with no hook). */
+const DELTA_INSTRUCTION = "Changed rows only; all others are unchanged. Earlier board not in your context: `dev3 tasks list --open`.";
 
 /** Render the rows of a {@link BoardDelta} as a `<dev3-board since="…">` block; "" when nothing changed. */
 export function renderCoordinatorBoardDelta(delta: BoardDelta, now: Date): string {
@@ -194,7 +199,7 @@ export function renderCoordinatorBoardDelta(delta: BoardDelta, now: Date): strin
 	const out: string[] = [
 		`<dev3-board at="${escapeAttr(delta.at)}" since="${escapeAttr(delta.since)}" project="${escapeAttr(delta.projectName)}"`
 		+ ` live="${delta.liveCount}" finished-24h="${delta.finishedCount}">`,
-		DELTA_INSTRUCTION,
+		instruction(DELTA_INSTRUCTION, delta.live),
 		"",
 		...renderRows(delta.live, nowMs),
 		...delta.removed.map((row) => `${boardRef({ ...row, title: "", priority: "", column: "", hibernated: false, draft: false, columnSince: null, finishedAt: null })}  ${REMOVED_CELL}`),
@@ -233,7 +238,7 @@ export function renderCoordinatorBoard(snapshot: BoardSnapshot, now: Date): stri
 	const out: string[] = [
 		`<dev3-board at="${escapeAttr(snapshot.at)}" project="${escapeAttr(snapshot.projectName)}"`
 		+ ` live="${snapshot.live.length}" finished-24h="${snapshot.finishedCount}">`,
-		INSTRUCTION,
+		instruction(INSTRUCTION, rows),
 		"",
 		...renderRows(snapshot.live, nowMs),
 	];

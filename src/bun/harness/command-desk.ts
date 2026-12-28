@@ -282,7 +282,7 @@ export class CommandDesk {
 				: "or end your turn: its exit code and output come in a [dev3] message and wake you, and your task stays in progress until then. If it is a server or a watcher, tell dev3 with background_command and service: true";
 			call.answer({
 				ok: true,
-				text: `Still running after ${spokenDuration(performance.now() - call.since)}, so it goes on in the background as ${handle}. It has no result yet: do not count it as passed, and do not run it again. Go on with work that does not depend on it (editing files it reads can spoil its result), ${after}.\n\n${outputBlock(handle, output.text.slice(-MOVED_OUTPUT_CHARS), output.bytes, command.log)}`,
+				text: `Still running after ${spokenDuration(performance.now() - call.since)}, so it goes on in the background as ${handle}. It has no result yet: do not count it as passed, and do not run it again. Go on with work that does not depend on it (editing files it reads can spoil its result), ${after}.\n\n${outputBlock(output.text.slice(-MOVED_OUTPUT_CHARS), output.bytes, command.log)}`,
 			});
 		});
 	}
@@ -387,7 +387,7 @@ export class CommandDesk {
 			await command.done;
 			return this.past(chat, call.handle);
 		}
-		return { ok: true, text: `${this.line(command)}\nIts end comes by itself: do not poll for it.\n\n${outputBlock(command.handle, output.text, output.bytes, command.log)}` };
+		return { ok: true, text: `${this.line(command)}\nIts end comes by itself: do not poll for it.\n\n${outputBlock(output.text, output.bytes, command.log)}` };
 	}
 
 	private line({ handle, command, startedAt, stop, service }: LiveCommand): string {

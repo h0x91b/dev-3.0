@@ -24,7 +24,7 @@ import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { chatTokens, confirmedTokens, type ProjectionEntry, type RequestLedger } from "./context-projection";
-import { fullTokens, METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders, tokenPoints, tokens as tokenWords } from "./meter";
+import { briefLine, fullTokens, METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders, tokenPoints, tokens as tokenWords } from "./meter";
 import { countModel } from "./context-tokens";
 import { bringsResult, delegationDue, delegationHint, diggingOf, LARGE_CHAT_WORDS, largeChatDue } from "./delegation";
 import { progressReminder, QuietClock, reminderDue, silenceOf, visibleUpdate } from "./progress";
@@ -1073,7 +1073,7 @@ export function startHarnessTurn(
 				{ name: "dev3-vent-reminder", factory: ventReminderExtension(request.sessionId, () => asksBeforeCommands() || (request.subagent !== undefined && READ_ONLY_ROLES.has(request.subagent.role))) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, full: fullOn, ledger, onLine: (chars) => countAddedText("meter", chars, false), stamp: async (branch, call, cleaning = false) => {
-					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
+					const idle = request.taskWatch && callTaskWatch && !request.subagent && !briefLine(branch, turnAt, call) ? await askUserIdle(callTaskWatch) : undefined;
 					const delegation = hintDelegation(branch, chatTokens(branch as readonly ProjectionEntry[], call));
 					const progress = remind(branch, cleaning);
 					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, { ...meterStamp(branch, Date.now(), turnAt, idle, call), ...delegation, ...(progress ? { progress } : {}) });

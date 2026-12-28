@@ -17,15 +17,15 @@ describe("the meter and the style line in the model's requests", () => {
 		// A retry is the same call again: its line reads the same but for the time.
 		expect(out.retried.requests.map((r) => r.meter)).toEqual([
 			"[dev3 meter] message 1 · call 1 · context unknown of 112k tokens",
-			"[dev3 meter] message 1 · call 2 · context 15 of 112k tokens",
-			"[dev3 meter] message 1 · call 2 · context 15 of 112k tokens",
+			"[dev3 meter] context 15 of 112k",
+			"[dev3 meter] context 15 of 112k",
 		]);
 		// pi compacts before turn three and again after it: the replies it keeps measured the old context.
 		expect(out.compacted.requests.map((r) => r.meter)).toEqual(["[dev3 meter] message 3 · call 1 · context unknown of 10 tokens"]);
 		expect(extend(out.after.requests)).toEqual([true]);
 		expect(out.after.requests.map((r) => r.meter)).toEqual([
 			"[dev3 meter] message 4 · call 1 · context unknown of 112k tokens",
-			"[dev3 meter] message 4 · call 2 · context 15 of 112k tokens",
+			"[dev3 meter] context 15 of 112k",
 		]);
 	});
 
