@@ -120,7 +120,8 @@ interface WalkState {
 }
 
 function sanitizeString(key: string, value: string, inTooltip: boolean, state: WalkState): string | undefined {
-	if (value.startsWith("$")) {
+	// A label template is never a colour: "${value}" and "${c}" are money. It still passes every check below.
+	if (value.startsWith("$") && key !== "formatter") {
 		const color = resolveToken(value, state.palette);
 		if (color === undefined) state.dropped++;
 		return color;

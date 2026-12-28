@@ -30,6 +30,20 @@ describe("untrusted options (review 2572 B2)", () => {
 		expect(chart.dropped).toBeGreaterThanOrEqual(10);
 	});
 
+	it("keeps a label template that starts with a dollar sign, still checked like any other", () => {
+		const chart = parsed({
+			tooltip: { formatter: "${c}<img src=x>" },
+			yAxis: { axisLabel: { formatter: "${value}" } },
+			series: [{ type: "bar", data: [8166], label: { show: true, formatter: "${c}" }, itemStyle: { color: "${c}" } }, { type: "bar", data: [1], label: { formatter: "$url(//evil.example)" } }],
+		});
+		expect(chart.option).toEqual({
+			tooltip: { formatter: "${c}&lt;img src=x&gt;" },
+			yAxis: { axisLabel: { formatter: "${value}" } },
+			series: [{ type: "bar", data: [8166], label: { show: true, formatter: "${c}" }, itemStyle: {} }, { type: "bar", data: [1], label: {} }],
+		});
+		expect(chart.dropped).toBe(2);
+	});
+
 	it("escapes a tooltip template's own markup but keeps ECharts placeholders and line breaks", () => {
 		expect(escapeTooltipTemplate(`<img src=x onerror=alert(1)>{b}<br/>{c}%`)).toBe("&lt;img src=x onerror=alert(1)&gt;{b}<br/>{c}%");
 		const chart = parsed({ tooltip: { formatter: "<b>{b}</b>" }, series: [{ type: "pie", data: [] }] });
