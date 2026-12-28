@@ -226,11 +226,11 @@ A plan spanning several PRs, post-deploy checks or production commands gets \`de
 `;
 
 const SKILL_NOTES = `
-## Notes (per-task scratchpad) — your gift to future agents
+## Notes (per-task scratchpad)
 
-\`dev3 note add "..."\` records durable findings, decisions and hard-won context. Completing or cancelling a task ends its session, but **notes survive** and reach future agents through \`dev3 conversations search\`.
+\`dev3 note add "..."\` keeps findings and decisions: **notes survive** the task and reach future agents through \`dev3 conversations search\`.
 
-Write one when you **dug up something non-obvious** (root cause, why a thing is built that way), **learned an undocumented invariant or gotcha**, **burned time on a wrong assumption** (give the correct path), or **made a real decision** (what you rejected and why). In doubt, write; never log trivia derivable from the diff or git history. One insight per note.
+Write one when you **dug up something non-obvious**, **learned an undocumented invariant or gotcha**, **burned time on a wrong assumption** (give the correct path), or **made a real decision** (what you rejected and why). In doubt, write; never what the diff already says. One insight per note.
 
 \`dev3 note list\` truncates to one line, \`dev3 note show <id>\` (8-char prefix) prints the full body, and \`dev3 task show --notes --history\` explains a *neighbouring* task without its worktree.
 
@@ -246,9 +246,9 @@ If the full task description was already your initial prompt (most agents), run 
 const SKILL_CONVERSATION_SEARCH = `
 ## Searching past task conversations
 
-\`dev3 conversations search "<keywords>" [--limit N] [--all-statuses]\` searches completed/cancelled tasks' transcripts, notes, overviews and historical titles and returns the closest past tasks with snippets; the printed \`transcript:\` path opens the full conversation.
+\`dev3 conversations search "<keywords>" [--limit N] [--all-statuses]\` searches the transcripts, notes and overviews of ended tasks; the printed \`transcript:\` path opens the full conversation.
 
-**On-demand only** — when the task references prior work ("like we did in X") or you are stuck on something a past task likely explored.
+**On demand only**: when the task names prior work ("like we did in X") or you are stuck on something a past task likely explored.
 
 **Variant isolation (hard rule):** with several variants on one task, never read a sibling's transcript — independent exploration is the point. The search already excludes your task and every sibling; do not bypass it by grepping \`~/.claude/projects\`.
 `;
@@ -418,7 +418,7 @@ Read the tail yourself; peek does not classify state. \`last output unknown\` me
 const askToLaunchHead = (wait = "**blocks up to 10 minutes**"): string => `
 ## Asking to start another task (user approval required)
 
-You may ask the user to start another task, never launch one yourself. A move or \`--run\` ${wait} while they pick an agent and decide:
+You may ask the user to start another task, never launch one yourself without their word; their explicit word for a named launch IS the approval: run it, never re-ask. In a throwaway dev3 for a check or recording (own HOME, not the user's board) you may start tasks within the limit the user or your coordinator named. A move or \`--run\` ${wait} while they pick an agent and decide:
 
 - **An existing To Do task** → \`dev3 task move --task seq:<N> --status in-progress\`. Asks the user.
 - **After another task finishes** → \`dev3 task update --task seq:<N> --start-after seq:<M> [--until merged]\` (or on \`task create\`); it asks when it fires. Never poll.
