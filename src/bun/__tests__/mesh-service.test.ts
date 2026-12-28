@@ -12,7 +12,7 @@ vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
 const STATE = join(MESH_DIR, "mesh.json");
 const started = vi.fn();
 const stopped = vi.fn(async () => {});
-const network = (): MeshTransport => ({ start: started, send: () => true, consumed() {}, close() {}, member() {}, refresh() {}, stop: stopped });
+const network = (): MeshTransport => ({ start: started, send: () => true, consumed() {}, close() {}, member() {}, refresh() {}, rawOpen() {}, rawReceived() {}, rawConsumed() {}, rawClose() {}, publish() {}, lookup() {}, stop: stopped });
 
 let service: MeshService;
 

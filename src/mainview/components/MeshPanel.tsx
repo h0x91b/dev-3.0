@@ -195,7 +195,7 @@ function GroupPage({ mesh, act, busy, note, setNote, setPage, onClose }: PagePro
 		<>
 			<DialogBody>
 				{mesh.availability === "other-dev3" && <Warning>{t("mesh.otherDev3")}</Warning>}
-				{running && mesh.network?.restricted && <Warning title={t("mesh.restrictedTitle")}>{t("mesh.restrictedText")}</Warning>}
+				{running && mesh.network?.restricted && (!mesh.devices.length || mesh.devices.some(({ state }) => state !== "connected")) && <Warning title={t("mesh.restrictedTitle")}>{t("mesh.restrictedText")}</Warning>}
 				<ul className="rounded-lg bg-base border border-edge divide-y divide-edge/50" aria-label={t("mesh.tab")}>
 					<li className="px-3 py-2.5">
 						<OwnRow mesh={mesh} act={act} running={running} />
@@ -216,6 +216,7 @@ function GroupPage({ mesh, act, busy, note, setNote, setPage, onClose }: PagePro
 				)}
 				<Note note={note} />
 				<Switch title={t("mesh.enable")} hint={t("mesh.enableHint")} checked={mesh.enabled} busy={busy} onToggle={() => void act(mesh.enabled ? "off" : "on")} />
+				<Tunnel mesh={mesh} act={act} busy={busy} />
 				<Contribute mesh={mesh} act={act} busy={busy} />
 			</DialogBody>
 			<DialogFooter>
@@ -281,7 +282,7 @@ function DeviceRow({ device, mesh, act, busy, setNote }: Pick<PageProps, "mesh" 
 			detail={device.name ? [PLATFORM[device.platform], device.version, ...(sameName(mesh, device.name) ? [device.id.slice(0, 8)] : [])].join(" · ") : device.id.slice(0, 8)}
 			state={t(STATE_KEY[device.state])}
 			warn={device.state === "unreachable" || device.state === "incompatible"}
-			more={device.latencyMs !== null ? `${device.latencyMs} ms` : device.state !== "connected" && device.lastConnectedAt ? t("mesh.lastSeen", { when: ago(device.lastConnectedAt, locale) }) : undefined}
+			more={device.route ? [...(device.latencyMs === null ? [] : [`${device.latencyMs} ms`]), t(device.route === "direct" ? "mesh.routeDirect" : "mesh.routeCloudflare")].join(" · ") : device.lastConnectedAt ? t("mesh.lastSeen", { when: ago(device.lastConnectedAt, locale) }) : undefined}
 		>
 			{device.state === "connected" ? (
 				<>
@@ -302,7 +303,7 @@ const PLATFORM: Record<MeshDeviceView["platform"], string> = { darwin: "macOS", 
 
 function Row({ dot, name, detail, state, more, warn = false, afterName, children }: { dot: string; name: string; detail: string; state: string; more?: string; warn?: boolean; afterName?: ReactNode; children?: ReactNode }) {
 	return (
-		<div className="flex items-center gap-3">
+		<div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:flex-nowrap">
 			<span aria-hidden className={`w-2 h-2 rounded-full shrink-0 ${dot}`} />
 			<div className="min-w-0 flex-1">
 				<div className="flex items-center gap-1">
@@ -311,7 +312,7 @@ function Row({ dot, name, detail, state, more, warn = false, afterName, children
 				</div>
 				<div className="text-fg-3 text-xs truncate">{detail}</div>
 			</div>
-			<div className="flex items-center shrink-0">{children}</div>
+			{children && <div className="order-last flex w-full items-center ps-3.5 sm:order-none sm:w-auto sm:shrink-0 sm:ps-0">{children}</div>}
 			<div className="text-right shrink-0 text-xs">
 				<div className={warn ? "text-warning-strong" : "text-fg-2"}>{state}</div>
 				{more && <div className="text-fg-3 tabular-nums">{more}</div>}
@@ -390,6 +391,21 @@ function Contribute({ mesh, act, busy }: Pick<PageProps, "mesh" | "act" | "busy"
 			checked={mesh.contribute}
 			busy={busy}
 			onToggle={() => void act("contribute", { value: mesh.contribute ? "off" : "on" })}
+		/>
+	);
+}
+
+function Tunnel({ mesh, act, busy }: Pick<PageProps, "mesh" | "act" | "busy">) {
+	const t = useT();
+	const { allowed, state, problem } = mesh.tunnel;
+	const status = !allowed ? null : problem === "no-cloudflared" ? "mesh.tunnelNoCloudflared" : problem === "own-command" ? "mesh.tunnelOwnCommand" : problem === "refused" ? "mesh.tunnelRefused" : state === "open" ? "mesh.tunnelOpen" : state === "opening" ? "mesh.tunnelOpening" : "mesh.tunnelClosed";
+	return (
+		<Switch
+			title={t("mesh.tunnel")}
+			hint={`${t("mesh.tunnelHint")}${status ? ` ${t(status)}` : ""}`}
+			checked={allowed}
+			busy={busy}
+			onToggle={() => void act("tunnel", { value: allowed ? "off" : "on" })}
 		/>
 	);
 }

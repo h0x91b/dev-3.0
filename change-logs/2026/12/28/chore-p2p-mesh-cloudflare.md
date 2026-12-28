@@ -1,0 +1,1 @@
+In the closed beta of the P2P mesh, two machines without a direct link (a VPN, a strict office network) can now meet through a temporary Cloudflare tunnel. It is off by default, is opened only by a machine where the person allowed it, and the content stays encrypted end to end.

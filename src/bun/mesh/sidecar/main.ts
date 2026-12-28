@@ -3,11 +3,13 @@
  * It finds the group on the DHT and moves bytes. It never sees the group secret, only the topic made from it, and it
  * trusts nobody: whether a connection belongs to the group is decided in dev3 (`../device-mesh.ts`).
  */
+import SecretStream from "@hyperswarm/secret-stream";
 import Pipe from "bare-pipe";
 import HyperDHT, { type NoiseConnection } from "hyperdht";
 import Hyperswarm from "hyperswarm";
+import { Duplex } from "streamx";
 import { FrameReader } from "../framing";
-import { CONNECTION_WINDOW_BYTES, decodePipeFrame, encodeControl, encodeData, type FromSidecar, PIPE_FRAME_LIMIT, type SidecarStart, type ToSidecar } from "../sidecar-protocol";
+import { CONNECTION_WINDOW_BYTES, decodePipeFrame, encodeControl, encodeData, encodeRaw, type FromSidecar, PIPE_FRAME_LIMIT, type SidecarStart, type ToSidecar } from "../sidecar-protocol";
 import { openOutput } from "./output";
 
 /** Strangers who learned the topic can connect too. Above this many, the oldest that proved nothing makes room. */
@@ -26,6 +28,11 @@ const NETWORK_POLL_MS = 5_000;
 const PORT_WITNESSES = 5;
 const PORT_CHECK_MS = 20_000;
 const GOODBYE_MS = 2_000;
+/** A record may take this part of the goodbye. */
+const LAST_RECORD_MS = 1_000;
+const RAW_HANDSHAKE_MS = 10_000;
+const PUBLISH_TRIES = 4;
+const PUBLISH_AGAIN_MS = 5_000;
 
 const input = new Pipe(0);
 const output = openOutput(leave);
@@ -41,6 +48,10 @@ interface Connection {
 }
 
 const connections = new Map<number, Connection>();
+/** Streams dev3 carries through Cloudflare, by its number for them. */
+const raws = new Map<number, { pipe: InstanceType<typeof Duplex>; stream: NoiseConnection; unsent: number; resume: (() => void) | null }>();
+let publishing: Promise<unknown> = Promise.resolve();
+let lastSeq = 0;
 let lastConn = 0;
 let swarm: Hyperswarm | null = null;
 let discovery: { refresh(): Promise<unknown> } | null = null;
@@ -53,7 +64,7 @@ function start({ topic, seed, helpNetwork, bootstrap }: SidecarStart): void {
 	watchAttempts(swarm);
 	holdSilentConnections(swarm);
 	setInterval(guardMemory, MEMORY_GUARD_MS);
-	swarm.on("connection", opened);
+	swarm.on("connection", (stream: NoiseConnection) => opened(stream));
 	watchNetwork(swarm);
 	discovery = swarm.join(Buffer.from(topic, "hex"));
 }
@@ -86,7 +97,7 @@ function holdSilentConnections({ server }: Hyperswarm): void {
 }
 
 function guardMemory(): void {
-	for (const { stream } of connections.values()) {
+	for (const { stream } of [...connections.values(), ...raws.values()]) {
 		if (stream._len > MAX_MESSAGE_BYTES || (stream.rawStream?._readableState.buffered ?? 0) > MAX_BUFFERED_BYTES) stream.destroy();
 	}
 }
@@ -157,7 +168,41 @@ function watchNetwork({ dht }: Hyperswarm): void {
 	}, NETWORK_POLL_MS);
 }
 
-function opened(stream: NoiseConnection): void {
+/** The same Noise and the same proof of the device key as on a direct connection, over bytes that dev3 passes on. */
+function openRaw(raw: number, initiator: boolean): void {
+	if (!swarm || leaving) return say({ t: "raw-close", raw });
+	const pipe = new Duplex({
+		write(bytes, done) {
+			const entry = raws.get(raw);
+			if (!entry) return done(null);
+			output(encodeRaw(raw, bytes));
+			entry.unsent += bytes.byteLength;
+			if (entry.unsent < CONNECTION_WINDOW_BYTES) done(null);
+			else entry.resume = () => done(null);
+		},
+		destroy(done) {
+			if (raws.delete(raw)) say({ t: "raw-close", raw });
+			done(null);
+		},
+	});
+	// The key exchange may write at once, so the entry has to be there first.
+	const entry = { pipe, stream: null as unknown as NoiseConnection, unsent: 0, resume: null };
+	raws.set(raw, entry);
+	const stream = new SecretStream(initiator, pipe, { keyPair: swarm.keyPair });
+	entry.stream = stream;
+	const timer = setTimeout(() => stream.destroy(), RAW_HANDSHAKE_MS);
+	stream.on("error", () => {});
+	stream.once("close", () => {
+		clearTimeout(timer);
+		pipe.destroy();
+	});
+	stream.once("connect", () => {
+		clearTimeout(timer);
+		opened(stream, raw);
+	});
+}
+
+function opened(stream: NoiseConnection, raw: number | null = null): void {
 	stream.on("error", () => {});
 	if (leaving) return void stream.destroy();
 	if (connections.size >= MAX_CONNECTIONS) [...connections.values()].find(({ member }) => !member)?.stream.destroy();
@@ -171,6 +216,7 @@ function opened(stream: NoiseConnection): void {
 		key: Buffer.from(stream.remotePublicKey).toString("hex"),
 		initiator: stream.isInitiator,
 		handshakeHash: Buffer.from(stream.handshakeHash).toString("hex"),
+		raw,
 	});
 	stream.on("data", (bytes: Buffer) => {
 		for (let at = 0; at < bytes.byteLength; at += CONNECTION_WINDOW_BYTES) output(encodeData(conn, bytes.subarray(at, at + CONNECTION_WINDOW_BYTES)));
@@ -209,6 +255,33 @@ function heard(message: ToSidecar): void {
 			if (connection.unread < CONNECTION_WINDOW_BYTES) connection.stream.resume();
 			return;
 		}
+		case "raw-open":
+			return openRaw(message.raw, message.initiator);
+		case "raw-close": {
+			const entry = raws.get(message.raw);
+			raws.delete(message.raw);
+			entry?.pipe.destroy();
+			return;
+		}
+		case "raw-consumed": {
+			const entry = raws.get(message.raw);
+			if (!entry) return;
+			entry.unsent -= message.bytes;
+			if (entry.unsent >= CONNECTION_WINDOW_BYTES) return;
+			const { resume } = entry;
+			entry.resume = null;
+			resume?.();
+			return;
+		}
+		case "publish":
+			lastSeq = message.seq;
+			publishing = publish(message, PUBLISH_TRIES);
+			return;
+		case "lookup":
+			swarm?.dht.mutableGet(Buffer.from(message.key, "hex")).then((found) => {
+				if (found) say({ t: "record", key: message.key, value: Buffer.from(found.value).toString("hex") });
+			}, () => {});
+			return;
 		case "refresh":
 			for (const stream of swarm?.connections ?? []) stream.sendKeepAlive();
 			discovery?.refresh().catch(() => {});
@@ -218,14 +291,24 @@ function heard(message: ToSidecar): void {
 	}
 }
 
+async function publish(record: { seed: string; value: string; seq: number }, tries: number): Promise<void> {
+	if (!swarm || record.seq !== lastSeq) return;
+	try {
+		await swarm.dht.mutablePut(HyperDHT.keyPair(Buffer.from(record.seed, "hex")), Buffer.from(record.value, "hex"), { seq: record.seq });
+	} catch {
+		if (tries > 1 && !leaving) setTimeout(() => void publish(record, tries - 1), PUBLISH_AGAIN_MS);
+	}
+}
+
 /** Takes this device off the DHT, but never waits long for a network that may be gone. */
 function leave(): void {
 	if (leaving) return;
 	leaving = true;
 	const exit = () => Bare.exit(0);
 	setTimeout(exit, GOODBYE_MS);
-	if (swarm) swarm.destroy().then(exit, exit);
-	else exit();
+	if (!swarm) return exit();
+	const last = swarm;
+	void Promise.race([publishing, new Promise((resolve) => setTimeout(resolve, LAST_RECORD_MS))]).then(() => last.destroy()).then(exit, exit);
 }
 
 const frames = new FrameReader(PIPE_FRAME_LIMIT);
@@ -235,6 +318,11 @@ input.on("data", (chunk: Buffer) => {
 		const decoded = decodePipeFrame<ToSidecar>(frame);
 		if ("control" in decoded) {
 			heard(decoded.control);
+			continue;
+		}
+		if ("raw" in decoded) {
+			// Copied: the pipe's buffer moves on, and Noise keeps parts of a message until the rest arrives.
+			raws.get(decoded.raw)?.pipe.push(Buffer.from(decoded.bytes));
 			continue;
 		}
 		const connection = connections.get(decoded.conn);

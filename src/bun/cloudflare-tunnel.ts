@@ -16,7 +16,7 @@ import { customTunnelHostIsStable, recordCustomTunnelUrl } from "./tunnel-host-m
 const log = createLogger("tunnel");
 
 export type TunnelState = "idle" | "starting" | "connected" | "failed";
-export type TunnelKind = "main" | "task-port" | "task-shared";
+export type TunnelKind = "main" | "task-port" | "task-shared" | "mesh";
 
 /**
  * One running tunnel process (cloudflared or a custom command) + the metadata
@@ -40,6 +40,7 @@ export interface TunnelEntry {
 	id: string;
 	kind: TunnelKind;
 	targetPort: number;
+	targetHost?: string;
 	ports: number[];
 	taskId?: string;
 	state: TunnelState;
@@ -99,6 +100,8 @@ export interface StartTunnelOptions {
 	id: string;
 	kind: TunnelKind;
 	targetPort: number;
+	/** Instead of `localhost`, for a server that listens on one address only: another one may own the port on `::1`. */
+	targetHost?: string;
 	ports?: number[];
 	taskId?: string;
 	/** Carried across a recovery, so a stable hostname's `/p/<token>/` links keep working. */
@@ -251,8 +254,8 @@ export function resolveTunnelEdgeBind(): string | null {
  * tunnel is just slow" rather than "the flag is misplaced". Keep the bind flag
  * last.
  */
-export function buildTunnelArgv(targetPort: number): string[] {
-	const argv = ["cloudflared", "tunnel", "--protocol", resolveTunnelProtocol(), "--url", `http://localhost:${targetPort}`];
+export function buildTunnelArgv(targetPort: number, targetHost = "localhost"): string[] {
+	const argv = ["cloudflared", "tunnel", "--protocol", resolveTunnelProtocol(), "--url", `http://${targetHost}:${targetPort}`];
 	const bind = resolveTunnelEdgeBind();
 	if (bind) {
 		argv.push("--edge-bind-address", bind);
@@ -490,6 +493,7 @@ function newEntry(opts: StartTunnelOptions, recovery: TunnelRecovery | null): Tu
 		id: opts.id,
 		kind: opts.kind,
 		targetPort: opts.targetPort,
+		targetHost: opts.targetHost,
 		ports: opts.ports ?? [],
 		taskId: opts.taskId,
 		state: "starting",
@@ -549,7 +553,7 @@ async function startEntry(opts: StartTunnelOptions, recovery: TunnelRecovery | n
 	}
 
 	try {
-		const argv = isCustom ? buildCustomTunnelArgv(provider.command!, opts.targetPort) : buildTunnelArgv(opts.targetPort);
+		const argv = isCustom ? buildCustomTunnelArgv(provider.command!, opts.targetPort) : buildTunnelArgv(opts.targetPort, opts.targetHost);
 		// cloudflared logs to stderr; a custom CLI may print its URL on either
 		// stream, so pipe and scan both.
 		const proc = spawn(argv, { stdout: isCustom ? "pipe" : "ignore", stderr: "pipe" });
@@ -806,6 +810,7 @@ function optionsFor(entry: TunnelEntry): StartTunnelOptions {
 		id: entry.id,
 		kind: entry.kind,
 		targetPort: entry.targetPort,
+		targetHost: entry.targetHost,
 		ports: [...entry.ports],
 		taskId: entry.taskId,
 		subToken: entry.subToken,

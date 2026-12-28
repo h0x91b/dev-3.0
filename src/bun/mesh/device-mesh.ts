@@ -4,12 +4,13 @@
  */
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import type { MeshDeviceView, MeshLinkState, MeshNetworkView } from "../../shared/mesh";
+import type { MeshDeviceView, MeshLinkState, MeshNetworkView, MeshTunnelView } from "../../shared/mesh";
 import { type Answer, DeviceSession, errorCode, type LocalInfo, MeshRequestError } from "./device-session";
 import { encodeFrame, FrameReader } from "./framing";
 import { authKey, discoveryTopic, Handshake } from "./handshake";
 import { type DeviceInfo, isRecord, type MeshMessage, MESSAGE_FRAME_LIMIT } from "./messages";
 import type { MeshTransport, OpenedConnection } from "./transport";
+import { type TunnelParts, TunnelRoute } from "./tunnel-route";
 
 const HANDSHAKE_FRAME_LIMIT = 64;
 const HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -26,6 +27,10 @@ const MAX_KNOWN = 64;
 const SEEN_IDS_KEPT = 1_000;
 const SEND_TIMEOUT_MS = 10_000;
 const RESEND_AFTER_MS = 4_000;
+/** After a better way was found, the old one stays this long for the answers that are still due on it. */
+const RETIRE_MS = 15_000;
+/** Every search gives a new verdict; without one for this long the old one says nothing. */
+const VERDICT_MS = 15 * 60_000;
 
 /**
  * Hyperswarm's words for "it is there, but no direct path leads to it". PEER_CONNECTION_FAILED is not one: it also
@@ -53,6 +58,7 @@ export interface DeviceMeshOptions {
 	known: KnownDevice[];
 	helpNetwork: boolean;
 	transport: MeshTransport;
+	tunnel: TunnelParts & { allowed: boolean };
 	bootstrap?: { host: string; port: number }[];
 }
 
@@ -69,25 +75,30 @@ type RequestHandler = (deviceId: string, params: unknown) => Promise<unknown>;
 interface Link {
 	conn: number;
 	deviceId: string;
+	initiator: boolean;
+	/** Set when it runs through Cloudflare. */
+	raw: number | null;
 	frames: FrameReader;
 	handshake: Handshake | null;
 	session: DeviceSession;
-	handshakeTimer: ReturnType<typeof setTimeout>;
+	/** Runs until the other side has said hello. */
+	helloTimer: ReturnType<typeof setTimeout>;
 	lastPingAt: number;
 	latencyMs: number | null;
 }
 
-type Attempt = { state: "connecting" | "unreachable" | "offline" };
+type Attempt = { state: "connecting" | "unreachable" | "offline"; at: number };
 
 export class DeviceMesh extends EventEmitter<MeshEvents> {
 	private readonly links = new Map<number, Link>();
-	/** The one authenticated link of each device. */
+	/** The link in use of each device. A second one can exist for a moment, while the way changes. */
 	private readonly online = new Map<string, Link>();
 	private readonly known: Map<string, KnownDevice>;
 	private readonly attempts = new Map<string, Attempt>();
 	private readonly seenIds = new Map<string, Set<string>>();
 	private readonly handlers = new Map<string, RequestHandler>();
 	private readonly authKey: Buffer;
+	private readonly tunnel: TunnelRoute;
 	private info: LocalInfo;
 	private network: MeshNetworkView = { online: false, restricted: false, helping: false };
 	private ticker: ReturnType<typeof setInterval> | null = null;
@@ -100,6 +111,7 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		this.info = options.info;
 		this.authKey = authKey(options.groupSecret);
 		this.known = new Map(options.known.map((device) => [device.id, device]));
+		this.tunnel = new TunnelRoute({ ...options.tunnel, deviceId: Buffer.from(options.deviceKey).toString("hex"), groupSecret: options.groupSecret, transport: options.transport });
 	}
 
 	start(): void {
@@ -120,6 +132,9 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 				opened: (connection) => this.opened(connection),
 				data: (conn, bytes) => this.received(conn, bytes),
 				closed: (conn) => this.closed(conn),
+				rawSend: (raw, bytes) => this.tunnel.send(raw, bytes),
+				rawClosed: (raw) => this.tunnel.closed(raw),
+				record: (key, value) => this.tunnel.record(key, value),
 			},
 		);
 	}
@@ -127,12 +142,22 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 	async stop(): Promise<void> {
 		if (this.ticker) clearInterval(this.ticker);
 		this.ticker = null;
+		this.tunnel.stop();
 		await this.options.transport.stop();
 		for (const conn of [...this.links.keys()]) this.closed(conn);
 	}
 
 	getNetwork(): MeshNetworkView {
 		return this.network;
+	}
+
+	getTunnel(): MeshTunnelView {
+		return this.tunnel.view();
+	}
+
+	allowTunnel(allowed: boolean): void {
+		this.tunnel.allow(allowed);
+		this.emit("change");
 	}
 
 	getDevices(): MeshDeviceView[] {
@@ -146,10 +171,11 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 			firstConnectedAt,
 			lastConnectedAt,
 			latencyMs: this.online.get(id)?.latencyMs ?? null,
+			route: this.routeOf(id),
 		}));
 		const strangers = [...this.attempts]
-			.filter(([id, { state }]) => !this.known.has(id) && state !== "offline")
-			.map(([id, { state }]): MeshDeviceView => ({ id, name: null, platform: "other", arch: "?", version: "?", state, firstConnectedAt: null, lastConnectedAt: null, latencyMs: null }));
+			.filter(([id]) => !this.known.has(id) && this.stateOf(id) !== "offline")
+			.map(([id]): MeshDeviceView => ({ id, name: null, platform: "other", arch: "?", version: "?", state: this.stateOf(id), firstConnectedAt: null, lastConnectedAt: null, latencyMs: null, route: null }));
 		return [...known, ...strangers];
 	}
 
@@ -228,26 +254,34 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 	private stateOf(id: string): MeshLinkState {
 		const remote = this.online.get(id)?.session;
 		if (remote?.remote) return remote.compatible ? "connected" : "incompatible";
-		return this.attempts.get(id)?.state ?? "offline";
+		const attempt = this.attempts.get(id);
+		return attempt && Date.now() - attempt.at < VERDICT_MS ? attempt.state : "offline";
+	}
+
+	private routeOf(id: string): MeshDeviceView["route"] {
+		const link = this.online.get(id);
+		return link ? (link.raw === null ? "direct" : "cloudflare") : null;
 	}
 
 	private attempted(key: string, outcome: { state: "connecting" } | { state: "failed"; code: string }): void {
-		const before = this.attempts.get(key)?.state;
+		const before = this.attempts.has(key) ? this.stateOf(key) : undefined;
 		// A new try after a failed one stays "no direct connection" until it succeeds, instead of flickering.
 		if (outcome.state === "connecting" && before === "unreachable") return;
 		const state = outcome.state === "connecting" ? "connecting" : NO_DIRECT_PATH.test(outcome.code) ? "unreachable" : "offline";
+		this.attempts.set(key, { state, at: Date.now() });
 		if (before === state) return;
-		this.attempts.set(key, { state });
 		const strangers = [...this.attempts.keys()].filter((id) => !this.known.has(id));
 		if (strangers.length > MAX_STRANGERS) this.attempts.delete(strangers[0]);
 		this.emit("change");
 	}
 
-	private opened({ conn, key, initiator, handshakeHash }: OpenedConnection): void {
+	private opened({ conn, key, initiator, handshakeHash, raw }: OpenedConnection): void {
 		const handshake = new Handshake({ authKey: this.authKey, initiator, localKey: this.options.deviceKey, remoteKey: Buffer.from(key, "hex"), handshakeHash });
 		const link: Link = {
 			conn,
 			deviceId: key,
+			initiator,
+			raw,
 			frames: new FrameReader(HANDSHAKE_FRAME_LIMIT),
 			handshake,
 			session: new DeviceSession({
@@ -258,7 +292,7 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 				event: (message) => this.event(key, message),
 				request: (message) => this.serve(key, message),
 			}),
-			handshakeTimer: setTimeout(() => this.options.transport.close(conn), HANDSHAKE_TIMEOUT_MS),
+			helloTimer: setTimeout(() => this.options.transport.close(conn), HANDSHAKE_TIMEOUT_MS),
 			lastPingAt: Date.now(),
 			latencyMs: null,
 		};
@@ -289,16 +323,15 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		if (!done) return;
 		link.handshake = null;
 		link.frames.limit = MESSAGE_FRAME_LIMIT;
-		clearTimeout(link.handshakeTimer);
 		this.options.transport.member(link.conn);
-		const older = this.online.get(link.deviceId);
-		this.online.set(link.deviceId, link);
-		if (older) this.drop(older);
+		if (link.raw !== null) this.tunnel.proven(link.raw);
 		link.session.sayHello();
 	}
 
 	private met(link: Link, info: DeviceInfo): void {
-		if (this.online.get(link.deviceId) !== link) return;
+		clearTimeout(link.helloTimer);
+		if (!this.online.has(link.deviceId) && this.online.size >= MAX_KNOWN) return this.drop(link);
+		if (this.online.get(link.deviceId) !== link && !this.takesOver(link)) return;
 		const now = Date.now();
 		const before = this.known.get(link.deviceId);
 		this.known.set(link.deviceId, { id: link.deviceId, info, firstConnectedAt: before?.firstConnectedAt ?? now, lastConnectedAt: now });
@@ -309,6 +342,35 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		}
 		this.knownChanged();
 		if (link.latencyMs === null) void this.ping(link.deviceId);
+	}
+
+	/** Whether this link is the one to use from now on. Both devices must come to the same answer, or each closes the other's. */
+	private takesOver(link: Link): boolean {
+		const current = this.online.get(link.deviceId);
+		if (!current) {
+			this.online.set(link.deviceId, link);
+			return true;
+		}
+		if (current.raw === null && link.raw !== null) {
+			// The other side believes the direct way is dead. Only an answer on it tells.
+			void this.ping(link.deviceId).then((latency) => {
+				if (this.links.has(current.conn)) this.drop(latency === null ? current : link);
+			});
+			return false;
+		}
+		// Each opened a tunnel to the other at the same moment: the one dialed by the lower id stays.
+		if (current.raw !== null && link.raw !== null && current.initiator !== link.initiator && link.initiator !== this.ownId() < link.deviceId) {
+			this.drop(link);
+			return false;
+		}
+		this.online.set(link.deviceId, link);
+		if (link.raw !== null || current.raw === null) this.drop(current);
+		else setTimeout(() => this.online.get(link.deviceId) !== current && this.drop(current), RETIRE_MS);
+		return true;
+	}
+
+	private ownId(): string {
+		return Buffer.from(this.options.deviceKey).toString("hex");
 	}
 
 	private event(deviceId: string, message: MeshMessage): void {
@@ -337,12 +399,14 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		const link = this.links.get(conn);
 		if (!link) return;
 		this.links.delete(conn);
-		clearTimeout(link.handshakeTimer);
+		clearTimeout(link.helloTimer);
 		if (this.online.get(link.deviceId) === link) {
 			this.online.delete(link.deviceId);
 			const known = this.known.get(link.deviceId);
 			if (known) this.known.set(link.deviceId, { ...known, lastConnectedAt: Date.now() });
-			this.searchSoon();
+			const spare = [...this.links.values()].find(({ deviceId, session }) => deviceId === link.deviceId && session.remote);
+			if (spare) this.online.set(link.deviceId, spare);
+			else this.searchSoon();
 			this.knownChanged();
 		}
 		if (!this.known.has(link.deviceId)) this.attempts.delete(link.deviceId);
@@ -371,13 +435,23 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 				if (latency === null && this.links.has(link.conn)) this.drop(link);
 			});
 		}
-		const complete = this.known.size > 0 && [...this.known.keys()].every((id) => this.online.has(id));
+		const before = JSON.stringify(this.tunnel.view());
+		this.tunnel.tick({ online: this.network.online, ...this.missing() });
+		if (JSON.stringify(this.tunnel.view()) !== before) this.emit("change");
+		const complete = this.known.size > 0 && [...this.known.keys()].every((id) => this.routeOf(id) === "direct");
 		if (complete || now < this.searchAt) return;
 		this.options.transport.refresh();
 		this.searchAt = now + SEARCH_AGAIN_MS[Math.min(this.searches++, SEARCH_AGAIN_MS.length - 1)];
 	}
 
+	private missing(): { unreachable: string[]; missing: string[] } {
+		const absent = [...new Set([...this.known.keys(), ...this.attempts.keys()])].filter((id) => !this.online.has(id));
+		const unreachable = absent.filter((id) => this.stateOf(id) === "unreachable");
+		return { unreachable, missing: absent.filter((id) => this.known.has(id) || this.stateOf(id) !== "offline") };
+	}
+
 	private searchSoon(): void {
+		this.tunnel.hurry();
 		this.searches = 0;
 		this.searchAt = Date.now() + SEARCH_AGAIN_MS[0];
 	}

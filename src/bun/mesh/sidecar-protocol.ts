@@ -28,14 +28,23 @@ export type ToSidecar =
 	| { t: "consumed"; conn: number; bytes: number }
 	/** Look for the group again now: after a loss, a wake, a while without a known device. */
 	| { t: "refresh" }
+	/** Encrypt a stream that dev3 carries itself, in a WebSocket through Cloudflare. It then becomes an ordinary `open`. */
+	| { t: "raw-open"; raw: number; initiator: boolean }
+	| { t: "raw-close"; raw: number }
+	| { t: "raw-consumed"; raw: number; bytes: number }
+	/** Keep a small signed record in the DHT. `seed` makes its key, `value` is hex. */
+	| { t: "publish"; seed: string; value: string; seq: number }
+	| { t: "lookup"; key: string }
 	| { t: "stop" };
 
 export type FromSidecar =
 	| { t: "network"; online: boolean; randomized: boolean; helping: boolean }
 	| { t: "peer"; key: string; state: "connecting" }
 	| { t: "peer"; key: string; state: "failed"; code: string }
-	| { t: "open"; conn: number; key: string; initiator: boolean; handshakeHash: string }
+	| { t: "open"; conn: number; key: string; initiator: boolean; handshakeHash: string; raw: number | null }
 	| { t: "closed"; conn: number }
+	| { t: "raw-close"; raw: number }
+	| { t: "record"; key: string; value: string }
 	/** This many bytes dev3 sent have left the sidecar's queue. */
 	| { t: "consumed"; conn: number; bytes: number };
 
@@ -45,14 +54,20 @@ export function encodeControl(message: ToSidecar | FromSidecar): Buffer {
 	return encodeFrame(CONTROL, Buffer.from(JSON.stringify(message)));
 }
 
-export function encodeData(conn: number, bytes: Uint8Array): Buffer {
+export const encodeData = (conn: number, bytes: Uint8Array): Buffer => encodeBytes(1, conn, bytes);
+/** The encrypted side of a `raw-open`. */
+export const encodeRaw = (raw: number, bytes: Uint8Array): Buffer => encodeBytes(2, raw, bytes);
+
+function encodeBytes(kind: 1 | 2, id: number, bytes: Uint8Array): Buffer {
 	const head = Buffer.alloc(5);
-	head[0] = 1;
-	head.writeUInt32BE(conn, 1);
+	head[0] = kind;
+	head.writeUInt32BE(id, 1);
 	return encodeFrame(head, bytes);
 }
 
-export function decodePipeFrame<T extends ToSidecar | FromSidecar>(frame: Buffer): { control: T } | { conn: number; bytes: Buffer } {
+export function decodePipeFrame<T extends ToSidecar | FromSidecar>(frame: Buffer): { control: T } | { conn: number; bytes: Buffer } | { raw: number; bytes: Buffer } {
 	if (frame[0] === 0) return { control: JSON.parse(frame.subarray(1).toString()) as T };
-	return { conn: frame.readUInt32BE(1), bytes: frame.subarray(5) };
+	const id = frame.readUInt32BE(1);
+	const bytes = frame.subarray(5);
+	return frame[0] === 2 ? { raw: id, bytes } : { conn: id, bytes };
 }

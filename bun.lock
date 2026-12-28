@@ -38,6 +38,7 @@
         "yaml": "2.9.0",
       },
       "devDependencies": {
+        "@hyperswarm/secret-stream": "6.9.2",
         "@testing-library/jest-dom": "^6.9.1",
         "@testing-library/react": "^16.3.2",
         "@testing-library/user-event": "^14.6.1",
@@ -59,6 +60,7 @@
         "png-to-ico": "2.1.8",
         "postcss": "8.5.14",
         "rcedit": "4.0.1",
+        "streamx": "2.28.1",
         "tailwindcss": "^3.4.16",
         "typescript": "6.0.3",
         "vite": "8.0.13",

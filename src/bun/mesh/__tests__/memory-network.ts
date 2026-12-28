@@ -19,13 +19,14 @@ export class MemoryNetwork {
 		return transport;
 	}
 
-	connect(from: MemoryTransport, to: MemoryTransport): void {
+	/** `raw`: the numbers both ends have for the tunnel it runs through; none for a direct connection. */
+	connect(from: MemoryTransport, to: MemoryTransport, raw: number | null = null): void {
 		const handshakeHash = randomBytes(64);
 		const ends: [End, End] = [{ transport: from, conn: ++this.lastConn }, { transport: to, conn: ++this.lastConn }];
 		from.ends.set(ends[0].conn, ends[1]);
 		to.ends.set(ends[1].conn, ends[0]);
-		to.events.opened({ conn: ends[1].conn, key: from.key, initiator: false, handshakeHash });
-		from.events.opened({ conn: ends[0].conn, key: to.key, initiator: true, handshakeHash });
+		to.events.opened({ conn: ends[1].conn, key: from.key, initiator: false, handshakeHash, raw });
+		from.events.opened({ conn: ends[0].conn, key: to.key, initiator: true, handshakeHash, raw });
 	}
 
 	private lastConn = 0;
@@ -67,6 +68,12 @@ export class MemoryTransport implements MeshTransport {
 	member(): void {}
 	consumed(): void {}
 	refresh(): void {}
+	rawOpen(): void {}
+	rawReceived(): void {}
+	rawConsumed(): void {}
+	rawClose(): void {}
+	publish(): void {}
+	lookup(): void {}
 	async stop(): Promise<void> {
 		this.closeAll();
 	}

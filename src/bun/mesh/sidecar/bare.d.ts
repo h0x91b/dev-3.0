@@ -14,6 +14,11 @@ declare module "hyperdht" {
 	import type { Duplex } from "node:stream";
 	import type { EventEmitter } from "node:events";
 
+	export interface KeyPair {
+		publicKey: Buffer;
+		secretKey: Buffer;
+	}
+
 	export interface NoiseConnection extends Duplex {
 		isInitiator: boolean;
 		remotePublicKey: Buffer;
@@ -37,22 +42,39 @@ declare module "hyperdht" {
 		/** False once this node keeps records for others. */
 		ephemeral: boolean;
 		connect(key: Buffer, options?: unknown): NoiseConnection;
+		static keyPair(seed: Buffer): KeyPair;
+		mutablePut(keyPair: KeyPair, value: Buffer, options: { seq: number }): Promise<unknown>;
+		mutableGet(key: Buffer): Promise<{ seq: number; value: Buffer } | null>;
 	}
 }
 
 declare module "hyperswarm" {
 	import type { EventEmitter } from "node:events";
 	import type HyperDHT from "hyperdht";
-	import type { NoiseConnection } from "hyperdht";
+	import type { KeyPair, NoiseConnection } from "hyperdht";
 
 	export default class Hyperswarm extends EventEmitter {
 		constructor(options: { dht: HyperDHT; seed: Buffer; maxPeers: number });
 		dht: HyperDHT;
+		keyPair: KeyPair;
 		server: EventEmitter;
 		connections: Set<NoiseConnection>;
 		join(topic: Buffer): { refresh(): Promise<unknown> };
 		destroy(): Promise<void>;
 	}
+}
+
+declare module "@hyperswarm/secret-stream" {
+	import type { Duplex } from "node:stream";
+	import type { KeyPair, NoiseConnection } from "hyperdht";
+	const SecretStream: new (isInitiator: boolean, raw: Duplex, options: { keyPair: KeyPair }) => NoiseConnection;
+	export default SecretStream;
+}
+
+declare module "streamx" {
+	import type { Duplex as NodeDuplex } from "node:stream";
+	type Done = (error: Error | null) => void;
+	export const Duplex: new (options: { write(bytes: Buffer, done: Done): void; destroy(done: Done): void }) => NodeDuplex;
 }
 
 declare const Bare: { platform: string; exit(code?: number): never };

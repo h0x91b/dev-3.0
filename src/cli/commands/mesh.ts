@@ -16,6 +16,7 @@ const USAGE = `dev3 mesh: a private link between your own dev3 machines (closed 
   dev3 mesh leave                    Leave the group and delete its secret here
   dev3 mesh on | off                 Connect, or stop everything and keep the group
   dev3 mesh contribute on | off      Contribute to public DHT network
+  dev3 mesh tunnel on | off          May open a Cloudflare tunnel to this machine when there is no direct link
   dev3 mesh rename <name>            Name this machine
   dev3 mesh ping <machine>           Time there and back
   dev3 mesh say <machine> <text>     Send a short text
@@ -25,7 +26,8 @@ const USAGE = `dev3 mesh: a private link between your own dev3 machines (closed 
 a terminal outside any task (else exit 66). Exit 67: not unlocked, or not in this build.
 Machines find each other over a public network: strangers' computers there see your IP address
 and a random code. With "contribute" on, this one may also answer their lookups and keep small
-records for them.
+records for them. With "tunnel" on, a machine that cannot be reached directly is met through
+Cloudflare: it sees both IP addresses, the times and the amount of data, never the content.
 `;
 
 const STATE_TEXT: Record<MeshDeviceView["state"], string> = {
@@ -89,6 +91,10 @@ export async function handleMesh(subcommand: string | undefined, args: ParsedArg
 			if (first !== "on" && first !== "off") exitUsage("Usage: dev3 mesh contribute on|off");
 			await act("contribute", { value: first });
 			return say(`Contribute to public DHT network: ${first}`);
+		case "tunnel":
+			if (first !== "on" && first !== "off") exitUsage("Usage: dev3 mesh tunnel on|off");
+			await act("tunnel", { value: first });
+			return say(first === "on" ? "This machine may open a Cloudflare tunnel when there is no direct link." : "This machine opens no tunnel.");
 		case "rename":
 			if (!first) exitUsage("Usage: dev3 mesh rename <name>");
 			await act("rename", { value: args.positional.join(" ") });
@@ -141,20 +147,29 @@ function networkText({ enabled, inGroup, availability, network }: MeshView): str
 	return `on, ${network.helping ? "helping the public DHT" : "guest in the public DHT"}`;
 }
 
+function tunnelText({ tunnel }: MeshView): string {
+	if (!tunnel.allowed) return "off";
+	if (tunnel.problem === "no-cloudflared") return "on, but cloudflared is not installed";
+	if (tunnel.problem === "own-command") return "on, but not used: the remote access runs a tunnel command of your own";
+	if (tunnel.problem === "refused") return "on, but Cloudflare gave no tunnel; dev3 asks again later";
+	return { closed: "on, none open now", opening: "opening", open: "open" }[tunnel.state];
+}
+
 function printStatus(view: MeshView): void {
 	const lines = [
 		`This machine: ${view.deviceName}${view.deviceId ? ` (${view.deviceId.slice(0, 8)})` : ""}`,
 		`Mesh:         ${networkText(view)}`,
 		`Contribute to public DHT network: ${view.contribute ? "on" : "off"}`,
 	];
-	if (view.network?.restricted) lines.push("Your network (often a VPN or an office) blocks some direct links. Without the VPN the machines connect again by themselves.");
+	lines.push(`Cloudflare tunnel when there is no direct link: ${tunnelText(view)}`);
+	if (view.network?.restricted) lines.push("Your network (often a VPN or an office) blocks some direct links. Without the VPN they connect again by themselves; a Cloudflare tunnel on one of them works with it too.");
 	process.stdout.write(`${lines.join("\n")}\n`);
 	if (view.devices.length) {
 		process.stdout.write("\n");
 		printTable(
-			["ID", "NAME", "STATE", "PING", "SYSTEM", "DEV3", "LAST SEEN"],
+			["ID", "NAME", "STATE", "ROUTE", "PING", "SYSTEM", "DEV3", "LAST SEEN"],
 			view.devices.map((device) => [
-				device.id.slice(0, 8), device.name ?? "?", STATE_TEXT[device.state], device.latencyMs === null ? "" : `${device.latencyMs} ms`,
+				device.id.slice(0, 8), device.name ?? "?", STATE_TEXT[device.state], device.route ?? "", device.latencyMs === null ? "" : `${device.latencyMs} ms`,
 				`${device.platform} ${device.arch}`, device.version, device.lastConnectedAt ? new Date(device.lastConnectedAt).toLocaleString() : "never",
 			]),
 		);

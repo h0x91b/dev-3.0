@@ -11,6 +11,13 @@ export interface MeshTransport {
 	/** This connection belongs to the group: it is never closed to make room for another. */
 	member(conn: number): void;
 	refresh(): void;
+	/** Encrypts a stream carried outside the transport, and reports it as `opened` once the other key is proven. */
+	rawOpen(raw: number, initiator: boolean): void;
+	rawReceived(raw: number, bytes: Uint8Array): void;
+	rawConsumed(raw: number, bytes: number): void;
+	rawClose(raw: number): void;
+	publish(seed: string, value: Uint8Array, seq: number): void;
+	lookup(key: string): void;
 	stop(): Promise<void>;
 }
 
@@ -20,6 +27,8 @@ export interface OpenedConnection {
 	key: string;
 	initiator: boolean;
 	handshakeHash: Buffer;
+	/** The outside stream it runs over; null for a direct connection. */
+	raw: number | null;
 }
 
 export interface TransportEvents {
@@ -28,4 +37,7 @@ export interface TransportEvents {
 	opened(connection: OpenedConnection): void;
 	data(conn: number, bytes: Buffer): void;
 	closed(conn: number): void;
+	rawSend(raw: number, bytes: Buffer): void;
+	rawClosed(raw: number): void;
+	record(key: string, value: Buffer): void;
 }

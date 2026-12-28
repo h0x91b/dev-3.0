@@ -8,12 +8,15 @@ import { BUILD_VERSION } from "../shared/build-info.generated";
 import { acquireRunLock, markDev3HostThread, type RunLock } from "./harness/lock";
 import { createLogger } from "./logger";
 import { devicePublicKey } from "./mesh/device-key";
+import { CloudflareOpener } from "./mesh/cloudflare-opener";
 import { DeviceMesh, type KnownDevice, type SendOutcome } from "./mesh/device-mesh";
 import { formatGroupSecret, newGroupSecret, parseGroupSecret } from "./mesh/group-secret";
 import { loadKnownDevices, loadMeshState, MESH_DIR, type MeshState, newMeshState, saveKnownDevices, saveMeshState } from "./mesh/mesh-store";
 import { cleanName, cleanText, isRecord } from "./mesh/messages";
 import { findSidecar, SidecarTransport } from "./mesh/sidecar-transport";
 import type { MeshTransport } from "./mesh/transport";
+import { dial } from "./mesh/tunnel-client";
+import { listen } from "./mesh/tunnel-socket";
 import { getPushMessage } from "./rpc-handlers/shared";
 
 const log = createLogger("mesh");
@@ -37,6 +40,7 @@ export class MeshService {
 	private lockTimer: ReturnType<typeof setTimeout> | null = null;
 	private rereadTimer: ReturnType<typeof setInterval> | null = null;
 	private closed = false;
+	private readonly opener = new CloudflareOpener();
 	private pushTimer: ReturnType<typeof setTimeout> | null = null;
 	private messages: MeshTextMessage[] = [];
 	private queue: Promise<unknown> = Promise.resolve();
@@ -61,8 +65,9 @@ export class MeshService {
 			deviceName: current.deviceName,
 			deviceId: state ? devicePublicKey(Buffer.from(state.deviceSeed, "hex")).toString("hex") : "",
 			network: this.mesh?.getNetwork() ?? null,
+			tunnel: this.mesh?.getTunnel() ?? { allowed: current.tunnel, state: "closed", problem: this.opener.problem() },
 			devices: this.mesh?.getDevices() ?? (await loadKnownDevices()).map(({ id, info, firstConnectedAt, lastConnectedAt }) => ({
-				id, name: info.name, platform: info.platform, arch: info.arch, version: info.version, state: "offline" as const, firstConnectedAt, lastConnectedAt, latencyMs: null,
+				id, name: info.name, platform: info.platform, arch: info.arch, version: info.version, state: "offline" as const, firstConnectedAt, lastConnectedAt, latencyMs: null, route: null,
 			})),
 			messages: this.messages,
 		};
@@ -75,6 +80,7 @@ export class MeshService {
 			case "on": await this.setEnabled(true); return null;
 			case "off": await this.setEnabled(false); return null;
 			case "contribute": await this.setContribute(value === "on"); return null;
+			case "tunnel": await this.setTunnel(value === "on"); return null;
 			case "create": await this.createGroup(); return null;
 			case "join": await this.joinGroup(value); return null;
 			case "leave": await this.leaveGroup(); return null;
@@ -101,6 +107,15 @@ export class MeshService {
 
 	setContribute(contribute: boolean): Promise<void> {
 		return this.change((state) => ({ ...state, contribute }));
+	}
+
+	/** Whether this computer may open a tunnel to itself. Takes effect at once, without a new search for the others. */
+	setTunnel(tunnel: boolean): Promise<void> {
+		return this.inTurn(async () => {
+			await saveMeshState({ ...(await this.unlocked()), tunnel });
+			this.mesh?.allowTunnel(tunnel);
+			this.push();
+		});
 	}
 
 	rename(name: string): Promise<void> {
@@ -216,15 +231,23 @@ export class MeshService {
 			this.lockTimer.unref?.();
 			return;
 		}
+		const known = await loadKnownDevices();
+		// dev3 began to quit while the files were read.
+		if (this.closed) {
+			this.lock?.release();
+			this.lock = null;
+			return;
+		}
 		const deviceSeed = Buffer.from(state.deviceSeed, "hex");
 		const mesh = new DeviceMesh({
 			groupSecret: Buffer.from(state.groupSecret, "hex"),
 			deviceSeed,
 			deviceKey: devicePublicKey(deviceSeed),
 			info: { name: state.deviceName, platform: process.platform as "linux", arch: process.arch, version: BUILD_VERSION },
-			known: await loadKnownDevices(),
+			known,
 			helpNetwork: state.contribute,
 			transport,
+			tunnel: { opener: this.opener, listen, dial, allowed: state.tunnel },
 		});
 		mesh.on("change", () => this.push());
 		mesh.on("known", (devices) => void this.inTurn(async () => {
@@ -235,7 +258,12 @@ export class MeshService {
 		mesh.start();
 		const running = runKey(state);
 		this.rereadTimer = setInterval(() => void this.inTurn(async () => {
-			if (this.mesh !== mesh || runKey(await loadMeshState()) === running) return;
+			if (this.mesh !== mesh) return;
+			const now = await loadMeshState();
+			if (runKey(now) === running) {
+				if (now && now.tunnel !== mesh.getTunnel().allowed) mesh.allowTunnel(now.tunnel);
+				return;
+			}
 			await this.halt();
 			await this.settle();
 			this.push();
@@ -287,7 +315,7 @@ export class MeshService {
 	}
 }
 
-/** What the running mesh was started with. Its name may change without a restart. */
+/** What the running mesh was started with. Its name and its tunnel may change without a restart. */
 function runKey(state: MeshState | null): string {
 	return JSON.stringify(state && [shouldRun(state), state.contribute, state.deviceSeed, state.groupSecret]);
 }

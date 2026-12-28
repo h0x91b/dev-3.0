@@ -6,13 +6,19 @@ import { MESSAGE_FRAME_LIMIT } from "../messages";
 import { MemoryNetwork } from "./memory-network";
 
 const secret = randomBytes(32);
+const noTunnel = {
+	allowed: false,
+	opener: { problem: () => null, open() {}, url: () => null, failed: () => false, close() {}, accepts: () => false },
+	listen: () => ({ port: 0, path: "/", stop() {} }),
+	dial() {},
+};
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 function device(network: MemoryNetwork, name: string, groupSecret: Uint8Array = secret) {
 	const deviceSeed = randomBytes(32);
 	const deviceKey = devicePublicKey(deviceSeed);
 	const transport = network.join(deviceKey);
-	const mesh = new DeviceMesh({ groupSecret, deviceSeed, deviceKey, info: { name, platform: "linux", arch: "x64", version: "1.0.0" }, known: [], helpNetwork: true, transport });
+	const mesh = new DeviceMesh({ groupSecret, deviceSeed, deviceKey, info: { name, platform: "linux", arch: "x64", version: "1.0.0" }, known: [], helpNetwork: true, transport, tunnel: noTunnel });
 	const heard: unknown[] = [];
 	mesh.on("message", (_from, payload) => heard.push(payload));
 	mesh.start();
@@ -94,6 +100,22 @@ describe("DeviceMesh", () => {
 			throw new Error("/Users/somebody/secret");
 		});
 		await expect(a.mesh.request(b.id, "fails", null)).rejects.toMatchObject({ code: "failed", message: "The device refused the request" });
+	});
+
+	it("keeps one connection when both opened a tunnel to the other, and moves to a direct one", async () => {
+		const network = new MemoryNetwork();
+		const [a, b] = [device(network, "Alpha"), device(network, "Beta")];
+		running.push(a.mesh, b.mesh);
+		network.connect(a.transport, b.transport, 1);
+		network.connect(b.transport, a.transport, 2);
+		await settle();
+		expect([a.transport.ends.size, b.transport.ends.size]).toEqual([1, 1]);
+		expect(await a.mesh.send(b.id, "through the tunnel")).toBe("delivered");
+		expect(a.mesh.getDevices()[0].route).toBe("cloudflare");
+
+		network.connect(a.transport, b.transport);
+		await settle();
+		expect([a.mesh.getDevices()[0].route, b.mesh.getDevices()[0].route]).toEqual(["direct", "direct"]);
 	});
 
 	it("drops what comes before a hello and what no dev3 would send", async () => {

@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { createLogger } from "../logger";
 import { spawn } from "../spawn";
 import { FrameReader } from "./framing";
-import { CONNECTION_WINDOW_BYTES, decodePipeFrame, encodeControl, encodeData, type FromSidecar, PIPE_FRAME_LIMIT, type SidecarStart, type ToSidecar } from "./sidecar-protocol";
+import { CONNECTION_WINDOW_BYTES, decodePipeFrame, encodeControl, encodeData, encodeRaw, type FromSidecar, PIPE_FRAME_LIMIT, type SidecarStart, type ToSidecar } from "./sidecar-protocol";
 import type { MeshTransport, TransportEvents } from "./transport";
 
 const log = createLogger("mesh-sidecar");
@@ -43,6 +43,7 @@ export class SidecarTransport implements MeshTransport {
 	private events: TransportEvents | null = null;
 	/** Bytes given to the sidecar and not yet on the wire, per open connection. */
 	private readonly queued = new Map<number, number>();
+	private readonly raws = new Set<number>();
 
 	constructor(private readonly files: SidecarFiles) {}
 
@@ -80,6 +81,33 @@ export class SidecarTransport implements MeshTransport {
 		this.tell({ t: "refresh" });
 	}
 
+	rawOpen(raw: number, initiator: boolean): void {
+		// Between two sidecars nobody would ever answer.
+		if (!this.process) return queueMicrotask(() => this.events?.rawClosed(raw));
+		this.raws.add(raw);
+		this.tell({ t: "raw-open", raw, initiator });
+	}
+
+	rawReceived(raw: number, bytes: Uint8Array): void {
+		if (this.raws.has(raw)) this.write(encodeRaw(raw, bytes));
+	}
+
+	rawConsumed(raw: number, bytes: number): void {
+		if (this.raws.has(raw)) this.tell({ t: "raw-consumed", raw, bytes });
+	}
+
+	rawClose(raw: number): void {
+		if (this.raws.delete(raw)) this.tell({ t: "raw-close", raw });
+	}
+
+	publish(seed: string, value: Uint8Array, seq: number): void {
+		this.tell({ t: "publish", seed, value: Buffer.from(value).toString("hex"), seq });
+	}
+
+	lookup(key: string): void {
+		this.tell({ t: "lookup", key });
+	}
+
 	async stop(): Promise<void> {
 		this.stopped = true;
 		if (this.restartTimer) clearTimeout(this.restartTimer);
@@ -106,6 +134,7 @@ export class SidecarTransport implements MeshTransport {
 			if (this.process !== child) return;
 			this.process = null;
 			for (const conn of [...this.queued.keys()]) this.forget(conn);
+			for (const raw of [...this.raws]) this.forgetRaw(raw);
 			this.events?.network({ online: false, randomized: false, helping: false });
 			if (this.stopped) return;
 			if (Date.now() - startedAt >= STABLE_MS) this.restarts = 0;
@@ -124,6 +153,7 @@ export class SidecarTransport implements MeshTransport {
 			for (let frame = frames.next(); frame; frame = frames.next()) {
 				const decoded = decodePipeFrame<FromSidecar>(frame);
 				if ("control" in decoded) this.heard(decoded.control);
+				else if ("raw" in decoded) this.raws.has(decoded.raw) && this.events?.rawSend(decoded.raw, decoded.bytes);
 				else if (this.queued.has(decoded.conn)) this.events?.data(decoded.conn, decoded.bytes);
 			}
 		}
@@ -140,6 +170,10 @@ export class SidecarTransport implements MeshTransport {
 				return this.events?.opened({ ...message, handshakeHash: Buffer.from(message.handshakeHash, "hex") });
 			case "closed":
 				return this.forget(message.conn);
+			case "raw-close":
+				return this.forgetRaw(message.raw);
+			case "record":
+				return this.events?.record(message.key, Buffer.from(message.value, "hex"));
 			case "consumed": {
 				const queued = this.queued.get(message.conn);
 				if (queued !== undefined) this.queued.set(message.conn, queued - message.bytes);
@@ -149,6 +183,10 @@ export class SidecarTransport implements MeshTransport {
 
 	private forget(conn: number): void {
 		if (this.queued.delete(conn)) this.events?.closed(conn);
+	}
+
+	private forgetRaw(raw: number): void {
+		if (this.raws.delete(raw)) this.events?.rawClosed(raw);
 	}
 
 	private tell(message: ToSidecar): void {

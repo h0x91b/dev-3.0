@@ -2,6 +2,7 @@
  * Two devices with the sidecar a build ships, on a private DHT of this machine:
  *   bun scripts/smoke-mesh.ts [mesh directory, default dist/mesh]
  * They must find each other, prove the group, talk both ways, survive a killed sidecar, and leave no process behind.
+ * Then again with every direct connection cut: they must meet through a tunnel (a local WebSocket here, no Cloudflare).
  */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -22,6 +23,8 @@ process.env.DEV3_HOME = home;
 const { devicePublicKey } = await import("../src/bun/mesh/device-key");
 const { DeviceMesh } = await import("../src/bun/mesh/device-mesh");
 const { findSidecar, SidecarTransport } = await import("../src/bun/mesh/sidecar-transport");
+const { dial } = await import("../src/bun/mesh/tunnel-client");
+const { listen } = await import("../src/bun/mesh/tunnel-socket");
 
 const files = findSidecar(resolve(process.argv[2] ?? "dist/mesh"));
 assert.ok(files, "no sidecar: run bun scripts/build-mesh-sidecar.ts first");
@@ -37,13 +40,29 @@ const bootstrap = JSON.parse(new TextDecoder().decode(value));
 step(`test network at ${JSON.stringify(bootstrap)}`);
 
 const groupSecret = randomBytes(32);
-const device = (name: string, helpNetwork: boolean) => {
+class NoDirectWay extends SidecarTransport {
+	override start(...[input, events]: Parameters<InstanceType<typeof SidecarTransport>["start"]>): void {
+		super.start(input, {
+			...events,
+			opened: (connection) => {
+				if (connection.raw !== null) return events.opened(connection);
+				this.close(connection.conn);
+				events.attempt(connection.key, { state: "failed", code: "HOLEPUNCH_ABORTED" });
+			},
+		});
+	}
+}
+const localTunnel = () => {
+	let port = 0;
+	return { problem: () => null, open: (at: number) => void (port = at), url: () => (port ? `ws://127.0.0.1:${port}` : null), failed: () => false, close: () => void (port = 0), accepts: () => true };
+};
+const device = (name: string, helpNetwork: boolean, tunnelOnly = false) => {
 	const deviceSeed = randomBytes(32);
 	const deviceKey = devicePublicKey(deviceSeed);
-	const transport = new SidecarTransport(files);
+	const transport = new (tunnelOnly ? NoDirectWay : SidecarTransport)(files);
 	const heard: unknown[] = [];
 	const info = { name, platform: process.platform as "linux", arch: process.arch, version: "0.0.0-smoke" };
-	const mesh = new DeviceMesh({ groupSecret, deviceSeed, deviceKey, info, known: [], helpNetwork, transport, bootstrap });
+	const mesh = new DeviceMesh({ groupSecret, deviceSeed, deviceKey, info, known: [], helpNetwork, transport, bootstrap, tunnel: { allowed: tunnelOnly && helpNetwork, opener: localTunnel(), listen, dial } });
 	mesh.on("message", (_from, payload) => heard.push(payload));
 	return { id: deviceKey.toString("hex"), mesh, transport, heard };
 };
@@ -65,6 +84,8 @@ const alive = (pid: number) => {
 
 const a = device("Alpha", true);
 const b = device("Beta", false);
+const c = device("Gamma", true, true);
+const d = device("Delta", false, true);
 const sees = (from: typeof a, to: typeof a) => from.mesh.getDevices().find(({ id }) => id === to.id)?.state === "connected";
 try {
 	a.mesh.start();
@@ -88,12 +109,24 @@ try {
 	const pids = [a.transport.pid, b.transport.pid] as number[];
 	await Promise.all([a.mesh.stop(), b.mesh.stop()]);
 	await until("no sidecar left", () => !pids.some(alive), 10_000);
+
+	step("no direct way");
+	c.mesh.start();
+	d.mesh.start();
+	const tunnelled = await until("both connected through a tunnel", () => sees(c, d) && sees(d, c), 90_000);
+	assert.deepEqual([c, d].map(({ mesh }) => mesh.getDevices()[0].route), ["cloudflare", "cloudflare"]);
+	const big = "x".repeat(40_000);
+	for (let i = 0; i < 40; i++) assert.equal(await c.mesh.send(d.id, { text: big }), "delivered");
+	assert.equal(d.heard.length, 40);
+	step(`met through a tunnel in ${tunnelled} ms`);
+	c.mesh.allowTunnel(false);
+	await until("the tunnel is closed", () => !sees(c, d) && !sees(d, c), 10_000);
 	console.log(`[smoke-mesh] ok on ${process.platform}-${process.arch}: met in ${met} ms, ping ${latency} ms, back ${back} ms after a killed sidecar`);
 } catch (error) {
-	console.error("[smoke-mesh] failed", error, a.mesh.getNetwork(), a.mesh.getDevices(), b.mesh.getNetwork(), b.mesh.getDevices());
+	console.error("[smoke-mesh] failed", error, a.mesh.getNetwork(), a.mesh.getDevices(), b.mesh.getNetwork(), b.mesh.getDevices(), c.mesh.getDevices(), c.mesh.getTunnel(), d.mesh.getDevices());
 	process.exitCode = 1;
 } finally {
-	await Promise.all([a.mesh.stop(), b.mesh.stop()]);
+	await Promise.all([a, b, c, d].map(({ mesh }) => mesh.stop()));
 	dht.kill("SIGKILL");
 	await dht.exited;
 	rmSync(home, { recursive: true, force: true });

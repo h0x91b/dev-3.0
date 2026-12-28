@@ -12,7 +12,7 @@ const SECRET_BYTES = 32;
 const NONCE_BYTES = 32;
 const AUTH_VERSION = 1;
 
-const derive = (secret: Uint8Array, context: string) => Buffer.from(hkdfSync("sha256", exact(secret, SECRET_BYTES), new Uint8Array(0), context, 32));
+export const derive = (secret: Uint8Array, context: string) => Buffer.from(hkdfSync("sha256", exact(secret, SECRET_BYTES), new Uint8Array(0), context, 32));
 
 export const discoveryTopic = (secret: Uint8Array): Buffer => derive(secret, "dev3-discovery-v1");
 export const authKey = (secret: Uint8Array): Buffer => derive(secret, "dev3-auth-v1");
