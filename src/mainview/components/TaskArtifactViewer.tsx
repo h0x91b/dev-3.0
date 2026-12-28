@@ -4,7 +4,11 @@ import type { LiveArtifact, SharedArtifact, Task, TaskStatus } from "../../share
 import { isLiveViewerEntry, liveViewerEntry } from "../../shared/live-artifact";
 import { heldBehindPrompt } from "../../shared/agent-prompt-delivery";
 import { reviewCommentsForArtifact, type ReviewComment } from "../../shared/review";
+import { unsentKey } from "../../shared/unsent-text";
+import { unsentBox } from "../harness/unsent-box";
+import { useAdoptions } from "../unsent-text";
 import { ReviewAside } from "../review/ReviewAside";
+import { useReviewDraft } from "../review/review-drafts";
 import { useReviewSend } from "../review/useReviewSend";
 import { useTaskReview } from "../review/useTaskReview";
 import type { ArtifactCommentPick, ArtifactCommentPin } from "../utils/artifactCommentScript";
@@ -116,6 +120,14 @@ function imageFileName(src: string, alt: string, mime: string, assets: ArtifactA
  * terminal — never for the docked panel, where the terminal is legitimately
  * visible beside it.
  */
+/** The form of a report the user has begun to fill in, by artifact. */
+const forms = unsentBox<{ version: number; draft: ArtifactDraft }>("artifact-form", ({ draft }) => draft.fields.map((field) => field.value ?? "").filter(Boolean).join("\n"), undefined, () => true);
+
+/** Tests only. */
+export function _resetArtifactForms(): void {
+	forms.clear();
+}
+
 export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initialIndex, dock = null, offscreen = false, dev3Agent = false, onMove, onClose, taskId, taskStatus, projectId, task, live }: TaskArtifactViewerProps) {
 	const t = useT();
 	// Keyed on what changes the document, not on the record's identity: every task
@@ -161,7 +173,6 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 	const review = useTaskReview(reviewTask, projectId ?? "");
 	const canComment = Boolean(projectId) && !(taskStatus && TERMINAL_STATUSES.includes(taskStatus));
 	const [commentMode, setCommentMode] = useState(false);
-	const [pendingPick, setPendingPick] = useState<ArtifactCommentPick | null>(null);
 	const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
 	const [unmatchedIds, setUnmatchedIds] = useState<string[]>([]);
 	const send = useReviewSend(taskId, projectId, review);
@@ -174,6 +185,14 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 	// frame instead of flashing the previous artifact's version.
 	const [pick, setPick] = useState<{ id: string; version: number } | null>(null);
 	const selectedVersion = group && pick?.id === group.id ? pick.version : group ? latestArtifactVersion(group) : 1;
+	const commentDraft = useReviewDraft<ArtifactCommentPick>(canComment ? taskId : undefined, group ? `artifact:${group.id}:${selectedVersion}` : null);
+	const pendingPick = commentDraft.place;
+	const { open: openPick, close: dropPick } = commentDraft;
+	// An unfinished comment is shown again with its artifact.
+	useEffect(() => {
+		if (commentDraft.body) setCommentMode(true);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [group?.id, selectedVersion, commentDraft.revision]);
 	// Memoized: an older version is a projected record, and a fresh object every
 	// render would re-fetch its content forever.
 	const current = useMemo(
@@ -213,9 +232,12 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 	// What the user typed into a version's form and never sent. Held here rather
 	// than in the artifact because the frame is opaque-origin — every storage API
 	// inside it throws — and because it has to outlive the document it came from.
-	const [draft, setDraft] = useState<{ artifactId: string; version: number; draft: ArtifactDraft } | null>(null);
+	// On disk too, so a restart brings it back.
+	const formKey = group ? unsentKey(taskId, "artifact-form", group.id) : "";
+	useAdoptions(formKey);
+	const [, redrawForm] = useState(0);
 	const [draftDismissed, setDraftDismissed] = useState(false);
-	const pendingDraft = group && draft?.artifactId === group.id ? draft : null;
+	const pendingDraft = (group && forms.get(formKey)) ?? null;
 	const draftIsHere = pendingDraft?.version === selectedVersion;
 
 	// Compose-time half of `window.dev3.canSendToAgent`. An older version's form is
@@ -302,9 +324,7 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 		postPins();
 	}, [postPins, srcDoc]);
 
-	// Leaving the artifact (or the viewer) drops the half-made pick; the pins stay.
 	useEffect(() => {
-		setPendingPick(null);
 		setActiveCommentId(null);
 		setUnmatchedIds([]);
 	}, [group?.id, selectedVersion]);
@@ -406,11 +426,11 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 			if (data.type === "dev3-artifact-comment-pick") {
 				const pick = (data as { pick?: ArtifactCommentPick }).pick;
 				if (!pick || typeof pick.selector !== "string") return;
-				setPendingPick({ selector: pick.selector, text: String(pick.text ?? ""), heading: pick.heading ?? null });
+				openPick({ selector: pick.selector, text: String(pick.text ?? ""), heading: pick.heading ?? null });
 				setCommentMode(true);
 				return;
 			}
-			if (data.type === "dev3-artifact-comment-exit") { setCommentMode(false); setPendingPick(null); return; }
+			if (data.type === "dev3-artifact-comment-exit") { setCommentMode(false); dropPick(); return; }
 			if (data.type === "dev3-artifact-comment-focus") {
 				const focusId = (data as unknown as { id?: unknown }).id;
 				if (typeof focusId !== "string") return;
@@ -430,12 +450,15 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 				const fields = Array.isArray(data.fields) ? data.fields : [];
 				const artifactId = currentRef.current.artifactId;
 				if (!artifactId) return;
+				const key = unsentKey(taskId, "artifact-form", artifactId);
 				setDraftDismissed(false);
 				if (!fields.length && data.custom === undefined) {
-					setDraft((held) => (held?.artifactId === artifactId && held.version === currentRef.current.version ? null : held));
+					if (forms.get(key)?.version === currentRef.current.version) forms.delete(key);
+					redrawForm((n) => n + 1);
 					return;
 				}
-				setDraft({ artifactId, version: currentRef.current.version, draft: { fields, custom: data.custom } });
+				forms.set(key, { version: currentRef.current.version, draft: { fields, custom: data.custom } });
+				redrawForm((n) => n + 1);
 				return;
 			}
 			if (data.type === "dev3-artifact-find-result") {
@@ -497,7 +520,7 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 				toast.error(t("artifactViewer.imageSaveFailed"), { taskId });
 			}
 		}
-	}, [t, taskId, projectId, openSearch]);
+	}, [t, taskId, projectId, openSearch, openPick, dropPick]);
 
 	const sendTheme = useCallback(() => {
 		const theme = themeMode === "follow" ? currentTheme() : themeMode;
@@ -568,7 +591,7 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 	// per press: search → fullscreen → viewer.
 	dismissRef.current = () => {
 		if (searchOpen) closeSearch();
-		else if (commentMode) { setCommentMode(false); setPendingPick(null); }
+		else if (commentMode) { setCommentMode(false); commentDraft.close(); }
 		else if (fullscreen) setFullscreen(false);
 		else onClose();
 	};
@@ -628,8 +651,7 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 				heading: pendingPick.heading,
 			},
 		};
-		review.add(comment);
-		setPendingPick(null);
+		commentDraft.close(review.add(comment));
 		setActiveCommentId(comment.id);
 		if (andSend) send.sendOne(comment);
 	};
@@ -769,7 +791,7 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 							type="button"
 							data-testid="artifact-viewer-comment"
 							className={`${iconButton} ${commentMode ? "bg-accent/10 text-accent" : ""}`}
-							onClick={() => { setCommentMode((on) => !on); setPendingPick(null); }}
+							onClick={() => { setCommentMode((on) => !on); commentDraft.close(); }}
 							aria-label={t("artifactViewer.commentMode")}
 							aria-pressed={commentMode}
 							title={t("artifactViewer.commentMode")}
@@ -839,7 +861,7 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 							type="button"
 							data-testid="artifact-draft-restore"
 							className="rounded-md px-2 py-1 font-medium text-accent transition-colors hover:bg-elevated-hover hover:text-accent-emphasis"
-							onClick={() => setPick({ id: pendingDraft.artifactId, version: pendingDraft.version })}
+							onClick={() => group && setPick({ id: group.id, version: pendingDraft.version })}
 						>{t("artifactViewer.draftBack", { version: pendingDraft.version })}</button>
 						<button
 							type="button"
@@ -898,7 +920,8 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 						}}
 						pendingLabel={pendingPick ? pickLabel(pendingPick) : null}
 						onSubmitPick={addPickedComment}
-						onCancelPick={() => setPendingPick(null)}
+						onCancelPick={() => commentDraft.close()}
+						draft={commentDraft}
 						hint={t("artifactViewer.commentModeHint")}
 						empty={t("artifactViewer.reviewEmpty")}
 					/>

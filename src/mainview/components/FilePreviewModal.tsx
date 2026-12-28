@@ -11,6 +11,7 @@ import { writeClipboardText } from "../utils/clipboard-write";
 import type { FilePreviewResult, Task } from "../../shared/types";
 import { clipReviewExcerpt, type ReviewComment, type ReviewFileRangeAnchor, type ReviewImageRegionAnchor } from "../../shared/review";
 import { ReviewAside } from "../review/ReviewAside";
+import { useReviewDraft } from "../review/review-drafts";
 import { ImageRegionOverlay, regionLabel, type Region } from "../review/ImageRegionOverlay";
 import { useReviewSend } from "../review/useReviewSend";
 import { useTaskReview } from "../review/useTaskReview";
@@ -194,7 +195,10 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 	const send = useReviewSend(taskId ?? "", projectId, review);
 	const canComment = Boolean(projectId && taskId);
 	const [selection, setSelection] = useState<SelectionSpot | null>(null);
-	const [pending, setPending] = useState<PendingSelection | null>(null);
+	const draft = useReviewDraft<{ selection?: PendingSelection; region?: Region }>(canComment ? taskId : undefined, `file:${path}`);
+	const pending = draft.place?.selection ?? null;
+	const pendingRegion = draft.place?.region ?? null;
+	const setPendingRegion = (region: Region | null) => (region ? draft.open({ region }) : draft.close());
 	const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
 	// Text previews anchor by line range; an image preview anchors by region,
 	// with the file path standing in for the shared-image id.
@@ -205,7 +209,6 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 		)),
 		[path, review.comments],
 	);
-	const [pendingRegion, setPendingRegion] = useState<Region | null>(null);
 	// Region picking is a mode, exactly as in the image viewer: without it every
 	// click on a previewed picture opens a comment composer.
 	const [commentMode, setCommentMode] = useState(false);
@@ -227,8 +230,7 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 		if (!pendingRegion) return;
 		const anchor: ReviewImageRegionAnchor = { kind: "image-region", imageId: path, name: fileName, path, caption: null, ...pendingRegion };
 		const comment: ReviewComment = { id: crypto.randomUUID(), body, createdAt: new Date().toISOString(), anchor };
-		review.add(comment);
-		setPendingRegion(null);
+		draft.close(review.add(comment));
 		setActiveCommentId(comment.id);
 		if (andSend) send.sendOne(comment);
 	};
@@ -265,7 +267,7 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 	}, [canComment]);
 	const takeSelection = () => {
 		if (!selection) return;
-		setPending({ excerpt: selection.excerpt, startLine: selection.startLine, endLine: selection.endLine });
+		draft.open({ selection: { excerpt: selection.excerpt, startLine: selection.startLine, endLine: selection.endLine } });
 		setSelection(null);
 		window.getSelection()?.removeAllRanges();
 	};
@@ -273,8 +275,7 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 		if (!pending) return;
 		const anchor: ReviewFileRangeAnchor = { kind: "file-range", path, startLine: pending.startLine, endLine: pending.endLine, excerpt: pending.excerpt };
 		const comment: ReviewComment = { id: crypto.randomUUID(), body, createdAt: new Date().toISOString(), anchor };
-		review.add(comment);
-		setPending(null);
+		draft.close(review.add(comment));
 		setActiveCommentId(comment.id);
 		if (andSend) send.sendOne(comment);
 	};
@@ -310,7 +311,7 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 	// then the modal.
 	useEscapeKey(() => {
 		if (find.isOpen) find.close();
-		else if (pending || pendingRegion) { setPending(null); setPendingRegion(null); }
+		else if (pending || pendingRegion) draft.close();
 		else if (commentMode) setCommentMode(false);
 		else onClose();
 	});
@@ -639,7 +640,8 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 							? `${fileName} · ${regionLabel(pendingRegion)}`
 							: pending ? `${fileName}${rangeLabel(pending)} · ${pending.excerpt.split("\n")[0]}` : null}
 						onSubmitPick={pendingRegion ? addRegionComment : addSelectionComment}
-						onCancelPick={() => { setPending(null); setPendingRegion(null); }}
+						onCancelPick={() => draft.close()}
+						draft={draft}
 						hint={preview?.kind === "image" ? t("imageViewer.commentModeHint") : t("terminal.filePreviewReviewHint")}
 						empty={t("terminal.filePreviewReviewEmpty")}
 					/>

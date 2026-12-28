@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { isDeletableSharedMedia, isSharedAudio, isSharedClip, isSharedModel, isStreamedMedia, taskSharedMedia, type SharedImage, type Task } from "../../shared/types";
 import { FREEHAND_WIDTHS, FREEHAND_WIDTH_ORDER, clipReviewExcerpt, compareExcerpt, formatReviewMoment, freehandInk, markerBounds, nextFreehandColor, numberedMarker, type FreehandWidth, videoMomentExcerpt, type ReviewComment, type ReviewCompareSide, type ReviewImageRegionAnchor, type ReviewMarker, type ReviewMarkerKind, type ReviewMediaCompareAnchor, type ReviewModelViewAnchor, modelViewExcerpt, type ReviewVideoTimeAnchor } from "../../shared/review";
 import { ReviewAside } from "../review/ReviewAside";
+import { useReviewDraft } from "../review/review-drafts";
 import { ImageRegionOverlay, regionLabel } from "../review/ImageRegionOverlay";
 import { useReviewSend } from "../review/useReviewSend";
 import { useTaskReview } from "../review/useTaskReview";
@@ -381,6 +382,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			))
 			.sort((x, y) => (x.anchor.time ?? 0) - (y.anchor.time ?? 0));
 	}, [comparing, current, compareB, review.comments]);
+	const surface = !current ? null : comparing && compareB ? `compare:${current.id}:${compareB.id}` : `media:${current.id}`;
+	const commentDraft = useReviewDraft<{ moment: Pick<ReviewVideoTimeAnchor, "time" | "frame" | "fps"> | null; marks: DraftMark[] }>(canComment ? taskId : undefined, surface);
 	// The wipe divider: a comment records it, and opening that comment puts it back.
 	const [compareWipe, setCompareWipe] = useState(0.5);
 	const openPair = useCallback((a: SharedImage, b: SharedImage) => {
@@ -618,7 +621,13 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// The open draft's text as typed in its composer, so removing its last marker can tell an empty draft.
 	const draftTextRef = useRef("");
 	const onDraftText = useCallback((text: string) => { draftTextRef.current = text; }, []);
-	const cancelDraft = useCallback(() => { setPendingMoment(null); clearMarks(); }, [clearMarks]);
+	const { open: keepDraft, close: dropDraft } = commentDraft;
+	const cancelDraft = useCallback(() => { dropDraft(); setPendingMoment(null); clearMarks(); }, [clearMarks, dropDraft]);
+	useEffect(() => {
+		if (imageDraft || pendingMoment) keepDraft({ moment: pendingMoment, marks: draftMarks });
+		// Not when another picture comes on stage: its own draft is read below, and this one's marks are still here.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [imageDraft, pendingMoment, draftMarks]);
 	// A marker-born draft left with no marker and no text is nothing: it cancels itself and frees the frame, as Cancel would.
 	const removeMark = useCallback((n: number) => {
 		const rest = draftMarks.filter((marker) => marker.n !== n);
@@ -838,7 +847,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	dismissRef.current = () => {
 		if (menu) setMenu(null);
 		else if (selectedMark !== null) setSelectedMark(null);
-		else if (commentMode) { setCommentMode(false); setPendingMoment(null); clearMarks(); }
+		else if (commentMode) { setCommentMode(false); cancelDraft(); }
 		else if (compare) setCompare(null);
 		else if (fullscreen) setFullscreen(false);
 		else onClose();
@@ -975,6 +984,20 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		zoom.reset();
 		if (stageRef.current) stageRef.current.scrollTop = 0;
 	}, [current?.id, zoom.reset, clearMarks]);
+	// An unfinished comment is back with its picture, clip or pair: its markers, its words and the frame it is about.
+	useEffect(() => {
+		const { place, body } = commentDraft;
+		if (!place || (!body.trim() && place.marks.length === 0)) return;
+		setCommentMode(true);
+		setImageDraft(!place.moment);
+		setPendingMoment(place.moment);
+		setDraftMarks(place.marks);
+		draftStartedRef.current = !!place.moment;
+		draftFromMarkRef.current = place.marks.length > 0;
+		if (place.moment && current) startAtRef.current = { id: current.id, time: place.moment.time };
+		// Read once per picture: from there on the state above is the draft.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [surface, commentDraft.revision]);
 
 	// While a still is on its way, its comment counts as sending and send-all waits,
 	// so no comment reaches the agent without the frame it points at.
@@ -1182,6 +1205,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		const conversation = from?.mediaIds.includes(current.id) ? from.conversation : current.conversation;
 		const comment = conversation ? { ...written, conversation } : written;
 		const added = review.add(comment);
+		commentDraft.close(added);
 		setActiveCommentId(comment.id);
 		if (!saveStill) {
 			if (andSend) send.sendOne(comment);
@@ -1558,7 +1582,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						onTool={chooseMarkTool}
 						surface={annotateSurface}
 						model={isModel}
-						comments={{ count: commentsHere.length, open: commentMode, onToggle: () => { setCommentMode((on) => !on); setPendingMoment(null); clearMarks(); } }}
+						comments={{ count: commentsHere.length, open: commentMode, onToggle: () => { setCommentMode((on) => !on); cancelDraft(); } }}
 						stroke={{ width: strokeWidth, onWidth: (width) => { setStrokeWidth(width); chooseMarkTool("freehand"); } }}
 						onUndo={canUndoMark ? undoMark : undefined}
 					/>
@@ -1730,6 +1754,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				{canComment && commentMode && current && clip === "video" && !comparing && (
 					<ReviewAside
 						testId="video-review"
+						draft={commentDraft}
 						comments={videoComments}
 						review={review}
 						send={heldSend}
@@ -1748,6 +1773,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				{canComment && commentMode && current && comparing && compareB && (
 					<ReviewAside
 						testId="compare-review"
+						draft={commentDraft}
 						comments={compareComments}
 						review={review}
 						send={heldSend}
@@ -1773,6 +1799,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				{canComment && commentMode && current && isModel && !comparing && (
 					<ReviewAside
 						testId="model-review"
+						draft={commentDraft}
 						comments={modelComments}
 						review={review}
 						send={heldSend}
@@ -1795,6 +1822,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				{canComment && commentMode && current && !isClip && !comparing && (
 					<ReviewAside
 						testId="image-review"
+						draft={commentDraft}
 						comments={imageComments}
 						review={review}
 						send={heldSend}

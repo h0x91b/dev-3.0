@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import type { ReviewComment } from "../../shared/review";
 import { useT } from "../i18n";
 import { ReviewComposer } from "./ReviewComposer";
+import { type ReviewDraft, ReviewOwner } from "./review-drafts";
 import { ReviewThreadView } from "./ReviewThreadView";
 import type { TaskReviewApi } from "./useTaskReview";
 import type { useReviewSend } from "./useReviewSend";
@@ -25,6 +26,8 @@ export interface ReviewAsideProps {
 	pendingLabel: string | null;
 	onSubmitPick: (body: string, andSend: boolean) => void;
 	onCancelPick: () => void;
+	/** Where the pending pick's words are kept while they are typed. */
+	draft: Pick<ReviewDraft<unknown>, "id" | "body" | "type">;
 	/** The pending pick's text as typed, reported whenever the composer opens or changes. */
 	onPickTextChange?: (text: string) => void;
 	hint: string;
@@ -51,6 +54,7 @@ export function ReviewAside({
 	pendingLabel,
 	onSubmitPick,
 	onCancelPick,
+	draft,
 	onPickTextChange,
 	hint,
 	empty,
@@ -60,6 +64,11 @@ export function ReviewAside({
 }: ReviewAsideProps) {
 	const t = useT();
 	const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+	const { type } = draft;
+	const onTextChange = useCallback((text: string) => {
+		type(text);
+		onPickTextChange?.(text);
+	}, [type, onPickTextChange]);
 	const unsent = comments.filter((comment) => !comment.sentAt && !comment.resolvedAt);
 
 	return (
@@ -92,17 +101,20 @@ export function ReviewAside({
 				{pendingLabel && (
 					<div data-testid={`${testId}-composer`} className="border-b border-edge">
 						<ReviewComposer
+							key={draft.id}
 							anchorLabel={pendingLabel}
+							initialValue={draft.body}
 							onCancel={onCancelPick}
 							onSubmit={(body) => onSubmitPick(body, false)}
 							onSubmitAndSend={(body) => onSubmitPick(body, true)}
-							onTextChange={onPickTextChange}
+							onTextChange={onTextChange}
 						/>
 					</div>
 				)}
 				{comments.length === 0 && !pendingLabel && (
 					<p className="px-3 py-2 text-micro text-fg-muted">{empty}</p>
 				)}
+				<ReviewOwner value={review.taskId}>
 				{comments.map((comment, i) => {
 					const outdated = outdatedIds?.has(comment.id) ?? false;
 					return (
@@ -125,8 +137,8 @@ export function ReviewAside({
 								onCancelEdit={() => setEditingCommentId(null)}
 								onSaveEdit={(id, body) => {
 									const trimmed = body.trim();
-									if (trimmed) review.update(id, trimmed);
 									setEditingCommentId(null);
+									return trimmed ? review.update(id, trimmed) : undefined;
 								}}
 								onDeleteComment={(id) => { review.remove(id); setEditingCommentId(null); }}
 								onSendComment={(id) => {
@@ -143,6 +155,7 @@ export function ReviewAside({
 						</div>
 					);
 				})}
+				</ReviewOwner>
 			</div>
 		</aside>
 	);

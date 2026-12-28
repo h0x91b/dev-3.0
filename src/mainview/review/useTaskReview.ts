@@ -24,6 +24,7 @@ import { toast } from "../toast";
 export type ReviewMutation = Promise<boolean>;
 
 export interface TaskReviewApi {
+	taskId: string;
 	comments: ReviewComment[];
 	add(comment: ReviewComment): ReviewMutation;
 	update(commentId: string, body: string): ReviewMutation;
@@ -120,5 +121,5 @@ export function useTaskReview(task: Pick<Task, "id" | "review">, projectId: stri
 		return run(api.request.importReviewComments({ taskId, projectId, comments: imported }));
 	}, [projectId, run, taskId]);
 
-	return { comments, add, update, setStill, remove, markSent, resolve, reopen, reply, clear, importMany };
+	return { taskId, comments, add, update, setStill, remove, markSent, resolve, reopen, reply, clear, importMany };
 }
