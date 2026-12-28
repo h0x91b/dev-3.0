@@ -9,7 +9,8 @@ import { acquireRunLock, markDev3HostThread, type RunLock } from "./harness/lock
 import { createLogger } from "./logger";
 import { devicePublicKey } from "./mesh/device-key";
 import { CloudflareOpener } from "./mesh/cloudflare-opener";
-import { DeviceMesh, type KnownDevice, type SendOutcome } from "./mesh/device-mesh";
+import { DeviceMesh, type KnownDevice } from "./mesh/device-mesh";
+import type { SendOutcome } from "./mesh/outbox";
 import { formatGroupSecret, newGroupSecret, parseGroupSecret } from "./mesh/group-secret";
 import { loadKnownDevices, loadMeshState, MESH_DIR, type MeshState, newMeshState, saveKnownDevices, saveMeshState } from "./mesh/mesh-store";
 import { cleanName, cleanText, isRecord } from "./mesh/messages";
@@ -22,6 +23,7 @@ import { getPushMessage } from "./rpc-handlers/shared";
 const log = createLogger("mesh");
 
 const MESSAGES_KEPT = 20;
+const SAY_WITHIN_MS = 90_000;
 const LOCK_RETRY_MS = 15_000;
 const PUSH_EVERY_MS = 250;
 /** Another dev3 of this computer may have switched the mesh off, or left the group: the one that runs it must notice. */
@@ -65,7 +67,7 @@ export class MeshService {
 			deviceName: current.deviceName,
 			deviceId: state ? devicePublicKey(Buffer.from(state.deviceSeed, "hex")).toString("hex") : "",
 			network: this.mesh?.getNetwork() ?? null,
-			tunnel: this.mesh?.getTunnel() ?? { allowed: current.tunnel, state: "closed", problem: this.opener.problem() },
+			tunnel: this.mesh?.getTunnel() ?? { allowed: current.tunnel, state: "closed", problem: this.opener.problem(), retryInMinutes: null },
 			forward: this.mesh?.getForward() ?? { allowed: current.forward, pairs: 0, bytes: 0 },
 			devices: this.mesh?.getDevices() ?? (await loadKnownDevices()).map(({ id, info, firstConnectedAt, lastConnectedAt }) => ({
 				id, name: info.name, platform: info.platform, arch: info.arch, version: info.version, state: "offline" as const, firstConnectedAt, lastConnectedAt, latencyMs: null, route: null, via: null,
@@ -171,7 +173,10 @@ export class MeshService {
 	say(deviceId: string, text: string): Promise<SendOutcome> {
 		const clean = cleanText(text, MESH_TEXT_MAX);
 		if (!clean) return Promise.reject(new Error("Nothing to send."));
-		return this.running().send(deviceId, { kind: "text", text: clean });
+		const mesh = this.running();
+		// Long enough for a connection that breaks now to come back at another address.
+		const connected = mesh.getDevices().some(({ id, state }) => id === deviceId && state === "connected");
+		return mesh.send(deviceId, { kind: "text", text: clean }, { safeToRepeat: true, timeoutMs: connected ? SAY_WITHIN_MS : 0 });
 	}
 
 	async forget(deviceId: string): Promise<void> {

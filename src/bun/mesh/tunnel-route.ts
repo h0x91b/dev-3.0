@@ -11,9 +11,12 @@ import type { Dial, Listen, TunnelListener } from "./tunnel-socket";
 
 /** The device with the lower id opens first; the other one only when that brought nothing. */
 const SECOND_WAITS_MS = 10_000;
-/** Cloudflare gives one address only so many new tunnels in a while, so one is not thrown away at once. */
-const KEEP_UNUSED_MS = 15 * 60_000;
-const OPEN_AGAIN_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000];
+/** Cloudflare gives one address only so many new tunnels in a while, and a refused one more often makes it worse. */
+const ASK_AGAIN_MS = [5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
+/** After such a time a lost tunnel says nothing about the next one. */
+const STEADY_MS = 10 * 60_000;
+/** Also when the person switches it off and on again. */
+const ASK_APART_MS = 60_000;
 /** The DHT forgets a record as its nodes come and go. */
 const PUBLISH_AGAIN_MS = 10 * 60_000;
 const LOOK_AFTER_MS = [5_000, 10_000, 30_000, 60_000, 120_000, 300_000];
@@ -57,12 +60,15 @@ export class TunnelRoute {
 	private readonly records: TunnelRecords;
 	private readonly dialing = new Set<string>();
 	/** Record key → device, for the answers of the DHT. */
-	private readonly asked = new Map<string, string>();
+	private readonly lookedUp = new Map<string, string>();
 	private listener: TunnelListener | null = null;
-	private openedAt = 0;
-	private refusals = 0;
+	/** Cloudflare was asked, and what came of it is not over. */
+	private asked = false;
+	private askedAt = 0;
+	private askAt = 0;
+	private servedSince = 0;
+	private setbacks = 0;
 	private wantedSince = 0;
-	private neededAt = 0;
 	private published: string | null = null;
 	private publishedAt = 0;
 	private lastSeq = 0;
@@ -77,7 +83,13 @@ export class TunnelRoute {
 
 	view(): MeshTunnelView {
 		const { allowed, opener } = this.own;
-		return { allowed, state: !this.listener ? "closed" : this.published ? "open" : "opening", problem: opener.problem() ?? (this.listener && opener.failed() ? "refused" : null) };
+		const waits = this.listener !== null && !this.asked && this.setbacks > 0;
+		return {
+			allowed,
+			state: !this.listener ? "closed" : this.published ? "open" : "opening",
+			problem: opener.problem() ?? (waits ? "refused" : null),
+			retryInMinutes: waits ? Math.max(1, Math.ceil((this.askAt - Date.now()) / 60_000)) : null,
+		};
 	}
 
 	allow(allowed: boolean): void {
@@ -91,7 +103,6 @@ export class TunnelRoute {
 		this.lookAt = Date.now() + LOOK_AFTER_MS[0];
 	}
 
-	/** Also called without a network: a tunnel nobody needs has to close then too. */
 	tick({ online, unreachable, missing }: MissingDevices): void {
 		const now = Date.now();
 		this.missing = missing;
@@ -101,17 +112,17 @@ export class TunnelRoute {
 		if (!online || !missing.length || now < this.lookAt) return;
 		const often = this.wantedSince > 0 && now - this.wantedSince < LOOK_OFTEN_FOR_MS;
 		this.lookAt = now + (often ? LOOK_OFTEN_MS : LOOK_AFTER_MS[Math.min(++this.lookups, LOOK_AFTER_MS.length - 1)]) - TICK_SLACK_MS;
-		this.asked.clear();
+		this.lookedUp.clear();
 		for (const id of missing) {
 			const key = this.records.key(id);
-			this.asked.set(key, id);
+			this.lookedUp.set(key, id);
 			this.own.transport.lookup(key);
 		}
 	}
 
 	/** The DHT answered a lookup. */
 	record(key: string, value: Buffer): void {
-		const id = this.asked.get(key);
+		const id = this.lookedUp.get(key);
 		if (!id || this.stopped || !this.missing.includes(id) || this.dialing.has(id)) return;
 		const url = this.records.open(id, value);
 		if (!url || !this.own.opener.accepts(url)) return;
@@ -135,40 +146,47 @@ export class TunnelRoute {
 		const { allowed, opener, deviceId } = this.own;
 		if (!allowed) return;
 		if (opener.problem()) return this.shut();
-		if (unreachable.length || this.own.raws.tunnelInUse()) this.neededAt = now;
 		if (!this.listener) {
 			const first = unreachable.every((id) => deviceId < id);
-			if (online && this.wantedSince && now - this.wantedSince >= (first ? 0 : SECOND_WAITS_MS - TICK_SLACK_MS)) this.openTunnel(now);
-			return;
+			if (!online || !this.wantedSince || now - this.wantedSince < (first ? 0 : SECOND_WAITS_MS - TICK_SLACK_MS)) return;
+			// From here on it stays for every machine of the group, until dev3 quits or the person switches it off.
+			this.listener = this.own.listen((socket) => this.own.raws.attach(socket, WAY, true));
 		}
-		if (now - this.neededAt >= KEEP_UNUSED_MS) return this.shut();
 		if (!online) {
 			// The network may come back with another sidecar, which never heard of the record.
 			this.publishedAt = 0;
 			return;
 		}
-		if (opener.failed() && now - this.openedAt >= OPEN_AGAIN_MS[Math.min(this.refusals, OPEN_AGAIN_MS.length - 1)]) {
-			this.refusals += 1;
-			this.openedAt = now;
+		if (this.asked && opener.failed()) this.setBack(now);
+		if (!this.asked && now >= this.askAt) {
+			this.asked = true;
+			this.askedAt = now;
 			opener.open(this.listener.port);
 		}
 		const url = opener.url();
-		if (url) this.refusals = 0;
+		if (url) this.servedSince ||= now;
 		const address = url && url + this.listener.path;
 		if (address === this.published && (!address || now - this.publishedAt < PUBLISH_AGAIN_MS)) return;
 		this.publish(address);
 	}
 
-	private openTunnel(now: number): void {
-		this.listener = this.own.listen((socket) => this.own.raws.attach(socket, WAY, true));
-		this.openedAt = now;
-		this.own.opener.open(this.listener.port);
+	/** Refused, or lost. One that had served is replaced at once, but only the first time in a row. */
+	private setBack(now: number): void {
+		if (this.servedSince && now - this.servedSince >= STEADY_MS) this.setbacks = 0;
+		const pause = this.servedSince && !this.setbacks ? 0 : ASK_AGAIN_MS[Math.min(this.setbacks, ASK_AGAIN_MS.length - 1)];
+		this.setbacks += 1;
+		this.askAt = now + pause;
+		this.asked = false;
+		this.servedSince = 0;
 	}
 
 	private shut(): void {
 		if (!this.listener) return;
 		if (this.published) this.publish(null);
 		this.own.opener.close();
+		if (this.asked) this.askAt = this.askedAt + ASK_APART_MS;
+		this.asked = false;
+		this.servedSince = 0;
 		this.listener.stop();
 		this.listener = null;
 		this.own.raws.endAccepted("cloudflare");

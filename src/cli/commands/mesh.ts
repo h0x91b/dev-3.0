@@ -39,13 +39,16 @@ const STATE_TEXT: Record<MeshDeviceView["state"], string> = {
 	incompatible: "another dev3 version",
 };
 
+/** dev3 itself tries for 90 seconds, over a connection that breaks and comes back. */
+const CALL_TIMEOUT_MS = 100_000;
+
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
 export async function handleMesh(subcommand: string | undefined, args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	const taskId = context?.taskId ?? process.env.DEV3_TASK_ID;
 	const terminal = process.stdin.isTTY === true;
 	const call: Call = async (method, params = {}) => {
-		const resp = await sendRequest(socketPath, method, { ...params, terminal, ...(taskId ? { sourceTaskId: taskId } : {}) });
+		const resp = await sendRequest(socketPath, method, { ...params, terminal, ...(taskId ? { sourceTaskId: taskId } : {}) }, { timeoutMs: CALL_TIMEOUT_MS });
 		if (resp.ok) return resp.data;
 		const error = resp.error ?? "The mesh command failed";
 		if (error.startsWith(MESH_USER_ONLY_PREFIX)) exitError(error.slice(MESH_USER_ONLY_PREFIX.length), undefined, CLI_EXIT_CODE_MESH_USER_ONLY);
@@ -161,7 +164,7 @@ function tunnelText({ tunnel }: MeshView): string {
 	if (!tunnel.allowed) return "off";
 	if (tunnel.problem === "no-cloudflared") return "on, but cloudflared is not installed";
 	if (tunnel.problem === "own-command") return "on, but not used: the remote access runs a tunnel command of your own";
-	if (tunnel.problem === "refused") return "on, but Cloudflare gave no tunnel; dev3 asks again later";
+	if (tunnel.problem === "refused") return `on, but Cloudflare gives no tunnel right now; next try in ${tunnel.retryInMinutes} min`;
 	return { closed: "on, none open now", opening: "opening", open: "open" }[tunnel.state];
 }
 

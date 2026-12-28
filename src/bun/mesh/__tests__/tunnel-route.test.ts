@@ -14,8 +14,9 @@ function route(allowed: boolean, groupSecret = randomBytes(32)) {
 	const open = vi.fn();
 	const close = vi.fn();
 	const dial = vi.fn();
-	const opener = { problem: () => null, open, url: () => "wss://mine.example", failed: () => false, close, accepts: (url: string) => url === ADDRESS };
-	return { open, close, dial, transport, route: new TunnelRoute({ deviceId: OWN, groupSecret, transport, raws: new RawStreams(transport), allowed, opener, listen: () => ({ port: 7, path: "/p", stop() {} }), dial }) };
+	const down = { now: false };
+	const opener = { problem: () => null, open, url: () => (down.now ? null : "wss://mine.example"), failed: () => down.now, close, accepts: (url: string) => url === ADDRESS };
+	return { open, close, dial, down, transport, route: new TunnelRoute({ deviceId: OWN, groupSecret, transport, raws: new RawStreams(transport), allowed, opener, listen: () => ({ port: 7, path: "/p", stop() {} }), dial }) };
 }
 
 it("opens a tunnel only where the person allowed it, and only for a device that is there", () => {
@@ -49,13 +50,29 @@ it("dials only an address its own group wrote for that device", () => {
 	expect(dial).toHaveBeenCalledTimes(2);
 });
 
-it("closes a tunnel nobody needs, also while there is no network", () => {
+it("keeps one tunnel, and asks a Cloudflare that refuses only at growing distances, also after off and on", () => {
 	vi.useFakeTimers();
-	const { route: open, close } = route(true);
-	open.tick({ online: true, unreachable: [OTHER], missing: [OTHER] });
-	vi.advanceTimersByTime(16 * 60_000);
-	open.tick({ online: false, unreachable: [], missing: [OTHER] });
-	expect(close).toHaveBeenCalledOnce();
+	const { route: tunnel, open, close, down } = route(true);
+	const minutes = (count: number, unreachable = [OTHER]) => {
+		for (let i = 0; i < count * 12; i++) {
+			tunnel.tick({ online: true, unreachable, missing: unreachable });
+			vi.advanceTimersByTime(5_000);
+		}
+		return open.mock.calls.length;
+	};
+	expect(minutes(60, [OTHER, "3".repeat(64)])).toBe(1);
+	expect(minutes(60, [])).toBe(1);
+	expect(close).not.toHaveBeenCalled();
+
+	// Lost after good service: one new one at once, then 15, 30 and 60 minutes.
+	down.now = true;
+	expect(minutes(1)).toBe(2);
+	expect(tunnel.view()).toMatchObject({ problem: "refused", retryInMinutes: 15 });
+	tunnel.allow(false);
+	tunnel.allow(true);
+	expect(minutes(13)).toBe(2);
+	expect(minutes(2)).toBe(3);
+	expect(minutes(80)).toBe(4);
 	vi.useRealTimers();
 });
 

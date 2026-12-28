@@ -50,7 +50,7 @@ export class DeviceSession {
 	}
 
 	/** Sends and waits for the one answer. `id` is given to send the same message again. */
-	ask(type: "event" | "request" | "ping", payload: unknown, timeoutMs: number, id = randomUUID() as string): Promise<Answer> {
+	ask(type: "event" | "request" | "ping", payload: unknown, timeoutMs: number, id = randomUUID() as string, wrote: (sent: boolean) => void = () => {}): Promise<Answer> {
 		return new Promise((resolve) => {
 			const finish = (answer: Answer) => {
 				clearTimeout(timer);
@@ -59,7 +59,9 @@ export class DeviceSession {
 			};
 			const timer = setTimeout(() => finish({ kind: "lost" }), timeoutMs);
 			this.waiting.set(id, finish);
-			if (!this.write(type, payload, { id })) finish({ kind: "not-sent" });
+			const sent = this.write(type, payload, { id });
+			wrote(sent);
+			if (!sent) finish({ kind: "not-sent" });
 		});
 	}
 

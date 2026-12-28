@@ -2,7 +2,6 @@
  * The mesh of one group, seen from this device: finds the others, lets in only those that prove they know the group
  * secret, keeps the list of known devices, and passes messages. Every device is equal; there is no server.
  */
-import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { MeshDeviceView, MeshForwardView, MeshLinkState, MeshNetworkView, MeshTunnelView } from "../../shared/mesh";
 import { type Answer, DeviceSession, errorCode, type LocalInfo, MeshRequestError } from "./device-session";
@@ -11,6 +10,7 @@ import { authKey, discoveryTopic, Handshake } from "./handshake";
 import { type DeviceInfo, isRecord, type MeshMessage, MESSAGE_FRAME_LIMIT } from "./messages";
 import type { MeshTransport, OpenedConnection } from "./transport";
 import { MemberRoute } from "./member-route";
+import { Outbox, type SendOutcome } from "./outbox";
 import { RawStreams, type RawWay } from "./raw-streams";
 import { type TunnelParts, TunnelRoute } from "./tunnel-route";
 
@@ -29,7 +29,7 @@ const MAX_STRANGERS = 16;
 const MAX_KNOWN = 64;
 const SEEN_IDS_KEPT = 1_000;
 const SEND_TIMEOUT_MS = 10_000;
-const RESEND_AFTER_MS = 4_000;
+const RESEND_AFTER_MS = 30_000;
 /** After a better way was found, the old one stays this long for the answers that are still due on it. */
 const RETIRE_MS = 15_000;
 /** Every search gives a new verdict; without one for this long the old one says nothing. */
@@ -40,9 +40,6 @@ const VERDICT_MS = 15 * 60_000;
  * comes for the record of a device that is long gone.
  */
 const NO_DIRECT_PATH = /HOLEPUNCH/;
-
-/** `unknown`: it left this device, but the other side did not confirm it. */
-export type SendOutcome = "delivered" | "unknown" | "not-sent";
 
 export interface KnownDevice {
 	id: string;
@@ -104,6 +101,7 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 	private readonly known: Map<string, KnownDevice>;
 	private readonly attempts = new Map<string, Attempt>();
 	private readonly seenIds = new Map<string, Set<string>>();
+	private readonly outboxes = new Map<string, Outbox>();
 	private readonly handlers = new Map<string, RequestHandler>();
 	private readonly authKey: Buffer;
 	private readonly raws: RawStreams;
@@ -230,23 +228,20 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 
 	/**
 	 * Resolves once the other dev3 has processed the event. With `safeToRepeat` a lost one is sent again under the same
-	 * id until the time is up; the receiver drops copies it knows, but not after its own restart.
+	 * id until the time is up, in order; the receiver drops copies it knows, but not after its own restart.
 	 */
 	async send(deviceId: string, payload: unknown, { timeoutMs = SEND_TIMEOUT_MS, safeToRepeat = false } = {}): Promise<SendOutcome> {
-		const id = randomUUID();
-		const deadline = Date.now() + timeoutMs;
-		let left = false;
-		for (;;) {
-			const link = this.usable(deviceId);
-			const remaining = deadline - Date.now();
-			if (link && remaining > 0) {
-				const answer = await link.session.ask("event", payload, safeToRepeat ? Math.min(remaining, RESEND_AFTER_MS) : remaining, id);
-				if (answer.kind === "answered") return answer.message.type === "ack" ? "delivered" : "unknown";
-				if (answer.kind === "lost") left = true;
-			}
-			if (!safeToRepeat || Date.now() >= deadline) return left ? "unknown" : "not-sent";
-			await new Promise((resolve) => setTimeout(resolve, Math.min(250, Math.max(0, deadline - Date.now()))));
+		if (safeToRepeat) {
+			const outbox = this.outboxes.get(deviceId) ?? new Outbox(() => {
+				const link = this.usable(deviceId);
+				return link && ((again, id, wrote) => link.session.ask("event", again, RESEND_AFTER_MS, id, wrote));
+			});
+			this.outboxes.set(deviceId, outbox);
+			return outbox.send(payload, timeoutMs);
 		}
+		const answer = await this.usable(deviceId)?.session.ask("event", payload, timeoutMs);
+		if (!answer || answer.kind === "not-sent") return "not-sent";
+		return answer.kind === "answered" && answer.message.type === "ack" ? "delivered" : "unknown";
 	}
 
 	async broadcast(payload: unknown): Promise<Map<string, SendOutcome>> {
@@ -391,6 +386,7 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 			if (offline[0]) this.dropKnown(offline[0].id);
 		}
 		this.knownChanged();
+		this.outboxes.get(link.deviceId)?.pump();
 		if (link.latencyMs === null) void this.ping(link.deviceId);
 	}
 
@@ -496,8 +492,8 @@ export class DeviceMesh extends EventEmitter<MeshEvents> {
 		this.tunnel.tick({ online: this.network.online, ...missing });
 		this.viewed = views();
 		if (this.viewed !== before) this.emit("change");
-		const complete = this.known.size > 0 && [...this.known.keys()].every((id) => this.routeOf(id) === "direct");
-		if (complete || now < this.searchAt) return;
+		// Also when every known device is connected: two new ones that started together can have missed each other.
+		if (now < this.searchAt) return;
 		this.options.transport.refresh();
 		this.searchAt = now + SEARCH_AGAIN_MS[Math.min(this.searches++, SEARCH_AGAIN_MS.length - 1)];
 	}

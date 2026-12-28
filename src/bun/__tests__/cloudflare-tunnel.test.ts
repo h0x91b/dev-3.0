@@ -322,6 +322,21 @@ describe("tunnel recovery", () => {
 		expect(hook).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: "main", url: "https://back.trycloudflare.com" }), "https://stale.trycloudflare.com");
 	});
 
+	it("never asks Cloudflare again by itself for a tunnel whose caller does", async () => {
+		TUNNEL_RECOVERY.retryDelaysMs = [1];
+		const start = () => tunnelManager.start({ id: "mesh", kind: "mesh", targetPort: 7, callerRetries: true });
+		const { exit } = mockTunnelProcess("https://one.trycloudflare.com");
+		await start();
+		exit(1);
+		await vi.waitFor(() => expect(tunnelManager.get("mesh")).toBeUndefined());
+		mockTunnelProcess("https://two.trycloudflare.com", { exitOnKill: true });
+		await start();
+		await failHealthChecks("mesh", 30);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(tunnelManager.get("mesh")).toBeUndefined();
+		expect(mockSpawn).toHaveBeenCalledTimes(2);
+	});
+
 	it("keeps a shared tunnel's subtoken across recovery", async () => {
 		TUNNEL_RECOVERY.retryDelaysMs = [1];
 		const first = mockTunnelProcess("https://shared-a.trycloudflare.com");

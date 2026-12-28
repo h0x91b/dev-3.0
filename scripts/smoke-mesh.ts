@@ -2,11 +2,13 @@
  * Two devices with the sidecar a build ships, on a private DHT of this machine:
  *   bun scripts/smoke-mesh.ts [mesh directory, default dist/mesh]
  * They must find each other, prove the group, talk both ways, survive a killed sidecar, and leave no process behind.
- * Then again with every direct connection cut: they must meet through a tunnel (a local WebSocket here, no Cloudflare),
+ * Then again with every direct connection cut: they must meet through a tunnel (a local stand-in, never Cloudflare), lose
+ * no message and repeat none when it breaks and comes back at another address,
  * and through a third machine that both of them reach.
  */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { connect, createServer, type Server, type Socket } from "node:net";
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -55,20 +57,47 @@ class NoDirectWay extends SidecarTransport {
 		});
 	}
 }
-const localTunnel = () => {
-	let port = 0;
-	return { problem: () => null, open: (at: number) => void (port = at), url: () => (port ? `ws://127.0.0.1:${port}` : null), failed: () => false, close: () => void (port = 0), accepts: () => true };
-};
+/** Like a Quick Tunnel: an address of its own that passes bytes on, and another one each time it is opened. */
+class LocalTunnel {
+	opened = 0;
+	private server: Server | null = null;
+	private readonly sockets = new Set<Socket>();
+	problem() { return null; }
+	open(target: number) {
+		this.opened += 1;
+		this.server = createServer((from) => {
+			const to = connect(target, "127.0.0.1");
+			for (const [socket, other] of [[from, to], [to, from]]) {
+				this.sockets.add(socket);
+				socket.on("error", () => {});
+				socket.on("close", () => (this.sockets.delete(socket), other.destroy()));
+			}
+			from.pipe(to).pipe(from);
+		}).listen(0, "127.0.0.1");
+	}
+	url() {
+		const address = this.server?.address();
+		return address && typeof address === "object" ? `ws://127.0.0.1:${address.port}` : null;
+	}
+	failed() { return this.server === null; }
+	close() {
+		this.server?.close();
+		this.server = null;
+		for (const socket of this.sockets) socket.destroy();
+	}
+	accepts() { return true; }
+}
 const device = (name: string, helpNetwork: boolean, { tunnelOnly = false, forward = false, near = [] as string[] } = {}) => {
 	const deviceSeed = randomBytes(32);
 	const deviceKey = devicePublicKey(deviceSeed);
 	const transport = new (tunnelOnly || near.length ? NoDirectWay : SidecarTransport)(files);
 	for (const id of near) (transport as NoDirectWay).near.add(id);
 	const heard: unknown[] = [];
+	const tunnel = new LocalTunnel();
 	const info = { name, platform: process.platform as "linux", arch: process.arch, version: "0.0.0-smoke" };
-	const mesh = new DeviceMesh({ groupSecret, deviceSeed, deviceKey, info, known: [], helpNetwork, transport, bootstrap, tunnel: { allowed: tunnelOnly && helpNetwork, opener: localTunnel(), listen, dial }, forward });
+	const mesh = new DeviceMesh({ groupSecret, deviceSeed, deviceKey, info, known: [], helpNetwork, transport, bootstrap, tunnel: { allowed: tunnelOnly && helpNetwork, opener: tunnel, listen, dial }, forward });
 	mesh.on("message", (_from, payload) => heard.push(payload));
-	return { id: deviceKey.toString("hex"), mesh, transport, heard };
+	return { id: deviceKey.toString("hex"), mesh, transport, heard, tunnel };
 };
 const until = async (what: string, test: () => boolean, ms = 60_000) => {
 	const from = performance.now();
@@ -127,6 +156,19 @@ try {
 	for (let i = 0; i < 40; i++) assert.equal(await c.mesh.send(d.id, { text: big }), "delivered");
 	assert.equal(d.heard.length, 40);
 	step(`met through a tunnel in ${tunnelled} ms`);
+	d.heard.length = 0;
+	const before = c.tunnel.url();
+	const outcomes: Promise<string>[] = [];
+	for (let i = 0; i < 100; i++) {
+		outcomes.push(c.mesh.send(d.id, { i, text: big }, { safeToRepeat: true, timeoutMs: 90_000 }));
+		if (i === 50) c.tunnel.close();
+		await Bun.sleep(20);
+	}
+	assert.deepEqual([...new Set(await Promise.all(outcomes))], ["delivered"]);
+	assert.deepEqual(d.heard.map((message) => (message as { i: number }).i), Array.from({ length: 100 }, (_, i) => i));
+	assert.notEqual(c.tunnel.url(), before);
+	assert.equal(c.tunnel.opened, 2);
+	step("the tunnel broke and came back at another address: 100 of 100 messages, once each and in order");
 	c.mesh.allowTunnel(false);
 	await until("the tunnel is closed", () => !sees(c, d) && !sees(d, c), 10_000);
 	await Promise.all([c.mesh.stop(), d.mesh.stop()]);

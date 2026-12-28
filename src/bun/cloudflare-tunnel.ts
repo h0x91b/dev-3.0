@@ -80,6 +80,7 @@ export interface TunnelEntry {
 	recovery: TunnelRecovery | null;
 	/** Holds the slot of a tunnel being restarted or retried; no process stands behind it. */
 	placeholder: boolean;
+	callerRetries: boolean;
 }
 
 /**
@@ -106,6 +107,8 @@ export interface StartTunnelOptions {
 	taskId?: string;
 	/** Carried across a recovery, so a stable hostname's `/p/<token>/` links keep working. */
 	subToken?: string;
+	/** A lost tunnel only frees its slot: the caller asks for the next one, at its own pace. */
+	callerRetries?: boolean;
 }
 
 const MAIN_ID = "main";
@@ -113,6 +116,8 @@ const URL_WAIT_TIMEOUT_MS = 30_000;
 const HEALTH_CHECK_INTERVAL_MS = 10_000;
 const HEALTH_CHECK_TIMEOUT_MS = 3_000;
 const HEALTH_FAILURE_LIMIT = 3;
+/** Five minutes: cloudflared reconnects by itself and keeps the address, while a new one costs a request. */
+const PATIENT_HEALTH_FAILURE_LIMIT = 30;
 
 // cloudflared prints the `*.trycloudflare.com` hostname a few seconds (usually
 // 2-3, sometimes ~10) before Cloudflare's edge actually routes it. Publishing
@@ -511,6 +516,7 @@ function newEntry(opts: StartTunnelOptions, recovery: TunnelRecovery | null): Tu
 		failureReason: null,
 		recovery,
 		placeholder: false,
+		callerRetries: opts.callerRetries ?? false,
 	};
 }
 
@@ -574,6 +580,10 @@ async function startEntry(opts: StartTunnelOptions, recovery: TunnelRecovery | n
 			entry.process = null;
 			if (!wasServing) return; // a start in progress notices the dead process itself
 			log.warn("Tunnel process exited while serving", { id: opts.id, exitCode });
+			if (entry.callerRetries) {
+				tunnels.delete(opts.id);
+				return;
+			}
 			beginRecovery(entry, Promise.resolve(), "backoff");
 		});
 
@@ -788,6 +798,7 @@ export function adoptMainTunnel(opts: {
 		url: opts.url,
 		process: null,
 		adoptedPid: opts.pid,
+		callerRetries: false,
 		startedAt: Date.now(),
 		subToken: randomBytes(24).toString("base64url"),
 		metricsReadyUrl: opts.metricsReadyUrl,
@@ -955,6 +966,7 @@ async function restartEntry(entry: TunnelEntry): Promise<void> {
 	if (tunnels.get(entry.id) !== entry) return;
 	const previousUrl = entry.url;
 	const predecessor = teardownEntry(entry);
+	if (entry.callerRetries) return;
 	const restarted = await beginRecovery(entry, waitForPredecessor(predecessor), "now");
 	// Only an attempt that ran and failed while still wanted — not a stop, not a deferred attempt.
 	const stillRecovering = restarted.recovery !== null && tunnels.get(entry.id)?.recovery === restarted.recovery;
@@ -1091,7 +1103,7 @@ async function checkHealth(id: string): Promise<void> {
 			detail,
 			consecutiveFailures: entry.consecutiveHealthFailures,
 		});
-		if (entry.consecutiveHealthFailures >= HEALTH_FAILURE_LIMIT) {
+		if (entry.consecutiveHealthFailures >= (entry.callerRetries ? PATIENT_HEALTH_FAILURE_LIMIT : HEALTH_FAILURE_LIMIT)) {
 			log.warn("Tunnel unhealthy; restarting", {
 				id,
 				url: entry.url,

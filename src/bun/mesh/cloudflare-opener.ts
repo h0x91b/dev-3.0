@@ -22,7 +22,7 @@ export class CloudflareOpener implements TunnelOpener {
 	}
 
 	open(targetPort: number): void {
-		void tunnelManager.start({ id: ID, kind: "mesh", targetPort, targetHost: "127.0.0.1" });
+		void tunnelManager.start({ id: ID, kind: "mesh", targetPort, targetHost: "127.0.0.1", callerRetries: true });
 	}
 
 	url(): string | null {

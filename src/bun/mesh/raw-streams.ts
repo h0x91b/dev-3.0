@@ -67,11 +67,6 @@ export class RawStreams {
 		return this.raws.get(raw)?.way ?? null;
 	}
 
-	/** Whether another machine uses the tunnel this one opened. */
-	tunnelInUse(): boolean {
-		return [...this.raws.values()].some(({ way, accepted, proven }) => way.route === "cloudflare" && accepted && proven);
-	}
-
 	endAccepted(route: RawWay["route"]): void {
 		for (const [raw, entry] of [...this.raws]) if (entry.accepted && entry.way.route === route) this.end(raw);
 	}

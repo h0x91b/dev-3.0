@@ -423,12 +423,12 @@ function routeText(t: TFunction, { route, via }: MeshDeviceView, { devices }: Me
 
 function Tunnel({ mesh, act, busy }: Pick<PageProps, "mesh" | "act" | "busy">) {
 	const t = useT();
-	const { allowed, state, problem } = mesh.tunnel;
+	const { allowed, state, problem, retryInMinutes } = mesh.tunnel;
 	const status = !allowed ? null : problem === "no-cloudflared" ? "mesh.tunnelNoCloudflared" : problem === "own-command" ? "mesh.tunnelOwnCommand" : problem === "refused" ? "mesh.tunnelRefused" : state === "open" ? "mesh.tunnelOpen" : state === "opening" ? "mesh.tunnelOpening" : "mesh.tunnelClosed";
 	return (
 		<Switch
 			title={t("mesh.tunnel")}
-			hint={`${t("mesh.tunnelHint")}${status ? ` ${t(status)}` : ""}`}
+			hint={`${t("mesh.tunnelHint")}${status === "mesh.tunnelRefused" ? ` ${t.plural(status, retryInMinutes ?? 1)}` : status ? ` ${t(status)}` : ""}`}
 			checked={allowed}
 			busy={busy}
 			onToggle={() => void act("tunnel", { value: allowed ? "off" : "on" })}

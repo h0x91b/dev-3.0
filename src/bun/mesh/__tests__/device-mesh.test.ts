@@ -79,6 +79,22 @@ describe("DeviceMesh", () => {
 		expect(b.heard).toEqual(["once", "repeat me"]);
 	});
 
+	it("keeps the order of what may be repeated over a full queue and a new connection", async () => {
+		const network = new MemoryNetwork();
+		const { a, b } = await pair(network);
+		const send = a.transport.send.bind(a.transport);
+		let tries = 0;
+		a.transport.send = (conn, bytes) => (!Buffer.from(bytes).includes('"type":"event"') || ++tries % 30 !== 0) && send(conn, bytes);
+		const outcomes = Array.from({ length: 400 }, (_, i) => a.mesh.send(b.id, i, { safeToRepeat: true }));
+		expect(await a.mesh.send(b.id, "x".repeat(MESSAGE_FRAME_LIMIT), { safeToRepeat: true })).toBe("not-sent");
+		await settle();
+		a.transport.closeAll();
+		outcomes.push(a.mesh.send(b.id, 400, { safeToRepeat: true }));
+		network.connect(a.transport, b.transport);
+		expect(new Set(await Promise.all(outcomes))).toEqual(new Set(["delivered"]));
+		expect(b.heard).toEqual(Array.from({ length: 401 }, (_, i) => i));
+	});
+
 	it("does not confirm the repetition of an event it failed to process", async () => {
 		const network = new MemoryNetwork();
 		const { a, b } = await pair(network);
@@ -116,6 +132,19 @@ describe("DeviceMesh", () => {
 		network.connect(a.transport, b.transport);
 		await settle();
 		expect([a.mesh.getDevices()[0].route, b.mesh.getDevices()[0].route]).toEqual(["direct", "direct"]);
+	});
+
+	it("goes on looking for a new device while every known one is connected", async () => {
+		vi.useFakeTimers();
+		const network = new MemoryNetwork();
+		const [a, b] = [device(network, "Alpha"), device(network, "Beta")];
+		running.push(a.mesh, b.mesh);
+		network.connect(a.transport, b.transport);
+		const refresh = vi.spyOn(a.transport, "refresh");
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(a.mesh.getDevices()[0].route).toBe("direct");
+		expect(refresh.mock.calls.length).toBeGreaterThanOrEqual(3);
+		vi.useRealTimers();
 	});
 
 	it("drops what comes before a hello and what no dev3 would send", async () => {

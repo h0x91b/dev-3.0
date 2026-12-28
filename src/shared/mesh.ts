@@ -47,6 +47,8 @@ export interface MeshTunnelView {
 	state: "closed" | "opening" | "open";
 	/** `own-command`: the remote access runs a tunnel command of the person's own, so dev3 starts no cloudflared; `refused`: Cloudflare gave no tunnel, dev3 asks again later. */
 	problem: "no-cloudflared" | "own-command" | "refused" | null;
+	/** Until dev3 asks again, when the problem is `refused`. */
+	retryInMinutes: number | null;
 }
 
 /** Passing encrypted traffic on between two other machines of the group. */
