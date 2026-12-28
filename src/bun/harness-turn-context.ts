@@ -11,16 +11,17 @@ import { harnessTaskWatchHost, taskWatchAllowed, topicsAllowed } from "./harness
 import { autonomyOn, autonomyRules } from "../shared/coordinator-autonomy";
 import { readAutonomy } from "./harness/autonomy-store";
 import { harnessTaskWatchBackend } from "./harness-task-watch-backend";
-import { harnessSkillBodyFor } from "../shared/agent-skill-content";
+import { harnessLaterRules, harnessSkillBodyFor } from "../shared/agent-skill-content";
 import { harnessProgressCadence } from "../shared/harness-progress";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { kindListText, kindsForProject } from "../shared/harness-subagent-kinds";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
-import { artifactsDisabled, COORDINATOR_DIGGING_RULES, inUsersFolder, isCoordinatorTask, presetPromptForTaskType, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
+import { artifactsDisabled, COORDINATOR_DIGGING_RULES, inUsersFolder, isCoordinatorTask, presetPromptForTaskType, presetPromptSourceForTaskType, taskProtocolMode, type ProtocolMode, type Task } from "../shared/types";
 import * as data from "./data";
 import { FIRST_COORDINATOR_RULES, folderNote, JOB_CLOSES_ITSELF } from "./first-coordinator";
 import { dev3TaskEnv, harnessClaudeDir } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
+import type { OpenAtStart } from "./harness/start-checklist";
 import type { HarnessOfferHost } from "./harness/offer-tool";
 import { readSubagentKinds } from "./harness/subagent-kind-store";
 import { createLogger } from "./logger";
@@ -29,6 +30,14 @@ import { getUserIdleSeconds } from "./user-activity";
 import { loadTurnProfile } from "./user-profile-store";
 
 const log = createLogger("harness-turn-context");
+/** What the start checklist still asks for, as the board has it. */
+const openAtStart = (task: Task, mode: ProtocolMode): OpenAtStart => ({
+	...(mode === "worktree" ? { branch: true as const } : {}),
+	...(!task.titleEditedByUser && !task.customTitle?.trim() && (/^Scratch — /.test(task.title) || /(…|\.\.\.)$/.test(task.title)) ? { title: true as const } : {}),
+	...(task.overview?.trim() ? {} : { overview: true as const }),
+});
+/** What a coordinator gets from the start. */
+const TASK_COMMAND_RULES = ["tasks", "message"] as const;
 
 /** Loaded at the first call: the service reaches the terminal delivery path, which a turn itself never needs. */
 function messageOffers(ids: { projectId: string; taskId: string }): HarnessOfferHost {
@@ -84,7 +93,11 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		log.warn("A coordinator's turn runs without its job list", { taskId: task.id.slice(0, 8), error: String(error) });
 		return null;
 	}) : null;
-	const protocol = harnessSkillBodyFor(taskProtocolMode(project, task), artifactsDisabled(project, settings));
+	const mode = taskProtocolMode(project, task);
+	const artifactsOff = artifactsDisabled(project, settings);
+	// A coordinator's work is other tasks: holding its first command to show the rules would only cost it a step.
+	const taskRules = isCoordinatorTask(task) && speaksForTask(task, ownAgent) ? `\n\n${TASK_COMMAND_RULES.map((rule) => harnessLaterRules(mode)[rule]).join("\n\n")}` : "";
+	const protocol = harnessSkillBodyFor(mode, artifactsOff);
 	return {
 		...(progress ? { progress } : {}),
 		...(taskWatch ? { taskWatch } : {}),
@@ -99,6 +112,7 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		claudeDir: await harnessClaudeDir(project, task, task.worktreePath),
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
-		appendSystemPrompt: [{ part: "protocol", text: `${protocol}${brief}${autonomy}${ends}` }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes || folder || jobs ? [{ part: "notes" as const, text: [notes, folder, jobs].filter(Boolean).join("\n\n") }] : [])],
+		laterRules: { ...(speaksForTask(task, ownAgent) ? { open: openAtStart(task, mode) } : {}), mode, own: [task.id, `seq:${task.seq}`], ...(artifactsOff ? { artifactsOff: true as const } : {}), ...(taskRules ? { given: TASK_COMMAND_RULES } : {}) },
+		appendSystemPrompt: [{ part: "protocol", text: `${protocol}${taskRules}${brief}${autonomy}${ends}` }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes || folder || jobs ? [{ part: "notes" as const, text: [notes, folder, jobs].filter(Boolean).join("\n\n") }] : [])],
 	};
 }

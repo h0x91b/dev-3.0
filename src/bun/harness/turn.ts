@@ -38,6 +38,9 @@ import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { hostEvent } from "./host-event";
 import { resultLimit } from "./result-limit";
+import { heldRules, RULES_EXTENSION, rulesOnTimeExtension } from "./rules-on-time";
+import { CHECKLIST_EXTENSION, startChecklistExtension } from "./start-checklist";
+import { takesToolsLater, TOOLS_EXTENSION, type ToolsOnTime, toolsOnTime } from "./tools-on-time";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { SUBAGENT_KIND_LIST_EXTENSION, subagentKindListExtension } from "./subagent-kind-list";
 import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
@@ -525,6 +528,7 @@ export function startHarnessTurn(
 	};
 	let mcp: TurnMcp | null = null;
 	let discovery: ToolDiscovery | null = null;
+	let lateTools: ToolsOnTime | undefined;
 	// A subagent's turn starts none of its own (depth 1).
 	const launch = request.subagent ? undefined : launchSubagent;
 	/** A subagent whose start is on record though its call never got the answer. */
@@ -972,6 +976,9 @@ export function startHarnessTurn(
 		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userBlock ? [{ part: "user-global" as const, text: userBlock }] : [])];
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
+		const laterRules = request.subagent || request.compact ? undefined : request.laterRules;
+		lateTools = laterRules && toolsOnTime(laterRules.own, !!request.taskWatch);
+		const holdsForRules = (callId: string, tool: string, input: unknown) => laterRules !== undefined && heldRules(laterRules, sessionManager, callId, tool, input).length > 0;
 		// Read on use: the loader resolves the catalog only in `reload` below.
 		const skills = skillLifecycle({ always: responseStyleUsesBlocks(request.responseStyle) ? [HARNESS_UI_BLOCKS_SKILL_NAME] : [], catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd, full: (model) => (model.contextWindow ? fullOn(`${model.provider}/${model.id}`, model.contextWindow) : undefined) });
 		const resourceLoader: InstanceType<PiModule["DefaultResourceLoader"]> = new pi.DefaultResourceLoader({
@@ -1026,10 +1033,13 @@ export function startHarnessTurn(
 						]
 					: []),
 				...(commands && !(request.subagent && READ_ONLY_ROLES.has(request.subagent.role)) ? [{ name: BACKGROUND_EXTENSION, factory: backgroundExtension((call) => commands(call).finally(quiet.hold())) }] : []),
+				...(laterRules ? [{ name: RULES_EXTENSION, factory: rulesOnTimeExtension(laterRules, (chars) => countAddedText("rules-on-time", chars, false)) }] : []),
+				...(lateTools ? [{ name: TOOLS_EXTENSION, factory: lateTools.factory }] : []),
+				...(laterRules?.open ? [{ name: CHECKLIST_EXTENSION, factory: startChecklistExtension(laterRules.open, request.cwd) }] : []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
-						}, confirm, validateArgs, request.approvals, approvedCalls) }] : []),
+						}, confirm, validateArgs, request.approvals, approvedCalls, holdsForRules) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision).finally(() => (approvedStep = null))) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
@@ -1440,6 +1450,7 @@ export function startHarnessTurn(
 		// needs its tool declared once more to run.
 		const parkedMcp = (request.decision?.decision === "run" ? request.decision.calls : []).filter((call) => call.name.startsWith("mcp__") && !staleMcpCall(call, mcp?.launches ?? []));
 		await tools.start(sessionManager.getBranch() as never, cancel.signal, parkedMcp.map((call) => ({ name: call.name, approval: call.mcpApproval })));
+		lateTools?.start(sessionManager.getBranch(), takesToolsLater(session.model));
 		if (cancel.signal.aborted) {
 			finish("aborted");
 			return;
@@ -1565,6 +1576,7 @@ export function startHarnessTurn(
 			live.agent.steeringMode = "all";
 			tagging = steer.id;
 			try {
+				lateTools?.hear(steer.text);
 				await live.steer(steer.text, steer.images?.map((image) => ({ type: "image" as const, ...image })));
 			} catch {
 				// An extension command pi refuses as a steer: never taken, so the host queues it again.

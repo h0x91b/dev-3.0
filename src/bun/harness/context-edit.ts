@@ -769,9 +769,9 @@ interface ToolSessionContext {
  * starts at the soft limit goes on until a meter reading at its target. The agent has no way to compact by itself.
  */
 export const CLEANUP_POLICY =
-	"Over the soft limit a cleanup is on, across calls and turns, until the meter reads its target: falling back under the soft limit does not end it. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start here, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first. Keep every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, open work and the next step. " +
-	"The meter line after a batch estimates how far the target is; only a confirmed reading ends the cleanup, so never stop because of what a batch was to free, and clear nothing more once the line says reached or about there. If nothing more is safe to clear, carry on: the meter pauses by itself and says why. " +
-	"You cannot summarise the whole conversation: pi does it near the hard limit. If the user asks for that, tell them to send /compact.";
+	"Over the soft limit a cleanup is on, across turns, until the meter reads its target, not just the soft limit. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start here, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first. Keep every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, open work and the next step. " +
+	"After a batch the meter estimates how far the target is: go by that line, not by what a batch was to free, and clear nothing more once it says reached or about there. Nothing more safe to clear: carry on, the meter pauses by itself. " +
+	"You cannot summarise the whole conversation; a user who asks for that sends /compact.";
 
 /** The context tools, and the boundary that commits what `context_edit` queued before the next model call. */
 export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: RequestLedger = { last: null }, discussions: RemovedDiscussions = NO_DISCUSSIONS): ExtensionFactory {
@@ -818,9 +818,8 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			label: "Edit context",
 			exposure: "model-only",
 			description:
-				`Free context space: drop an earlier reply with its tool results, replace a tool result with a shorter text, or fold a block of a user message into your summary (the rest stays word for word; context_read reads the original back). A user message is never dropped or replaced, and your latest reply cannot be edited. A text is at most ${MAX_REPLACEMENT_CHARS} characters and shorter than what it stands for; a foldable block has ${MIN_BLOCK_TOKENS} tokens or more. Valid edits go in even when others are refused. They take effect from your next call; the user's history is kept.`,
+				`Free context space: drop an earlier reply with its tool results, replace a tool result with a shorter text, or fold a block of a user message into your summary (the rest stays word for word; context_read reads the original back). A user message is never dropped or replaced, and your latest reply cannot be edited. A text is at most ${MAX_REPLACEMENT_CHARS} characters and shorter than what it stands for; a foldable block has ${MIN_BLOCK_TOKENS} tokens or more. Valid edits go in even when others are refused. They take effect from your next call; the user's history is kept. Use it only on entries you no longer need word for word, and send all your edits in one call: fold every block of a message you are done with together, since each fold re-sends that message.`,
 			promptSnippet: "Drop or shorten earlier replies and tool results, or fold big blocks in user messages, to free context",
-			promptGuidelines: ["Use context_edit only on entries you no longer need word for word, and send all your edits in one call: fold every block of a message you are done with together, since each fold re-sends that message."],
 			parameters: {
 				type: "object",
 				properties: {
@@ -872,9 +871,8 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			label: "Fold a finished topic",
 			exposure: "model-only",
 			description:
-				`Fold a finished topic into one summary in your context: whole turns, from the user message \`from\` to the end of the turn \`to\` starts, both listed by context_list. Say what was done, decided and is still open, each in at most ${MAX_TOPIC_SECTION_CHARS} characters (about 300 words), at least one of them; all of it must be shorter than the topic. Skills you loaded stay: skill_unload first what you no longer follow. The user's history is kept, and context_read reads any folded message back. It re-sends everything after \`from\` once, so do it in the same cleanup pass as your other edits.`,
+				`Fold a finished topic into one summary in your context: whole turns, from the user message \`from\` to the end of the turn \`to\` starts, both listed by context_list. Say what was done, decided and is still open, each in at most ${MAX_TOPIC_SECTION_CHARS} characters (about 300 words), at least one of them; all of it must be shorter than the topic. Skills you loaded stay: skill_unload first what you no longer follow. The user's history is kept, and context_read reads any folded message back. It re-sends everything after \`from\` once, so do it in the same cleanup pass as your other edits. Fold only a topic you have finished, keep every user instruction that still applies, and keep working from the summary instead of redoing what it says is done.`,
 			promptSnippet: "Fold a finished topic into one summary of what was done, decided and still open",
-			promptGuidelines: ["Fold only a topic you have finished, keep every user instruction that still applies, and keep working from the summary instead of redoing what it says is done."],
 			parameters: {
 				type: "object",
 				properties: {
