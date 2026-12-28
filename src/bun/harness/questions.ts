@@ -59,7 +59,7 @@ interface Entry extends OpenQuestion {
 
 /** What the records say, before it is shown. */
 interface QuestionFold {
-	entries: Map<string, Entry>;
+	entries: Map<string, Readonly<Entry>>;
 	told: Set<string>;
 	dropped: Set<string>;
 }
@@ -78,8 +78,8 @@ export function questionState(records: readonly LedgerRecord[]): QuestionState {
 /** `records` after `base`, which stays as it is: an entry of it is copied before it changes. */
 function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord[]): QuestionFold {
 	const unreached = new Set(records.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
-	const entries = new Map<string, Entry>(base?.entries);
-	const writable = (entry: Entry): Entry => {
+	const entries = new Map<string, Readonly<Entry>>(base?.entries);
+	const writable = (entry: Readonly<Entry>): Entry => {
 		if (base?.entries.get(entry.id) !== entry) return entry;
 		const copy = { ...entry };
 		entries.set(copy.id, copy);
@@ -106,11 +106,13 @@ function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord
 			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}), ...(record.priority ? { priority: record.priority } : {}), ...(record.waits ? { waits: record.waits } : {}), ...(record.coordinator ? { coordinator: record.coordinator } : {}) });
 		} else if (record.type === "question-fronted") {
 			const entry = entries.get(record.id);
-			if (entry?.coordinator) entry.coordinator = { ...entry.coordinator, asked: record.asked };
+			if (entry?.coordinator) writable(entry).coordinator = { ...entry.coordinator, asked: record.asked };
 		} else if (record.type === "question-passed") {
-			const entry = entries.get(record.id);
-			if (!entry?.coordinator) continue;
-			entry.passed = { why: record.why, projectId: entry.coordinator.projectId, seq: entry.coordinator.seq };
+			const found = entries.get(record.id);
+			if (!found?.coordinator) continue;
+			const { projectId, seq } = found.coordinator;
+			const entry = writable(found);
+			entry.passed = { why: record.why, projectId, seq };
 			delete entry.coordinator;
 		} else if (record.type === "question-notice") {
 			const entry = entries.get(record.id);

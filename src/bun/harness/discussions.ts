@@ -167,7 +167,7 @@ interface ThreadFold {
 
 /** What a fold of threads holds between records. */
 interface ThreadState {
-	threads: Map<string, DiscussionThread>;
+	threads: Map<string, Readonly<DiscussionThread>>;
 	merged: Map<string, string>;
 	/** `next` given without a text, by topic: the next chat reply copied into it takes it. */
 	pending: Map<string, TopicTurn>;
@@ -210,7 +210,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 	const returned = new Set(records.flatMap((record) => (record.type === "steers-returned" ? record.inbox.map((inbox) => `${record.runId} ${inbox}`) : [])));
 	const dropped = new Set(base?.dropped);
 	for (const record of records) if (record.type === "run-start" && !unreached.has(record.runId)) for (const id of record.droppedDiscussions ?? []) dropped.add(id);
-	const threads = new Map<string, DiscussionThread>(base?.threads);
+	const threads = new Map<string, Readonly<DiscussionThread>>(base?.threads);
 	const merged = new Map<string, string>(base?.merged);
 	const resolve = (id: string) => resolveIn(merged, id);
 	const pending = new Map<string, TopicTurn>(base?.pending);

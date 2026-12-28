@@ -14,6 +14,10 @@ function seeded(seed: number): () => number {
 	};
 }
 
+const stamped = (record: object, index: number) => ({ ...record, at: new Date(Date.UTC(2026, 11, 25) + index * 1_000).toISOString() }) as LedgerRecord;
+/** Who has a task's question before the user does. */
+const holder = { projectId: "p1", taskId: "t1", seq: 3, title: "Coordinator", until: "2027-01-01T00:00:00.000Z" };
+
 /** A ledger that grows as a conversation does: references mostly name what is there, runs mostly the newest one. */
 function ledger(seed: number, length: number): LedgerRecord[] {
 	const random = seeded(seed);
@@ -76,7 +80,9 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 		() => ({ type: "steer", runId: run(), inbox: fresh(steers, "in"), ...maybe(0.7, { topic: { id: chance(0.5) ? fresh(topics, "d") : topic(), text: words(), ...wording() } }) }),
 		() => ({ type: "steers-returned", runId: run(), inbox: [pick(steers)] }),
 		() => ({ type: "input-requeued", runId: run() }),
-		() => ({ type: "question-asked", runId: run(), id: chance(0.9) ? fresh(questions, "q") : pick(questions), toolCallId: `c-${made}`, question: "Open the PR?", options: ["Yes"], ...maybe(0.6, { topicId: topic() }), ...maybe(0.3, { deadline: "2027-01-01T00:00:00.000Z" }) }),
+		() => ({ type: "question-asked", runId: run(), id: chance(0.9) ? fresh(questions, "q") : pick(questions), toolCallId: `c-${made}`, question: "Open the PR?", options: ["Yes"], ...maybe(0.6, { topicId: topic() }), ...maybe(0.3, { deadline: "2027-01-01T00:00:00.000Z" }), ...maybe(0.4, { coordinator: holder }) }),
+		() => ({ type: "question-fronted", id: pick(questions), asked: pick(questions) }),
+		() => ({ type: "question-passed", id: pick(questions), why: pick(["late", "gone", "returned"]) }),
 		() => ({ type: "question-answered", id: pick(questions), text: words(), notice: fresh(notices, "n"), ...maybe(0.2, { fromChat: true }), ...maybe(0.3, { quotedFrom: pick(said).messageId }) }),
 		() => ({ type: "question-closed", id: pick(questions), by: pick(["user", "agent"]), ...maybe(0.7, { notice: fresh(notices, "n") }) }),
 		() => ({ type: "question-timeout", id: pick(questions), notice: fresh(notices, "n") }),
@@ -107,7 +113,7 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 	];
 	for (let index = 0; index < length; index++) {
 		const record = index ? pick(makers)() : start();
-		records.push({ ...record, at: new Date(Date.UTC(2026, 11, 25) + index * 1_000).toISOString() } as LedgerRecord);
+		records.push(stamped(record, index));
 	}
 	return records;
 }
@@ -123,20 +129,30 @@ function read(records: readonly LedgerRecord[], lives: readonly DiscussionLive[]
 	return { questions: questionState(records), threads: discussionThreads(records), notices: discussionNotices(records), shown: lives.map((live) => shownDiscussions(records, live, true)) };
 }
 
-/** A question an old dev3 left on a run that a later one followed: random seeds do not surely hold this. */
-const oldQuestion = [
-	{ type: "run-start", runId: "r1", at: "2026-12-25T00:00:00.000Z", pid: 1, instance: "i" },
-	{ type: "run-end", runId: "r1", at: "2026-12-25T00:00:01.000Z", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "c-1", question: "Older?", options: [] } },
-	{ type: "run-start", runId: "r2", at: "2026-12-25T00:00:02.000Z", pid: 1, instance: "i" },
-] as LedgerRecord[];
+const runStart = (runId: string) => ({ type: "run-start", runId, pid: 1, instance: "i" });
+const asked = (id: string, more: object = {}) => ({ type: "question-asked", id, toolCallId: id, question: "Open the PR?", options: ["Yes"], ...more });
+
+/** What random seeds do not surely hold. */
+const cases: object[][] = [
+	// A question an old dev3 left on a run that a later one followed: nothing before the newest run is kept.
+	[runStart("r1"), { type: "run-end", runId: "r1", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "c-1", question: "Older?", options: [] } }, runStart("r2")],
+	// An older run's steer goes back to the queue: its topic was never opened.
+	[runStart("r1"), { type: "steer", runId: "r1", inbox: "in-1", topic: { id: "d-1", text: "ship it" } }, runStart("r2"), { type: "steers-returned", runId: "r1", inbox: ["in-1"] }],
+	// An old dev3's dismissal of a question that has a record of its own: that record still wins.
+	[runStart("r1"), asked("c-1"), runStart("r2"), { type: "question-dismissed", toolCallId: "c-1", question: "Open the PR?" }],
+	// The coordinator's questions move in a later run: the state kept from before it stays as it was.
+	[runStart("r1"), asked("q-1", { coordinator: holder }), asked("q-2", { coordinator: holder }), runStart("r2"), { type: "question-fronted", id: "q-1", asked: "q-3" }, { type: "question-passed", id: "q-2", why: "late" }],
+];
+const fixed = cases.map((records) => records.map(stamped));
 
 describe("folding a ledger from the state before its newest run", () => {
-	it("reads as a full replay does as the ledger grows, and leaves earlier results alone", () => {
-		const ledgers = [oldQuestion, ...Array.from({ length: 40 }, (_, index) => ledger(index + 1, 60))];
-		for (const [seed, all] of ledgers.entries()) {
+	it("reads as a full replay does as the ledger grows, and leaves earlier results and states alone", () => {
+		const ledgers = [...fixed, ...Array.from({ length: 40 }, (_, index) => ledger(index + 1, 60))];
+		for (const [index, all] of ledgers.entries()) {
+			const seed = index - fixed.length + 1;
 			// Some are read only now and then, so that several runs start between two reads.
-			const stride = seed % 4 === 1 ? 12 : 1;
-			let earlier: { result: unknown; copy: unknown } | null = null;
+			const stride = seed > 0 && seed % 4 === 1 ? 12 : 1;
+			let earlier: { result: unknown; copy: unknown; lives: DiscussionLive[] } | null = null;
 			for (let step = stride; step <= all.length; step += stride) {
 				const records = all.slice(0, step);
 				const where = `seed ${seed} step ${step}`;
@@ -150,11 +166,14 @@ describe("folding a ledger from the state before its newest run", () => {
 				const result = read(records, lives);
 				expect(result, `${where}: differs from a full replay`).toEqual(read(replayed(records), lives));
 				if (earlier) expect(earlier.result, `${where}: changed the result before it`).toEqual(earlier.copy);
-				earlier = { result, copy: structuredClone(result) };
+				const copy = structuredClone(result);
 				const steered = records.flatMap((record) => (record.type === "steer" && record.topic ? [record.inbox] : []));
 				const unheard = (inbox: string) => inbox === steered[step % steered.length];
 				const hidden = read(withoutSteerTopics([...records], unheard), lives);
 				expect(hidden, `${where}: differs with a steer hidden`).toEqual(read(replayed(withoutSteerTopics(records, unheard)), lives));
+				// A new array of the step before reads from the kept state, which the reads above must have left alone.
+				if (earlier) expect(read(all.slice(0, step - stride), earlier.lives), `${where}: changed the kept state`).toEqual(earlier.copy);
+				earlier = { result, copy, lives };
 			}
 		}
 	}, 60_000);

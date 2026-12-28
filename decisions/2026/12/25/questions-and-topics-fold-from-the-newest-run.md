@@ -12,7 +12,7 @@
 - **What reaches further back is folded from the start:** an end, a steer or returned steers of an older run, words that went back to the queue, an edit that drops questions or discussions, and question records of old dev3 versions. There is one fold function; only the state it begins with differs.
 - **The state is found by record objects, not by a place in the file.** It hangs on the parsed first record of the conversation and holds the `run-start` it stops before. The reader keeps those objects while the file only grows, so a restart, an eviction or a rewritten file loses the state and the next read folds everything. No offset has to be checked, and nothing is written to disk.
 - **One state per conversation.** One per run would grow with the chat's age twice over.
-- **A fold copies what it changes.** Results are shared between callers and between folds.
+- **A fold copies what it changes.** Results are shared between callers and between folds. Kept entries and threads are typed `Readonly` one level deep, so their own fields change through `writable`; the type does not cover their messages or other nested objects.
 - **Whose turn a topic is stays out of the state.** It depends on the running turn, on retries and on a later run that shows a crashed one is over, so a view works it out each time.
 
 ## Risks
