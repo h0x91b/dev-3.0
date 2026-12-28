@@ -58,6 +58,13 @@ function refuseMissingTool(cmd: string[]): void {
 	if (isApplePlaceholder(cmd[0])) throw new Error(`${cmd[0]} needs Apple's developer tools`);
 }
 
+/** What a start needs, worked out here and carried out by `spawn-thread.ts`. */
+export function spawnOrder(cmd: string[], opts?: { cwd?: string; env?: Record<string, string | undefined> }): { cmd: string[]; cwd: string; env: Record<string, string | undefined> } {
+	refuseMissingTool(cmd);
+	const { cwd, env } = withDefaults(opts);
+	return { cmd: qaScopedCommand(cmd), cwd, env };
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spawn(cmd: string[], opts?: any) {
 	refuseMissingTool(cmd);

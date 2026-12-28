@@ -27,7 +27,7 @@ import {
 	selectTmuxBinary,
 	tmuxVersionMismatch,
 } from "./binary";
-import { type BoundedRunResult, type SpawnBounds, runBounded } from "./bounded-spawn";
+import { type BoundedOutcome, type BoundedRunResult, type SpawnBounds, runBounded, runBoundedRead } from "./bounded-spawn";
 import type { TmuxCustomLayout } from "../../shared/main-half-layout";
 import type { TmuxServerVersionSkew } from "../../shared/types";
 import { DEFAULT_TMUX_SOCKET } from "./constants";
@@ -118,6 +118,14 @@ const DEFAULT_RUN_TIMEOUT_MS = 10_000;
 
 type RunResult = BoundedRunResult;
 
+const READ_COMMANDS = new Set(["has-session", "list-sessions", "list-windows", "list-panes", "list-clients", "show-options", "show-hooks", "show-environment"]);
+
+/** Reads change nothing on the server, so they may start in a thread. A chain can hold anything and never counts. */
+function onlyReads(args: string[]): boolean {
+	if (args.some((arg) => arg.endsWith(";"))) return false;
+	return READ_COMMANDS.has(args[0]!) || ((args[0] === "display-message" || args[0] === "capture-pane") && args.includes("-p"));
+}
+
 /**
  * tmux given `-c <dir that does not exist>` exits 0 and starts the pane in
  * `$HOME`. Every task launcher checks its worktree first; this is the backstop
@@ -200,15 +208,17 @@ export class TmuxClient {
 	}
 
 	private async run(socket: string | undefined, args: string[], bounds?: SpawnBounds): Promise<RunResult> {
-		let proc: SpawnedProcess;
+		const argv = this.argv(socket, args);
+		const start = (): SpawnedProcess => this.spawnFn(argv, { stdout: "pipe", stderr: "pipe" });
+		const timeoutMs = bounds?.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
+		let outcome: BoundedOutcome;
 		try {
-			proc = this.spawnFn(this.argv(socket, args), { stdout: "pipe", stderr: "pipe" });
+			outcome = this.spawnFn === defaultSpawn && onlyReads(args)
+				? await runBoundedRead(argv, {}, { ...bounds, timeoutMs }, start)
+				: await runBounded(start(), { ...bounds, timeoutMs });
 		} catch (err) {
 			throw new TmuxSpawnError(getTmuxBinary(), err);
 		}
-
-		const timeoutMs = bounds?.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
-		const outcome = await runBounded(proc, { ...bounds, timeoutMs });
 		if (outcome.kind === "done") return outcome.value;
 		throw new TmuxTimeoutError(args, timeoutMs, outcome.confirmed);
 	}
