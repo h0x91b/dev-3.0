@@ -51,7 +51,7 @@ describe("folding a finished topic (request 2)", () => {
 			"Done: Found and fixed the login bug: the session cookie expired at once (auth.ts).",
 			"Decided: Keep cookies HttpOnly.",
 			"Still open: nothing",
-			"[The user's instructions from that topic that still apply, word for word:]",
+			"[The user's messages kept word for word:]",
 			"[User message t1:]",
 			"Find why login fails. Never touch the migrations folder.",
 			"[End of folded topic]",
@@ -59,6 +59,29 @@ describe("folding a finished topic (request 2)", () => {
 		expect(result[result.length - 1]).toMatchObject({ type: "custom", data: { kind: "topic", from: "t1", keep: ["t1"], userMessages: 2 } });
 		// t3, the current turn and everything else get no edit at all.
 		expect(edits.some((draft) => ["t3", "a5", "t4", "a6"].includes(draft.targetId))).toBe(false);
+	});
+
+	it("folds a folded topic again into a shorter one, and an instruction named in keep comes back from the original", () => {
+		const first = drafts(planTopicFold(history(), [], { ...fold, keep: ["t1", "t2"] }));
+		const stored = history().map((entry): ContextProjectedEntry => {
+			const edit = first.find((draft) => draft.type === "context_edit" && draft.targetId === entry.sourceEntry.id);
+			if (edit?.type !== "context_edit") return entry;
+			return { ...entry, messages: edit.replacement ? [{ role: "user", content: edit.replacement.content }] : [] };
+		});
+		const records = first.map((draft, index): ContextProjectedEntry => ({
+			sourceEntry: draft.type === "custom" ? { id: `f${index}`, ...draft } : { id: `f${index}`, ...draft },
+			messages: [],
+		}));
+		const again = (keep: string[]) => {
+			const plan = planTopicFold([...stored, ...records], [], { from: "t1", to: "t1", done: "Login fixed.", keep });
+			const carrier = drafts(plan).flatMap((draft) => (draft.type === "context_edit" && draft.targetId === "t1" ? [String(draft.replacement?.content)] : []))[0];
+			return { carrier, notes: plan.notes.join() };
+		};
+		// t2 was folded away, t1 now carries the summary: both are only in the stored originals.
+		expect(again(["t2"]).carrier).toContain("\nFix it.\n");
+		expect(again(["t2"]).notes).toContain("[t1]");
+		expect(again(["t1"]).carrier).toContain("\nFind why login fails. Never touch the migrations folder.\n");
+		expect(again([]).carrier).not.toContain("migrations");
 	});
 
 	it("refuses what is not a finished, closed range of whole turns", () => {

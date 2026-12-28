@@ -1,0 +1,1 @@
+When dev3 Agent cleans up its context, it keeps the last two hours and everything unfinished word for word and sums up older, finished talk with your decisions and standing rules. A summary that carried many old messages can be made shorter again, an instruction you gave is no longer lost when that happens, and every original can still be read back.
