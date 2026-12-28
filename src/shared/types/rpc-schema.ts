@@ -1,4 +1,5 @@
 import type { HarnessImageGenView } from "../image-gen";
+import type { AttentionWords } from "../attention-reasons";
 import type { AnswerLevelEdit, KnowledgeLevel, UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AgentLossNotice } from "../agent-loss";
@@ -40,6 +41,7 @@ import type { CoordinatorAutonomyView, DecisionKind } from "../coordinator-auton
 import type { TaskPriority } from "./task-priority";
 import type { AwsProfileList } from "../aws-profiles";
 import type { BedrockAccount } from "../bedrock-accounts";
+import type { AwsSignInState } from "../aws-sign-in";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessContextManifest } from "../harness-context";
@@ -61,7 +63,7 @@ import type { ExternalApp, FilePreviewResult, GlobalSettings, NativeTerminalAvai
 import type { ModelCatalogView, ModelSidecarStatus, PxpipeProxyStatus } from "./model-routing";
 import type { ClaudeModStatus } from "./claude-mods";
 import type { FinishedTaskDetail } from "../finished-task-cards";
-import type { AutoConfigureResult, BoardCopyFailureReason, BoardCopyOffer, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GitInitOffer, Project, ProjectSettingsUpdate, PrResolveFailureReason, ShellAvailability, ShellPromptPreview } from "./project";
+import type { AddProjectFailure, AutoConfigureResult, BoardCopyFailureReason, BoardCopyOffer, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, FirstVersionPlanResult, GitInitOffer, Project, ProjectSettingsUpdate, PrResolveFailureReason, ShellAvailability, ShellPromptPreview } from "./project";
 import type { CustomColumn, Label } from "./labels-columns";
 import type { Space, SpacesFile } from "./spaces";
 import type { BoardFilterState } from "../board-filter-state";
@@ -89,6 +91,8 @@ import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explo
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 import type { MessageOfferView } from "../message-offers";
+import type { CoordinatorJob, GivenJob } from "../coordinator-jobs";
+import type { TaskApproval } from "../task-approvals";
 import type { WaitingCard, WaitingCardKind } from "../waiting-cards";
 import type { PermissionCardView, PermissionDecision } from "../permission-requests";
 import type { KindSaved, SubagentKindInput, SubagentKindList, SubagentKindProposal } from "../harness-subagent-kinds";
@@ -435,9 +439,7 @@ export type AppRPCSchema = {
 				/** `autoConfigure` writes detected settings to `.dev3/config.local.json`; `autoConfigured` reports the outcome.
 				 *  `gitWorkflow: false` adds the folder with the git workflow off, git repository or not. */
 				params: { path: string; name?: string; autoConfigure?: boolean; gitWorkflow?: boolean; boardCopy?: boolean };
-				/** `gitInit` is set when the folder could be made a repo in place (needs the user's confirmation).
-				 *  `notGitRepo` marks the refusal that `gitWorkflow: false` would lift. */
-				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string; gitInit?: GitInitOffer; notGitRepo?: true };
+				response: { ok: true; project: Project; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | AddProjectFailure;
 			};
 			cloneAndAddProject: {
 				params: { url: string; baseDir: string; repoName?: string; progressId?: string; autoConfigure?: boolean; boardCopy?: boolean };
@@ -448,9 +450,14 @@ export type AppRPCSchema = {
 				response: { ok: true; path: string } | { ok: false; error: string };
 			};
 			initAndAddProject: {
-				/** `initNonEmpty`: the user confirmed initializing a folder that already has files. */
-				params: { path: string; name?: string; initNonEmpty?: boolean; autoConfigure?: boolean; boardCopy?: boolean };
-				response: { ok: true; project: Project; gitInit?: GitInitOffer; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | { ok: false; error: string; gitInit?: GitInitOffer };
+				/** `initNonEmpty`: the user confirmed initializing a folder that already has files.
+				 *  `firstVersionPlanId`: the first commit also holds the files of that plan. */
+				params: { path: string; name?: string; initNonEmpty?: boolean; firstVersionPlanId?: string; autoConfigure?: boolean; boardCopy?: boolean };
+				response: { ok: true; project: Project; gitInit?: GitInitOffer; autoConfigured?: AutoConfigureResult; boardCopyOffer?: BoardCopyOffer; storageKeptHome?: true; claudeFolder?: ClaudeFolderNotice } | AddProjectFailure;
+			};
+			planFirstVersion: {
+				params: { path: string };
+				response: FirstVersionPlanResult;
 			};
 			/**
 			 * Restore an EMPTY board from the copy in its project folder (`.dev3/board/`).
@@ -1011,6 +1018,30 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; offerId: string };
 				response: void;
 			};
+			/** The jobs the user gave this coordinator, oldest first; null: not a coordinator's chat. */
+			getCoordinatorJobs: {
+				params: { taskId: string; projectId: string };
+				response: CoordinatorJob[] | null;
+			};
+			/** Runs `ask` as a task below the folder's coordinator, opened when there is none. `start` false leaves it to the card's Start. */
+			giveCoordinatorJob: {
+				params: { projectId: string; ask: string; coordinatorTitle: string; start: boolean };
+				response: GivenJob;
+			};
+			/** Its result is on the user's screen: it no longer calls them. */
+			seeCoordinatorJob: {
+				params: { taskId: string; projectId: string };
+				response: void;
+			};
+			startCoordinatorJob: {
+				params: { taskId: string; projectId: string };
+				response: void;
+			};
+			/** Permission questions of the dev3 Agent tasks below this coordinator, oldest first; null: not a coordinator's chat. */
+			getTaskApprovals: {
+				params: { taskId: string; projectId: string };
+				response: TaskApproval[] | null;
+			};
 			/** The cards of one kind in this chat that wait for the user's click, most urgent first. */
 			getWaitingCards: {
 				params: { taskId: string; projectId: string; kind: WaitingCardKind };
@@ -1501,6 +1532,20 @@ export type AppRPCSchema = {
 			retryHarnessTurn: {
 				params: { taskId: string; projectId: string; runId: string; model?: HarnessModelRef };
 				response: { retried: boolean };
+			};
+			/** The AWS sign-in a failed reply waits for; null when none runs. All three refuse a run that is not the chat's newest or failed otherwise. */
+			getAwsSignIn: {
+				params: { taskId: string; projectId: string; runId: string };
+				response: AwsSignInState | null;
+			};
+			/** `onHost`: the page opens on the computer dev3 runs on; otherwise a link and a code for any device. */
+			startAwsSignIn: {
+				params: { taskId: string; projectId: string; runId: string; onHost: boolean };
+				response: AwsSignInState | null;
+			};
+			cancelAwsSignIn: {
+				params: { taskId: string; projectId: string; runId: string };
+				response: null;
 			};
 			/** The user's Stop trying on a reply dev3 would retry later. False once a try began. */
 			stopHarnessRetry: {
@@ -2010,7 +2055,8 @@ export type AppRPCSchema = {
 			};
 			checkGhAvailable: {
 				params: void;
-				response: { available: boolean; notInstalled: boolean };
+				/** `needed` is false, and `gh` is not asked at all, while no project lives on GitHub. */
+				response: { available: boolean; notInstalled: boolean; needed: boolean };
 			};
 			setCustomBinaryPath: {
 				params: { requirementId: string; path: string };
@@ -2997,6 +3043,8 @@ export type AppRPCSchema = {
 				params: { projectId: string | null; taskId: string | null };
 				response: void;
 			};
+			/** The app window's language, as the phrases a system notification needs; null for the host's own English. */
+			setAttentionWords: { params: { words: AttentionWords | null }; response: void };
 			getAutoHibernateSuggestion: { params: {}; response: AutoHibernateSuggestion | null };
 			presentAutoHibernateSuggestion: { params: { id: string }; response: void };
 			respondAutoHibernateSuggestion: {
@@ -3159,6 +3207,8 @@ export type AppRPCSchema = {
 			permissionCardChanged: { taskId: string; projectId: string; cardId: string };
 			harnessSignInChanged: HarnessSignInState;
 			harnessAccountsChanged: Record<string, never>;
+			/** An AWS sign-in moved on: a card that shows one reads it again. */
+			awsSignInChanged: Record<string, never>;
 			/** A dev3 account's own limits were read, or it was turned away over them. */
 			harnessUsageChanged: { accountId: string };
 			/** Token limits of dev3 chats were saved: open chats follow at once. */

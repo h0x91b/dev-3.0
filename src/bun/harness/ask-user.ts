@@ -4,8 +4,9 @@
  * validates the call, asks the host and writes what the model reads.
  * decisions/2026/12/22/ask-user-async-by-default.md
  */
-import type { HarnessQuestionItem } from "../../shared/harness-conversation";
+import type { HarnessAnswerBy, HarnessQuestionItem } from "../../shared/harness-conversation";
 import { ALL_PRIORITIES, DEFAULT_PRIORITY, normalizePriority, priorityRank, type TaskPriority } from "../../shared/types/task-priority";
+import { answeredBy } from "./coordinated-questions";
 import type { ExtensionFactory } from "./turn";
 
 export const ASK_USER_TOOL = "ask_user";
@@ -32,6 +33,10 @@ export const LEGACY_ASK_USER_BATCH_REASON =
 export type HarnessAskCall =
 	| {
 			action: "ask"; toolCallId: string; question: string; options: string[]; wait: boolean; items?: HarnessQuestionItem[]; pictures?: string[]; priority?: TaskPriority; waits?: string;
+			/** Reserved to the user, whoever leads the task. */
+			onlyUser?: true;
+			/** A coordinator's: the question of a task under it that this one is about. */
+			taskQuestionId?: string;
 			/** A coordinator's question: its topic, what to know first, what each option leads to and the advised one's index. */
 			topicId?: string; task?: number; context?: string; consequences?: string[]; recommended?: number;
 	  }
@@ -40,8 +45,8 @@ export type HarnessAskCall =
 /** `notice` names the record the reply carries: once pi stored it in the tool's result, dev3 never sends it again. */
 export type HarnessAskReply =
 	/** `repeated`: the same question was already open, so nothing new was asked and nothing waits. */
-	| { ok: true; status: "pending"; questionId: string; repeated?: true }
-	| { ok: true; status: "answered"; questionId: string; notice: string; answer: string }
+	| { ok: true; status: "pending"; questionId: string; repeated?: true; /** The coordinator that has it before the user. */ coordinator?: number }
+	| { ok: true; status: "answered"; questionId: string; notice: string; answer: string; by?: HarnessAnswerBy }
 	| { ok: true; status: "dismissed"; questionId: string; notice: string }
 	| { ok: true; status: "timeout"; questionId: string; notice: string; idleSeconds?: number }
 	| { ok: true; status: "withdrawn"; questionId: string }
@@ -57,15 +62,16 @@ export function idleText(idleSeconds: number | null | undefined): string {
 }
 
 export function timeoutText(questionId: string, idleSeconds?: number | null): string {
-	return `Unanswered timeout: the user did not answer question ${questionId} within 5 minutes, and dev3 no longer waits. ${NOT_CONSENT}.${idleText(idleSeconds)} The question stays open: if they answer later, a message naming ${questionId} brings the answer. Do not ask it again. Go on with what does not depend on it, or end your turn.`;
+	return `Unanswered timeout: nobody answered question ${questionId} within 5 minutes, and dev3 no longer waits. ${NOT_CONSENT}.${idleText(idleSeconds)} The question stays open: if an answer comes later, a message naming ${questionId} brings it. Do not ask it again. Go on with what does not depend on it, or end your turn.`;
 }
 
 function replyText(reply: Extract<HarnessAskReply, { ok: true }>, topics: boolean): string {
 	const id = reply.questionId;
-	if (reply.status === "answered") return `The user answered question ${id}:\n\n${reply.answer}`;
+	if (reply.status === "answered") return `${reply.by && reply.by.words !== "asked" ? "Your coordinator" : "The user"} answered question ${id}:\n\n${reply.by ? answeredBy(reply.by, reply.answer) : reply.answer}`;
 	if (reply.status === "dismissed") return `The user dismissed question ${id} without answering it. No answer is coming. ${NOT_CONSENT}.`;
 	if (reply.status === "timeout") return timeoutText(id, reply.idleSeconds);
 	if (reply.status === "withdrawn") return `Withdrawn: question ${id} is closed and the user sees your reason. No answer is coming; go on without one.`;
+	if (reply.coordinator) return `Asked: question ${id} went to your coordinator (seq:${reply.coordinator}), who answers it or asks the user; the user sees it on this task too. No answer yet, and silence is never permission or a refusal. Go on with everything that does not depend on it. The answer comes by itself as a message naming ${id}: do not write to the coordinator about it. When nothing independent is left, end your turn: the answer starts a new one.`;
 	const state = reply.repeated ? `Already asked: this question is open as ${id}` : `Asked: question ${id} is pending, shown to the user`;
 	return `${state}. No answer yet, and silence is never permission or a refusal. Go on with everything that does not depend on it. The answer comes as a message naming ${id}; ${topics ? "the user's words elsewhere count only once you record them with settle_question" : "any other message is not the answer"}. When nothing independent is left, end your turn: the answer starts a new one.`;
 }
@@ -91,6 +97,8 @@ interface AskUserParams {
 	context?: string;
 	consequences?: string[];
 	recommended?: string;
+	onlyUser?: boolean;
+	taskQuestionId?: string;
 }
 
 const cleanOptions = (options: readonly unknown[] | undefined): string[] =>
@@ -138,7 +146,7 @@ function optionPictures(params: AskUserParams, options: string[]): string[] | un
 }
 
 /** What a coordinator adds to a question; refused rather than cut, so the user never reads half a consequence. */
-function topicFields(params: AskUserParams, options: string[]): Pick<Extract<HarnessAskCall, { action: "ask" }>, "topicId" | "task" | "context" | "consequences" | "recommended"> {
+function topicFields(params: AskUserParams, options: string[]): Pick<Extract<HarnessAskCall, { action: "ask" }>, "topicId" | "task" | "context" | "consequences"> {
 	const context = (params.context ?? "").trim();
 	if (!context) throw new Error("Not asked: context is required. Say what the task is about, what was done and why a decision is needed now");
 	if (context.length > MAX_CONTEXT_CHARS) throw new Error(`Not asked: context is limited to ${MAX_CONTEXT_CHARS} characters`);
@@ -148,11 +156,17 @@ function topicFields(params: AskUserParams, options: string[]): Pick<Extract<Har
 	if (consequences?.length && (consequences.length !== options.length || options.length !== params.options?.length || consequences.some((each) => !each || each.length > MAX_OPTION_CHARS))) {
 		throw new Error(`Not asked: consequences needs one line of at most ${MAX_OPTION_CHARS} characters for each option, in the same order`);
 	}
-	const advised = params.recommended?.trim();
-	const recommended = advised ? options.indexOf(advised.slice(0, MAX_OPTION_CHARS)) : -1;
-	if (advised && recommended < 0) throw new Error("Not asked: recommended is one of the options, word for word");
 	const topicId = params.topicId?.trim();
-	return { context, ...(topicId ? { topicId } : {}), ...(task ? { task } : {}), ...(consequences?.length ? { consequences } : {}), ...(recommended >= 0 ? { recommended } : {}) };
+	return { context, ...(topicId ? { topicId } : {}), ...(task ? { task } : {}), ...(consequences?.length ? { consequences } : {})};
+}
+
+/** The advised option's index; the reader is told of it, and nothing is picked for them. */
+function advisedOption(params: AskUserParams, options: string[]): { recommended?: number } {
+	const advised = params.recommended?.trim();
+	if (!advised) return {};
+	const recommended = options.indexOf(advised.slice(0, MAX_OPTION_CHARS));
+	if (recommended < 0) throw new Error("Not asked: recommended is one of the options, word for word");
+	return { recommended };
 }
 
 /** Rejects as soon as the turn stops: a wait never outlives the Stop button. The question itself stays open. */
@@ -182,11 +196,14 @@ const TOPIC_PARAMETERS = {
 	task: { type: "integer", minimum: 0, description: "The number of the task it is about, on this board; the card opens it. 0 when it is about none" },
 	context: { type: "string", minLength: 1, maxLength: MAX_CONTEXT_CHARS, description: "The reader has just left another task and remembers nothing about this one. Two to five sentences: what the task is about, what was done, why a decision is needed now. Explain every name they may not know. No logs, file names or history that does not change the answer." },
 	consequences: { type: "array", items: { type: "string", maxLength: MAX_OPTION_CHARS }, maxItems: MAX_ASK_USER_OPTIONS, description: "What each option leads to, one line per option, in the same order" },
-	recommended: { type: "string", description: "The option you advise, word for word: marked for the user, never picked for them" },
 } as const;
+const ADVISED_PARAMETER = { recommended: { type: "string", description: "The option you advise, word for word: marked for the user, never picked for them" } } as const;
+/** Whoever leads the task, these are asked of the user. */
+const ONLY_USER_PARAMETER = { onlyUser: { type: "boolean", description: "true: only the user may answer. For money, deleting data, a release, access or secrets, other people's PRs, anything hard to undo, and what they said to ask them. Without it a task under a coordinator is answered by the coordinator where it can" } } as const;
+const TASK_QUESTION_PARAMETER = { taskQuestionId: { type: "string", minLength: 1, description: "The question (q-…) of a task you lead that this asks the user: the answer goes back to that task by itself. Name the task in the question and keep its priority" } } as const;
 
 /** `topics`: a coordinator's chat, whose questions carry their context and belong to a topic. */
-export function askUserExtension(host: (call: HarnessAskCall) => Promise<HarnessAskReply>, { topics = false }: { topics?: boolean } = {}): ExtensionFactory {
+export function askUserExtension(host: (call: HarnessAskCall) => Promise<HarnessAskReply>, { topics = false, coordinator = false }: { topics?: boolean; coordinator?: boolean } = {}): ExtensionFactory {
 	const result = (reply: HarnessAskReply) => {
 		if (!reply.ok) throw new Error(reply.error);
 		return { content: [{ type: "text" as const, text: replyText(reply, topics) }], details: { questionId: reply.questionId, status: reply.status, ...("notice" in reply ? { notice: reply.notice } : {}) } };
@@ -232,7 +249,9 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 					},
 					async: { type: "boolean", description: "Omit or true: return at once and go on working. false: wait up to 5 minutes for the answer" },
 					...PRIORITY_PARAMETERS,
+					...ADVISED_PARAMETER,
 					...(topics ? TOPIC_PARAMETERS : {}),
+					...(coordinator ? TASK_QUESTION_PARAMETER : ONLY_USER_PARAMETER),
 				},
 				required: topics ? ["question", "context", "task"] : ["question"],
 				additionalProperties: false,
@@ -245,7 +264,7 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 				const options = cleanOptions(params.options);
 				const pictures = optionPictures(params, options);
 				const priority = priorityFields(params, !!items);
-				const about = topics ? topicFields(params, options) : {};
+				const about = { ...advisedOption(params, options), ...(topics ? topicFields(params, options) : {}), ...(params.onlyUser ? { onlyUser: true as const } : {}), ...(params.taskQuestionId?.trim() ? { taskQuestionId: params.taskQuestionId.trim() } : {}) };
 				return result(await untilStopped(host({ action: "ask", toolCallId, question, options, wait: params.async === false, ...(items ? { items } : {}), ...(pictures ? { pictures } : {}), ...priority, ...about }), signal));
 			},
 		});

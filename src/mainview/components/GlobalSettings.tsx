@@ -41,9 +41,21 @@ function followGrowingAnchor(element: HTMLElement): () => void {
 		for (const type of USER_SCROLL_EVENTS) window.removeEventListener(type, stop, true);
 	};
 	observer.observe(element);
+	// A row above that settles after its settings load moves this one without resizing it.
+	if (element.parentElement) observer.observe(element.parentElement);
 	const timer = window.setTimeout(stop, ANCHOR_WAIT_MS);
 	for (const type of USER_SCROLL_EVENTS) window.addEventListener(type, stop, { capture: true, passive: true });
 	return stop;
+}
+
+/** Marks the row a jump lands on: the last ones of a page cannot scroll to the top, so the place alone does not name them. */
+function flashLandedEntry(element: HTMLElement): void {
+	element.classList.remove("settings-entry-landed");
+	void element.offsetWidth;
+	element.classList.add("settings-entry-landed");
+	element.addEventListener("animationend", (event) => {
+		if (event.target === element) element.classList.remove("settings-entry-landed");
+	});
 }
 
 function GlobalSettings({
@@ -141,6 +153,7 @@ function GlobalSettings({
 			element.scrollIntoView?.({ behavior: "smooth", block: "start" });
 			stopFollowingAnchorRef.current();
 			stopFollowingAnchorRef.current = followGrowingAnchor(element);
+			flashLandedEntry(element);
 			setPendingAnchor(null);
 			detailHeadingRef.current?.focus({ preventScroll: true });
 			return true;

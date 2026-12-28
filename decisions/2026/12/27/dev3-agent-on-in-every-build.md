@@ -2,6 +2,8 @@
 
 Supersedes the channel rule of `decisions/2026/12/22/canary-dev3-agent-default.md`. Its storage rules stay.
 
+Superseded in part on 2026-12-27 by `decisions/2026/12/27/stock-default-agent-gives-way.md`: on a new installation where nobody chose a default agent, a signed-in dev3 Agent becomes it when Claude cannot run.
+
 ## Context
 Since 2026-12-22 dev3 Agent was on in Canary and off in stable. On 2026-12-27 the user decided that the next stable release has it on for everyone. A person must not have to find a switch first.
 

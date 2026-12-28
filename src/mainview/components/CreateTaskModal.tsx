@@ -1,3 +1,4 @@
+import { gitErrorText } from "../utils/gitErrorText";
 import { useState, useEffect, useRef, useCallback, useMemo, type Dispatch } from "react";
 import { forgetTaskForm, keepTaskForm, unsentTaskForm } from "../unsent-task-form";
 import { toast } from "../toast";
@@ -598,7 +599,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				onClose();
 			}
 		} catch (err) {
-			toast.error(t("kanban.failedCreate", { error: String(err) }), { projectId: project.id });
+			toast.error(t("kanban.failedCreate", { error: gitErrorText(t, err) }), { projectId: project.id });
 			setCreating(false);
 		}
 	}

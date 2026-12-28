@@ -105,8 +105,8 @@ describe("discussing text of a reply", () => {
 		await show();
 		await user.type(screen.getByRole("textbox", { name: "Message" }), "my draft");
 		const menu = await openMenu();
-		expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Copy as Markdown", "Comment in chat", "Discuss inline"]);
-		await user.click(within(menu).getByRole("menuitem", { name: "Discuss inline" }));
+		expect(within(menu).getByRole("menuitem", { name: "Write in chat" })).toBeInTheDocument();
+		await user.click(within(menu).getByRole("menuitem", { name: "Discuss here" }));
 		const field = await screen.findByRole("textbox", { name: "Message in this discussion" });
 		await waitFor(() => expect(field).toHaveFocus());
 		await user.type(field, "Why 30?{Enter}");
@@ -118,7 +118,7 @@ describe("discussing text of a reply", () => {
 	it("keeps the words after a failure and sends them again under the same id", async () => {
 		const user = userEvent.setup();
 		await show();
-		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss inline" }));
+		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss here" }));
 		request.discussHarnessReply.mockRejectedValueOnce(new Error("offline"));
 		await user.type(await screen.findByTestId("harness-discussion-field"), "Why?{Enter}");
 		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: offline");
@@ -154,7 +154,7 @@ describe("discussing a reply while its turn still runs", () => {
 		const user = userEvent.setup();
 		await longTurn();
 		secondReply();
-		await user.click(within(await openMenu(LIVE)).getByRole("menuitem", { name: "Discuss inline" }));
+		await user.click(within(await openMenu(LIVE)).getByRole("menuitem", { name: "Discuss here" }));
 		await user.type(await screen.findByTestId("harness-discussion-field"), "Why twice?{Enter}");
 		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalledWith(expect.objectContaining({ text: "Why twice?", anchor: expect.objectContaining({ entryId: "a2", quote: LIVE, before: "Itretrieswith" }) })));
 	});

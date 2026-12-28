@@ -16,7 +16,7 @@ import { dayOf } from "./failure-counts";
 import { readAutonomy } from "./harness/autonomy-store";
 import { readLedger } from "./harness/ledger";
 import { questionEvent } from "./harness/question-tally";
-import { questionState } from "./harness/questions";
+import { forUser, questionState } from "./harness/questions";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { liveStorage } from "./project-storage-live";
@@ -70,10 +70,10 @@ async function allTasks(): Promise<{ project: Project; task: Task }[]> {
 const ledgersOf = (project: Project, task: Task) =>
 	[...(isDev3Variant(task) ? [task.id] : []), ...(task.harnessChats ?? []).map((chat) => harnessConversationKey(task.id, chat.id))].map((key) => readLedger(harnessTaskDataDir(DEV3_HOME, liveStorage(project), key)));
 
-const openIn = (project: Project, task: Task): number => ledgersOf(project, task).reduce((open, records) => open + questionState(records).open.length, 0);
+const openIn = (project: Project, task: Task): number => ledgersOf(project, task).reduce((open, records) => open + forUser(questionState(records)).length, 0);
 
 const openEvents = (project: Project, task: Task): QuestionEvent[] =>
-	ledgersOf(project, task).flatMap((records) => questionState(records).open.flatMap(({ id }) => questionEvent(records, id) ?? []));
+	ledgersOf(project, task).flatMap((records) => forUser(questionState(records)).flatMap(({ id }) => questionEvent(records, id) ?? []));
 
 /** The user's own message to `task`'s agent. An answer to a question is not one. */
 export function countUserMessage(task: Pick<Task, "taskType" | "origin">, agent: MessageAgent): void {

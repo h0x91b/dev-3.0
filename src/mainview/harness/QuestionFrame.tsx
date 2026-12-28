@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactNode, type Ref, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import type { HarnessQuestion } from "../../shared/harness-conversation";
+import { formatTaskRefFor } from "../../shared/task-refs";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
@@ -8,6 +9,7 @@ import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, questionDeci
 import type { HarnessAnswerChoice, useQuestionActions } from "./question-answer";
 import { clockMinute } from "./StreamRow";
 import PriorityBadge from "../components/PriorityBadge";
+import { QuestionHolder } from "./QuestionHolder";
 import { QuestionWaits } from "./QuestionWaits";
 import { TOUCH_TARGET } from "./touch-target";
 
@@ -92,6 +94,8 @@ export function QuestionFrame({ id, question, projectId, taskId, docked = false,
 					{t("harness.questionHeading")}
 				</h4>
 				<PriorityBadge priority={question.priority} />
+				{/* A Topics card is headed by its task already. */}
+				{docked && question.about && <span className="min-w-0 truncate text-xs" data-testid="harness-question-task"><TaskRefText text={formatTaskRefFor(question.about.seq, question.about.projectId, projectId)} pathLinks={false} /></span>}
 			</div>
 			{/* A Topics card, which is not docked, already shows the context where the question was asked. */}
 			{docked && question.context && (
@@ -103,6 +107,7 @@ export function QuestionFrame({ id, question, projectId, taskId, docked = false,
 				<TaskRefText text={question.question} pathLinks={false} />
 			</p>
 			<QuestionWaits question={question} className="mt-1" />
+			<QuestionHolder question={question} />
 			{children}
 			{/* Docked, a failure shows above the pinned answers, so nothing sits under them. */}
 			{docked && failure}

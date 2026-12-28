@@ -380,6 +380,29 @@ describe("deadline races and restarts", () => {
 	});
 });
 
+describe("a dev3 conversation whose inbox is full at the deadline", () => {
+	it("keeps its reminders on disk and gets them once, as soon as there is room", async () => {
+		patch(COORD, { agentId: "builtin-dev3" });
+		(await import("../harness-visibility")).setOwnHarnessEnabled(true);
+		const { addReplyReminder } = await import("../reply-reminders");
+		for (const subject of ["first request", "second request"]) {
+			await addReplyReminder({ project: PROJECT, task: stored()[0]!, delayMs: HOUR }, { id: crypto.randomUUID(), recipient: stored()[1]!, subject, to: { target: { kind: "agent" } } });
+		}
+		const { HarnessInboxFullError } = await import("../harness/inbox");
+		const { enqueueHarnessPrompt } = await import("../rpc-handlers/harness-conversation");
+		vi.mocked(enqueueHarnessPrompt).mockImplementationOnce(async () => { throw new HarnessInboxFullError(50); });
+		await tickAt(HOUR);
+		expect(world.inbox).toHaveLength(0);
+		expect(reminders()).toHaveLength(2);
+		expect(world.toasts).toEqual([]);
+		await tickAt(HOUR + 30_000);
+		await tickAt(HOUR + 60_000);
+		expect(world.inbox).toHaveLength(1);
+		expect(world.inbox[0]).toMatchObject({ task: COORD, text: expect.stringMatching(/first request[^]*second request/) });
+		expect(reminders()).toHaveLength(0);
+	});
+});
+
 describe("a finished recipient", () => {
 	it.each(["completed", "cancelled"] as const)("leaves no reminder when it is %s, by the deadline or while the message is held; the others still arrive", async (status) => {
 		await ask({ subject: "before the deadline" });

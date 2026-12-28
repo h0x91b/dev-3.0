@@ -157,8 +157,41 @@ export interface GitInitOffer {
 	path: string;
 	mode: "init" | "first-commit";
 	placeholder: "create" | "reuse" | "keep";
-	/** Items already in the folder; they stay untracked. */
+	/** Items already in the folder. */
 	existingEntries: number;
+}
+
+export type LeftOutReason = "secret" | "large" | "dependencies" | "ignored" | "repository" | "unreadable";
+
+/** The files a first commit of a plain folder would hold, shown to the user before anything is saved. */
+export interface FirstVersionPlan {
+	/** Changes with the content of the plan, so only a list the user saw can be committed. */
+	id: string;
+	path: string;
+	/** Paths are relative to the folder, with `/`. */
+	files: { path: string; size: number }[];
+	/** `copied`: not in the commit, yet every task's copy gets it (a detected clone path). */
+	leftOut: { path: string; reason: LeftOutReason; copied?: true }[];
+	totalBytes: number;
+}
+
+export type FirstVersionPlanResult =
+	| { ok: true; plan: FirstVersionPlan }
+	| { ok: false; reason: "too-big" | "failed"; error?: string };
+
+export interface AddProjectFailure {
+	ok: false;
+	error: string;
+	/** The folder could be made a repo in place; needs the user's confirmation. */
+	gitInit?: GitInitOffer;
+	/** Git keeps none of this folder's files: `gitWorkflow: false` would lift the refusal. */
+	notGitRepo?: true;
+	/** With `notGitRepo`: the bigger repository the folder sits in. */
+	insideRepo?: string;
+	/** With `notGitRepo`: Git is not installed, so nothing is known about the folder's repository. */
+	gitMissing?: true;
+	/** The folder changed after the user saw the first-version list. */
+	planChanged?: true;
 }
 
 export interface Project {
@@ -323,6 +356,9 @@ export function taskProtocolMode(
 ): ProtocolMode {
 	return project.kind !== "virtual" && !taskUsesWorktree(project, task) ? "shared-folder" : "worktree";
 }
+
+/** What every step that needs Git answers on a machine without it. */
+export const GIT_MISSING_ERROR = "Git is not installed on this computer. Install it from https://git-scm.com, then try again";
 
 /** The refusal task creation throws when an own worktree is asked of a folder that is not a repository. */
 export const OWN_WORKTREE_NOT_A_REPO_ERROR = "The project folder is not a git repository, so a task cannot get its own worktree";

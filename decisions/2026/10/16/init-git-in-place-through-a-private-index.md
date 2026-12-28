@@ -1,5 +1,7 @@
 # Initialize Git in place through a private index
 
+Superseded in part on 2026-12-27 by `decisions/2026/12/27/plain-folder-works-directly-first.md`: from the app, the first commit also holds the files of a list the user approved.
+
 ## Context
 Issue #1976: Add Project refused a folder with files but no Git repository, and the only way out was `git init && git add -A && git commit` in a terminal. A blanket `git add -A` would commit whatever sits in that folder, `.env` files and build output included, so it cannot be what the app does on the user's behalf.
 

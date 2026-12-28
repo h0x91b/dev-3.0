@@ -1,4 +1,4 @@
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { REVIEW_CHAT_EXCERPT_LIMIT } from "../../shared/review";
 import { useLocale, useT } from "../i18n";
 import { toast } from "../toast";
@@ -66,6 +66,19 @@ function editable(target: EventTarget | null): boolean {
 	return target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
 }
 
+/** A reply with some words marked, and where the answer about them comes: beside them, or at the end of the chat. */
+function AnswerPlace({ beside, className }: { beside: boolean; className: string }) {
+	return (
+		<svg aria-hidden="true" viewBox="0 0 160 44" fill="none" strokeWidth="2.5" strokeLinecap="round" className={`h-11 w-full shrink-0 rounded bg-base/70 [@container(max-width:280px)]:h-8 [@container(max-width:280px)]:w-24 ${className}`}>
+			<path className="stroke-fg-3/50" d={beside ? "M10 8h62M10 29h48M10 37h56" : "M10 6h62M68 14h10M10 21h58"} />
+			<rect className="fill-accent/45" x="8" y={beside ? 14 : 10} width="54" height="8" rx="2" />
+			{beside && <path className="stroke-accent" strokeWidth="1.5" d="M62 18h20" />}
+			<rect className="fill-accent/20 stroke-accent" strokeWidth="1.25" {...(beside ? { x: 82, y: 6, width: 70, height: 32 } : { x: 6, y: 26, width: 148, height: 14 })} rx="4" />
+			<path className="stroke-fg" d={beside ? "M90 14h34M90 22h52M90 30h42" : "M14 33h96"} />
+		</svg>
+	);
+}
+
 interface UseChatTextMenuOptions {
 	taskId: string;
 	scrollRef: RefObject<HTMLDivElement | null>;
@@ -78,7 +91,7 @@ const replyOf = (range: Range): Element | null => (range.startContainer instance
 const inStoredReply = (range: Range): boolean => !!replyOf(range)?.hasAttribute(REPLY_ENTRY_ATTR);
 
 /**
- * One menu for the conversation's text — Copy, Copy as Markdown, Comment in chat, Discuss inline — shown
+ * One menu for the conversation's text — Copy, Copy as Markdown, Discuss here, Write in chat — shown
  * when a selection in one message is finished and on a right-click. A right-click inside the
  * selection keeps it; anywhere else it acts on the clicked block and leaves nothing selected.
  * A finished selection made by the user is copied as plain text by itself unless that is off.
@@ -316,10 +329,12 @@ export function useChatTextMenu({ taskId, scrollRef, onComment, onDiscuss }: Use
 		const scroller = scrollRef.current;
 		if (!menu || !scroller || !state) return;
 		const position = () => {
+			const highest = scroller.scrollTop + EDGE;
+			menu.style.maxHeight = `${scroller.clientHeight - EDGE * 2}px`;
 			const height = menu.offsetHeight;
 			const width = menu.offsetWidth;
 			const bottom = scroller.scrollTop + scroller.clientHeight - EDGE;
-			const top = state.below + height <= bottom ? state.below : Math.max(scroller.scrollTop + EDGE, state.above - height);
+			const top = Math.max(highest, Math.min(state.below + height <= bottom ? state.below : state.above - height, bottom - height));
 			const wanted = state.centred ? state.x - width / 2 : state.x;
 			const max = scroller.scrollLeft + scroller.clientWidth - width - EDGE;
 			menu.style.top = `${top}px`;
@@ -382,18 +397,43 @@ export function useChatTextMenu({ taskId, scrollRef, onComment, onDiscuss }: Use
 			event.preventDefault();
 			items[(index + items.length) % items.length].focus();
 		};
-		if (event.key === "ArrowDown") go(at + 1);
-		else if (event.key === "ArrowUp") go(at < 0 ? items.length - 1 : at - 1);
+		if (event.key === "ArrowDown" || event.key === "ArrowRight") go(at + 1);
+		else if (event.key === "ArrowUp" || event.key === "ArrowLeft") go(at < 0 ? items.length - 1 : at - 1);
 		else if (event.key === "Home") go(0);
 		else if (event.key === "End") go(items.length - 1);
 		else if (event.key === "Tab") close();
 	};
 
 	const number = new Intl.NumberFormat(locale);
-	const item = "flex h-8 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px] w-full items-center gap-2.5 rounded-md px-2.5 text-start text-xs text-fg outline-none transition-colors hover:bg-overlay-hover focus-visible:bg-overlay-hover focus-visible:ring-2 focus-visible:ring-accent/60 motion-safe:active:scale-[0.98]";
-	const quoteItem = (off: boolean) => `${item} ${off ? "h-auto cursor-default items-start py-1.5 text-fg-muted hover:bg-transparent" : ""}`;
-	const glyph = (name: "clipboard" | "markdown" | "message-square-text" | "text-discuss", done: boolean) => (
+	const tileId = useId();
+	const TOUCH = "max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
+	const FOCUS = "outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/60 motion-safe:active:scale-[0.98]";
+	const item = `flex h-8 ${TOUCH} items-center gap-2 rounded-md px-2.5 text-start text-xs text-fg max-sm:text-[13px] hover:bg-overlay-hover focus-visible:bg-overlay-hover ${FOCUS}`;
+	const glyph = (name: "clipboard" | "markdown", done: boolean) => (
 		<HarnessIcon name={done ? "check-check" : name} className={`size-4 shrink-0 ${done ? "text-success" : "text-fg-3"}`} />
+	);
+	/** One way to talk about the text: a picture of where its answer comes, its name and the same in words. */
+	const tile = (way: "discuss" | "comment", hint: string, off: boolean, act: () => void) => (
+		<button
+			type="button"
+			role="menuitem"
+			tabIndex={-1}
+			data-testid={`chat-text-${way}`}
+			aria-labelledby={`${tileId}-${way}`}
+			aria-describedby={`${tileId}-${way}-hint ${tileId}-note`}
+			aria-disabled={off || undefined}
+			onClick={act}
+			className={`flex min-w-0 flex-col gap-1.5 rounded-md bg-fg/[0.04] p-1.5 text-start [@container(max-width:280px)]:flex-row [@container(max-width:280px)]:items-center [@container(max-width:280px)]:gap-2.5 ${TOUCH} ${FOCUS} ${off ? "cursor-default" : "hover:bg-accent/15 focus-visible:bg-accent/15"}`}
+		>
+			<AnswerPlace beside={way === "discuss"} className={off ? "opacity-45" : ""} />
+			<span className="flex min-w-0 flex-col px-1">
+				<span id={`${tileId}-${way}`} className={`flex items-center gap-1.5 text-xs font-semibold max-sm:text-[13px] ${off ? "text-fg-3" : "text-fg"}`}>
+					<HarnessIcon name={way === "discuss" ? "text-discuss" : "message-square-text"} className={`size-3.5 shrink-0 ${off ? "" : "text-accent"}`} />
+					{t(way === "discuss" ? "harness.chatTextDiscuss" : "harness.chatTextComment")}
+				</span>
+				<span id={`${tileId}-${way}-hint`} data-testid={`chat-text-${way}-hint`} className="text-pretty text-micro text-fg-3 max-sm:text-[11px]">{hint}</span>
+			</span>
+		</button>
 	);
 
 	const menu = (
@@ -419,40 +459,31 @@ export function useChatTextMenu({ taskId, scrollRef, onComment, onDiscuss }: Use
 					onBlur={(event) => {
 						if (!menuRef.current?.contains(event.relatedTarget as Node | null) && state.origin === "selection" && window.getSelection()?.isCollapsed !== false) setState(null);
 					}}
-					style={{ top: state.below, left: state.x }}
-					className="absolute z-10 flex w-max min-w-[13.5rem] max-w-[22rem] flex-col gap-0.5 rounded-lg border border-edge glass-float p-1 shadow-lg"
+					// Measured here, then placed before it paints: past the edge, even unseen, it leaves scrollbars behind in WebKit.
+					style={{ top: 0, left: 0 }}
+					className={`absolute z-10 flex max-w-[calc(100%-16px)] flex-col overflow-y-auto rounded-lg border border-edge glass-float p-1 shadow-lg ${state.quotable ? "w-[23.5rem] max-sm:w-full" : "w-max"}`}
 				>
-					<button type="button" role="menuitem" tabIndex={0} data-testid="chat-text-copy" onClick={() => copy("copy")} className={item}>
-						{glyph("clipboard", state.done === "copy")}
-						<span>{state.done === "copy" ? t("harness.copied") : t("harness.chatTextCopy")}</span>
-						{state.autoCopied && !state.done && <span data-testid="chat-text-auto-copied" className="ms-auto ps-3 text-micro text-fg-3">{t("harness.chatTextAutoCopied")}</span>}
-					</button>
-					<button type="button" role="menuitem" tabIndex={-1} data-testid="chat-text-copy-markdown" onClick={() => copy("markdown")} className={item}>
-						{glyph("markdown", state.done === "markdown")}
-						<span>{state.done === "markdown" ? t("harness.chatTextCopiedMarkdown") : t("harness.chatTextCopyMarkdown")}</span>
-					</button>
-					{state.quotable && <div role="separator" className="mx-1 my-0.5 h-px bg-edge" />}
+					<div role="presentation" className="flex flex-wrap gap-0.5">
+						<button type="button" role="menuitem" tabIndex={0} data-testid="chat-text-copy" onClick={() => copy("copy")} className={`grow ${item}`}>
+							{glyph("clipboard", state.done === "copy")}
+							<span>{state.done === "copy" ? t("harness.copied") : t("harness.chatTextCopy")}</span>
+							{state.autoCopied && !state.done && <span data-testid="chat-text-auto-copied" className="text-micro text-fg-3">{t("harness.chatTextAutoCopied")}</span>}
+						</button>
+						<button type="button" role="menuitem" tabIndex={-1} data-testid="chat-text-copy-markdown" aria-label={t("harness.chatTextCopyMarkdown")} onClick={() => copy("markdown")} className={item}>
+							{glyph("markdown", state.done === "markdown")}
+							<span>{state.done === "markdown" ? t("harness.copied") : t("harness.chatTextAsMarkdown")}</span>
+						</button>
+					</div>
 					{state.quotable && (
-						<button type="button" role="menuitem" tabIndex={-1} data-testid="chat-text-comment" aria-disabled={tooLong || undefined} onClick={() => quote((_range, excerpt) => onComment(excerpt))} className={quoteItem(tooLong)}>
-							{glyph("message-square-text", false)}
-							<span className="flex flex-col gap-0.5">
-								<span>{t("harness.chatTextComment")}</span>
-								{tooLong && (
-									<span data-testid="reply-comment-too-long" className="text-pretty text-micro text-fg-3">
-										{t("harness.replyCommentTooLong", { limit: number.format(REVIEW_CHAT_EXCERPT_LIMIT), length: number.format(state.excerpt.length) })}
-									</span>
-								)}
-							</span>
-						</button>
-					)}
-					{state.quotable && onDiscuss && (
-						<button type="button" role="menuitem" tabIndex={-1} data-testid="chat-text-discuss" aria-disabled={tooLong || !state.stored || undefined} onClick={discuss} className={quoteItem(tooLong || !state.stored)}>
-							{glyph("text-discuss", false)}
-							<span className="flex flex-col gap-0.5">
-								<span>{t("harness.chatTextDiscuss")}</span>
-								{!state.stored && <span data-testid="chat-text-discuss-waits" className="text-pretty text-micro text-fg-3">{t("harness.chatTextDiscussWaits")}</span>}
-							</span>
-						</button>
+						<div role="presentation" className="mt-1 border-t border-edge pt-1 [container-type:inline-size]">
+							<div role="presentation" className="grid auto-cols-fr grid-flow-col gap-1 [@container(max-width:280px)]:grid-flow-row">
+								{onDiscuss && tile("discuss", t(state.stored ? "harness.chatTextDiscussHint" : "harness.chatTextDiscussWaits"), tooLong || !state.stored, discuss)}
+								{tile("comment", t("harness.chatTextCommentHint"), tooLong, () => quote((_range, excerpt) => onComment(excerpt)))}
+							</div>
+							<p id={`${tileId}-note`} data-testid="chat-text-note" className="text-pretty px-2 pb-0.5 pt-1 text-micro text-fg-3 max-sm:text-[11px]">
+								{tooLong ? t("harness.replyCommentTooLong", { limit: number.format(REVIEW_CHAT_EXCERPT_LIMIT), length: number.format(state.excerpt.length) }) : t("harness.chatTextMemory")}
+							</p>
+						</div>
 					)}
 				</div>
 			)}

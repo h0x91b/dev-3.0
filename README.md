@@ -11,9 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/h0x91b/dev-3.0/releases"><img src="https://img.shields.io/github/v/release/h0x91b/dev-3.0?style=flat-square&color=4496ff" alt="Release"></a>
   <a href="https://github.com/h0x91b/dev-3.0"><img src="https://img.shields.io/github/stars/h0x91b/dev-3.0?style=flat-square&color=4496ff" alt="Stars"></a>
-  <a href="https://github.com/h0x91b/dev-3.0/commits/main"><img src="https://img.shields.io/github/commit-activity/m/h0x91b/dev-3.0?logo=github&style=flat-square&color=4496ff"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-4496ff?style=flat-square" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-4496ff?style=flat-square" alt="Platform: macOS, Linux and Windows">
 </p>
@@ -69,8 +67,8 @@ setup script, and — if you asked for them — free ports reserved for that tas
 Heavy directories like `node_modules` or `.venv` are copy-on-write cloned, so the sandbox costs
 near-zero disk and appears instantly.
 
-Nothing the agent does can collide with another task. That is the whole reason ten of them can
-run at once.
+Each agent works in its own copy, so ten of them can run at once. If changes overlap, the agent
+sorts out the conflict and shows you the result.
 
 ### 3. Watch without opening anything
 
@@ -177,7 +175,7 @@ dev3 remote
 ```
 
 Serves the full UI to any browser over a Cloudflare tunnel, your LAN, or an SSH forward. Scan
-the QR once and your phone stays connected for 8 hours. Same board, same terminals, same live
+the QR once and your phone stays connected for 24 hours after its last use. Same board, same terminals, same live
 previews — on a dev box you never sit in front of.
 
 <p align="center">
@@ -186,7 +184,7 @@ previews — on a dev box you never sit in front of.
 
 ### Keyboard-first, because you switch tasks all day
 
-⌘K jumps between projects, ⇧⌘P runs any action, ⌥Tab cycles live tasks with a preview of each.
+⇧⌘K jumps between projects, ⇧⌘P runs any action, ⌥Tab cycles live tasks with a preview of each.
 
 <p align="center">
   <img src="docs/screenshots/command-palette.jpg" width="820" alt="Command palette open over the board">
@@ -250,10 +248,9 @@ bottleneck moved: it's not your editor anymore, it's your **focus**. Everything 
 around that. Two things we optimize for, above all:
 
 **1. Your speed — as one person.**
-dev-3.0 optimizes a single developer: *you*. The unit is always the individual, never the org.
-It works fine on a team — but it's not a tool for managing other people; it's a tool for each
-person to command their own fleet and hit their own top speed. Everyone focuses on themselves,
-and the whole moves faster.
+dev-3.0 is built around one person at top speed: *you*. It works the same way in a team: each person
+runs their own dev3; the team shares the repository and the setup, saved in `.dev3/config.json`.
+Everyone focuses on their own work, and the whole moves faster.
 
 **2. Beautiful, and built around you.**
 A cockpit you stare at all day should be fast, gorgeous, and keyboard-first — and it should bend
@@ -276,14 +273,14 @@ different bet. Pick by your goal, not a feature checklist:
 | If you want to… | Reach for… |
 |---|---|
 | Stay in an editor, hands on the code and git | an **agent IDE** |
-| Buy a platform for a whole team (SSO, seats, audit) | a **team orchestrator** |
+| Work in a team | **dev-3.0**, one per person, with a shared repository and setup |
 | Run a fleet of agents **solo**, at speed, without drowning | **dev-3.0** |
 
 ### What that buys you, concretely
 
 | Situation | What dev-3.0 does about it |
 |---|---|
-| Five agents editing the same repo | Five worktrees. They physically cannot conflict |
+| Five agents editing the same repo | Five separate copies, so agents never step on each other. If changes overlap, the agent sorts out the conflict and shows you the result |
 | You have no idea which of three approaches is best | Run all three as variants of one task, compare the diffs, keep one |
 | An agent stops and waits for you — and you don't notice | The card turns red and the bell rings; **Has Questions** is a column |
 | Reviewing agent output in a terminal is miserable | Full diff viewer with inline comments, and the review goes back as a prompt |
@@ -294,6 +291,10 @@ different bet. Pick by your goal, not a feature checklist:
 ---
 
 ## Quick start
+
+**First, your AI.** dev-3.0 is free, but AI is not included: it runs the coding agent you already use, under your
+own account. Have one installed and signed in, such as Claude Code, Codex or GitHub Copilot CLI. Without one,
+dev-3.0 has nothing to run. [No AI plan yet?](https://dev3.h0x91b.com/pricing/#no-ai-plan)
 
 📖 **Tutorial — [Your first task, screen by screen](https://dev3.h0x91b.com/first-task.html).** The
 guided tour dev-3.0 runs on its own first launch, written out with screenshots: describe a task, watch
@@ -320,16 +321,18 @@ If a macOS task terminal later loses access to a repository on Desktop (`Operati
 or Git saying `not a git repository`), see [this troubleshooting entry](docs/troubleshooting.md#task-terminals-lose-access-to-desktop-or-documents-on-macos). Full Disk Access
 is a broad, optional troubleshooting step, not an install requirement.
 
-**Linux** (headless box, full UI in your browser):
+**Linux** (x64 and arm64), with the UI in your browser:
 
 ```sh
 brew tap h0x91b/dev3 && brew trust h0x91b/dev3 && brew install h0x91b/dev3/dev3
 dev3 remote
 ```
 
+For the desktop app, run `dev3 gui` instead.
+
 **Windows** — download
 [`stable-win-x64-dev-3.0.zip`](https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip)
-(~121 MB), extract it, run `bin\launcher.exe`. Windows support is brand new and may still be
+(the release page shows its size), extract it, run `bin\launcher.exe`. Windows support is brand new and may still be
 rough, and the build is unsigned at this time, so the first launch needs two clicks past a
 SmartScreen warning.
 Details: **[Install guide](docs/install.md#windows--zip-download)**.
@@ -344,12 +347,12 @@ Run. That is the whole onboarding.
 
 | | Runs today |
 |---|---|
-| **Agents** | Claude Code · Codex · Gemini CLI · Cursor Agent · opencode · any CLI tool you configure |
-| **Desktop** | macOS — Apple Silicon and Intel. Windows x64 — brand new and may still be rough; attached to every release, unsigned at this time |
-| **Headless** | Linux x64 and arm64 (`dev3` CLI + browser UI) |
+| **Agents** | Claude Code · Codex · GitHub Copilot CLI · Antigravity CLI · Gemini CLI · Cursor Agent · opencode · Pi · Oh My Pi · any CLI tool you configure |
+| **Desktop** | macOS — Apple Silicon and Intel. Linux x64 and arm64, through `dev3 gui`. Windows x64 — brand new and may still be rough; attached to every release, unsigned at this time |
+| **Headless** | Linux and macOS, x64 and arm64 (`dev3` CLI + browser UI) |
 
-Claude Code and Codex additionally report their status back automatically through hooks; the
-others do it through the installed dev3 skill. Session resume, system-prompt injection,
+Claude Code, Codex, GitHub Copilot CLI, Antigravity CLI, Pi and Oh My Pi report their status back
+automatically; Cursor Agent, Gemini CLI and opencode do it through the installed dev3 skill. Session resume, system-prompt injection,
 rate-limit tracking and skill directories differ per agent — the full grid is in
 **[agent-support-matrix.md](agent-support-matrix.md)**.
 
@@ -390,7 +393,7 @@ reports. Feature flags then fall back to their shipped defaults.
 |---|---|---|
 | **Settings → System → Telemetry** | The toggle, in any released build | Switching off is immediate; switching back on needs a relaunch |
 | `DEV3_TELEMETRY=off` | The app's environment (`false`, `0` and `no` work the same way) | Next launch, and it locks the toggle off |
-| `DO_NOT_TRACK=1` | The app's environment — the [cross-vendor convention](https://consoledonottrack.com/) | Next launch, and it locks the toggle off |
+| `DO_NOT_TRACK=1` | The app's environment — a convention other tools share | Next launch, and it locks the toggle off |
 | `VITE_TELEMETRY=off` | A build from source; compiles the channels out entirely | Build time |
 
 ```bash
@@ -435,7 +438,7 @@ bunx vitest run <path>   # Renderer tests for a change (configs: AGENTS.md); CI 
 ```
 
 Built on [Electrobun](https://electrobun.dev) (native webview, no Chromium) and
-[Bun](https://bun.sh), with React 19 + Tailwind in front, [ghostty-web](https://github.com/nichochar/ghostty-web)
+[Bun](https://bun.sh), with React 19 + Tailwind in front, [ghostty-web](https://github.com/coder/ghostty-web)
 for GPU-accelerated terminals, and tmux underneath.
 
 Contributions welcome — start with [CONTRIBUTING.md](CONTRIBUTING.md): setup, the rules PRs most

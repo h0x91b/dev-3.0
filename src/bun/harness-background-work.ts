@@ -11,17 +11,18 @@ type Push = ((name: string, payload: unknown) => void) | null | undefined;
 const COMMAND_CHARS = 200;
 const works = new Map<string, WorkBeside>();
 
-function viewOf({ subagents, commands, released }: WorkBeside): HarnessBackgroundWork {
+function viewOf({ subagents, commands, released, coordinator }: WorkBeside): HarnessBackgroundWork {
 	const [first] = commands;
 	return {
 		subagents: subagents.length,
 		commands: commands.length,
 		...(released ? { released } : {}),
+		...(coordinator ? { coordinator } : {}),
 		...(first ? { command: visibleApprovalText(first.command).replace(/\s+/g, " ").trim().slice(0, COMMAND_CHARS), elapsedMs: Math.max(0, Date.now() - Date.parse(first.startedAt)) } : {}),
 	};
 }
 
-const factsOf = (work: WorkBeside | null | undefined) => (work ? JSON.stringify([work.released === true, work.subagents.map(({ id }) => id), work.commands.map(({ id }) => id)]) : "");
+const factsOf = (work: WorkBeside | null | undefined) => (work ? JSON.stringify([work.released === true, work.subagents.map(({ id }) => id), work.commands.map(({ id }) => id), work.coordinator]) : "");
 
 export function noteBackgroundWork(taskId: string, work: WorkBeside | null, push: Push): void {
 	const same = factsOf(works.get(taskId)) === factsOf(work);

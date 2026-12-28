@@ -32,9 +32,11 @@
  */
 
 import type { HarnessInboxOrigin } from "../shared/harness-conversation";
+import { HarnessInboxFullError } from "./harness/inbox";
 import type { ScheduledMessageAuthor, ScheduledMessageTarget, Task } from "../shared/types";
 import {
 	AGENT_PROMPT_HELD_BEHIND_PROMPT,
+	AGENT_PROMPT_HARNESS_FULL,
 	AGENT_PROMPT_QUEUED_FOR_HARNESS,
 	type AgentPromptDelivery,
 	agentPromptDeliveryFromPaneInput,
@@ -207,7 +209,7 @@ async function deliverHarnessPrompt(
 		await enqueueHarnessPrompt(task, origin === "user" ? prompt : await withEpilogue(prompt, epilogue), { origin, ...(chatId ? { chatId } : {}), ...(messageId ? { id: messageId } : {}), ...(composed ? { composed } : {}) });
 		return { status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued for the harness agent: it steers a running turn at its next step, or starts the next one" };
 	} catch (error) {
-		return { status: "not-delivered", reason: "harness-refused", detail: String((error as Error)?.message ?? error) };
+		return { status: "not-delivered", reason: error instanceof HarnessInboxFullError ? AGENT_PROMPT_HARNESS_FULL : "harness-refused", detail: String((error as Error)?.message ?? error) };
 	}
 }
 

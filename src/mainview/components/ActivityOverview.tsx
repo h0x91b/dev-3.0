@@ -1,3 +1,4 @@
+import { gitErrorText } from "../utils/gitErrorText";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import type { Dispatch } from "react";
 import type { HarnessReadinessReport, Project, Space, Task, TaskStatus } from "../../shared/types";
@@ -252,14 +253,14 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 		try {
 			const result = await api.request.createSandboxProject();
 			if (!result.ok) {
-				toast.error(t("dashboard.firstRun.sandboxFailed", { error: result.error }));
+				toast.error(t("dashboard.firstRun.sandboxFailed", { error: gitErrorText(t, result.error) }));
 				return;
 			}
 			dispatch({ type: "addProject", project: result.project });
 			navigate({ screen: "project", projectId: result.project.id });
 			startTour(FIRST_TASK_TOUR_ID);
 		} catch (err) {
-			toast.error(t("dashboard.firstRun.sandboxFailed", { error: String(err) }));
+			toast.error(t("dashboard.firstRun.sandboxFailed", { error: gitErrorText(t, err) }));
 		} finally {
 			setCreatingSandbox(false);
 		}

@@ -12,7 +12,7 @@ import { type ConversationDeps, HarnessConversations } from "../conversation";
 import { appendLedger, openRetryWait, readLedger, runStarts } from "../ledger";
 import { markDev3HostThread, runLockLive } from "../lock";
 import { passesByItself } from "../long-retry";
-import type { HarnessTurnRequest, HarnessTurnResult } from "../protocol";
+import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
 
 markDev3HostThread();
 
@@ -96,12 +96,13 @@ describe("a chat that failed on something that passes", () => {
 			abort: () => true,
 			models: async () => [{ provider: "fake", id: "m", name: "M" }],
 			steer: () => true,
-			runTurn: async (request: HarnessTurnRequest) => {
+			runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void) => {
 				requests.push({ ...request, sentAt: Date.now() - zero });
 				await Promise.resolve();
 				const { hang, ...result } = answers(request);
 				await hang;
 				store(request, result);
+				if (request.goOn && result.tools) onEvent?.({ type: "message_end", message: { role: "assistant", stopReason: "toolUse", content: [] } } satisfies HarnessEvent);
 				// As the worker leaves it: the three short retries are spent, or the provider named a time too far off for one.
 				if (!request.goOn && result.outcome === "error") {
 					const due = Date.parse(result.failure?.retryAt ?? "");
@@ -188,6 +189,41 @@ describe("a chat that failed on something that passes", () => {
 		expect(await host.retry(project, task(), runId)).toBe(true);
 		await tick();
 		expect(requests[1]).toMatchObject({ goOn: {}, prompt: "" });
+	});
+
+	it("waits for the user where the AWS session ended, and then goes on after the finished tools", async () => {
+		const ended: { runId: string; accountId: string; again: boolean }[] = [];
+		const host = dev3({ awsSessionEnded: (_ids, run) => void ended.push(run) });
+		const failure = { kind: "sign-in", provider: "amazon-bedrock", credential: "api_key", phase: "before-reply", session: "aws-sso" } as const;
+		answers = () => ({ outcome: "error", error: "The SSO session has expired.", failure, tools: 2 });
+		await host.send(project, task(), "Cut the film");
+		await tick(60 * MIN);
+		expect(requests).toHaveLength(1);
+		const { runId } = requests[0];
+		expect(ended).toEqual([{ runId, accountId: "acc-1", again: false }]);
+		expect(harnessBoardMove(lastEnd(), "in-progress")).toMatchObject({ status: "user-questions" });
+		expect(await view(host)).toMatchObject({ action: "retry", goesOn: true, failure });
+		answers = () => ({ outcome: "error", error: "The SSO session has expired.", failure });
+		expect(await host.retry(project, task(), runId)).toBe(true);
+		await tick();
+		expect(requests[1]).toMatchObject({ goOn: {}, prompt: "" });
+		expect(ended[1]).toMatchObject({ again: true });
+		expect(host.awsSignInAccount(project, task(), runId)).toBeNull();
+		// It worked again before the next session ended: that is a new expiry, not the same failure.
+		answers = () => ({ outcome: "error", error: "The SSO session has expired.", failure, tools: 1 });
+		expect(await host.retry(project, task(), requests[1].runId)).toBe(true);
+		await tick();
+		expect(ended[2]).toMatchObject({ again: false });
+	});
+
+	it("takes an AWS session that ended while the chat was offline for a new expiry", async () => {
+		const ended: { again: boolean }[] = [];
+		const host = dev3({ awsSessionEnded: (_ids, run) => void ended.push(run) });
+		const failure = { kind: "sign-in", provider: "amazon-bedrock", credential: "api_key", phase: "before-reply", session: "aws-sso" } as const;
+		answers = (request) => (request.goOn ? { outcome: "error", error: "The SSO session has expired.", failure } : offline());
+		await host.send(project, task(), "Cut the film");
+		await tick(MIN);
+		expect(ended).toMatchObject([{ again: false }]);
 	});
 
 	it("starts at once with a new message, from the user or an agent, and never sends the old one twice", async () => {

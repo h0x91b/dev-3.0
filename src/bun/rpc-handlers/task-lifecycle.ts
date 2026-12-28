@@ -8,7 +8,8 @@ import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { cardsForFinishedTasks, isFinishedTask, type FinishedTaskDetail } from "../../shared/finished-task-cards";
 import { terminalIsSecondary } from "../harness-sender";
-import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
+import { gitInstalled } from "../git-binary";
+import { GIT_MISSING_ERROR, ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, setLaunchAfterPreApproved, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
 import { resolveTaskAgentHooks } from "../agent-hooks-refresh";
@@ -252,11 +253,12 @@ async function resolveOpsRepo(project: Project, opsWorkDir?: string | null, want
  */
 async function resolveOwnWorktree(project: Project, requested: boolean | undefined): Promise<boolean> {
 	if (requested !== true || project.kind === "virtual" || hasGitWorkflow(project)) return false;
+	if (!gitInstalled()) throw new Error(GIT_MISSING_ERROR);
 	if (!(await git.isGitRepo(project.path))) throw new Error(OWN_WORKTREE_NOT_A_REPO_ERROR);
 	return true;
 }
 
-export async function createTask(params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean }): Promise<Task> {
+export async function createTask(params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; coordinatorJob?: boolean; quietStart?: boolean }): Promise<Task> {
 	log.info("→ createTask", {
 		projectId: params.projectId,
 		requestedStatus: params.status ?? "todo",
@@ -320,6 +322,8 @@ export async function createTask(params: { projectId: string; description: strin
 			: !isScratch && params.title?.trim() ? { title: params.title.trim() } : {}),
 		...(params.opsWorkDir && !opsWorktree ? { opsWorkDir: params.opsWorkDir } : {}),
 		...(ownWorktree ? { ownWorktree: true } : {}),
+		...(params.coordinatorJob ? { coordinatorJob: true } : {}),
+		...(params.quietStart ? { quietStart: true } : {}),
 		...(attachedRepo ? { attachedRepo } : {}),
 		// The work dir of a worktree-mode task is managed, and its branch starts from the repo's default.
 		...(opsWorktree ? { opsWorktree: true } : {}),
@@ -557,7 +561,8 @@ async function launchOnAccounts(
 		type: "moveRequested",
 		runId: crypto.randomUUID(),
 		target: { status: params.targetStatus, customColumnId: null },
-		enforceAllowedTransition: true,
+		// A coordinator dev3 opens with no message waits for the user from its first moment, as a scratch task does.
+		enforceAllowedTransition: !task.quietStart,
 		taskPatch: {
 			...(reopensSavedPanes ? {} : { agentId, configId, accountId, bedrockProfile, ...effort }),
 			existingBranch,

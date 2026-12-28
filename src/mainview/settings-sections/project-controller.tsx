@@ -1,3 +1,4 @@
+import { gitErrorText } from "../utils/gitErrorText";
 import { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo, type Dispatch, type DragEvent, type MutableRefObject } from "react";
 import { withoutDev3Agent } from "../../shared/dev3-agent";
 import { toast } from "../toast";
@@ -484,7 +485,7 @@ export function useProjectSettingsController({
 			// Retrying cannot fix a folder without git, so say what will.
 			toast.error(String(err).includes(GIT_WORKFLOW_NOT_A_REPO_ERROR)
 				? t("projectSettings.gitWorkflowNotRepo")
-				: t("projectSettings.failedSave", { error: String(err) }), { projectId });
+				: t("projectSettings.failedSave", { error: gitErrorText(t, err) }), { projectId });
 		}
 	}
 

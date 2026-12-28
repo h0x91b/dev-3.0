@@ -92,9 +92,9 @@ vi.mock("../data", () => ({
 }));
 
 vi.mock("../git-init-in-place", () => ({
-	IGNORED_FOLDER_JUNK: new Set([".DS_Store", "Thumbs.db", ".localized"]),
 	probeGitInit: vi.fn(async () => null),
 	initGitInPlace: vi.fn(),
+	untrackingParentRepo: vi.fn(async () => null),
 }));
 
 vi.mock("../git", () => ({
@@ -1370,6 +1370,21 @@ describe("handlers.saveGlobalSettings", () => {
 		expect(saveSettings).toHaveBeenCalledWith(
 			expect.objectContaining({ updateChannel: "beta", analyticsDistinctId: "id-minted-after-the-snapshot" }),
 		);
+	});
+
+	it("never replaces a default agent the user chose, even when he returns to the stock one", async () => {
+		const stock = { defaultAgentId: "builtin-claude", defaultConfigId: "c1", defaultAgentStock: true } as GlobalSettings;
+		const savedMark = async (stored: GlobalSettings, sent: GlobalSettings) => {
+			vi.mocked(loadSettings).mockResolvedValue(stored);
+			await handlers.saveGlobalSettings(sent);
+			return vi.mocked(saveSettings).mock.lastCall?.[0].defaultAgentStock;
+		};
+
+		expect(await savedMark(stock, { ...stock, theme: "light" })).toBe(true);
+		const codex = { ...stock, defaultAgentId: "builtin-codex" };
+		expect(await savedMark(stock, codex)).toBeUndefined();
+		// The renderer's snapshot still carries the mark; the stored choice removed it.
+		expect(await savedMark({ ...codex, defaultAgentStock: undefined }, stock)).toBeUndefined();
 	});
 
 	describe("log retention", () => {
@@ -3499,6 +3514,20 @@ describe("handlers.checkSystemRequirements", () => {
 			"/opt/homebrew/opt/tmux@3.6/bin/tmux",
 			expect.any(Array),
 		);
+	});
+
+	it("lets the app start without Git only while no project depends on it", async () => {
+		mockSpawnSync.mockReturnValue({ exitCode: 1, stdout: new Uint8Array() });
+		vi.mocked(accessSync).mockImplementation((path) => { if (/\bgit(\.exe)?$/.test(String(path))) throw new Error("ENOENT"); });
+		const git = async () => (await handlers.checkSystemRequirements()).find((result) => result.id === "git");
+		const plain = { id: "p", gitWorkflow: false } as Project;
+
+		vi.mocked(data.loadProjects).mockResolvedValue([plain]);
+		expect(await git()).toMatchObject({ installed: false, optional: true });
+		vi.mocked(data.loadProjects).mockResolvedValue([plain, { id: "g" } as Project]);
+		expect(await git()).toMatchObject({ installed: false, optional: false });
+		vi.mocked(data.loadProjects).mockRejectedValue(new Error("unreadable"));
+		expect(await git()).toMatchObject({ optional: false });
 	});
 });
 

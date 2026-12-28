@@ -137,6 +137,17 @@ describe("HarnessSignInModal", () => {
 		expect(mockedApi.request.answerHarnessSignIn).toHaveBeenCalledWith({ sessionId: "s1", promptId: "p1", value: "fake-key" });
 	});
 
+	it("starts a Claude subscription sign-in only from its notice, with the focus on the API key", async () => {
+		const user = await openNew();
+		mockedApi.request.startHarnessSignIn.mockClear();
+		mockedApi.request.startHarnessSignIn.mockResolvedValue({ ...SESSION, phase: "running", providerId: "anthropic", method: "oauth" });
+		await user.click(screen.getByTestId("harness-sign-in-oauth-anthropic"));
+		expect(mockedApi.request.startHarnessSignIn).not.toHaveBeenCalled();
+		expect(document.activeElement).toBe(screen.getByTestId("harness-sign-in-notice-key"));
+		await user.click(screen.getByTestId("harness-sign-in-notice-continue"));
+		expect(mockedApi.request.startHarnessSignIn).toHaveBeenCalledWith({ sessionId: "s1", providerId: "anthropic", method: "oauth" });
+	});
+
 	it("closes the session on the host when dismissed, and shows success with Done", async () => {
 		const user = await openNew();
 		push({ ...SESSION, phase: "succeeded", providerId: "anthropic", method: "oauth", isNew: false });

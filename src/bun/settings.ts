@@ -364,6 +364,7 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 			personalHiddenControls: Array.isArray(d.personalHiddenControls) ? sanitizeHiddenControls(d.personalHiddenControls) ?? [] : undefined,
 			simplifiedMode: typeof d.simplifiedMode === "boolean" ? d.simplifiedMode : undefined,
 		}),
+		defaultAgentStock: d.defaultAgentStock === true ? true : undefined,
 		simplifiedModeSource: d.simplifiedModeSource === "fresh" ? "fresh" : "existing",
 		taskHeaderLayout: sanitizeTaskHeaderLayout(d.taskHeaderLayout),
 		// Default-on beta toggle — both booleans are stored, because an explicit
@@ -419,6 +420,7 @@ function missingSettingsDefaults(): GlobalSettings {
 	const fresh = !existsSync(`${DEV3_HOME}/projects.json`) && !existsSync(`${DEV3_HOME}/data`);
 	const settings: GlobalSettings = {
 		...DEFAULT_SETTINGS,
+		...(fresh ? { defaultAgentStock: true } : {}),
 		simplifiedModeSource: fresh ? "fresh" : "existing",
 		...normalizeSimplifiedInterface({ simplifiedMode: fresh, personalHiddenControls: [] }),
 	};

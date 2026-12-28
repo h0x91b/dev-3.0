@@ -11,8 +11,10 @@ import type { RequirementCheckResult } from "./types";
  *    stays listed — the renderer still shows it as missing, nothing is hidden —
  *    but `optional`, which is precisely what that flag means: does not block the
  *    app. A Windows task terminal runs on the native backend instead.
+ *
+ * Git blocks the app only while a project uses it (`gitNeeded`): plain folders and Operations work without.
  */
-export function getSystemRequirements(platform: NodeJS.Platform = process.platform): RequirementCheckResult[] {
+export function getSystemRequirements(platform: NodeJS.Platform = process.platform, gitNeeded = true): RequirementCheckResult[] {
 	const windows = platform === "win32";
 	return [
 		{
@@ -22,6 +24,7 @@ export function getSystemRequirements(platform: NodeJS.Platform = process.platfo
 			installHint: windows ? "requirements.installGitWindows" : "requirements.installGit",
 			installCommand: windows ? "winget install --id Git.Git -e" : "xcode-select --install",
 			brewInstallable: false,
+			optional: !gitNeeded,
 		},
 		{
 			id: "tmux",

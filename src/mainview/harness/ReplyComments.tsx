@@ -66,7 +66,7 @@ interface UseReplyCommentsOptions {
 }
 
 /**
- * Select or right-click text in one of the agent's replies → `Comment in chat` in the
+ * Select or right-click text in one of the agent's replies → `Write in chat` in the
  * chat text menu → the shared review composer with the text quoted → a task review comment
  * (`chat-text`), sent through the one review send path. The menu lives in the transcript, the
  * composer and the unsent comments in a dock above the chat composer; neither exists without a reason.

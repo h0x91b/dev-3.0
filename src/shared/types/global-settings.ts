@@ -94,6 +94,11 @@ export interface GlobalSettings {
 	defaultAgentId: string;
 	defaultConfigId: string;
 	/**
+	 * Set only by a new installation: nobody has chosen the default agent yet, so dev3 may replace one that cannot run
+	 * with one that is signed in. Any choice removes it for good; absent on every older install.
+	 */
+	defaultAgentStock?: boolean;
+	/**
 	 * The Launch dialog's default when it is dev3 (own harness), which `defaultAgentId` must never name. Read only while
 	 * Own harness is on; otherwise the launch default is `defaultAgentId`. See `launchDefault` in shared/dev3-agent.ts.
 	 */

@@ -55,7 +55,7 @@ in macOS privacy settings. Full Disk Access is broad and not a blanket installat
 Homebrew path — one zip you extract and run. Every tagged release carries it:
 
 1. Download [**`stable-win-x64-dev-3.0.zip`**](https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip)
-   (~121 MB to download, ~400 MB once extracted) from the latest release. **Automatic updating is
+   from the latest release; the release page shows its size. **Automatic updating is
    not proven on Windows.** The first observed attempt hung — a blank console window, and a stale
    `launcher.exe` still holding the extracted tree, which had to be killed by hand before the
    update finished. Treat a new build as a fresh download of this zip until that is fixed.
@@ -292,7 +292,7 @@ That's it. Full Homebrew-on-Linux docs: https://docs.brew.sh/Homebrew-on-Linux
 - **Headless / browser UI** — `dev3 remote` serves the full UI to any browser, including your
   phone. See [Remote access](remote-access.md) for the tunnel, service, and session details.
 - **Desktop GUI** — `dev3 gui` launches the full Electrobun desktop app. On the first run it
-  lazily downloads the bundle (~88 MB) into `~/.dev3.0/gui/` and registers an XDG menu entry.
+  lazily downloads the bundle into `~/.dev3.0/gui/` and registers an XDG menu entry.
   If your distro is missing GTK/WebKit libraries it prints the exact `apt`/`dnf`/`pacman`
   command for you to copy.
 - **CLI tooling** — `dev3 task …`, `dev3 current`, `dev3 note add …` etc. when you want to

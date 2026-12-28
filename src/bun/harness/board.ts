@@ -3,10 +3,11 @@
  * moves follow the terminal hooks' table (`getAgentHookTargetStatus`); a turn that ends is
  * `review-by-user` even with Automatic AI Review on, as no harness reviewer exists yet.
  */
+import { approvalReason as approvalWords, questionReason as questionWords } from "../../shared/attention-reasons";
 import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
 import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
 import { approvalSummary } from "./approvals";
-import { questionState } from "./questions";
+import { forUser, questionState } from "./questions";
 import { harnessProviderName } from "../../shared/harness-accounts";
 import type { AccountAsk, SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { currentConversation, type LedgerRecord, openRetryWait, pendingApproval, readLedger, latestRun, lastRunInterrupted } from "./ledger";
@@ -66,13 +67,8 @@ function clipReason(text: string): string {
 	return flat.length > MAX_REASON_ERROR_CHARS ? `${flat.slice(0, MAX_REASON_ERROR_CHARS - 1)}…` : flat;
 }
 
-function questionReason(question: string): string {
-	return `The agent asks: ${clipReason(question)}`;
-}
-
-function approvalReason(summary: string): string {
-	return `Approval needed: ${clipReason(summary)}`;
-}
+const questionReason = (question: string): string => questionWords(clipReason(question));
+const approvalReason = (summary: string): string => approvalWords(clipReason(summary));
 
 /** The badge reasons what closed had raised, unless another open one reads the same. */
 export function closedReasons(change: HarnessTurnChange): string[] {
@@ -123,6 +119,7 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 	// A Stop the user pressed may carry an error from the cancel itself; only a lock takeover makes it a failure (review 2573 N1).
 	const takenOver = change.error?.startsWith(HARNESS_LOCK_TAKEN_OVER) === true;
 	if (change.outcome === "error" || (change.error && (change.outcome !== "aborted" || takenOver))) {
+		if (change.failure?.session === "aws-sso") return "Your AWS session has expired: sign in to AWS from the chat";
 		if (change.failure) return FAILURE_REASONS[change.failure.kind](failedProviderName(change.failure));
 		const clipped = clipReason(change.error ?? "");
 		return clipped ? `The harness turn failed: ${clipped}` : "The harness turn failed";
@@ -183,7 +180,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 export function harnessIdleState(dir: string, read: (dir: string) => readonly LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
 	const records = read(dir);
 	if (latestRun(records)?.planned || openRetryWait(records) || runLockLive(dir) || workBeside(records, dir)) return null;
-	const open = questionState(records).open.map((each) => each.question);
+	const open = forUser(questionState(records)).map((each) => each.question);
 	const approval = approvalSummary(pendingApproval(records)?.calls);
 	const end = latestRun(records)?.end;
 	const failed = end && harnessTurnFailure({ kind: "ended", outcome: end.outcome, stopCause: end.stopCause, error: end.error, failure: end.failure });

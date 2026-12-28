@@ -79,13 +79,28 @@ function trackTimers(): () => void {
 	};
 }
 
+/**
+ * Vitest keeps one `vi.mock` queue per worker: a finished file's late `import()` would take the next file's mocks.
+ * See decisions/2026/12/27/a-finished-test-file-takes-no-mocks.md.
+ */
+function trackMocker(): () => void {
+	const mocker = (globalThis as { __vitest_mocker__?: { resolveMocks?: () => Promise<void> } }).__vitest_mocker__;
+	if (!mocker) return () => {};
+	delete mocker.resolveMocks; // with one worker the files share the mocker
+	return () => {
+		mocker.resolveMocks = async () => {};
+	};
+}
+
 export function guardSharedRealm(): () => void {
 	const globalSnapshot = ownDescriptors(globalThis);
 	const cancelTimers = trackTimers();
+	const muteLateMocks = trackMocker();
 	const snapshots = patchableTargets().map((target) => [target, ownDescriptors(target)] as const);
 	const env = { ...process.env };
 	const cwd = process.cwd();
 	return () => {
+		muteLateMocks();
 		cancelTimers();
 		for (const [target, saved] of snapshots) restore(target, saved);
 		restore(globalThis, globalSnapshot);

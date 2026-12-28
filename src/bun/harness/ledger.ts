@@ -15,7 +15,8 @@ import type { HarnessProviderFailure } from "../../shared/harness-provider-failu
 import { appendFileSync, closeSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { traceBlocking } from "../stall-breadcrumbs";
-import { type FailedAgentExtension, type HarnessApprovalDecision, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import { type FailedAgentExtension, type HarnessAnswerBy, type HarnessApprovalDecision, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import type { PassReason, QuestionHolder, QuestionSource, ReceivedQuestion } from "./coordinated-questions";
 import type { HarnessStopCause, HarnessSubagentRole, HarnessTurnOutcome } from "./protocol";
 import type { CommandEndDetails } from "./command-state";
 import type { SubagentDetails } from "./subagents";
@@ -299,7 +300,15 @@ export type LedgerRecord =
 	| { type: "command-told"; at: string; id: string }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The agent asked the user. `deadline`: its call waits for the answer until then. */
-	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[]; topicId?: string; context?: string; consequences?: string[]; recommended?: number; priority?: TaskPriority; waits?: string }
+	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[]; topicId?: string; context?: string; consequences?: string[]; recommended?: number; priority?: TaskPriority; waits?: string; /** Who has it before the user. */ coordinator?: Omit<QuestionHolder, "asked">; /** A coordinator's: the task's question it is about. */ from?: QuestionSource }
+	/** The coordinator put question `id` to the user, as its own question `asked`. */
+	| { type: "question-fronted"; at: string; id: string; asked: string }
+	/** The coordinator has it no more: the user is asked. */
+	| { type: "question-passed"; at: string; id: string; why: PassReason }
+	/** In a coordinator's ledger: a task under it asked this. */
+	| ({ type: "question-received"; at: string } & ReceivedQuestion)
+	/** Whose message is the newest in this chat, written when that changes: the user's or a coordinator's. */
+	| { type: "led"; at: string; by: "user" | "coordinator" }
 	/** The coordinator settled this itself instead of asking. The task's title is kept: the task may be gone later. */
 	| { type: "decision-made"; runId: string; at: string; id: string; toolCallId: string; question: string; options: string[]; chosen: number; recommended?: number; why: string; kinds: DecisionKind[]; /** The switches in force then. */ setting: { on: DecisionKind[]; board?: true }; task?: { seq: number; title: string } }
 	/** The user saw every decision up to and including `through`. */
@@ -307,7 +316,7 @@ export type LedgerRecord =
 	/** The user asked the agent, in a message of theirs, to undo it. */
 	| { type: "decision-undo"; at: string; id: string }
 	/** `notice` identifies what the agent must be told; the first record that settles a question wins. */
-	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[]; fromChat?: true; /** The thread message the words were quoted from. */ quotedFrom?: string }
+	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[]; by?: HarnessAnswerBy; fromChat?: true; /** The thread message the words were quoted from. */ quotedFrom?: string }
 	/** The wait gave up; the question stays open. */
 	| { type: "question-timeout"; at: string; id: string; notice: string }
 	| { type: "question-closed"; at: string; id: string; by: "user" | "agent"; reason?: string; notice?: string }

@@ -79,9 +79,21 @@ export function codexHomeSignedIn(codexHome: string, readJson: (path: string) =>
 	return isNonEmptyJsonObject(readJson(join(codexHome, "auth.json")));
 }
 
+/** Each one alone lets Claude Code run without a claude.ai login: a key, a token, or a cloud provider. */
+const CLAUDE_AUTH_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
+
+/** Claude Code's own `settings.json` may hold the sign-in: a key helper, or any of the variables above. */
+function claudeSettingsSignIn(p: ProbeEnv, configDir: string): boolean {
+	const settings = p.readJson(join(configDir, "settings.json")) as { apiKeyHelper?: unknown; env?: Record<string, unknown> } | null;
+	return !!settings?.apiKeyHelper || CLAUDE_AUTH_ENV.some((key) => !!settings?.env?.[key]);
+}
+
 function claudeSignedIn(p: ProbeEnv): boolean {
-	if (anyEnv(p, ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])) return true;
-	const homes = [p.home, ...p.claudeAccountDirs()];
+	if (anyEnv(p, CLAUDE_AUTH_ENV)) return true;
+	const accountDirs = p.claudeAccountDirs();
+	if ([join(p.home, ".claude"), ...accountDirs].some((dir) => claudeSettingsSignIn(p, dir))) return true;
+	if (accountDirs.some((dir) => p.exists(join(dir, "api-profile.json")))) return true;
+	const homes = [p.home, ...accountDirs];
 	return homes.some(
 		(dir) =>
 			p.exists(join(dir, ".claude", ".credentials.json")) ||
@@ -174,6 +186,20 @@ export function harnessReadinessFrom(availability: AgentCheckResult[], p: ProbeE
 		usable: installed.filter((h) => h.signIn !== "not-signed-in").map((h) => h.agentId),
 		noneInstalled: installed.length === 0,
 	};
+}
+
+/** Who takes over from a stock default that cannot run, best first. Only agents whose sign-in dev3 can see. */
+const STOCK_DEFAULT_SUCCESSORS = ["builtin-codex", "builtin-gemini", "builtin-cursor", "builtin-opencode", "builtin-copilot"];
+
+/**
+ * The agent a default nobody chose settles on: itself when it can run, else a signed-in one. Null while nothing is
+ * known to be signed in: without evidence nothing changes, and dev3 looks again later.
+ */
+export function settledStockDefault(stockAgentId: string, report: HarnessReadinessReport): string | null {
+	const stock = report.harnesses.find((h) => h.agentId === stockAgentId);
+	if (stock?.installed && stock.signIn !== "not-signed-in") return stockAgentId;
+	if (report.usable.includes(DEV3_AGENT_ID)) return DEV3_AGENT_ID;
+	return STOCK_DEFAULT_SUCCESSORS.find((id) => report.harnesses.some((h) => h.agentId === id && h.installed && h.signIn === "signed-in")) ?? null;
 }
 
 /** dev3 Agent needs no CLI: on and signed in, it runs a sandbox task by itself. `accountsRoot` is for tests. */

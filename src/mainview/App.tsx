@@ -13,6 +13,7 @@ import { queuedAgentRequests, unsolicitedDialogOnScreen, useUnsolicitedDialogTur
 import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
+import { attentionText, attentionWords } from "./attention-text";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
 import { useT, useLocale, type TranslationKey } from "./i18n";
 import { useStreamerMode } from "./streamer-mode";
@@ -1876,12 +1877,16 @@ function App() {
 		return () => window.removeEventListener("mouseup", handleMouseUp);
 	}, [dispatch]);
 
-	// Check gh availability after requirements pass (non-blocking)
+	// Asked again when a project is added, since the first one on GitHub is what makes gh matter; answered once per run.
+	const ghAnswered = useRef(false);
+	const projectCount = state.projects.length;
 	useEffect(() => {
-		if (reqStatus !== "passed") return;
+		if (reqStatus !== "passed" || ghAnswered.current) return;
 		if (isGhWarningDismissed()) return;
 		api.request.checkGhAvailable()
-			.then(({ available, notInstalled }) => {
+			.then(({ available, notInstalled, needed }) => {
+				if (!needed || ghAnswered.current) return;
+				ghAnswered.current = true;
 				if (!available) {
 					setGhWarning({ notInstalled });
 				}
@@ -1889,7 +1894,7 @@ function App() {
 			.catch(() => {
 				// Ignore — don't block the app if this check fails
 			});
-	}, [reqStatus]);
+	}, [reqStatus, projectCount]);
 
 	// Load projects + restore the last route. Extracted from the mount effect so
 	// the bootstrap "Retry" button can re-run it when a load hangs (remote/mobile).
@@ -2501,6 +2506,11 @@ function App() {
 		return () => window.removeEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);
 	}, [markSharedItemsRead]);
 
+	// The system draws the app's own notifications, out of this window's reach. A browser translates its own below.
+	useEffect(() => {
+		if (isElectrobun) void api.request.setAttentionWords?.({ words: locale === "en" ? null : attentionWords(t) })?.catch?.(() => {});
+	}, [locale, t]);
+
 	// Browser Web Notifications (remote mode). The desktop WKWebView already shows
 	// the native banner, so it ignores this push; only browsers act on it, falling
 	// back to an in-app toast on insecure LAN contexts or when permission is denied.
@@ -2510,11 +2520,11 @@ function App() {
 			const detail = (e as CustomEvent).detail as WebNotificationDetail;
 			if (!detail?.body) return;
 			if (isProjectSilencedForDisplay(detail.projectId)) return;
-			showWebNotificationOrToast(detail, openTaskFromNotification);
+			showWebNotificationOrToast({ ...detail, body: attentionText(t, detail.body) }, openTaskFromNotification);
 		}
 		window.addEventListener("rpc:webNotification", onWebNotification);
 		return () => window.removeEventListener("rpc:webNotification", onWebNotification);
-	}, [openTaskFromNotification]);
+	}, [openTaskFromNotification, t]);
 
 	// Listen for port scan updates
 	useEffect(() => {

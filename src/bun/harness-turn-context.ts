@@ -16,7 +16,7 @@ import { harnessProgressCadence } from "../shared/harness-progress";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { kindListText, kindsForProject } from "../shared/harness-subagent-kinds";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
-import { artifactsDisabled, COORDINATOR_DIGGING_RULES, COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
+import { artifactsDisabled, COORDINATOR_DIGGING_RULES, COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptForTaskType, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
 import * as data from "./data";
 import { dev3TaskEnv, harnessClaudeDir } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
@@ -74,11 +74,19 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	const builtInRules = isCoordinatorTask(task) && speaksForTask(task, ownAgent) && presetPromptSourceForTaskType("coordinator", project, settings) === "built-in";
 	// The user's own switches, so they stand beside a brief the user wrote too.
 	const autonomy = taskWatchAllowed(task, speaksForTask(task, ownAgent)) ? `\n\n${autonomyRules(autonomyOn(readAutonomy(), project.id).kinds)}` : "";
+	const leads = isCoordinatorTask(task) && !task.foreignCode && speaksForTask(task, ownAgent);
+	const brief = leads && task.quietStart ? `\n\n${presetPromptForTaskType("coordinator", project, settings)}` : "";
+	// After everything that stays the same: a job that moved on re-sends only what follows it.
+	const jobs = leads ? await import("./coordinator-jobs").then(({ jobsNote }) => jobsNote({ projectId: project.id, taskId: task.id })).catch((error: unknown) => {
+		log.warn("A coordinator's turn runs without its job list", { taskId: task.id.slice(0, 8), error: String(error) });
+		return null;
+	}) : null;
 	const protocol = harnessSkillBodyFor(taskProtocolMode(project, task), artifactsDisabled(project, settings));
 	return {
 		...(progress ? { progress } : {}),
 		...(taskWatch ? { taskWatch } : {}),
 		...(topicsAllowed(task, speaksForTask(task, ownAgent), () => settings) ? { topics: true as const } : {}),
+		...(speaksForTask(task, ownAgent) ? { ownTask: true as const } : {}),
 		...(task.foreignCode ? {} : { messageOffers: messageOffers(ids) }),
 		...(profileTopics.length ? { profileTopics } : {}),
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
@@ -86,6 +94,6 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		claudeDir: await harnessClaudeDir(project, task, task.worktreePath),
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
-		appendSystemPrompt: [{ part: "protocol", text: `${builtInRules ? `${protocol}\n\n${COORDINATOR_PRIORITY_RULES}\n\n${COORDINATOR_DIGGING_RULES}` : protocol}${autonomy}` }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
+		appendSystemPrompt: [{ part: "protocol", text: `${builtInRules ? `${protocol}\n\n${COORDINATOR_PRIORITY_RULES}\n\n${COORDINATOR_DIGGING_RULES}` : protocol}${brief}${autonomy}` }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes || jobs ? [{ part: "notes" as const, text: [notes, jobs].filter(Boolean).join("\n\n") }] : [])],
 	};
 }

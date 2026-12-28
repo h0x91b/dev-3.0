@@ -58,7 +58,7 @@ import { resolveTaskAcrossProjects } from "../cli-socket/task-resolution";
 import { encodeAgentHandle } from "../../shared/agent-handle";
 import { sendPromptToNativeAgentPane, sendPromptToNativePane } from "../agent-prompt-native";
 import { resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
-import { startScheduledMessageScheduler, stopScheduledMessageScheduler, fireScheduledMessage, scheduleMessage, cancelScheduledMessageByRef, sendScheduledMessageNow, sendMessageImmediately, saveMessageDraft, sendMessageDraft, fireArmedMessageDraft } from "../scheduled-message-scheduler";
+import { startScheduledMessageScheduler, stopScheduledMessageScheduler, fireScheduledMessage, scheduleMessage, cancelScheduledMessageByRef, sendScheduledMessageNow, sendMessageImmediately, saveMessageDraft, sendMessageDraft, fireArmedMessageDraft, runScheduledMessageTick } from "../scheduled-message-scheduler";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 
 const project = { id: "proj-1", name: "Proj" } as unknown as import("../../shared/types").Project;
@@ -233,6 +233,58 @@ describe("a peer's message to a harness task (review 2575 B1)", () => {
 			origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:7>", title: "A peer", role: "pr-review" }, subject: "see <seq:3>", body: forged },
 		});
 		expect(text?.match(/^<\/message>$/gm)).toHaveLength(1);
+	});
+});
+
+describe("a dev3 Agent task that refuses a message (#3215)", () => {
+	it("tells the sender and the user the harness's own reason, immediate and scheduled", async () => {
+		const { enqueueHarnessPrompt } = await import("../rpc-handlers/harness-conversation");
+		const task = makeTask({ agentId: "builtin-dev3", sessionState: undefined });
+		mockUpdateTaskWith(task);
+		vi.mocked(enqueueHarnessPrompt).mockRejectedValueOnce(new Error("the queue is full"));
+		await expect(sendMessageImmediately(task as never, "hello")).rejects.toThrow("Could not deliver the message — the queue is full");
+		vi.mocked(enqueueHarnessPrompt).mockRejectedValueOnce(new Error("the queue is full"));
+		await fireScheduledMessage(project, task as never, makeMessage() as never, { late: false });
+		expect(pushFn.mock.calls.some((call) => JSON.stringify(call).includes("not delivered — the queue is full"))).toBe(true);
+	});
+});
+
+describe("a scheduled message to a full dev3 Agent inbox", () => {
+	it("stays queued until there is room, goes in once, and after a day returns to its sender", async () => {
+		const { enqueueHarnessPrompt } = await import("../rpc-handlers/harness-conversation");
+		const { HarnessInboxFullError } = await import("../harness/inbox");
+		const enqueue = vi.mocked(enqueueHarnessPrompt);
+		const refuse = async () => { throw new HarnessInboxFullError(50); };
+		let task = makeTask({ agentId: "builtin-dev3", sessionState: undefined });
+		vi.mocked(data.loadTasks).mockImplementation(async () => [task] as never);
+		vi.mocked(data.updateTaskWith).mockImplementation((async (_p: unknown, _id: unknown, mutator: (t: unknown) => { updates: object; result: unknown }) => {
+			const { updates, result } = await mutator(task);
+			task = { ...task, ...updates };
+			return { task, result };
+		}) as unknown as typeof data.updateTaskWith);
+
+		enqueue.mockImplementationOnce(refuse);
+		await runScheduledMessageTick();
+		expect(task.scheduledMessages).toHaveLength(1);
+		await runScheduledMessageTick();
+		await runScheduledMessageTick();
+		// The refused offer and the one that went in, under one id the inbox files once.
+		expect(enqueue.mock.calls.map((call) => call[2]?.id)).toEqual(["msg-1", "msg-1"]);
+		expect(task.scheduledMessages).toEqual([]);
+
+		vi.useFakeTimers({ toFake: ["Date"] });
+		task = { ...task, scheduledMessages: [makeMessage({ id: "msg-2", text: "the lost words", source: { taskId: "peer-1", seq: 7 } })] };
+		vi.mocked(resolveTaskAcrossProjects).mockResolvedValue({ project, task: makeTask({ id: "peer-1", seq: 7, scheduledMessages: [] }) } as never);
+		enqueue.mockImplementation(refuse);
+		await runScheduledMessageTick();
+		expect(holdMessageForPane).not.toHaveBeenCalled();
+		vi.setSystemTime(Date.now() + 25 * 3_600_000);
+		await runScheduledMessageTick();
+		expect(task.scheduledMessages).toEqual([]);
+		expect(holdMessageForPane).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(holdMessageForPane).mock.lastCall?.[0]).toMatchObject({ id: "peer-1" });
+		expect(vi.mocked(holdMessageForPane).mock.lastCall?.[2]).toContain("the lost words");
+		enqueue.mockImplementation(async () => ({ id: "m1" }));
 	});
 });
 

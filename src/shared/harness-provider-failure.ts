@@ -34,6 +34,8 @@ export interface HarnessProviderFailure {
 	transport?: (typeof TRANSPORTS)[number];
 	/** What came of renewing the sign-in, when dev3 tried. */
 	renewal?: (typeof RENEWALS)[number];
+	/** The AWS SSO session behind the credential ended: `aws sso login` brings it back, a new key does not. */
+	session?: "aws-sso";
 	/** When the provider said to come back (ISO); absent when it did not say. */
 	retryAt?: string;
 }
@@ -58,6 +60,7 @@ export function readProviderFailure(value: unknown): HarnessProviderFailure | un
 		phase: raw.phase === "during-reply" ? "during-reply" : "before-reply",
 		...(transport ? { transport } : {}),
 		...(renewal ? { renewal } : {}),
+		...(raw.session === "aws-sso" ? { session: "aws-sso" as const } : {}),
 		...(retryAt ? { retryAt } : {}),
 	};
 }
@@ -74,6 +77,7 @@ export function providerFailureDetails(failure: HarnessProviderFailure): string 
 		["phase", failure.phase],
 		["transport", failure.transport],
 		["sign-in renewal", failure.renewal],
+		["session", failure.session],
 		["retry at", failure.retryAt],
 	];
 	return lines.flatMap(([name, value]) => (value === undefined ? [] : [`${name}: ${value}`])).join("\n");

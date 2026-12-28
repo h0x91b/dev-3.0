@@ -10,7 +10,7 @@ export const PI_TOOLS = ["bash", "read", "edit", "write", "grep", "find", "ls"] 
 
 /** The tools dev3 adds. */
 export const DEV3_TOOLS = [
-	"ask_user", "withdraw_question", "subagent", "background_command", "reply_in_discussion", "manage_topic", "settle_question", "report_decision", "offer_task_message", "show_permission_requests",
+	"ask_user", "withdraw_question", "subagent", "background_command", "reply_in_discussion", "manage_topic", "settle_question", "report_decision", "answer_task_question", "describe_task", "offer_task_message", "show_permission_requests",
 	"image_gen", "read_terminal", "task_watch", "context_list", "context_edit", "context_fold", "context_read", "skill_load", "skill_unload", "skill_status",
 	"tool_search", "tool_load", "tool_unload",
 ] as const;

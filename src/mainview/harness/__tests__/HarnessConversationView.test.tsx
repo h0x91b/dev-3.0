@@ -29,6 +29,7 @@ const request = vi.hoisted(() => ({
 	stopHarnessSubagent: vi.fn(),
 	getHarnessSubagentTranscript: vi.fn(async () => ({ messages: [], truncated: false })),
 	retryHarnessTurn: vi.fn(),
+	getAwsSignIn: async () => null,
 	listHarnessModels: vi.fn(),
 	listHarnessMcpServers: vi.fn(async (): Promise<unknown> => ({ servers: [], baseEnv: [] })),
 	setHarnessModel: vi.fn(),
@@ -810,6 +811,15 @@ describe("HarnessConversationView run states", () => {
 		expect(input().value).toBe("my unrelated draft");
 		expect(screen.getByText(/Couldn’t retry safely/)).toBeVisible();
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it.each([["retry", true], ["review", false]] as const)("promises that a reply goes on after the AWS sign-in only where the host takes it up again: %s", async (action, promised) => {
+		const failure = { kind: "sign-in", provider: "amazon-bedrock", credential: "api_key", phase: "before-reply", session: "aws-sso" } as const;
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "auth", action, retries: 0, failure, nothingRan: true } }));
+		renderView();
+		await screen.findByRole("button", { name: "Sign in to AWS" });
+		expect(!!screen.queryByText(/the reply goes on by itself/)).toBe(promised);
+		expect(!!screen.queryByText(/Send your message again/)).toBe(!promised);
 	});
 
 	it("does not refresh or send into the next chat when a retry response arrives after a switch", async () => {

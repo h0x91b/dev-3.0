@@ -15,6 +15,7 @@ import { HarnessIcon, type HarnessIconName } from "../../harness/HarnessIcon";
 import AwsProfileForm from "./AwsProfileForm";
 import { errorText, PRIMARY, SMALL_ACTION } from "./sign-in-form";
 import SignInChoiceButton from "./SignInChoiceButton";
+import { SignInAgainNotice, SignInNotice, signInNeedsNotice } from "./SignInNotice";
 import { SignInProviderMark } from "./SignInProviderMark";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
@@ -115,7 +116,19 @@ function PromptForm({ prompt, onAnswer, t }: { prompt: HarnessSignInPrompt; onAn
 	);
 }
 
-function ChooseStep({ state, onStart, busy, t }: { state: HarnessSignInState; onStart: (providerId: string, method: HarnessSignInMethod) => void; busy: boolean; t: TFunction }) {
+function ChooseStep({
+	state,
+	alreadyUsed,
+	onStart,
+	busy,
+	t,
+}: {
+	state: HarnessSignInState;
+	alreadyUsed: (providerId: string) => boolean;
+	onStart: (providerId: string, method: HarnessSignInMethod) => void;
+	busy: boolean;
+	t: TFunction;
+}) {
 	const subscriptions = state.providers.filter((p) => p.oauth);
 	const keyProviders = harnessApiKeyOptions(state.providers);
 	const [keyProvider, setKeyProvider] = useState("");
@@ -140,6 +153,11 @@ function ChooseStep({ state, onStart, busy, t }: { state: HarnessSignInState; on
 							/>
 						))}
 					</div>
+					{subscriptions
+						.filter((p) => signInNeedsNotice(p.id) && alreadyUsed(p.id))
+						.map((p) => (
+							<SignInAgainNotice key={p.id} providerId={p.id} t={t} />
+						))}
 				</section>
 			) : null}
 			{keyProviders.length > 0 ? (
@@ -204,6 +222,8 @@ export default function HarnessSignInModal({
 }) {
 	const [state, setState] = useState(initial);
 	const [busy, setBusy] = useState(false);
+	/** The provider whose notice is open: its sign-in has not started. */
+	const [noticeFor, setNoticeFor] = useState<string | null>(null);
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const closing = useRef(false);
 	const pendingUnmountClose = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -248,6 +268,18 @@ export default function HarnessSignInModal({
 		}
 	}
 
+	const alreadyUsed = (providerId: string) => !!account?.signIns?.some((signIn) => signIn.provider === providerId && signIn.type === "oauth");
+	const start = (providerId: string, method: HarnessSignInMethod) =>
+		void act(async () => {
+			setState(await api.request.startHarnessSignIn({ sessionId, providerId, method }));
+			setNoticeFor(null);
+		});
+	const choose = (providerId: string, method: HarnessSignInMethod) => {
+		if (method === "oauth" && signInNeedsNotice(providerId) && !alreadyUsed(providerId)) setNoticeFor(providerId);
+		else start(providerId, method);
+	};
+	const notice = state.phase === "choose" ? noticeFor : null;
+
 	function close() {
 		if (closing.current) return;
 		endSession();
@@ -273,6 +305,7 @@ export default function HarnessSignInModal({
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby="harness-sign-in-title"
+				aria-describedby={notice ? "harness-sign-in-notice" : undefined}
 				tabIndex={-1}
 				className="dev3-ui glass-dialog border border-edge rounded-2xl shadow-2xl w-[36rem] max-w-full max-h-full flex flex-col outline-none"
 			>
@@ -296,13 +329,10 @@ export default function HarnessSignInModal({
 				<div className="px-6 pb-2 space-y-4 overflow-y-auto min-h-0" data-phase={state.phase} data-testid="harness-sign-in-body">
 					{state.phase === "loading" ? <p role="status" className="text-fg-3 text-sm">{t("harnessSignIn.loading")}</p> : null}
 
-					{state.phase === "choose" ? (
-						<ChooseStep
-							state={state}
-							busy={busy}
-							onStart={(providerId, method) => void act(() => api.request.startHarnessSignIn({ sessionId, providerId, method }).then(setState))}
-							t={t}
-						/>
+					{notice ? (
+						<SignInNotice id="harness-sign-in-notice" providerId={notice} t={t} />
+					) : state.phase === "choose" ? (
+						<ChooseStep state={state} alreadyUsed={alreadyUsed} busy={busy} onStart={choose} t={t} />
 					) : null}
 
 					{state.phase === "running" ? (
@@ -388,7 +418,19 @@ export default function HarnessSignInModal({
 							{t("harnessSignIn.tryAgain")}
 						</button>
 					) : null}
-					{state.phase === "succeeded" ? (
+					{notice ? (
+						<>
+							<button type="button" onClick={() => setNoticeFor(null)} className={`${SECONDARY} mr-auto`} data-testid="harness-sign-in-notice-back">
+								{t("harnessSignIn.back")}
+							</button>
+							<button type="button" disabled={busy} onClick={() => start(notice, "oauth")} className={SECONDARY} data-testid="harness-sign-in-notice-continue">
+								{t("harnessSignIn.noticeContinue")}
+							</button>
+							<button type="button" autoFocus disabled={busy} onClick={() => start(notice, "api_key")} className={`${PRIMARY} max-sm:w-full`} data-testid="harness-sign-in-notice-key">
+								{t("harnessSignIn.noticeUseKey")}
+							</button>
+						</>
+					) : state.phase === "succeeded" ? (
 						<button type="button" autoFocus onClick={close} className={PRIMARY} data-testid="harness-sign-in-done">
 							{t("harnessSignIn.done")}
 						</button>

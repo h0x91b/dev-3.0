@@ -1,0 +1,211 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { harnessTaskDataDir } from "../../../shared/project-storage";
+import type { HarnessAccountWorker } from "../account-worker";
+import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
+import type { HarnessTurnChange } from "../board";
+import { type ConversationDeps, HarnessConversations } from "../conversation";
+import { setOwnHarnessEnabled } from "../../harness-visibility";
+import { readLedger } from "../ledger";
+import { markDev3HostThread } from "../lock";
+import type { HarnessTurnRequest } from "../protocol";
+import type { TaskAnswer } from "../task-question-tool";
+import type { HarnessTopicCall, HarnessTopicReply } from "../topic-tool";
+import { handClock } from "./fixtures/hand-clock";
+
+markDev3HostThread();
+
+const project = { id: "p1", path: "/projects/app" };
+const child = { id: "child", worktreePath: "/wt/child", accountId: "acc-1" };
+const boss = { id: "boss", worktreePath: "/wt/boss", accountId: "acc-1" };
+const MINUTE = 60_000;
+
+interface Turn {
+	request: HarnessTurnRequest;
+	ask: (call: HarnessAskCall) => Promise<HarnessAskReply>;
+	topic: (call: HarnessTopicCall) => Promise<HarnessTopicReply>;
+	end: () => void;
+}
+
+let dev3Home: string;
+let turns: Record<string, Turn[]>;
+let told: Record<string, string[]>;
+let cards: { taskId: string; change: HarnessTurnChange }[];
+let bossState: "live" | "parked" | "gone";
+let clock: ReturnType<typeof handClock>;
+
+const taskOf = (request: HarnessTurnRequest) => (request.cwd === boss.worktreePath ? "boss" : "child");
+const worker = {
+	piVersion: "1.7.0",
+	models: async () => [{ provider: "fake", id: "fake-text", name: "Fake" }],
+	abort: () => true,
+	steer: (runId: string, steer: { text: string }) => {
+		told[turns.boss.some(({ request }) => request.runId === runId) ? "boss" : "child"].push(steer.text);
+		return true;
+	},
+	runTurn: async (request: HarnessTurnRequest, onEvent?: (event: unknown) => void, ...rest: unknown[]) => {
+		const taskId = taskOf(request);
+		told[taskId].push(request.prompt);
+		let end = () => {};
+		const released = new Promise<void>((resolve) => (end = resolve));
+		turns[taskId].push({ request, ask: rest[4] as Turn["ask"], topic: rest[11] as Turn["topic"], end });
+		await Promise.resolve();
+		onEvent?.({ type: "agent_start" });
+		await released;
+		return { runId: request.runId, outcome: "settled", piVersion: "1.7.0" };
+	},
+};
+
+const service = (over: Partial<ConversationDeps> = {}) => new HarnessConversations({
+	dev3Home,
+	harnessAccounts: async () => ({ accounts: [{ id: "acc-1", label: "Work", signedIn: true }], activeId: null }),
+	defaultModel: () => ({ provider: "fake", id: "fake-text" }),
+	saveAccount: async () => {},
+	account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
+	worker: () => worker as unknown as HarnessAccountWorker,
+	push: () => {},
+	bundledPiVersion: () => "1.7.0",
+	turnStatus: async (ids, change) => void cards.push({ taskId: ids.taskId, change }),
+	reconcile: async () => {},
+	liveTask: async ({ taskId }) => (taskId === boss.id ? boss : child),
+	turnContext: async ({ taskId }) => (taskId === boss.id ? { topics: true, taskWatch: { call: async () => ({}) } } : {}) as never,
+	hasTopics: (task) => task.id === boss.id,
+	autonomy: () => ({ kinds: ["details", "course"], board: false }),
+	coordinatorFor: async () => (bossState === "live" ? { coordinator: { projectId: project.id, taskId: boss.id, seq: 12, title: "Sale" }, task: { seq: 24, title: "Banner" } } : null),
+	chatNow: async ({ taskId }) => ({ project, task: taskId === boss.id ? boss : child, state: taskId === boss.id ? bossState : "live" }),
+	questionClock: clock.clock,
+	...over,
+});
+
+const records = (task: typeof child, type: string) => readLedger(harnessTaskDataDir(dev3Home, project, task.id)).filter((record) => record.type === type);
+const now = <T,>(items: readonly T[]): T => items[items.length - 1];
+const open = async (conversations: HarnessConversations, task: typeof child) => (await conversations.conversation(project, task)).questions.open;
+const askedCards = () => cards.filter(({ taskId, change }) => taskId === child.id && change.kind === "asked");
+
+const childAsks = async (over: Partial<Extract<HarnessAskCall, { action: "ask" }>> = {}) => {
+	const reply = await now(turns.child).ask({ action: "ask", toolCallId: "c1", question: "One file or two?", options: ["One", "Two"], recommended: 1, wait: false, ...over });
+	if (!reply.ok) throw new Error(reply.error);
+	return reply.questionId;
+};
+const answer = (value: TaskAnswer) => now(turns.boss).topic({ action: "answer-task", toolCallId: "t1", answer: value });
+const own = (questionId: string, kinds: ("details" | "look")[] = ["details"]) => answer({ questionId, by: "own_decision", answers: ["Two"], why: "Smaller review", kinds });
+
+/** Both chats work, the child started by its coordinator. */
+async function working(over: Partial<ConversationDeps> = {}) {
+	const conversations = service(over);
+	conversations.enqueue(project, child, "Do the banner", { first: true });
+	await conversations.send(project, boss, "Lead the sale: keep every pull request small");
+	await vi.waitFor(() => expect([turns.child.length, turns.boss.length]).toEqual([1, 1]));
+	return conversations;
+}
+const held = async (conversations: HarnessConversations, over = {}) => {
+	const id = await childAsks(over);
+	await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(1));
+	expect((await open(conversations, child))[0].coordinator).toMatchObject({ seq: 12 });
+	return id;
+};
+
+beforeEach(() => {
+	dev3Home = mkdtempSync(join(tmpdir(), "coordinated-questions-"));
+	turns = { child: [], boss: [] };
+	told = { child: [], boss: [] };
+	cards = [];
+	bossState = "live";
+	// Behind the chat's own times: what the user wrote before a question stays before it.
+	clock = handClock(new Date(Date.now() + MINUTE).toISOString());
+	setOwnHarnessEnabled(true);
+});
+
+afterEach(() => {
+	for (const turn of [...turns.child, ...turns.boss]) turn.end();
+	setOwnHarnessEnabled(false);
+});
+
+describe("a child's question goes to its coordinator", () => {
+	it("is settled by the coordinator inside its switches: the child hears whose word it is, the user is not asked", async () => {
+		const conversations = await working();
+		const id = await held(conversations);
+		expect(now(told.boss)).toContain(`Question ${id}, P3`);
+		expect(await own(id, ["look"])).toMatchObject({ ok: false, error: expect.stringContaining("the user decides look") });
+		expect(await own(id)).toMatchObject({ ok: true });
+		await vi.waitFor(() => expect(now(told.child)).toContain("It is not the user's word"));
+		expect(now(told.child)).toMatch(/^\[dev3\] Your coordinator answered your question/);
+		expect(askedCards()).toEqual([]);
+		expect(conversations.ownDecisions(project, boss)).toMatchObject([{ question: "One file or two?", options: ["One", "Two"], chosen: 1, recommended: 1, task: { seq: 24, title: "Banner" } }]);
+		expect(await own(id)).toMatchObject({ ok: false });
+		await expect(conversations.answer(project, child, id, { option: 0 })).resolves.toEqual({ answered: false });
+	});
+
+	it("answers from words the user wrote, and never from an old short yes", async () => {
+		const conversations = await working();
+		const id = await held(conversations);
+		expect(await answer({ questionId: id, by: "user_words", answers: ["Two"], quote: "the sale" })).toMatchObject({ ok: false });
+		expect(await answer({ questionId: id, by: "user_words", answers: ["Two"], quote: "split everything in halves" })).toMatchObject({ ok: false });
+		expect(await answer({ questionId: id, by: "user_words", answers: ["Two"], quote: "keep every pull request small" })).toMatchObject({ ok: true });
+		await vi.waitFor(() => expect(now(told.child)).toContain('from what the user already said: "keep every pull request small"'));
+		expect(conversations.ownDecisions(project, boss)).toEqual([]);
+	});
+
+	it.each(["late", "gone"] as const)("asks the user when the coordinator is %s, once, and it cannot decide after that", async (why) => {
+		const conversations = await working();
+		const id = await held(conversations);
+		clock.advance(MINUTE);
+		await vi.waitFor(async () => expect((await open(conversations, child))[0].coordinator).toBeDefined());
+		if (why === "gone") bossState = "parked";
+		for (let minute = 0; minute < 15; minute++) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			clock.advance(MINUTE);
+		}
+		await vi.waitFor(() => expect(askedCards()).toHaveLength(1));
+		expect(await open(conversations, child)).toMatchObject([{ id, passed: { why, seq: 12 } }]);
+		expect(await own(id)).toMatchObject({ ok: false, error: expect.stringContaining("theirs now") });
+		await expect(conversations.answer(project, child, id, { option: 0 })).resolves.toEqual({ answered: true });
+		await vi.waitFor(() => expect(now(told.child)).toContain("The user answered your question"));
+	});
+
+	it("asks the user after a restart that outlived the coordinator's time", async () => {
+		const id = await held(await working());
+		const later = handClock(new Date(clock.clock.now() + 20 * MINUTE).toISOString());
+		const next = service({ questionClock: later.clock });
+		next.resumeHeldQuestions(project, child);
+		await vi.waitFor(() => expect(records(child, "question-passed")).toMatchObject([{ id, why: "late" }]));
+	});
+
+	it("goes to the user through the coordinator's chat, and an answer on either card closes both", async () => {
+		const conversations = await working();
+		const put = async (id: string, question: string) => {
+			const reply = await now(turns.boss).ask({ action: "ask", toolCallId: `b-${id}`, question, options: ["One", "Two"], wait: false, context: "The banner task asks.", task: 24, taskQuestionId: id });
+			if (!reply.ok) throw new Error(reply.error);
+			return reply.questionId;
+		};
+		const first = await held(conversations);
+		const copy = await put(first, "Banner: one file or two?");
+		expect(await own(first)).toMatchObject({ ok: false });
+		await conversations.answer(project, boss, copy, { option: 1 });
+		await vi.waitFor(() => expect(now(told.child)).toContain("The user answered this in the chat of your coordinator"));
+		expect(now(told.child)).toContain("Two");
+
+		const second = await childAsks({ question: "Keep the old one?" });
+		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(2));
+		await put(second, "Keep the old banner?");
+		await conversations.answer(project, child, second, { option: 0 });
+		await vi.waitFor(async () => expect(await open(conversations, boss)).toEqual([]));
+		expect(now(told.boss)).toContain("Keep the old banner?");
+		expect(askedCards()).toEqual([]);
+		expect(records(child, "question-answered")).toHaveLength(2);
+	});
+
+	it("goes to the user at once when it is reserved, urgent, about pictures, or they lead the task themselves", async () => {
+		const conversations = await working();
+		for (const over of [{ onlyUser: true as const, toolCallId: "a" }, { toolCallId: "b", priority: "P0" as const, waits: "Orders fail" }]) await childAsks({ question: JSON.stringify(over), ...over });
+		await conversations.steer(project, child, "I take this one");
+		await childAsks({ question: "After my message" });
+		expect(askedCards()).toHaveLength(3);
+		conversations.enqueue(project, child, "Back to the plan", { origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:12>", role: "coordinator" }, body: "Back to the plan" } });
+		await childAsks({ question: "After the coordinator's" });
+		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(1));
+		expect(askedCards()).toHaveLength(3);
+	});
+});

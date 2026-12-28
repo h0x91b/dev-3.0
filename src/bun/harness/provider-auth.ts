@@ -127,9 +127,10 @@ export function catalogAuth(pi: Pi, runtime: Runtime, state: ProviderAuthState):
 	};
 }
 
-/** AWS's names for keys it does not know, that ended, or that do not match: it sends them as a 403, the region is not to blame.
- *  An expired SSO session fails in the AWS client before anything is sent, and only names the command that renews it. */
-const AWS_KEYS_REJECTED = /\baws sso login\b|^(?:UnrecognizedClient|ExpiredToken|InvalidSignature|IncompleteSignature|InvalidClientTokenId|MissingAuthenticationToken)(?:Exception)?\b/;
+/** The AWS SDK's words, before any request goes out, for an SSO session that ended or never began; the last is AWS's own for one it closed. */
+const AWS_SESSION_ENDED = /\baws sso login\b|Session token not found or invalid/i;
+/** AWS's names for keys it does not know, that ended, or that do not match: it sends them as a 403, the region is not to blame. */
+const AWS_KEYS_REJECTED = /^(?:UnrecognizedClient|ExpiredToken|InvalidSignature|IncompleteSignature|InvalidClientTokenId|MissingAuthenticationToken)(?:Exception)?\b/;
 
 /** What one attempt showed of the provider's answer. */
 interface Seen {
@@ -243,7 +244,8 @@ export function guardProviderAuth(pi: Pi, runtime: Runtime, state: ProviderAuthS
 			const text = message.errorMessage ?? "";
 			const status = seen.status ?? (Number(/^(?:\D{0,40}\()?([45]\d\d)\b/.exec(text)?.[1]) || undefined);
 			const limit = limitKind({ ...seen, status }, text, api);
-			const kind = renewal && !renewal.ok ? (renewal.why === "changed" ? "account-changed" : renewal.why === "refused" ? "sign-in" : "renewal") : (limit ?? (status === 401 || seen.rejected || AWS_KEYS_REJECTED.test(text) ? "sign-in" : status === 403 || /^AccessDeniedException\b/.test(text) ? "access" : undefined));
+			const awsSession = api === "bedrock-converse-stream" && AWS_SESSION_ENDED.test(text);
+			const kind = awsSession ? "sign-in" : renewal && !renewal.ok ? (renewal.why === "changed" ? "account-changed" : renewal.why === "refused" ? "sign-in" : "renewal") : (limit ?? (status === 401 || seen.rejected || AWS_KEYS_REJECTED.test(text) ? "sign-in" : status === 403 || /^AccessDeniedException\b/.test(text) ? "access" : undefined));
 			if (message.stopReason === "error" && kind) {
 				const at = kind === "rate-limit" || kind === "usage-limit" ? retryAt(seen) : undefined;
 				last = {
@@ -254,6 +256,7 @@ export function guardProviderAuth(pi: Pi, runtime: Runtime, state: ProviderAuthS
 					phase: output ? "during-reply" : "before-reply",
 					...(event ? { transport: api !== CODEX_API ? "http" : wsFailed(message) ? "websocket, then sse" : seen.headers ? "sse" : "websocket" } : {}),
 					...(renewal?.ok ? { renewal: "accepted" } : renewal && renewal.why !== "changed" ? { renewal: renewal.why } : {}),
+					...(awsSession ? { session: "aws-sso" } : {}),
 					...(at ? { retryAt: at } : {}),
 				};
 				message.diagnostics = [...(message.diagnostics ?? []), { type: DIAGNOSTIC, timestamp: Date.now(), details: { ...last } }];

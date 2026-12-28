@@ -29,6 +29,7 @@ vi.mock("../spawn", async () => {
 	};
 });
 
+import { planFirstVersion } from "../first-version-plan";
 import { DEV3_README_CONTENT, initGitInPlace, probeGitInit } from "../git-init-in-place";
 import { GIT_CONFIG_ISOLATION } from "./git-test-helpers";
 
@@ -116,5 +117,30 @@ describe("initGitInPlace", () => {
 		expect(await probeGitInit(folder)).toBeNull();
 		expect((await initGitInPlace(folder)).ok).toBe(false);
 		expect(existsSync(join(folder, ".git"))).toBe(false);
+	});
+
+	it("commits the listed files and never a secret, an ignored file or a nested repo", async () => {
+		writeFileSync(join(folder, ".gitignore"), "*.log\n");
+		writeFileSync(join(folder, "run.log"), "noise\n");
+		writeFileSync(join(folder, "notes [1].txt"), "note\n");
+		writeFileSync(join(folder, "notes 2.txt"), `key AKIA${"A".repeat(16)}\n`);
+		mkdirSync(join(folder, "nested"));
+		sh("git init -q", join(folder, "nested"));
+		writeFileSync(join(folder, "nested", "n.txt"), "n\n");
+
+		const planned = await planFirstVersion(folder);
+		if (!planned.ok) throw new Error(planned.reason);
+		expect(existsSync(join(folder, ".git"))).toBe(false);
+		expect(planned.plan.leftOut.filter((file) => file.copied).map((file) => file.path)).toEqual([".env"]);
+		expect(Object.fromEntries(planned.plan.leftOut.map((file) => [file.path, file.reason]))).toEqual({
+			".env": "secret", "notes 2.txt": "secret", "run.log": "ignored", "nested/": "repository",
+		});
+
+		expect((await initGitInPlace(folder, planned.plan.files)).ok).toBe(true);
+		const shown = planned.plan.files.map((file) => file.path);
+		expect(committedFiles(folder).sort()).toEqual([".dev3/README.md", ...shown].sort());
+		expect(shown.sort()).toEqual([".gitignore", "a.txt", "notes [1].txt", "src/index.ts"]);
+		expect(sh("git status --porcelain", folder).split("\n").sort()).toEqual(['?? "notes 2.txt"', "?? .env", "?? nested/"]);
+		expect(readFileSync(join(folder, ".env"), "utf8")).toBe("SECRET=1\n");
 	});
 });

@@ -22,7 +22,7 @@ import { type HarnessSubagentHost } from "../subagents";
 import { argsHash } from "../approvals";
 import { visibleApprovalText } from "../../../shared/visible-text";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { enqueueInbox, INBOX_DIR, readInbox } from "../inbox";
+import { enqueueInbox, HarnessInboxFullError, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
 import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import type { DecisionKind } from "../../../shared/coordinator-autonomy";
@@ -1372,6 +1372,18 @@ describe.each(["another agent's message", "the agent's own reminder"])("%s steer
 	const lastQueue = () => [...pushes].reverse().find((push) => push.kind === "queued") as Extract<HarnessConversationEvent, { kind: "queued" }>;
 	const runStartInbox = () => ledger().flatMap((record) => (record.type === "run-start" ? [record.inbox ?? []] : []));
 
+	it("refuses only when the queue is full of unread messages, not of ones a long turn has read (#3215)", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const ids = Array.from({ length: MAX_INBOX_MESSAGES }, (_, n) => send(conversations, n).id);
+		expect(() => send(conversations, 100)).toThrow(HarnessInboxFullError);
+		takeSteer(ids[0]);
+		expect(() => send(conversations, 101)).not.toThrow();
+		expect(() => send(conversations, 102)).toThrow(HarnessInboxFullError);
+		release();
+		await ended(1);
+	});
+
 	it("hands it to the run's next step as an agent's steer, shown pending under its sender, never as the user's", async () => {
 		const { conversations } = service();
 		const { runId } = await conversations.send(project, task, "work");
@@ -1642,6 +1654,19 @@ describe("an inline task button's click (deliverOffer)", () => {
 		release();
 		await ended(1);
 	});
+});
+
+it("lets the agent describe its own task only where every command asks, and only that task", async () => {
+	for (const [configId, offered] of [["dev3-ask-changes", true], [DEV3_MODE_NEVER_ASK, false]] as const) {
+		const written: unknown[] = [];
+		const { conversations } = service({ turnContext: async () => ({ ownTask: true }), describeTask: async (ids, details) => (written.push([ids, details]), { ok: true, text: "" }) });
+		await conversations.send(project, { ...task, configId }, "work");
+		expect(requests[requests.length - 1]?.ownTask).toBe(offered ? true : undefined);
+		expect(await topicTo({ action: "describe", toolCallId: "c", details: { title: "T" } })).toMatchObject({ ok: offered });
+		expect(written).toEqual(offered ? [[{ projectId: project.id, taskId: task.id }, { title: "T" }]] : []);
+		release();
+		await vi.waitFor(() => expect(pushes[pushes.length - 1]?.kind).toBe("turn-ended"));
+	}
 });
 
 describe("a coordinator's topics", () => {

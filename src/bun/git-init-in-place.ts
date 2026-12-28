@@ -1,13 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import type { GitInitOffer } from "../shared/types";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import type { FirstVersionPlan, GitInitOffer } from "../shared/types";
+import { IGNORED_FOLDER_JUNK } from "./folder-junk";
 import * as git from "./git";
+import { gitInstalled } from "./git-binary";
 import { createLogger } from "./logger";
 
 const log = createLogger("git-init-in-place");
-
-/** Junk macOS / Windows / editors leave behind; never counted as the user's files. */
-export const IGNORED_FOLDER_JUNK = new Set([".DS_Store", "Thumbs.db", ".localized"]);
 
 export const DEV3_README_RELATIVE = ".dev3/README.md";
 
@@ -58,7 +57,7 @@ function placeholderState(path: string): GitInitOffer["placeholder"] {
  * a parent repo or a git dir, or git cannot vouch for it (e.g. dubious ownership).
  */
 export async function probeGitInit(path: string): Promise<GitInitOffer | null> {
-	if (!isAbsolute(path) || !existsSync(path) || !statSync(path).isDirectory()) return null;
+	if (!isAbsolute(path) || !existsSync(path) || !statSync(path).isDirectory() || !gitInstalled()) return null;
 
 	const inside = await git.run(["git", "rev-parse", "--is-inside-work-tree"], path);
 	let mode: GitInitOffer["mode"];
@@ -80,6 +79,17 @@ export async function probeGitInit(path: string): Promise<GitInitOffer | null> {
 	return { path, mode, placeholder: placeholderState(path), existingEntries: userEntries(path).length };
 }
 
+/**
+ * The repository `path` sits in when that repository keeps none of the folder's files:
+ * a copy of it would show an agent everything except this folder.
+ */
+export async function untrackingParentRepo(path: string): Promise<string | null> {
+	const top = await git.getRepoTopLevel(path);
+	if (!top || samePath(top, path)) return null;
+	const kept = await git.run(["git", "ls-tree", "--name-only", "HEAD", "--", "./"], path);
+	return kept.ok && kept.stdout ? null : top;
+}
+
 async function commitTree(path: string, tree: string): Promise<{ ok: true; sha: string } | { ok: false; error: string }> {
 	let commit = await git.run(["git", "commit-tree", tree, "-m", INIT_COMMIT_MESSAGE], path);
 	if (!commit.ok) {
@@ -93,15 +103,16 @@ async function commitTree(path: string, tree: string): Promise<{ ok: true; sha: 
 }
 
 /**
- * Make `path` a repo with one commit holding only dev3's placeholder (or nothing).
- * The commit is assembled through a private index, so the user's files, their
- * index and their hooks are never involved: nothing of theirs gets staged or
- * committed. Safe to retry after any partial failure — nothing here deletes.
+ * Make `path` a repo with one commit holding dev3's placeholder and, only when the
+ * user approved a list of them (`files`), the folder's own files. The commit is
+ * assembled through a private index, so nothing the user staged and none of their
+ * hooks are involved. Safe to retry after any partial failure — nothing here deletes.
  */
-export async function initGitInPlace(path: string): Promise<{ ok: true; offer: GitInitOffer } | { ok: false; error: string }> {
+export async function initGitInPlace(path: string, files: FirstVersionPlan["files"] = []): Promise<{ ok: true; offer: GitInitOffer } | { ok: false; error: string }> {
 	const offer = await probeGitInit(path);
 	if (!offer) return { ok: false, error: "This folder cannot be initialized: it already belongs to a Git repository" };
-	log.info("initGitInPlace", { mode: offer.mode, placeholder: offer.placeholder, existingEntries: offer.existingEntries });
+	if (files.length > 0 && offer.mode !== "init") return { ok: false, error: "This folder already has a Git repository" };
+	log.info("initGitInPlace", { files: files.length, mode: offer.mode, placeholder: offer.placeholder, existingEntries: offer.existingEntries });
 
 	if (offer.mode === "init") {
 		const init = await git.run(["git", "init"], path);
@@ -123,6 +134,7 @@ export async function initGitInPlace(path: string): Promise<{ ok: true; offer: G
 	const indexPath = await git.run(["git", "rev-parse", "--git-path", "dev3-init-index"], path);
 	if (!indexPath.ok) return { ok: false, error: `git rev-parse failed: ${indexPath.stderr || "unknown error"}` };
 	const privateIndex = isAbsolute(indexPath.stdout) ? indexPath.stdout : join(path, indexPath.stdout);
+	const fileList = `${privateIndex}-files`;
 	const env = { GIT_INDEX_FILE: privateIndex };
 	try {
 		rmSync(privateIndex, { force: true });
@@ -133,6 +145,11 @@ export async function initGitInPlace(path: string): Promise<{ ok: true; offer: G
 			blob = hashed.stdout;
 			const staged = await git.run(["git", "update-index", "--add", "--cacheinfo", `100644,${blob},${DEV3_README_RELATIVE}`], path, { env });
 			if (!staged.ok) return { ok: false, error: `git update-index failed: ${staged.stderr || "unknown error"}` };
+		}
+		if (files.length > 0) {
+			writeFileSync(fileList, files.map((file) => file.path).join("\0"));
+			const staged = await git.run(["git", "add", `--pathspec-from-file=${fileList}`, "--pathspec-file-nul"], path, { env: { ...env, GIT_LITERAL_PATHSPECS: "1" } });
+			if (!staged.ok) return { ok: false, error: `git add failed: ${staged.stderr || "unknown error"}` };
 		}
 		const tree = await git.run(["git", "write-tree"], path, { env });
 		if (!tree.ok) return { ok: false, error: `git write-tree failed: ${tree.stderr || "unknown error"}` };
@@ -146,7 +163,10 @@ export async function initGitInPlace(path: string): Promise<{ ok: true; offer: G
 		const ref = await git.run(["git", "update-ref", "-m", "dev3: initial commit", headRef.stdout, commit.sha, ""], path);
 		if (!ref.ok) return { ok: false, error: `git update-ref failed: ${ref.stderr || "unknown error"}` };
 
-		if (blob) {
+		if (files.length > 0) {
+			// A repository created above has no index of its own yet.
+			renameSync(privateIndex, join(dirname(privateIndex), "index"));
+		} else if (blob) {
 			// Without this the real index lacks the placeholder and git reports it deleted.
 			const track = await git.run(["git", "update-index", "--add", "--cacheinfo", `100644,${blob},${DEV3_README_RELATIVE}`], path);
 			if (!track.ok) log.warn("Could not record the placeholder in the index", { stderr: track.stderr });
@@ -154,5 +174,6 @@ export async function initGitInPlace(path: string): Promise<{ ok: true; offer: G
 		return { ok: true, offer };
 	} finally {
 		rmSync(privateIndex, { force: true });
+		rmSync(fileList, { force: true });
 	}
 }

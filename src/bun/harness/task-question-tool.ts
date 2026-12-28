@@ -1,0 +1,77 @@
+/**
+ * The native `answer_task_question` tool, worker side, offered to a coordinator's primary conversation only: its answer
+ * to a question a task under it asked. The host checks whose words it is and what the user lets the coordinator decide.
+ * decisions/2026/12/27/a-childs-question-goes-to-its-coordinator.md
+ */
+import { DECISION_KINDS, type DecisionKind, parseDecisionKinds } from "../../shared/coordinator-autonomy";
+import { MAX_SHEET_ITEMS } from "./ask-user";
+import { MIN_SETTLE_QUOTE_CHARS, type HarnessTopicHost } from "./topic-tool";
+import type { ExtensionFactory } from "./turn";
+
+export const ANSWER_TASK_QUESTION_TOOL = "answer_task_question";
+const MAX_ANSWER_CHARS = 1_000;
+const MAX_WHY_CHARS = 300;
+
+/** What the host checks and stores: one answer per decision of the question. */
+export type TaskAnswer = { questionId: string; answers: string[] } & ({ by: "user_words"; quote: string } | { by: "own_decision"; why: string; kinds: DecisionKind[] });
+
+interface AnswerParams {
+	questionId: string;
+	by: string;
+	answers: string[];
+	quote?: string;
+	why?: string;
+	kinds?: string[];
+}
+
+const PARAMETERS = {
+	type: "object",
+	properties: {
+		questionId: { type: "string", minLength: 1, description: "The task's question (q-…), as dev3's message names it" },
+		by: { type: "string", enum: ["user_words", "own_decision"], description: "Whose answer it is: what the user already said in this chat, or your own decision" },
+		answers: { type: "array", minItems: 1, maxItems: MAX_SHEET_ITEMS, items: { type: "string", minLength: 1, maxLength: MAX_ANSWER_CHARS }, description: "The answer the task gets: one, or for a sheet one per item, in its order. An option word for word where one fits" },
+		quote: { type: "string", minLength: MIN_SETTLE_QUOTE_CHARS, description: "With user_words: the user's exact words that decide it, copied from their message. One or two words count only when they came after the question" },
+		why: { type: "string", maxLength: MAX_WHY_CHARS, description: "With own_decision: one short sentence the user reads" },
+		kinds: { type: "array", items: { type: "string", enum: DECISION_KINDS }, description: "With own_decision: every kind it touches, as your system text defines them" },
+	},
+	required: ["questionId", "by", "answers"],
+	additionalProperties: false,
+} as const;
+
+function taskAnswer(params: AnswerParams): TaskAnswer {
+	const answers = params.answers.map((answer) => answer.trim());
+	if (answers.some((answer) => !answer)) throw new Error("Not answered: every answer needs words");
+	const about = { questionId: params.questionId.trim(), answers };
+	if (params.by === "user_words") {
+		const quote = params.quote?.trim();
+		if (!quote) throw new Error("Not answered: user_words needs quote, the user's exact words");
+		return { ...about, by: "user_words", quote };
+	}
+	const why = (params.why ?? "").replace(/\s+/g, " ").trim();
+	const kinds = parseDecisionKinds(params.kinds) ?? [];
+	if (!why || !kinds.length || kinds.length !== new Set(params.kinds).size) throw new Error(`Not answered: own_decision needs why, and kinds out of ${DECISION_KINDS.join(", ")}`);
+	return { ...about, by: "own_decision", why, kinds };
+}
+
+export function taskQuestionExtension(host: HarnessTopicHost): ExtensionFactory {
+	return (pi) => {
+		pi.registerTool({
+			name: ANSWER_TASK_QUESTION_TOOL,
+			label: "Answer a task's question",
+			exposure: "model-only",
+			description: "Answer a question that a task you lead asked and dev3 brought to you first. The task gets the answer by itself and is told whose it is.",
+			promptSnippet: "Answer a question of a task you lead",
+			promptGuidelines: [
+				"A task you lead asks you before the user. Settle its question at once: answer_task_question when the user already said it or it is yours to decide, otherwise ask_user with taskQuestionId. In doubt, ask the user.",
+				"Never answer it with dev3 message, and never pass your own decision off as the user's word. Money, deleting data, releases, access and other people's PRs are always asked.",
+			],
+			executionMode: "sequential",
+			parameters: PARAMETERS as never,
+			async execute(toolCallId: string, params: AnswerParams) {
+				const reply = await host({ action: "answer-task", toolCallId, answer: taskAnswer(params) });
+				if (!reply.ok) throw new Error(`${ANSWER_TASK_QUESTION_TOOL}: ${reply.error}`);
+				return { content: [{ type: "text" as const, text: reply.text }], details: {} };
+			},
+		});
+	};
+}

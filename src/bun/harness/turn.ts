@@ -10,7 +10,8 @@ import { TurnRetries } from "./retry";
 import { runEnded } from "./worker-command-watch";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { beforeFailedRequests, canContinue, continuationMessage, RESTARTED_MESSAGE, goOnNote, RETRY_NOTE_TYPE, sessionStamp } from "./continuation";
-import { appendLedger } from "./ledger";
+import { appendLedger, readLedger } from "./ledger";
+import { subagentState } from "./subagent-state";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { ToolDiscovery } from "./tool-discovery";
@@ -44,7 +45,7 @@ import { holdToSubscription } from "./account-model";
 import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, approvedCallId, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TERMINAL_EXTENSION, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, TOPIC_EXTENSION, DECISION_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
+import { ASK_USER_EXTENSION, OWN_TASK_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, approvedCallId, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TERMINAL_EXTENSION, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, TOPIC_EXTENSION, DECISION_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSessionCost, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
@@ -80,6 +81,8 @@ import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, hostBash } from "./background-bash";
 import { decisionExtension } from "./decision-tool";
+import { taskQuestionExtension } from "./task-question-tool";
+import { ownTaskExtension } from "./own-task-tool";
 import { type HarnessTopicHost, topicExtension } from "./topic-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
@@ -402,7 +405,7 @@ export interface HarnessTurnHooks {
 	replyInDiscussion?: HarnessDiscussionHost;
 	/** Runs what `bash` asks for on the host; without it, pi runs it inside the turn. */
 	runCommand?: HarnessCommandHost;
-	/** Answers `manage_topic` and `settle_question` (only with `request.topics`) and `report_decision` (only with `request.taskWatch`) on the host. */
+	/** Answers `manage_topic` and `settle_question` (only with `request.topics`) and `report_decision` and `answer_task_question` (only with `request.taskWatch`) and `describe_task` (only with `request.ownTask`) on the host. */
 	callTopic?: HarnessTopicHost;
 	/** Starts a subagent on the host, beside this turn; without it, or in a subagent's own turn, the tool does not exist. */
 	launchSubagent?: HarnessSubagentHost;
@@ -521,6 +524,12 @@ export function startHarnessTurn(
 	let discovery: ToolDiscovery | null = null;
 	// A subagent's turn starts none of its own (depth 1).
 	const launch = request.subagent ? undefined : launchSubagent;
+	/** A subagent whose start is on record though its call never got the answer. */
+	const startedSubagent = (toolCallId: string): string | undefined => {
+		if (request.subagent) return undefined;
+		const child = subagentState(readLedger(request.sessionDir)).children.filter((each) => each.toolCallId === toolCallId).pop();
+		return child && `${child.handle} ("${child.label}")`;
+	};
 	const commands = request.compact ? undefined : runCommand;
 	/** Set while a subagent's turn waits for its commands: the parent's message is read then too. */
 	let readNow: ((steer: HarnessSteer) => void) | undefined;
@@ -1000,7 +1009,7 @@ export function startHarnessTurn(
 						if (blocks) openQuestions.delete(blocks);
 						answered();
 					});
-				}, { topics: request.topics }) }]),
+				}, { topics: request.topics, coordinator: !!request.taskWatch }) }]),
 				...(launch
 					? [
 							{
@@ -1033,7 +1042,8 @@ export function startHarnessTurn(
 					: []),
 				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion, { topics: request.topics }) }] : []),
 				...(request.topics && callTopic && !request.subagent && !request.compact ? [{ name: TOPIC_EXTENSION, factory: topicExtension(callTopic) }] : []),
-				...(request.taskWatch && callTopic && !request.subagent && !request.compact ? [{ name: DECISION_EXTENSION, factory: decisionExtension(callTopic) }] : []),
+				...(request.ownTask && callTopic && !request.subagent && !request.compact ? [{ name: OWN_TASK_EXTENSION, factory: ownTaskExtension(callTopic) }] : []),
+				...(request.taskWatch && callTopic && !request.subagent && !request.compact ? [{ name: DECISION_EXTENSION, factory: ((extension) => { decisionExtension(callTopic)(extension); taskQuestionExtension(callTopic)(extension); }) satisfies ExtensionFactory }] : []),
 				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
 				...(request.imageGen && generateImage && (!request.subagent || request.subagent.role === "worker") && !request.foreignCode && !request.compact
 					? [{ name: IMAGE_GEN_EXTENSION, factory: imageGenExtension(generateImage, (bytes, mimeType) => pi.resizeImage(bytes, mimeType), (tool) => aborts.wrap(tool as never) as typeof tool) }]
@@ -1434,7 +1444,7 @@ export function startHarnessTurn(
 			await steering;
 		}
 		const prepare = session.agent.prepareNextTurnWithContext;
-		if (prepare && hooks.onBatch && !request.subagent) {
+		if (prepare && hooks.onBatch) {
 			const notify = hooks.onBatch;
 			const agent = session.agent;
 			/** Waits at a complete, stored batch for as long as a restart needs it. */
@@ -1466,7 +1476,7 @@ export function startHarnessTurn(
 			else await resumeBatch(session, cancel.signal, prepare, { ...system.sections, ...tools.sections() });
 		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
-			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: continuationMessage(sessionManager.getBranch()), display: true }, { triggerTurn: true });
+			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: continuationMessage(sessionManager.getBranch(), startedSubagent), display: true }, { triggerTurn: true });
 		} else if (goOn) {
 			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
 			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : goOnNote(sessionManager.getBranch()), { triggerTurn: true });
@@ -1504,7 +1514,7 @@ export function startHarnessTurn(
 			next ??= host({ action: "next" }).then((reply) => (reply.ok ? reply.text : ""));
 			const message = new Promise<HarnessSteer>((resolve) => (readNow = resolve));
 			// Its silence is no hang: only its time limit runs.
-			onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
+			onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true, commands: true });
 			const came = await Promise.race([next, message, stop]);
 			readNow = undefined;
 			onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: false });

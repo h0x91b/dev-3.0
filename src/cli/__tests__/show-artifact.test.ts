@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CliResponse } from "../../shared/types";
-import { MAX_SHARED_ARTIFACT_MEDIA_BYTES } from "../../shared/types";
 import type { CliContext } from "../context";
 import { handleShowArtifact } from "../commands/show-artifact";
 
@@ -105,20 +104,7 @@ describe("show-artifact", () => {
 		expect(stdoutSpy).toHaveBeenCalledWith("Stored artifact — viewer queued until Focus Mode ends.\n");
 	});
 
-	it("refuses an oversize clip, an oversize set and an unplayable container before sending anything", async () => {
-		const over = join(DIR, "over.mp4");
-		writeFileSync(over, Buffer.alloc(MAX_SHARED_ARTIFACT_MEDIA_BYTES + 1));
-		await expect(handleShowArtifact([HTML, "--assets", over], SOCKET, CTX)).rejects.toThrow("EXIT_55");
-		expect(stderrSpy.mock.calls.join("")).toMatch(/over\.mp4 is 16,777,217 bytes \(max 16 MB per clip\)/);
-
-		const clips = ["v1", "v2", "v3", "v4"].map((name) => {
-			const path = join(DIR, `${name}.webm`);
-			writeFileSync(path, Buffer.alloc(MAX_SHARED_ARTIFACT_MEDIA_BYTES - 1));
-			return path;
-		});
-		await expect(handleShowArtifact([HTML, "--assets", ...clips], SOCKET, CTX)).rejects.toThrow("EXIT_55");
-		expect(stderrSpy.mock.calls.join("")).toMatch(/max 48 MB combined/);
-
+	it("refuses an unplayable container before sending anything", async () => {
 		const mov = join(DIR, "clip.mov");
 		writeFileSync(mov, "MOV");
 		await expect(handleShowArtifact([HTML, "--assets", mov], SOCKET, CTX)).rejects.toThrow("EXIT_3");

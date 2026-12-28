@@ -60,12 +60,15 @@ mkdirSync(worktree, { recursive: true });
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 writeFileSync(join(agentDir, "auth.json"), "{}");
 
-const workers = pooledWorkers((pool) => new HarnessAccountWorker({
+const newWorkers = () => pooledWorkers((pool) => new HarnessAccountWorker({
 	pool,
 	accountId: "contract", agentDir, chunkPath,
 	quickjsWasmPath: join(dirname(chunkPath), "quickjs.wasm"),
 	workerPath: resolve(import.meta.dirname, import.meta.main ? "loopback-worker.ts" : "../../../workers/harness-worker.ts"),
 }));
+const workers = newWorkers();
+/** Of the dev3 after a restart. */
+const laterWorkers = newWorkers();
 const project = { id: "project", path: join(workDir, "project"), projectTrusted: true };
 const model = { provider: "fake", id: "fake-bash" };
 
@@ -126,11 +129,16 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 		...(options.liveConfirmMs ? { liveConfirmMs: options.liveConfirmMs } : {}),
 	};
 	const conversations = new HarnessConversations(deps);
+	/** The next dev3 on the same disk; this one never ends its pause. */
+	const next = () => {
+		const later = new RestartGate();
+		return { gate: later, conversations: new HarnessConversations({ ...deps, restartGate: later, worker: laterWorkers.place, subagentRoutes: { chat: () => fixedRoutes(async () => laterWorkers.place({ chat: id })), userSpoke: () => {} } }) };
+	};
 	const kinds = (kind: HarnessConversationEvent["kind"]) => events.filter(({ event }) => event.kind === kind);
 	const records = () => (existsSync(dir) ? readLedger(dir) : []);
 	const ends = () => records().filter((record) => record.type === "run-end").length;
 	return {
-		conversations, task, gate, events, dir, kinds, records, ends,
+		conversations, next, task, gate, events, dir, kinds, records, ends,
 		card: () => board[board.length - 1],
 		board,
 		send: (text = `P:${scenario}`) => conversations.send(project, task, text),
@@ -217,6 +225,27 @@ const live: Record<string, () => Promise<unknown>> = {
 		await it.send("go on");
 		await it.idle(2);
 		return { stoppedInMs, quiet, runs: it.ends(), stored: it.stored(), outcomes: it.records().flatMap((record) => (record.type === "run-end" ? [record.outcome] : [])), causes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [record.details.stopCause ?? null] : [])) };
+	},
+
+	/** A restart in the middle of a batch, with one more child in line: both go on in the next dev3, and nothing is asked or run twice. */
+	async restart() {
+		const it = chat("restart", {
+			parent: (step, messages) => (step === 0 ? spawn("restart", ["a", "b"]) : { text: `have ${heard(messages).length}` }),
+			// Still at work when the restart is asked for, however slow the machine; it gives up by itself after 30 s.
+			child: (name, step) => (step === 0 ? `echo ${name} >> restart.txt; for _ in $(seq 1500); do [ -e restart.asked ] && break; sleep 0.02; done` : { text: `answer ${name}` }),
+		}, { limits: { running: 1 } });
+		await it.send();
+		await until("the first child works and its parent is idle", () => it.ends() === 1 && it.kinds("subagent-tool-started").length === 1);
+		const gone = Promise.withResolvers<void>();
+		it.gate.requestRestart({ source: "update", perform: async () => (gone.resolve(), { restarting: true }) });
+		writeFileSync(join(worktree, "restart.asked"), "");
+		await gone.promise;
+		const before = { ended: it.records().filter((record) => record.type === "subagent-ended").length, asked: calls.filter((call) => call.scenario === "restart").length };
+		const { conversations, gate } = it.next();
+		await conversations.recoverAtBoot(project, it.task);
+		await until("both heard", () => it.stored().length === 2);
+		await until("the last turn ended", () => gate.working() === 0);
+		return { before, stored: it.stored(), ran: readFileSync(join(worktree, "restart.txt"), "utf8"), childCalls: calls.filter((call) => call.scenario === "restart" && call.who !== "parent").map((call) => call.who) };
 	},
 
 	/** Everything stopped with the parent idle: nothing wakes it. */
@@ -405,6 +434,6 @@ export async function runPhase(): Promise<unknown> {
 	// Side by side: each is a chat of its own, and mostly waits.
 	await Promise.all(asked.slice(1).map(play));
 	fake.stop();
-	await workers.pool.stopAll("done");
+	await Promise.all([workers.pool.stopAll("done"), laterWorkers.pool.stopAll("done")]);
 	return results;
 }

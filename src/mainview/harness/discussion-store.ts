@@ -106,6 +106,32 @@ function store(): void {
 	}
 }
 
+const MEMORY_NOTE_KEY = "dev3-discussion-memory-note";
+const MEMORY_NOTES = 3;
+
+function memoryNotes(): string[] {
+	try {
+		const ids: unknown = JSON.parse(localStorage.getItem(MEMORY_NOTE_KEY) ?? "[]");
+		return Array.isArray(ids) ? ids : [];
+	} catch {
+		return [];
+	}
+}
+/** Whether this thread says that the agent remembers it in the chat too: only the first few a person has do. */
+export const hasMemoryNote = (discussionId: string): boolean => memoryNotes().includes(discussionId);
+export function claimMemoryNote(discussionId: string): boolean {
+	const ids = memoryNotes();
+	if (ids.includes(discussionId)) return true;
+	if (ids.length >= MEMORY_NOTES) return false;
+	try {
+		localStorage.setItem(MEMORY_NOTE_KEY, JSON.stringify([...ids, discussionId]));
+		return true;
+	} catch {
+		// It could not be counted, so it would show forever.
+		return false;
+	}
+}
+
 /** An unresolved thread shows its card until the user folds it; a resolved one stays a marker until they open it. */
 export function discussionOpen(taskId: string, discussion: HarnessDiscussion): boolean {
 	const choice = all().get(replyKey(taskId, discussion.id))?.open;

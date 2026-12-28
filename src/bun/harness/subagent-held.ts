@@ -27,8 +27,12 @@ export interface HeldSubagent {
 
 const heldFile = (dir: string, sessionId: string) => join(dir, SUBAGENT_DIR, `${sessionId}.held.json`);
 
+export function storedRequest({ approvals: _a, liveConfirmMs: _l, taskEnv: _e, taskEnvUnset: _u, claudeDir: _f, extensionPaths: _p, trustedExtensions: _t, cwd: _c, sessionDir: _d, ...request }: HarnessTurnRequest): HeldRequest {
+	return request;
+}
+
 export function holdSubagent(dir: string, child: Pick<HeldSubagent, "spawn" | "route"> & { wallMs: number; taskTruncated: boolean; request: HarnessTurnRequest }): void {
-	const { approvals: _a, liveConfirmMs: _l, taskEnv: _e, taskEnvUnset: _u, claudeDir: _f, extensionPaths: _p, trustedExtensions: _t, cwd: _c, sessionDir: _d, ...request } = child.request;
+	const request = storedRequest(child.request);
 	const held: HeldSubagent = { format: 1, spawn: child.spawn, ...(child.route ? { route: child.route } : {}), wallMs: child.wallMs, taskTruncated: child.taskTruncated, request };
 	const file = heldFile(dir, request.sessionId);
 	const temp = `${file}.${randomUUID()}.tmp`;

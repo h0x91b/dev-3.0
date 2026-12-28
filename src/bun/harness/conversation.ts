@@ -95,15 +95,20 @@ import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { AnswerChoice } from "./question-answer";
 import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
+import { ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, joinedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads } from "./coordinated-questions";
+import type { ReportedDecision } from "./decision-tool";
+import { formatTaskRefFor } from "../../shared/task-refs";
+import type { TaskAnswer } from "./task-question-tool";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
 import type { OwnDecisionEvent, QuestionEvent } from "../../shared/attention-report";
 import { questionEvent } from "./question-tally";
-import { noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
+import { forUser, noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, namedTopic, newDiscussionId, otherTask, removedDiscussions, repliedTopics, takenTopics, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutSteerTopics } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
+import type { OwnTaskDetails } from "./own-task-tool";
 import { type HarnessTopicCall, type HarnessTopicReply, NEXT_PARAMETER } from "./topic-tool";
 import { createLogger } from "../logger";
 import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
@@ -212,6 +217,8 @@ interface TaskTurn {
 	coordinator?: true;
 	/** Its topics are on too: the user's messages open topics. */
 	topics?: true;
+	/** It may write its task's title, note and labels through `describe_task`. */
+	ownTask?: true;
 	/** Of work dev3 goes on with by itself: whether it began with topics. */
 	keptTopics?: boolean;
 	/** The agent ended a step with its reply in the main conversation, and nothing but discussions came after it. */
@@ -237,6 +244,8 @@ interface TaskTurn {
 	previews?: DiscussionPreviews;
 	/** Assistant messages this turn has ended, each one stored by pi as it ended. */
 	messagesEnded: number;
+	/** One of them was no failure: the model answered this turn. */
+	answered?: true;
 	/** The batch the turn asks about right now (H4b-2b); `answered` once the user's one answer went to the worker. */
 	live: LiveApproval | null;
 	/** Resolves once the turn has ended or the send failed. */
@@ -278,6 +287,8 @@ interface TaskTurn {
 }
 
 type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; agent?: HarnessQueueItem; notice?: true; users?: true; spend?: HarnessSpend[] };
+
+export const TASK_CLOSING_ERROR = "the task is being stopped or closed. Nothing was sent. If it is still open on the board in a minute, send again; a closed task takes messages only after it is reopened";
 
 /** The user's own steers pi has not taken yet, in the order they were sent. */
 const pendingUserSteers = (turn: TaskTurn) => [...turn.steers].flatMap(([id, steer]) => (steer.delivered || steer.recalled || steer.agent || steer.notice ? [] : [id]));
@@ -383,6 +394,11 @@ interface SendOptions {
 	quiet?: boolean;
 	/** Asked under the turn's lock, from the ledger as it is then; a throw starts nothing. */
 	check?: (records: readonly LedgerRecord[]) => void;
+}
+
+/** Whether run `runId` ended because its AWS session had. */
+function awsEnded(records: readonly LedgerRecord[], runId: string | undefined): boolean {
+	return records.some((record) => record.type === "run-end" && record.runId === runId && record.failure?.session === "aws-sso");
 }
 
 /**
@@ -503,7 +519,7 @@ async function storedOrigin(file: string, origin: NonNullable<DiscussionThread["
 }
 
 function noticePart(notice: QuestionNotice): HarnessQuestionPart {
-	return { kind: "question", id: notice.id, event: notice.kind, question: notice.question, ...(notice.answer !== undefined ? { answer: notice.answer } : {}) };
+	return { kind: "question", id: notice.id, event: notice.kind, question: notice.question, ...(notice.answer !== undefined ? { answer: notice.answer } : {}), ...(notice.by ? { by: notice.by } : {}) };
 }
 
 /** One card of the subagent sheet that waits for the user, and why, as the board says it. */
@@ -696,6 +712,8 @@ export interface ConversationDeps {
 	bundledPiVersion: () => string | null;
 	/** Moves the task's card for a turn that started or ended (H4a), in the order it is called for one task. */
 	turnStatus: (ids: TaskIds, change: HarnessTurnChange) => Promise<void>;
+	/** The approval as the user reads it: in plain words where the task works right in their folder. */
+	readApproval?: (project: StorageProject, task: ConversationTask, approval: HarnessApproval) => HarnessApproval;
 	/** What the task waits for with no turn running, for its card; null: nothing, or a turn runs. */
 	workBeside?: (ids: TaskIds, work: WorkBeside | null) => void;
 	/** Puts right a card that says a turn runs when none does here or elsewhere. */
@@ -741,13 +759,21 @@ export interface ConversationDeps {
 	coordinatorChat?: (task: ConversationTask) => boolean;
 	/** What the user lets a coordinator settle on this board, read at the moment it reports a decision. */
 	autonomy?: (projectId: string) => AutonomyInForce;
+	/** Writes the title, note and labels of the conversation's own task. */
+	describeTask?: (ids: TaskIds, details: OwnTaskDetails) => Promise<HarnessTopicReply>;
 	/** Task `seq` of the board, whatever its status. */
 	boardTask?: (about: { projectId: string; seq: number }) => Promise<{ seq: number; title: string } | null>;
+	/** The coordinator a question of this chat goes to first, and the chat's own task; null: the user is asked. */
+	coordinatorFor?: (ids: TaskIds) => Promise<{ coordinator: Omit<QuestionHolder, "until" | "asked">; task: { seq: number; title: string } } | null>;
+	/** Another conversation as it is now; `parked`: hibernated, `gone`: finished. Null when it no longer exists. */
+	chatNow?: (ids: TaskIds) => Promise<{ project: StorageProject & { id: string }; task: ConversationTask; state: "live" | "parked" | "gone" } | null>;
 	now?: () => number;
 	/** Times the agent's blocking questions; the computer's own clock by default. */
 	questionClock?: QuestionClock;
 	/** Seconds since the last keyboard or mouse input on this computer, or null when unknown. */
 	userIdleSeconds?: () => Promise<number | null>;
+	/** A turn ended because its AWS session had; `again`: it went on from one that ended so and got no answer either. */
+	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean }) => void;
 	/** Overrides of how background commands run, for tests. */
 	commands?: Omit<CommandDeskDeps, "now">;
 	/** Overrides of the subagents' own limits, for tests. */
@@ -786,6 +812,8 @@ export interface HarnessTurnContext {
 	messageOffers?: HarnessOfferHost;
 	/** Only a coordinator's primary conversation: topics, their tools and the fields its questions carry. */
 	topics?: true;
+	/** The conversation speaks for its task, so it may describe it. */
+	ownTask?: true;
 }
 
 type TaskIds = { projectId: string; taskId: string };
@@ -861,6 +889,8 @@ export class HarnessConversations {
 	private recalledSteers = new Map<string, Map<string, HarnessQueuedMessage>>();
 
 	private readonly desk: QuestionDesk;
+	/** The next look at each question a coordinator has, by chat and question. */
+	private readonly heldChecks = new Map<string, () => void>();
 	private readonly subagents: SubagentDesk;
 	private readonly commands: CommandDesk;
 	/** The chats dev3 goes on with by itself later, each with a `retry-wait` in its ledger. */
@@ -877,6 +907,7 @@ export class HarnessConversations {
 		this.gate.subscribe((state) => {
 			if (this.gate.refusesTurns()) this.subagents.holdWaiting();
 			this.commands.restartChanged(this.gate.refusesTurns() ? "now" : state.phase === "idle" ? "none" : "waits");
+			if (state.phase === "waiting") this.subagents.restartChanged();
 		});
 	}
 	/** What this conversation runs beside its turn, by its key. */
@@ -1101,7 +1132,7 @@ export class HarnessConversations {
 			const runningToolResults = runningRunId && (now as TaskTurn).ended.size ? Object.fromEntries((now as TaskTurn).ended) : undefined;
 			const ledger = readLedger(dir);
 			const { messages, truncated, earlierPrompts } = newestMessages(withUserParts(transcript.messages, ledger, readInboxLog(dir)), transcript.truncated, view);
-			const approval = this.askingNow(task.id)?.approval ?? (runningRunId ? null : await this.approvalView(project, task, ledger));
+			const approval = this.readable(project, task, this.askingNow(task.id)?.approval ?? (runningRunId ? null : await this.approvalView(project, task, ledger)));
 			const state = this.runState(project, task);
 			const latest = runningRunId ? null : latestRun(ledger);
 			const resumingRunId = now?.planned?.runId ?? (latest?.planned ? latest.start.runId : undefined);
@@ -1121,7 +1152,7 @@ export class HarnessConversations {
 			}
 			const since = now?.runId ? runStartOf(ledger, now.runId)?.at : undefined;
 			const runningPrompt = now?.shown && !(since && transcript.messages.some((message) => message.role === "user" && message.at >= since)) ? now.shown : undefined;
-			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), ...this.shownDiscussions(task, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), ...(runningDiscussionPreviews?.length ? { runningDiscussionPreviews } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(project.id, task.id, dir, ledger), ...this.shownDiscussions(task, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), ...(runningDiscussionPreviews?.length ? { runningDiscussionPreviews } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -1386,6 +1417,11 @@ export class HarnessConversations {
 		return waiting.filter((message) => !notices.includes(message));
 	}
 
+	/** What the running turn has read already; the files stay until it ends. */
+	private readSteers(taskId: string): Set<string> {
+		return new Set([...(this.turns.get(taskId)?.steers ?? [])].flatMap(([id, steer]) => (steer.delivered ? [id] : [])));
+	}
+
 	/** The waiting messages in the order they go: the user's own arrangement first, then the rest as they arrived. */
 	private ordered(project: StorageProject & { id: string }, task: ConversationTask): InboxMessage[] {
 		const claimed = this.claimed.get(task.id);
@@ -1443,7 +1479,7 @@ export class HarnessConversations {
 	async steer(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown; composed?: true } = {}): Promise<HarnessSteerResult> {
 		this.assertEnabled();
 		const message = userMessage(text, options.images, options.pastes, options.composed);
-		this.deps.subagentRoutes?.userSpoke(task.id);
+		this.userSpoke(project, task);
 		const input = { text: message.typed, images: message.images, pastes: message.pastes, ...(message.composed ? { composed: message.composed } : {}) };
 		const entry = this.turns.get(task.id);
 		if (!entry) {
@@ -1674,11 +1710,10 @@ export class HarnessConversations {
 	 * the running turn. `hold`: their task sleeps, so it only waits.
 	 */
 	private file(project: StorageProject & { id: string }, task: ConversationTask, message: UserMessage, options: { quiet?: true; sent?: boolean; later?: true; hold?: boolean; id?: string } = {}): InboxMessage {
-		if (!options.hold && this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
+		if (!options.hold && this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
 		this.waiting(project, task);
-		this.deps.subagentRoutes?.userSpoke(task.id);
-		const read = new Set([...(this.turns.get(task.id)?.steers ?? [])].flatMap(([id, steer]) => (steer.delivered ? [id] : [])));
-		const filed = enqueueInbox(this.dir(project, task.id), message.prompt, { id: options.id, user: { images: message.images, pieces: message.pieces, composed: message.composed, sent: options.sent, now: !options.later, read } });
+		this.userSpoke(project, task);
+		const filed = enqueueInbox(this.dir(project, task.id), message.prompt, { id: options.id, read: this.readSteers(task.id), user: { images: message.images, pieces: message.pieces, composed: message.composed, sent: options.sent, now: !options.later } });
 		if (!options.quiet) this.pushQueued(project, task);
 		return filed;
 	}
@@ -1951,15 +1986,16 @@ export class HarnessConversations {
 		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean; id?: string } = {},
 	): { id: string } {
 		this.assertEnabled();
-		if (!options.hold && this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
+		if (!options.hold && this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
 		const message = text.trim();
 		if (!message) throw new Error("An empty message is not sent");
 		if (message.length > MAX_INBOX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_INBOX_MESSAGE_CHARS} characters`);
 		// Sweeps the files of answered messages first, so they do not count against the inbox's bound.
 		this.waiting(project, task);
 		const dir = this.dir(project, task.id);
+		if (options.origin?.from.kind === "task" && options.origin.from.role === "coordinator") this.noteLead(project, task, "coordinator");
 		const known = options.id !== undefined && (inboxFileIds(dir).includes(options.id) || inboxLedgerState(readLedger(dir)).taken.has(options.id));
-		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin }).id;
+		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin, read: this.readSteers(task.id) }).id;
 		const steered = !options.hold && this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		if (!options.hold && !steered) void this.drain(project, task);
@@ -2312,6 +2348,7 @@ export class HarnessConversations {
 			key: task.id,
 			dir: this.dir(project, task.id),
 			lease: () => this.gate.admitTurn(this.workKey(project.id, task.id)),
+			pause: (lease, commit, resume) => this.gate.pauseBatch(lease, commit, () => resume(this.gate.hold(this.workKey(project.id, task.id)))),
 			restarting: () => this.gate.refusesTurns(),
 			afterRestart: (run) => this.gate.whenReopened(`${this.workKey(project.id, task.id)}:subagents`, run),
 			changed: () => this.pushSubagents(project, task),
@@ -2421,12 +2458,12 @@ export class HarnessConversations {
 	async restartSubagent(project: StorageProject & { id: string }, task: ConversationTask, subagentId: string): Promise<{ restarted: boolean }> {
 		this.assertEnabled();
 		if (!this.subagents.restart(this.subagentChat(project, task), subagentId)) return { restarted: false };
-		this.deps.subagentRoutes?.userSpoke(task.id);
+		this.userSpoke(project, task);
 		await this.deliverNotices(project, task);
 		return { restarted: true };
 	}
 
-	/** Starts the subagents a restart held back before they began. Only for a task that takes messages now. */
+	/** Goes on with the subagents of a dev3 that is gone: those at work then, and those a restart held back before they began. Only for a task that takes messages now. */
 	private async startHeldSubagents(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
 		const ids = { projectId: project.id, taskId: task.id };
 		const chat = this.subagentChat(project, task);
@@ -2501,7 +2538,7 @@ export class HarnessConversations {
 		const seen = new Set<string>();
 		return {
 			call: async ({ id, sessionId, direct }, call) => {
-				const chat: CommandChat = { projectId: project.id, key: id, dir: join(this.dir(project, task.id), SUBAGENT_DIR, `${sessionId}-commands`), lease: () => ({ release: () => {} }), changed: () => {}, ended: async () => {}, subagent: true };
+				const chat: CommandChat = { projectId: project.id, key: id, dir: join(this.dir(project, task.id), SUBAGENT_DIR, `${sessionId}-commands`), lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)), changed: () => {}, ended: async () => {}, subagent: true };
 				// An earlier run of it may have died with its dev3.
 				if (!seen.has(id)) this.commands.reconcile(chat);
 				seen.add(id);
@@ -2586,9 +2623,13 @@ export class HarnessConversations {
 		return this.commands.returnLost(dir, session) || subagents;
 	}
 
+	private readable(project: StorageProject, task: ConversationTask, approval: HarnessApproval | null): HarnessApproval | null {
+		return approval && (this.deps.readApproval?.(project, task, approval) ?? approval);
+	}
+
 	/** What waits for the user's Run or Don't run now: the turn's own question, a subagent's, else the parked batch. */
 	private pushApproval(project: StorageProject & { id: string }, task: ConversationTask): void {
-		const send = (approval: HarnessApproval | null) => this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "approval", approval });
+		const send = (approval: HarnessApproval | null) => this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "approval", approval: this.readable(project, task, approval) });
 		const live = () => this.askingNow(task.id)?.approval ?? null;
 		this.showOneQuestion(task.id);
 		const now = live();
@@ -2688,13 +2729,18 @@ export class HarnessConversations {
 		}
 	}
 
-	private questionsView(taskId: string, dir: string, records: readonly LedgerRecord[]): HarnessQuestions {
+	private questionsView(projectId: string, taskId: string, dir: string, records: readonly LedgerRecord[]): HarnessQuestions {
 		const heard = this.heard(taskId, records);
 		const state = questionState(heard);
 		// A deadline a crash left behind holds no turn: the card must not say the agent is waiting.
 		const running = this.turns.has(taskId) || runLockLive(dir);
+		const aboutTask = ({ id, topicId }: { id: string; topicId?: string }) => {
+			const from = sourceOfQuestion(records, id);
+			const seq = from?.seq ?? (topicId ? threadOf(records, topicId)?.taskSeq : undefined);
+			return seq ? { about: { projectId: from?.projectId ?? projectId, seq } } : {};
+		};
 		return {
-			open: questionOrder(state.open).map(({ deadline, ...question }) => ({ ...question, ...(deadline && running ? { waitUntil: deadline } : {}) })),
+			open: questionOrder(state.open).map(({ deadline, ...question }) => ({ ...question, ...aboutTask(question), ...(deadline && running ? { waitUntil: deadline } : {}) })),
 			settled: this.settledView(taskId, heard, state.settled.slice(-MAX_SETTLED_QUESTIONS)),
 			...decisionsView(records),
 		};
@@ -2710,7 +2756,8 @@ export class HarnessConversations {
 	private pushQuestions(project: StorageProject & { id: string }, task: ConversationTask): void {
 		const dir = this.dir(project, task.id);
 		const records = readLedger(dir);
-		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "questions", questions: this.questionsView(task.id, dir, records) });
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "questions", questions: this.questionsView(project.id, task.id, dir, records) });
+		if (records.some((record) => record.type === "question-asked" && record.coordinator)) this.showWorkBeside(project, task, records);
 		// Asked, decided or dismissed, a topic's question moves whose turn it is.
 		if (records.some((record) => record.type === "question-asked" && record.topicId)) this.pushDiscussions(project, task);
 	}
@@ -2720,8 +2767,9 @@ export class HarnessConversations {
 		if (readLedger(this.dir(project, task.id)).some((record) => record.type.startsWith("question-") || (record.type === "run-end" && record.question))) this.pushQuestions(project, task);
 	}
 
+	/** Those that wait for the user in this chat. */
 	private openQuestions(dir: string): string[] {
-		return questionState(readLedger(dir)).open.map((each) => each.question);
+		return forUser(questionState(readLedger(dir))).map((each) => each.question);
 	}
 
 	/** The running turn's `ask_user` and `withdraw_question` calls. */
@@ -2733,13 +2781,19 @@ export class HarnessConversations {
 			const { reply, closed } = this.desk.withdraw(chat, call.questionId, call.reason);
 			if (closed !== undefined) {
 				this.countQuestion(project, task, call.questionId);
-				this.questionClosed(project, task, closed);
+				this.questionClosed(project, task, call.questionId, closed);
 			}
 			return reply;
 		}
 		const loaded = call.pictures?.length ? await loadPictures(task.worktreePath, call.pictures) : { pictures: [] };
 		if ("error" in loaded) return { ok: false, error: loaded.error };
-		// Reading them took time: the turn may have ended meanwhile.
+		const route: Parameters<QuestionDesk["ask"]>[5] = {};
+		const about = call.taskQuestionId ? await this.taskQuestion(project, task, call.taskQuestionId) : null;
+		if (about && "error" in about) return { ok: false, error: `Not asked: ${about.error}` };
+		if (about) route.from = about.from;
+		const held = entry.coordinator || entry.topics ? null : await this.holderOf(project, task, call);
+		if (held) route.coordinator = held.coordinator;
+		// That took time: the turn may have ended meanwhile.
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was asked" };
 		let topic: Parameters<QuestionDesk["ask"]>[4];
 		if (entry.topics) {
@@ -2760,18 +2814,31 @@ export class HarnessConversations {
 			};
 			topic = { ...(named ? { id: named.id } : {}), task: named?.taskSeq ?? call.task, open };
 		}
-		const { reply, asked, id } = this.desk.ask(chat, runId, call, loaded.pictures, topic);
+		const { reply, asked, id } = this.desk.ask(chat, runId, call, loaded.pictures, topic, route);
 		if (asked === undefined) return reply;
 		if (id && loaded.pictures.length) this.deps.asked?.(ids, id, call.options);
-		if (id) this.countQuestion(project, task, id);
+		if (id && about) {
+			this.desk.front(this.questionChat(about.project, about.task), about.from.questionId, id);
+			this.pushQuestions(about.project, about.task);
+		}
+		if (id && !held) this.countQuestion(project, task, id);
 		this.pushQuestions(project, task);
-		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "asked", question: asked }));
+		if (!held) this.board(ids, (target) => this.deps.turnStatus(target, { kind: "asked", question: asked }));
+		else if (id) void this.tellCoordinator(project, task, id, held.task);
 		this.trackWait(task.id, entry);
 		return reply.finally(() => this.trackWait(task.id, entry));
 	}
 
+	/** One the coordinator had alone counts only when the user answered it here all the same; its copy counts by itself. */
 	private countQuestion(project: StorageProject & { id: string }, task: ConversationTask, id: string): void {
-		const event = questionEvent(readLedger(this.dir(project, task.id)), id);
+		const records = readLedger(this.dir(project, task.id));
+		const event = questionEvent(records, id);
+		if (event && !reachedUser(records, id)) {
+			const settled = questionState(records).settled.find((each) => each.id === id);
+			if (copyOfQuestion(records, id) || !settled || settled.outcome === "withdrawn" || settled.by) return;
+			const { priority } = event;
+			this.deps.countQuestion?.({ projectId: project.id, taskId: task.id }, { kind: "asked", decisions: settled.items?.length ?? 1, ...(priority ? { priority } : {}) });
+		}
 		if (event) this.deps.countQuestion?.({ projectId: project.id, taskId: task.id }, event);
 	}
 
@@ -2782,9 +2849,10 @@ export class HarnessConversations {
 		entry.stats.push.now();
 	}
 
-	/** A question stopped waiting: every view and the card follow. */
-	private questionClosed(project: StorageProject & { id: string }, task: ConversationTask, question: string): void {
+	/** A question stopped waiting: every view and the card follow, and so does the other side of one a coordinator passed on. */
+	private questionClosed(project: StorageProject & { id: string }, task: ConversationTask, id: string, question: string): void {
 		this.pushQuestions(project, task);
+		void this.closeOtherSide(project, task, id);
 		const dir = this.dir(project, task.id);
 		this.board({ projectId: project.id, taskId: task.id }, (target) => {
 			const entry = this.turns.get(task.id);
@@ -2805,7 +2873,7 @@ export class HarnessConversations {
 		this.pushQuestions(project, task);
 		if (question === null) return { answered: false };
 		this.countQuestion(project, task, id);
-		void this.deliverNotices(project, task).finally(() => this.questionClosed(project, task, question));
+		void this.deliverNotices(project, task).finally(() => this.questionClosed(project, task, id, question));
 		return { answered: true };
 	}
 
@@ -2831,8 +2899,232 @@ export class HarnessConversations {
 		if (question === null) return { dismissed: false };
 		this.countQuestion(project, task, id);
 		if (this.turns.has(task.id)) void this.deliverNotices(project, task);
-		this.questionClosed(project, task, question);
+		this.questionClosed(project, task, id, question);
 		return { dismissed: true };
+	}
+
+	/** Who takes this question before the user, and until when; null when it is the user's at once. */
+	private async holderOf(project: StorageProject & { id: string }, task: ConversationTask, call: Extract<HarnessAskCall, { action: "ask" }>): Promise<{ coordinator: Omit<QuestionHolder, "asked">; task: { seq: number; title: string } } | null> {
+		const hold = holdFor(call);
+		if (hold === null || userLeads(readLedger(this.dir(project, task.id)))) return null;
+		const found = await this.deps.coordinatorFor?.({ projectId: project.id, taskId: task.id }).catch((error) => {
+			log.warn("Could not look for a task's coordinator", { taskId: task.id.slice(0, 8), error: String(error) });
+			return null;
+		});
+		return found ? { coordinator: { ...found.coordinator, until: new Date(this.clock.now() + hold).toISOString() }, task: found.task } : null;
+	}
+
+	private get clock(): QuestionClock {
+		return this.deps.questionClock ?? realQuestionClock;
+	}
+
+	/** Brings the question to its coordinator, once; whatever fails on the way, the user is asked. */
+	private async tellCoordinator(project: StorageProject & { id: string }, task: ConversationTask, id: string, own: { seq: number; title: string }): Promise<void> {
+		const question = questionState(readLedger(this.dir(project, task.id))).open.find((each) => each.id === id);
+		const holder = question?.coordinator;
+		if (!question || !holder) return;
+		try {
+			const chat = await this.deps.chatNow?.(holder);
+			if (chat?.state !== "live") throw new Error("the coordinator takes no messages");
+			const dir = this.dir(chat.project, chat.task.id);
+			const from = { projectId: project.id, taskId: task.id, questionId: id, ...own };
+			const { options, items, recommended } = question;
+			if (!receivedQuestion(readLedger(dir), id)) appendLedger(dir, { type: "question-received", at: new Date().toISOString(), from, question: question.question, options, ...(items ? { items } : {}), ...(recommended !== undefined ? { recommended } : {}) });
+			const ref = formatTaskRefFor(own.seq, project.id, chat.project.id);
+			const text = questionForCoordinator(question, `Task ${ref} "${own.title}"`, Math.max(1, Math.round((Date.parse(holder.until) - this.clock.now()) / 60_000)));
+			this.enqueue(chat.project, chat.task, text, { id: `task-question-${id}`, origin: { kind: "agent-message", from: { kind: "task", ref, title: own.title }, subject: `Question ${id}`, body: text } });
+		} catch (error) {
+			log.warn("A question did not reach its coordinator: the user is asked", { taskId: task.id.slice(0, 8), error: String(error) });
+			this.passToUser(project, task, id, "gone");
+			return;
+		}
+		this.checkLater(project, task, id, HELD_CHECK_MS);
+	}
+
+	/** The coordinator has it no more: from here on it is an ordinary question to the user. */
+	private passToUser(project: StorageProject & { id: string }, task: ConversationTask, id: string, why: PassReason): void {
+		const question = this.desk.pass(this.questionChat(project, task), id, why);
+		if (question === null) return;
+		this.countQuestion(project, task, id);
+		this.pushQuestions(project, task);
+		this.board({ projectId: project.id, taskId: task.id }, (target) => this.deps.turnStatus(target, { kind: "asked", question }));
+	}
+
+	private checkLater(project: StorageProject & { id: string }, task: ConversationTask, id: string, ms: number): void {
+		const key = `${task.id} ${id}`;
+		this.heldChecks.get(key)?.();
+		this.heldChecks.set(key, this.clock.schedule(() => {
+			this.heldChecks.delete(key);
+			void this.checkHeld(project, task, id);
+		}, ms));
+	}
+
+	/**
+	 * Looks at a question its coordinator has: the user is asked once that one is gone, asleep or late. One the coordinator
+	 * put to the user follows its copy, however long that waits. Never an answer by itself.
+	 */
+	private async checkHeld(project: StorageProject & { id: string }, task: ConversationTask, id: string): Promise<void> {
+		const heldNow = () => questionState(readLedger(this.dir(project, task.id))).open.find((each) => each.id === id)?.coordinator;
+		try {
+			const before = heldNow();
+			if (!before) return;
+			const [chat, own] = await Promise.all([this.deps.chatNow?.(before), this.deps.chatNow?.({ projectId: project.id, taskId: task.id })]);
+			const holder = heldNow();
+			if (!holder) return;
+			if (!own || own.state === "gone") return void (await this.closeOtherSide(project, task, id, true));
+			const there = chat && (chat.state === "live" || (chat.state === "parked" && !!holder.asked));
+			if (!there) return this.passToUser(project, task, id, "gone");
+			if (holder.asked) {
+				if (this.takeFromCopy(project, task, id, this.dir(chat.project, chat.task.id), holder.asked)) return;
+				return this.checkLater(project, task, id, ASKED_CHECK_MS);
+			}
+			const left = Date.parse(holder.until) - this.clock.now();
+			if (left <= 0) return this.passToUser(project, task, id, "late");
+			this.checkLater(project, task, id, Math.min(left, HELD_CHECK_MS));
+		} catch (error) {
+			log.warn("Could not look at a question a coordinator has", { taskId: task.id.slice(0, 8), error: String(error) });
+			this.checkLater(project, task, id, HELD_CHECK_MS);
+		}
+	}
+
+	/** What the user did with the coordinator's copy `asked`, done to the task's own question. False while the copy waits. */
+	private takeFromCopy(project: StorageProject & { id: string }, task: ConversationTask, id: string, copyDir: string, asked: string): boolean {
+		const chat = this.questionChat(project, task);
+		const mine = questionState(readLedger(chat.dir)).open.find((each) => each.id === id);
+		if (!mine) return true;
+		const copies = readLedger(copyDir);
+		const { open, settled } = questionState(copies);
+		if (open.some((each) => each.id === asked)) return false;
+		const copy = settled.find((each) => each.id === asked);
+		if (!copy || copy.outcome === "withdrawn") {
+			this.passToUser(project, task, id, "returned");
+			return true;
+		}
+		const wording = copies.find((record) => record.type === "question-asked" && record.id === asked);
+		const askedAs = wording?.type === "question-asked" && wording.question !== mine.question ? wording.question : undefined;
+		const question = copy.outcome === "dismissed" ? this.desk.dismiss(chat, id)
+			: this.desk.answerThrough(chat, id, copy.answer ?? "", { projectId: mine.coordinator?.projectId ?? mine.passed?.projectId ?? project.id, seq: mine.coordinator?.seq ?? mine.passed?.seq ?? 0, title: mine.coordinator?.title ?? "", words: "asked", ...(askedAs ? { askedAs } : {}) });
+		if (question !== null) this.told(project, task, id, question);
+		return true;
+	}
+
+	/** A question settled from outside this chat: its agent hears of it, then every view and the card follow. */
+	private told(project: StorageProject & { id: string }, task: ConversationTask, id: string, question: string): void {
+		this.pushQuestions(project, task);
+		const answered = questionState(readLedger(this.dir(project, task.id))).settled.some((each) => each.id === id && each.outcome === "answered");
+		// As in the chat itself, an idle agent learns of a dismissal with its next message.
+		const heard = answered || this.turns.has(task.id) ? this.deliverNotices(project, task) : Promise.resolve();
+		void heard.finally(() => this.questionClosed(project, task, id, question));
+	}
+
+	/**
+	 * A question was settled, or its task is over: the coordinator's copy of it closes the same way, and a copy's end goes
+	 * to the task that asked. Whichever side was settled already stays as it is.
+	 */
+	private async closeOtherSide(project: StorageProject & { id: string }, task: ConversationTask, id: string, over = false): Promise<void> {
+		try {
+			const dir = this.dir(project, task.id);
+			const from = sourceOfQuestion(readLedger(dir), id);
+			if (from) {
+				const child = await this.deps.chatNow?.(from);
+				if (child) this.takeFromCopy(child.project, child.task, from.questionId, dir, id);
+			}
+			const copy = copyOfQuestion(readLedger(dir), id);
+			const holder = copy && (await this.deps.chatNow?.(copy));
+			if (!copy || !holder) return;
+			const mine = questionState(readLedger(dir)).settled.find((each) => each.id === id);
+			if (!mine && !over) return;
+			const chat = this.questionChat(holder.project, holder.task);
+			const question = mine?.outcome === "answered" ? this.desk.answer(chat, copy.asked, { text: mine.answer ?? "" })
+				: mine?.outcome === "dismissed" ? this.desk.dismiss(chat, copy.asked)
+				: this.desk.withdraw(chat, copy.asked, over ? "The task that asked is finished or started over" : "The task that asked no longer needs it").closed ?? null;
+			if (question === null) return;
+			this.countQuestion(holder.project, holder.task, copy.asked);
+			this.told(holder.project, holder.task, copy.asked, question);
+		} catch (error) {
+			log.warn("Could not carry a question's end over to the other task", { taskId: task.id.slice(0, 8), error: String(error) });
+		}
+	}
+
+	/** At boot and on waking: what its coordinator still has is looked at again, and a copy a crash left open closes. */
+	resumeHeldQuestions(project: StorageProject & { id: string }, task: ConversationTask): void {
+		const records = readLedger(this.dir(project, task.id));
+		const { open } = questionState(records);
+		if (open.some((each) => each.coordinator)) this.showWorkBeside(project, task, records);
+		for (const each of open) if (each.coordinator) void this.checkHeld(project, task, each.id);
+		for (const id of frontedQuestions(records)) if (!open.some((each) => each.id === id)) void this.closeOtherSide(project, task, id);
+	}
+
+	/** A question of a task under this coordinator, while it may still settle it or put it to the user. */
+	private async taskQuestion(project: StorageProject & { id: string }, task: ConversationTask, id: string) {
+		const received = receivedQuestion(readLedger(this.dir(project, task.id)), id);
+		if (!received) return { error: `no task asked you a question ${id.slice(0, 40)}` };
+		const child = await this.deps.chatNow?.(received.from);
+		if (!child) return { error: "the task that asked it is gone" };
+		const { open, settled } = questionState(readLedger(this.dir(child.project, child.task.id)));
+		const question = open.find((each) => each.id === id);
+		if (!question) return { error: `question ${id} no longer waits: it was ${settled.find((each) => each.id === id)?.outcome ?? "dropped with its conversation"}. Nothing is left to do about it` };
+		if (question.coordinator?.asked) return { error: `you already asked the user about it (${question.coordinator.asked}). Their answer there goes to the task` };
+		if (!question.coordinator) return { error: `the time for you ran out, and the user is asked about ${id} on the task's own card. It is theirs now` };
+		if (question.coordinator.taskId !== task.id) return { error: "another coordinator has it" };
+		return { project: child.project, task: child.task, from: received.from, question };
+	}
+
+	/** The coordinator's own answer to a task: words the user wrote, or a decision inside what the user lets it decide. */
+	private async answerTask(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, toolCallId: string, answer: TaskAnswer): Promise<HarnessTopicReply> {
+		const refuse = (error: string): HarnessTopicReply => ({ ok: false, error: `Not answered: ${error}` });
+		const about = await this.taskQuestion(project, task, answer.questionId);
+		const own = await this.deps.chatNow?.({ projectId: project.id, taskId: task.id });
+		if ("error" in about) return refuse(about.error ?? "");
+		if (entry.stoppedBy || entry.closed || !own || this.turns.get(task.id) !== entry) return refuse("the turn is ending");
+		const { question, from } = about;
+		if (answer.answers.length !== (question.items?.length ?? 1)) return refuse(`the question has ${question.items?.length ?? 1} decisions, and answers has ${answer.answers.length}`);
+		const dir = this.dir(project, task.id);
+		const { seq, title } = question.coordinator ?? { seq: 0, title: "" };
+		const text = joinedAnswer(question.items, answer.answers);
+		const chat = this.questionChat(about.project, about.task);
+		if (answer.by === "user_words") {
+			const unheard = (notice: string) => entry.steers.get(notice)?.delivered === false;
+			const records = this.heard(task.id, readLedger(dir));
+			// Words from before the question must say something by themselves: an old "yes" was about something else.
+			const long = answer.quote.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length > 2;
+			const found = userWrote(records, answer.quote, question.at ?? "", unheard) ?? (long ? userWrote(records, answer.quote, "", unheard) : null);
+			if (!found) return refuse("those words were not found in what the user wrote in this chat. Quote them exactly; one or two words count only when written after the question. Or ask the user with ask_user and taskQuestionId");
+			if (this.desk.answerThrough(chat, question.id, text, { projectId: project.id, seq, title, words: "quoted", quote: clip(found.words, MAX_DISCUSSION_TEXT_CHARS) }) === null) return refuse("the question no longer waits");
+			this.told(about.project, about.task, question.id, question.question);
+			return { ok: true, text: `Answered from the user's words: the task has it. Tell it nothing more about ${question.id}.` };
+		}
+		const sameBoard = about.project.id === project.id;
+		const decisions = (question.items ?? [{ question: question.question, options: question.options, ...(question.recommended !== undefined ? { recommended: question.options[question.recommended] } : {}) }]).map((item, index) => {
+			const chosen = item.options.indexOf(answer.answers[index]);
+			const advised = item.recommended === undefined ? -1 : item.options.indexOf(item.recommended);
+			return { question: item.question, options: chosen < 0 ? [...item.options, answer.answers[index]] : [...item.options], chosen: chosen < 0 ? item.options.length : chosen, ...(advised >= 0 ? { recommended: advised } : {}), why: answer.why, kinds: answer.kinds };
+		});
+		const refused = decisions.map((decision) => this.refusedDecision(project, task, decision, about.project.id)).find(Boolean);
+		if (refused) return refuse(`${refused}. Use ask_user with taskQuestionId "${question.id}"`);
+		if (this.desk.answerThrough(chat, question.id, text, { projectId: project.id, seq, title, words: "own", why: answer.why }) === null) return refuse("the question no longer waits: the user may have answered it on the task's own card");
+		for (const decision of decisions) this.keepDecision(project, task, runId, toolCallId, decision, sameBoard ? { seq: from.seq, title: from.title } : undefined);
+		this.told(about.project, about.task, question.id, question.question);
+		return { ok: true, text: `The task has your decision, as yours and not the user's, and it is recorded in "Decided for you". Tell it nothing more about ${question.id}.` };
+	}
+
+	/** The user wrote to this chat: they lead the task until its coordinator writes again. */
+	private userSpoke(project: StorageProject, task: ConversationTask): void {
+		this.deps.subagentRoutes?.userSpoke(task.id);
+		this.noteLead(project, task, "user");
+	}
+
+	/** The task starts on the user's own words. */
+	userLeads(project: StorageProject, task: ConversationTask): void {
+		this.noteLead(project, task, "user");
+	}
+
+	private noteLead(project: StorageProject, task: ConversationTask, by: "user" | "coordinator"): void {
+		const dir = this.dir(project, task.id);
+		const records = readLedger(dir);
+		if (userLeads(records) === (by === "user")) return;
+		mkdirSync(dir, { recursive: true });
+		appendLedger(dir, { type: "led", at: new Date().toISOString(), by });
 	}
 
 	/**
@@ -3019,9 +3311,11 @@ export class HarnessConversations {
 		}
 	}
 
-	/** The running turn's `manage_topic`, `settle_question` and `report_decision` calls. */
+	/** The running turn's `manage_topic`, `settle_question`, `report_decision` and `answer_task_question` and `describe_task` calls. */
 	private async onTopic(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, call: HarnessTopicCall): Promise<HarnessTopicReply> {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
+		if (call.action === "describe") return entry.ownTask && this.deps.describeTask ? this.deps.describeTask({ projectId: project.id, taskId: task.id }, call.details) : { ok: false, error: "not available in this conversation" };
+		if (call.action === "answer-task") return entry.coordinator ? this.answerTask(project, task, entry, runId, call.toolCallId, call.answer) : { ok: false, error: "not available in this conversation" };
 		if (call.action === "decided") return entry.coordinator ? this.recordDecision(project, task, entry, runId, call) : { ok: false, error: "not available in this conversation" };
 		if (!entry.topics) return { ok: false, error: "not available in this conversation" };
 		return call.action === "settle" ? this.settleQuestion(project, task, entry, call.questionId, call.answer) : this.manageTopic(project, task, runId, call);
@@ -3033,16 +3327,26 @@ export class HarnessConversations {
 		if (seq && !about) return { ok: false, error: `Not recorded: there is no task ${seq} on this board. Give the task's number, or 0` };
 		// Finding the task took time: the turn may have ended meanwhile.
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
-		const dir = this.dir(project, task.id);
+		const refused = this.refusedDecision(project, task, decision);
+		if (refused) return { ok: false, error: `Not recorded: ${refused}` };
+		this.keepDecision(project, task, runId, toolCallId, decision, about ?? undefined);
+		return { ok: true, text: "Recorded as your own decision; the user can read it and ask you to undo it. Passing it on, call it yours, never the user's word." };
+	}
+
+	/** Why the coordinator may not settle this itself. `board`: the asking task's, whose switches count too. */
+	private refusedDecision(project: StorageProject & { id: string }, task: ConversationTask, decision: Pick<ReportedDecision, "question" | "kinds">, board = project.id): string | null {
+		const allowed = [project.id, board].map((id) => this.deps.autonomy?.(id).kinds ?? []);
+		const off = decision.kinds.filter((kind) => !allowed.every((on) => on.includes(kind)));
+		if (off.length) return `the user decides ${off.join(" and ")} on this board. Ask them, and tell the task to wait for their answer`;
+		const asked = askedBefore(readLedger(this.dir(project, task.id)), decision.question);
+		return asked ? `the user was shown this question (${asked}), so it is theirs to decide. Is it another matter? Then say in the question what it is about` : null;
+	}
+
+	private keepDecision(project: StorageProject & { id: string }, task: ConversationTask, runId: string, toolCallId: string, decision: Omit<ReportedDecision, "task">, about?: { seq: number; title: string }): void {
 		const { kinds: on, board } = this.deps.autonomy?.(project.id) ?? { kinds: [], board: false };
-		const off = decision.kinds.filter((kind) => !on.includes(kind));
-		if (off.length) return { ok: false, error: `Not recorded: the user decides ${off.join(" and ")} on this board. Ask them, and tell the task to wait for their answer` };
-		const asked = askedBefore(readLedger(dir), decision.question);
-		if (asked) return { ok: false, error: `Not recorded: the user was shown this question (${asked}), so it is theirs to decide. Is it another matter? Then say in the question what it is about` };
-		appendLedger(dir, { type: "decision-made", runId, at: new Date().toISOString(), id: `own-${randomUUID().slice(0, 8)}`, toolCallId, ...decision, setting: { on: [...on], ...(board ? { board: true as const } : {}) }, ...(about ? { task: about } : {}) });
+		appendLedger(this.dir(project, task.id), { type: "decision-made", runId, at: new Date().toISOString(), id: `own-${randomUUID().slice(0, 8)}`, toolCallId, ...decision, setting: { on: [...on], ...(board ? { board: true as const } : {}) }, ...(about ? { task: about } : {}) });
 		this.deps.countOwnDecision?.("decided_for_you");
 		this.pushQuestions(project, task);
-		return { ok: true, text: "Recorded as your own decision; the user can read it and ask you to undo it. Passing it on, call it yours, never the user's word." };
 	}
 
 	/** Every decision the coordinator made itself, newest first, whatever became of the conversation or the task. */
@@ -3094,7 +3398,7 @@ export class HarnessConversations {
 		const closed = this.desk.settleFromChat(this.questionChat(project, task), question.id, clip(found.words, MAX_DISCUSSION_TEXT_CHARS), found.from);
 		if (closed === null) return { ok: false, error: `Question ${question.id} no longer waits` };
 		this.countQuestion(project, task, question.id);
-		this.questionClosed(project, task, closed);
+		this.questionClosed(project, task, question.id, closed);
 		return { ok: true, text: `Question ${question.id} is closed with the user's words.` };
 	}
 
@@ -3378,6 +3682,14 @@ export class HarnessConversations {
 		if (message.outcome !== "parked") this.boardWorks(project, task);
 	}
 
+	/** What waits for the user's Run or Don't run and can still run; null when nothing does. */
+	async openApproval(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessApproval | null> {
+		const now = this.askingNow(task.id);
+		if (now || this.turns.has(task.id) || this.runState(project, task).newerVersion) return this.readable(project, task, now?.approval ?? null);
+		const parked = await this.approvalView(project, task, readLedger(this.dir(project, task.id)));
+		return parked && !parked.expired ? this.readable(project, task, parked) : null;
+	}
+
 	/** The parked batch as its card shows it: every call in full, as the session stored it, or null where it cannot be. */
 	private async approvalView(project: StorageProject, task: ConversationTask, ledger: readonly LedgerRecord[]): Promise<HarnessApproval | null> {
 		const parked = pendingApproval(ledger);
@@ -3446,6 +3758,12 @@ export class HarnessConversations {
 		return true;
 	}
 
+	/** The account to sign in to AWS for, while `runId` is the chat's newest run and ended because its AWS session had. */
+	awsSignInAccount(project: StorageProject, task: ConversationTask, runId: string): string | null {
+		const run = latestRun(readLedger(this.dir(project, task.id)));
+		return run?.start.runId === runId && run.end?.failure?.session === "aws-sso" && !run.end.stoppedBy ? (run.start.route?.accountId ?? null) : null;
+	}
+
 	/** One try at the run that failed, from what its session holds. `early`: the next wait begins at the first step again. */
 	private async goOn(project: StorageProject & { id: string }, task: ConversationTask, runId: string, early: boolean): Promise<boolean> {
 		const dir = this.dir(project, task.id);
@@ -3467,7 +3785,7 @@ export class HarnessConversations {
 		const records = readLedger(dir);
 		if (latestRun(records)?.start.runId !== runId || this.closing.has(task.id)) return false;
 		const plan = longRetryPlan(records, (await readHarnessTranscript(dir, harnessSessionId(task.id, records))).messages);
-		if (!plan) return false;
+		if (!plan || plan.afterSignIn) return false;
 		const { attempt, notBefore } = plan;
 		appendLedger(dir, { type: "retry-wait", runId, at: new Date().toISOString(), attempt, due: longRetryDue(attempt, Date.now(), notBefore), ...(notBefore ? { notBefore } : {}) });
 		this.longRetries.delete(task.id);
@@ -3515,11 +3833,11 @@ export class HarnessConversations {
 	}
 
 	async recoverAtBoot(project: StorageProject & { id: string }, task: ConversationTask): Promise<boolean> {
-		// Before anything runs again: an overdue wait is over once, and one with time left keeps it. Subagents died with their dev3.
+		// Before anything runs again: an overdue wait is over once, and one with time left keeps it.
 		this.reconcileQuestions(project, task);
 		await this.subagents.reconcile(this.subagentChat(project, task));
 		this.commands.reconcile(this.commandChat(project, task));
-		await this.startHeldSubagents(project, task).catch((error) => log.warn("Subagents a restart held back did not start", { taskId: task.id.slice(0, 8), error: String(error) }));
+		await this.startHeldSubagents(project, task).catch((error) => log.warn("The subagents of the last dev3 did not go on", { taskId: task.id.slice(0, 8), error: String(error) }));
 		const dir = this.dir(project, task.id);
 		const latest = latestRun(readLedger(dir));
 		if (latest?.planned) {
@@ -3601,7 +3919,7 @@ export class HarnessConversations {
 		setFlag(approvals, options.planned ? Number(this.approvalsOn(task)) : -1);
 		const choices = readContextChoices(this.dir(project, task.id));
 		const newMessage = !compact && !approval && !options.retry && !options.goOn && !options.planned;
-		if (!inboxIds && newMessage) this.deps.subagentRoutes?.userSpoke(task.id);
+		if (!inboxIds && newMessage) this.userSpoke(project, task);
 		const entry: TaskTurn = { context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed, pastes } : {}), running: new Map(), ended: new Map(), steers: new Map() };
 		const resumed = options.retry?.runId ?? options.goOn?.runId ?? options.planned?.runId;
 		const dir = this.dir(project, task.id);
@@ -3811,7 +4129,9 @@ export class HarnessConversations {
 				stream.flush();
 				endText();
 				const { stopReason } = event.message as { stopReason?: unknown };
-				previews.messageEnded(stopReason !== "error" && stopReason !== "aborted");
+				const whole = stopReason !== "error" && stopReason !== "aborted";
+				if (whole) entry.answered = true;
+				previews.messageEnded(whole);
 				keepThinkingTimes(event.message as { timestamp?: unknown });
 				// pi appends the message to its session in the same tick it emits this: the transcript carries it from here.
 				entry.message = [];
@@ -3922,7 +4242,8 @@ export class HarnessConversations {
 			entry.topics = topics;
 			if (extra.taskWatch) entry.coordinator = true;
 			entry.profileTopics = extra.profileTopics;
-			return { ...extra, topics };
+			entry.ownTask = extra.ownTask && this.approvalsOn(task) ? true : undefined;
+			return { ...extra, topics, ownTask: entry.ownTask };
 		});
 		// Open questions keep the card on the user while the turn works and after it ends.
 		const openNow = (): { open?: string[]; waits?: true } => {
@@ -4119,6 +4440,8 @@ export class HarnessConversations {
 					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
+					const signIn = entry.runId && this.awsSignInAccount(project, task, entry.runId);
+					if (entry.runId && signIn) this.deps.awsSessionEnded?.(ids, { runId: entry.runId, accountId: signIn, again: !entry.answered && awsEnded(readLedger(this.dir(project, task.id)), entry.goOn?.runId ?? entry.retry?.runId) });
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
 					this.pushBeside(project, task);
@@ -4236,8 +4559,10 @@ export class HarnessConversations {
 				this.desk.forget(task.id);
 				removeInboxMessages(dir, [...this.waiting(project, task).map((message) => message.id), ...[...questionState(readLedger(dir)).notices, ...discussionNotices(readLedger(dir)), ...subagentState(readLedger(dir)).notices, ...commandState(readLedger(dir)).notices.map(({ end }) => end)].map((notice) => notice.notice)]);
 				forgetConversationBoard(task.id);
-				for (const _ of questionState(readLedger(dir)).open) this.deps.countQuestion?.({ projectId: project.id, taskId: task.id }, { kind: "ended", outcome: "never_answered" });
+				for (const _ of forUser(questionState(readLedger(dir)))) this.deps.countQuestion?.({ projectId: project.id, taskId: task.id }, { kind: "ended", outcome: "never_answered" });
+				const fronted = frontedQuestions(readLedger(dir));
 				appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
+				for (const id of fronted) void this.closeOtherSide(project, task, id, true);
 				clearInput(dir);
 				// The new conversation has loaded nothing yet: its Context tab reads none until its first turn.
 				await this.contextWrites.get(task.id);

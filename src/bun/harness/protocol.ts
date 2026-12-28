@@ -151,6 +151,8 @@ export interface HarnessTurnRequest {
 	messageOffers?: true;
 	/** A coordinator's primary conversation: topics, their tools and the `ask_user` fields that go with them. */
 	topics?: true;
+	/** The user approves every command, so the task's own title, note and labels go through `describe_task`. */
+	ownTask?: true;
 	/** The user turned image generation on: the `image_gen` tool, answered by the host. Never set for a scout or on somebody else's code. */
 	imageGen?: true;
 	/** The task has a terminal as this turn starts: the `read_terminal` tool, answered by the host. Never set for a scout. */
@@ -171,7 +173,7 @@ export interface HarnessSpend {
 /** `worker` has the parent's tools; `scout` only reads. */
 export type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 
-/** A subagent's own event: it waits for the user (queued or asked), or stopped waiting. */
+/** A subagent's own event: it waits for the user (queued or asked) or, with `commands`, for its own commands; or stopped waiting. */
 export const SUBAGENT_CONFIRM_WAIT = "dev3_confirm_wait";
 /** Stands for a subagent's events the host is not given, at most once a second: it is alive, and nothing more is said. */
 export const SUBAGENT_ACTIVITY = "dev3_subagent_activity";

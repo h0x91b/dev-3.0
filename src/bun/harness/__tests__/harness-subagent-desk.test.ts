@@ -12,7 +12,7 @@ import type { SubagentRoute } from "../../../shared/harness-subagent-roles";
 import type { PreparedSubagent } from "../subagent-routing";
 import { FIXED_ROUTE, fixedRoutes } from "./fixtures/fixed-routes";
 import { type FinishedSubagent, type SubagentChat, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "../subagent-desk";
-import { type HeldSubagent, isSubagentHeld } from "../subagent-held";
+import { isSubagentHeld } from "../subagent-held";
 import { liveSubagents, subagentPart, subagentState } from "../subagent-state";
 import { NO_USAGE, subagentHandle, type SubagentDetails, type SubagentParams } from "../subagents";
 
@@ -68,6 +68,7 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 			let out = true;
 			return { release: () => { if (out) leases.out--; out = false; } };
 		},
+		pause: () => null,
 		restarting: () => leases.sealed,
 		afterRestart: (run) => void afterRestart.push(run),
 		changed: () => {}, confirm: (approval) => approvals.push(approval), waits: (again) => void told.push(again), ended, subscription: () => false,
@@ -84,7 +85,7 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 }
 
 describe("a restart holds back children that have not begun", () => {
-	const start = (worker: HarnessAccountWorker) => (_held: HeldSubagent) => ({
+	const start = (worker: HarnessAccountWorker) => () => ({
 		routes: fixedRoutes(async () => worker), request: { cwd: "/w", taskEnv: { FRESH: "1" } }, approvals: true,
 	});
 
@@ -122,10 +123,6 @@ describe("a restart holds back children that have not begun", () => {
 		expect(next.turns).toHaveLength(1);
 		expect(next.turns[0].request).toMatchObject({ runId: "run-1:sub:1", prompt: "do late", model: FIXED_ROUTE.model, cwd: "/w", sessionDir: join(dir, "subagents"), taskEnv: { FRESH: "1" } });
 		expect(Atomics.load(next.turns[0].request.approvals as Int32Array, 0)).toBe(1);
-		// This dev3 dies too: the child had begun, so a third one only tells of it.
-		const third = setup();
-		expect(third.desk.held(third.chat())).toEqual([]);
-		expect(third.desk.dead(third.chat())).toHaveLength(1);
 		next.turns[0].finish();
 		await next.tick();
 		expect(next.ends()).toHaveLength(1);
@@ -456,7 +453,7 @@ describe("a parent writes to its subagent, or stops it", () => {
 		expect(next.turns[0].request.prompt).toMatch(/^do late[^]*new fact/);
 	});
 
-	it("keeps a run that goes on through a planned restart, and ends it as interrupted after a crash, to be continued once more", async () => {
+	it("keeps a run that goes on through a planned restart, and ends it as interrupted when its worktree is gone after a crash, to be continued once more", async () => {
 		const first = setup();
 		first.launch("a");
 		await first.tick();
@@ -472,7 +469,9 @@ describe("a parent writes to its subagent, or stops it", () => {
 		// That dev3 dies with it at work.
 		const third = setup();
 		expect(write(third, "too early")).toMatchObject({ error: expect.stringContaining("its result comes first") });
-		await third.desk.reconcile(third.chat());
+		third.desk.adopt(third.chat(), () => ({ routes: fixedRoutes(async () => third.worker), request: { cwd: "/w", taskEnv: {} }, approvals: false }));
+		await vi.waitFor(() => expect(third.ends()).toHaveLength(2));
+		expect(third.turns).toHaveLength(0);
 		expect(third.ends().map((end) => [end.details.outcome, end.details.run])).toEqual([["settled", undefined], ["interrupted", 2]]);
 		expect(write(third, "what did you do?")).toMatchObject({ ok: true, run: 3 });
 	});

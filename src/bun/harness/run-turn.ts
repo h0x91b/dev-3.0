@@ -12,6 +12,7 @@ import type { LongRetryPlan } from "./long-retry";
 import { MAX_RETRIES, waitToRetry } from "./retry";
 import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";
 import { worktreeIdentity } from "./continuation";
+import { noteSubagentsQuit } from "./subagent-running";
 import { changedSession, PLANNED_RESUME, sessionDigest, steerDigest, syncFile } from "./planned-restart";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -149,6 +150,8 @@ export interface HarnessTaskTurn {
 	onDiscussion?: (runId: string, call: HarnessDiscussionCall) => Promise<HarnessDiscussionReply>;
 	/** A coordinator's primary conversation: its user messages open topics, and the turn gets the topic tools. */
 	topics?: true;
+	/** The turn gets `describe_task`. */
+	ownTask?: true;
 	/** Answers the turn's `manage_topic`, `settle_question` and `report_decision` calls. */
 	onTopic?: (runId: string, call: HarnessTopicCall) => Promise<HarnessTopicReply>;
 	/** Starts what the turn's `subagent` call asks for, beside it, from the turn's own request. */
@@ -197,6 +200,7 @@ export function recordHarnessQuit(): void {
 			// Each task has its own ledger. One unavailable directory must not skip the others.
 		}
 	}
+	noteSubagentsQuit();
 }
 
 function cancelledTurn(runId: string, piVersion: string): HarnessTurnResult {
@@ -409,6 +413,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(levels ? { levelNote: levels.text } : {}),
 			...(turn.taskWatch ? { taskWatch: { digest: true } } : {}),
 			...(turn.topics && !turn.task.foreignCode && !turn.compact ? { topics: true as const } : {}),
+			...(turn.ownTask && !turn.compact ? { ownTask: true as const } : {}),
 			...(turn.messageOffers && !turn.task.foreignCode ? { messageOffers: true as const } : {}),
 			...(imageGen ? { imageGen: true as const } : {}),
 			...(terminal ? { terminal: true as const } : {}),

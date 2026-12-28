@@ -25,7 +25,7 @@ export interface SignInRuntime {
 			prompt(prompt: SignInRuntimePrompt): Promise<string>;
 			notify(event: { type: string } & Record<string, unknown>): void;
 		},
-		options?: { getDeviceId?: () => string },
+		options?: { getDeviceId?: () => string; agentName?: string },
 	): Promise<unknown>;
 	logout(providerId: string): Promise<void>;
 	/** pi's credential store, to add an AWS profile sign-in's region and file to what its login saved. */
@@ -33,6 +33,9 @@ export interface SignInRuntime {
 		modify(providerId: string, fn: (current: unknown) => unknown, options?: { signal?: AbortSignal }): Promise<unknown>;
 	};
 }
+
+/** The name a provider's consent page and app list show; without it pi introduces dev3 as "Pi". */
+export const SIGN_IN_APP_NAME = "dev3";
 
 /** pi-ai's Bedrock provider and the option its "select" prompt offers for a named AWS profile. */
 const BEDROCK = "amazon-bedrock";
@@ -156,7 +159,7 @@ export function runSignIn(
 					if (shown) post({ type: "sign-in-event", loginId, event: shown });
 				},
 			},
-			{ getDeviceId: () => request.deviceId },
+			{ getDeviceId: () => request.deviceId, agentName: SIGN_IN_APP_NAME },
 		)
 		.then(async () => {
 			if (Object.keys(profileEnv).length === 0) return;

@@ -1,13 +1,16 @@
-import type { HarnessApproval, HarnessConversation } from "../../shared/harness-conversation";
+import type { HarnessApproval, HarnessConversation, HarnessQuestion } from "../../shared/harness-conversation";
 
 /** An expired batch has no Run left: it is a record in the stream, not something to act on. */
 export function waitingApproval(conversation: Pick<HarnessConversation, "approval">): HarnessApproval | null {
 	return conversation.approval && !conversation.approval.expired ? conversation.approval : null;
 }
 
+/** The open questions that wait for the user: a coordinator answers the others first. */
+export const forUser = (open: readonly HarnessQuestion[]): HarnessQuestion[] => open.filter((question) => !question.coordinator);
+
 /** How many decisions wait on the user: the live approval batch, who pays, and each open question. */
 export function pendingDecisions(conversation: Pick<HarnessConversation, "approval" | "questions" | "composer">): number {
-	return (waitingApproval(conversation) ? 1 : 0) + (conversation.composer.payment ? 1 : 0) + conversation.questions.open.length;
+	return (waitingApproval(conversation) ? 1 : 0) + (conversation.composer.payment ? 1 : 0) + forUser(conversation.questions.open).length;
 }
 
 /**
