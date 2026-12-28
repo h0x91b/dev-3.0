@@ -84,7 +84,8 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		log.warn("A coordinator's turn runs without its job list", { taskId: task.id.slice(0, 8), error: String(error) });
 		return null;
 	}) : null;
-	const protocol = harnessSkillBodyFor(taskProtocolMode(project, task), artifactsDisabled(project, settings));
+	const mode = taskProtocolMode(project, task);
+	const protocol = harnessSkillBodyFor(mode, artifactsDisabled(project, settings));
 	return {
 		...(progress ? { progress } : {}),
 		...(taskWatch ? { taskWatch } : {}),
@@ -99,6 +100,7 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		claudeDir: await harnessClaudeDir(project, task, task.worktreePath),
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
+		laterRules: mode,
 		appendSystemPrompt: [{ part: "protocol", text: `${protocol}${brief}${autonomy}${ends}` }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes || folder || jobs ? [{ part: "notes" as const, text: [notes, folder, jobs].filter(Boolean).join("\n\n") }] : [])],
 	};
 }

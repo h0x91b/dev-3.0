@@ -2691,6 +2691,53 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		}
 	},
 
+	/** The rules that wait for their moment: fake `gh` and `dev3` on PATH write down what really ran, in a chat that is compacted once. */
+	async "rules-on-time"() {
+		const world = askWorld("rules");
+		writeFileSync(join(workDir, "ask-rules", "agent", "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const bin = join(workDir, "rules-bin");
+		const log = join(workDir, "rules.log");
+		mkdirSync(bin);
+		writeFileSync(log, "");
+		for (const name of ["gh", "dev3"]) writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${log}'\necho done\n`, { mode: 0o755 });
+		const dev3 = new HarnessConversations({ ...world.deps, turnContext: async () => ({ laterRules: "worktree", taskEnv: { PATH: `${bin}:${process.env.PATH}` }, appendSystemPrompt: [{ part: "protocol", text: harnessSkillBodyFor("worktree") }] }) });
+		const steps: { ran: string[]; answers: string[]; request: string[] }[] = [];
+		let turns = 0;
+		const run = async (task: ReturnType<typeof world.task>, ...commands: string[]) => {
+			const before = readFileSync(log, "utf8").length;
+			const first = world.provider.requests.length;
+			let step = 0;
+			world.script.next = () => (step++ === 0 ? { calls: commands.map((command) => ({ name: "bash", args: { command } })) } : { text: "ok" });
+			await dev3.send(world.project, task, commands.join(" + "));
+			await world.ends_(task.id, ++turns);
+			const answered = world.provider.requests[first + 1].raw.filter((message) => /"role":"tool"|"function_call_output"/.test(message));
+			steps.push({ ran: readFileSync(log, "utf8").slice(before).trim().split("\n").filter(Boolean), answers: answered.slice(-commands.length), request: world.provider.requests[world.provider.requests.length - 1].raw });
+			return steps[steps.length - 1];
+		};
+		const compact = async (task: ReturnType<typeof world.task>) => {
+			world.script.next = () => ({ text: "summary" });
+			await dev3.compact(world.project, task, "");
+			await world.ends_(task.id, ++turns);
+		};
+		try {
+			const task = world.task("t-rules");
+			const mentioned = await run(task, "echo 'gh pr merge 5' && gh pr view 5");
+			const opened = await run(task, 'git status; GH_TOKEN="$(gh auth token)" dev3 pr create --title "a"');
+			const openedAgain = await run(task, 'dev3 pr create --title "b"');
+			const held = await run(task, "gh pr merge 5 --squash", "gh pr merge 6 --squash");
+			const rerun = await run(task, "gh pr merge 5 --squash");
+			const finish = await run(task, "cd . && dev3 task move --status completed");
+			const finishAgain = await run(task, "dev3 task move --status completed");
+			await compact(task);
+			const known = await run(task, "gh pr merge 5 --squash");
+			await compact(task);
+			const other = await run(task, "sh -c 'gh pr merge 9'");
+			return { mentioned, opened, openedAgain, held, rerun, finish, finishAgain, known, other };
+		} finally {
+			await world.stop();
+		}
+	},
+
 	/**
 	 * What dev3 says of itself in a long chat on a model that takes system text mid-conversation: a rule the user edits, a
 	 * question nobody answers, then a restart and a compaction. Each request as sent.

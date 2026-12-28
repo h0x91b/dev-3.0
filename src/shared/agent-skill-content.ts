@@ -176,22 +176,16 @@ const SKILL_COMPLETION_OWNER =
 
 // What approval destroys, what must be preserved first, and whether a PR is the
 // expected route all depend on where the task runs.
-const SKILL_COMPLETION_BY_MODE: Record<ProtocolMode, { approved: string; rest: () => string }> = {
+const SKILL_COMPLETION_BY_MODE: Record<ProtocolMode, { approved: string; gate: string; delivery: () => string }> = {
 	worktree: {
 		approved: "then this worktree and terminal session are destroyed.",
-		rest: () => `**Preservation gate (mandatory):** never move a task to \`completed\` or request approval while its work exists only in a disposable worktree. Allowed only when the result is where the task requires it (usually a PR merged into \`main\`; or an external file, a task note, a shared artifact) or the user explicitly asks. A local commit, passing tests or an unmerged PR is not enough. Unclear → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
-
-${skillPrLinkInstruction()}
-
-${SKILL_MERGE_GRANT}`,
+		gate: `**Preservation gate (mandatory):** never move a task to \`completed\` or request approval while its work exists only in a disposable worktree. Allowed only when the result is where the task requires it (usually a PR merged into \`main\`; or an external file, a task note, a shared artifact) or the user explicitly asks. A local commit, passing tests or an unmerged PR is not enough. Unclear → keep the task open and ask.`,
+		delivery: () => skillPrLinkInstruction(),
 	},
 	"shared-folder": {
 		approved: "then the terminal session closes. The folder keeps every file.",
-		rest: () => `**Preservation gate (mandatory):** request approval only when the result is where the task requires it (a commit, a file, a task note, a shared artifact, a PR in whichever repository the work belongs to) or the user explicitly asks. The project's own closeout steps come first. Unclear → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
-
-**PRs are optional here.** This task has none of its own unless the user or the project's rules ask for one, and its PRs may live in other repositories. \`dev3 pr create\` (opens one from this folder's current branch, never a branch you create or switch to here) and \`dev3 pr watch --pr <N>\` are helpers, not requirements. A PR that needs a new branch needs its own worktree, or ask the user.
-
-${SKILL_MERGE_GRANT}`,
+		gate: `**Preservation gate (mandatory):** request approval only when the result is where the task requires it (a commit, a file, a task note, a shared artifact, a PR in whichever repository the work belongs to) or the user explicitly asks. The project's own closeout steps come first. Unclear → keep the task open and ask.`,
+		delivery: () => `**PRs are optional here.** This task has none of its own unless the user or the project's rules ask for one, and its PRs may live in other repositories. \`dev3 pr create\` (opens one from this folder's current branch, never a branch you create or switch to here) and \`dev3 pr watch --pr <N>\` are helpers, not requirements. A PR that needs a new branch needs its own worktree, or ask the user.`,
 	},
 };
 
@@ -201,28 +195,70 @@ const HARNESS_COMPLETION_APPROVED: Record<ProtocolMode, string> = {
 	"shared-folder": "your conversation ends. The folder keeps every file.",
 };
 
-const COMPLETION_WAITS = "and **blocks up to 10 minutes**";
-const HARNESS_COMPLETION_ANSWER = "and returns at once; never wait or poll, the answer comes as a message";
-
-function skillCompletionRequest(mode: ProtocolMode, harness = false): string {
-	const { approved, rest } = SKILL_COMPLETION_BY_MODE[mode];
+function skillCompletionRequest(mode: ProtocolMode): string {
+	const { approved, gate, delivery } = SKILL_COMPLETION_BY_MODE[mode];
 	return `
 ### Completing a task
 
-\`dev3 task move --status completed\` asks the user to approve ${harness ? HARNESS_COMPLETION_ANSWER : COMPLETION_WAITS}:
+\`dev3 task move --status completed\` asks the user to approve and **blocks up to 10 minutes**:
 
-- **Approved** → ${harness ? HARNESS_COMPLETION_APPROVED[mode] : `your CLI quits first (exit hooks run, 30 s bound), ${approved}`}
-- **Declined** → ${harness ? "" : "exit code 6, session alive: "}keep working or ask what to change.
-- ${harness ? "**New work** withdraws the request: do it, then ask again." : "**Timeout** → a later approval still completes it; new work withdraws the request."}
+- **Approved** → your CLI quits first (exit hooks run, 30 s bound), ${approved}
+- **Declined** → exit code 6, session alive: keep working or ask what to change.
+- **Timeout** → a later approval still completes it; new work withdraws the request.
 
-${rest()}
+${gate} ${SKILL_COMPLETION_OWNER}
+
+${delivery()}
+
+${SKILL_MERGE_GRANT}
 `;
 }
+
+/** The rules dev3 hands dev3 Agent when they matter, not at the start (`rules-on-time.ts`). */
+export type HarnessLaterRule = "pr" | "merge" | "completion";
+
+export const harnessLaterRules = (mode: ProtocolMode): Record<HarnessLaterRule, string> => ({
+	pr: `${SKILL_COMPLETION_BY_MODE[mode].delivery()}
+
+${SKILL_MANUAL_COMPLETION_RULE}`,
+	merge: SKILL_MERGE_GRANT,
+	completion: `\`dev3 task move --status completed\` asks the user to approve and returns at once; never wait or poll, the answer comes as a message:
+
+- **Approved** → ${HARNESS_COMPLETION_APPROVED[mode]}
+- **Declined** → keep working or ask what to change.
+- **New work** withdraws the request: do it, then ask again.
+
+${SKILL_COMPLETION_BY_MODE[mode].gate} ${SKILL_COMPLETION_OWNER}`,
+});
+
+/** What must hold before the first such call, so before those rules arrive. */
+const HARNESS_DELIVERY: Record<ProtocolMode, { gate: string; open: string }> = {
+	worktree: {
+		gate: "Never request it while the work exists only in this disposable worktree (a local commit, green tests or an unmerged PR is not enough)",
+		open: "**Open a PR with `dev3 pr create --title \"...\" --description \"...\"`, never `gh` by hand**; it pushes, and wakes you on red CI, merge or close: never poll.",
+	},
+	"shared-folder": {
+		gate: "Never request it before the result is where the task requires it (a commit, a file, a note, a PR)",
+		open: "**PRs are optional here**: only if the user or the project's rules ask for one.",
+	},
+};
+
+const harnessDelivery = (mode: ProtocolMode): string => `
+### Finishing, PRs and merging
+
+dev3 gives you the full rules when they matter: with the result of your first PR command, and instead of running your first merge and your first completion request. Before that, these hold:
+
+- **Finish** with \`dev3 task move --status completed\`, which asks the user to approve. ${HARNESS_DELIVERY[mode].gate}. **An answer or report is not done until the user reacts**: deliver it and end the turn. Once it is done, request it yourself; never tell the user to close it by hand.
+- ${HARNESS_DELIVERY[mode].open}
+- **Merging and auto-merge need the user's or a coordinator's explicit word to ship or merge this work**; "open a PR" or "push" is not it, and a hold wins. Given it, never re-ask. No bypass of red or missing checks unless the user explicitly says so, or a coordinator quotes them.
+`;
+
+const SKILL_MANUAL_COMPLETION_RULE = `A plan spanning several PRs, post-deploy checks or production commands gets \`dev3 task update --manual-completion on\` up front, so a merge does not offer to close it; turn it \`off\` once the last merge would finish the work.`;
 
 const SKILL_MANUAL_COMPLETION = `
 ### Merge completion planning
 
-A plan spanning several PRs, post-deploy checks or production commands gets \`dev3 task update --manual-completion on\` up front, so a merge does not offer to close it; turn it \`off\` once the last merge would finish the work.
+${SKILL_MANUAL_COMPLETION_RULE}
 `;
 
 const SKILL_NOTES = `
@@ -603,12 +639,12 @@ function skillStatusHarness(mode: ProtocolMode): string {
 ## Task status management
 
 You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, or no move while a subagent or a background command you wait for runs (a \`service\` is not waited for), a failure or an open \`ask_user\` question → \`user-questions\`, even while you work. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`. Custom-column moves (\`dev3 task move --status <id>\`; \`dev3 current --brief\` lists the columns, their ids and when to use each) and the \`completed\` request below stay yours.
-${skillCompletionRequest(mode, true)}`;
+${harnessDelivery(mode)}`;
 }
 
 /** Without what the rest of a dev3 Agent's request says: tool rules, the response style, the pinned UI-blocks catalog, the skill list. */
 const renderHarness = (mode: ProtocolMode, artifactsOff = false): string =>
-	skillCore(mode, SKILL_BUG_HUNTER_HARNESS) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK_HARNESS + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + (artifactsOff ? SKILL_ARTIFACTS_OFF_CHAT : skillArtifacts(ARTIFACT_CHAT_RULES)) + skillGetAttention("chat", artifactsOff) + SKILL_VENTS + SKILL_PUBLIC_BUG_REPORT + SKILL_MANUAL_COMPLETION;
+	skillCore(mode, SKILL_BUG_HUNTER_HARNESS) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK_HARNESS + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + (artifactsOff ? SKILL_ARTIFACTS_OFF_CHAT : skillArtifacts(ARTIFACT_CHAT_RULES)) + skillGetAttention("chat", artifactsOff) + SKILL_VENTS + SKILL_PUBLIC_BUG_REPORT;
 
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.

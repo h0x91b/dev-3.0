@@ -38,6 +38,7 @@ import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { hostEvent } from "./host-event";
 import { resultLimit } from "./result-limit";
+import { heldRules, RULES_EXTENSION, rulesOnTimeExtension } from "./rules-on-time";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { SUBAGENT_KIND_LIST_EXTENSION, subagentKindListExtension } from "./subagent-kind-list";
 import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
@@ -972,6 +973,8 @@ export function startHarnessTurn(
 		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userBlock ? [{ part: "user-global" as const, text: userBlock }] : [])];
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
+		const laterRules = request.subagent || request.compact ? undefined : request.laterRules;
+		const holdsForRules = (callId: string, tool: string, input: unknown) => laterRules !== undefined && heldRules(sessionManager, callId, tool, input).length > 0;
 		// Read on use: the loader resolves the catalog only in `reload` below.
 		const skills = skillLifecycle({ always: responseStyleUsesBlocks(request.responseStyle) ? [HARNESS_UI_BLOCKS_SKILL_NAME] : [], catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd, full: (model) => (model.contextWindow ? fullOn(`${model.provider}/${model.id}`, model.contextWindow) : undefined) });
 		const resourceLoader: InstanceType<PiModule["DefaultResourceLoader"]> = new pi.DefaultResourceLoader({
@@ -1026,10 +1029,11 @@ export function startHarnessTurn(
 						]
 					: []),
 				...(commands && !(request.subagent && READ_ONLY_ROLES.has(request.subagent.role)) ? [{ name: BACKGROUND_EXTENSION, factory: backgroundExtension((call) => commands(call).finally(quiet.hold())) }] : []),
+				...(laterRules ? [{ name: RULES_EXTENSION, factory: rulesOnTimeExtension(laterRules, (chars) => countAddedText("rules-on-time", chars, false)) }] : []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
-						}, confirm, validateArgs, request.approvals, approvedCalls) }] : []),
+						}, confirm, validateArgs, request.approvals, approvedCalls, holdsForRules) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision).finally(() => (approvedStep = null))) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
