@@ -89,9 +89,9 @@ export const tooltips = {
 	"ttip.filter.funnel": "Filter the list by priority, status, labels or agent. Checked values become tokens in the search field.",
 
 	// tmux pane controls
-	"ttip.tmux.splitH":
+	"ttip.tmux.splitH": "tmux: splits the current pane in two, stacked — the new pane opens below the active one.",
+	"ttip.tmux.splitV":
 		"tmux: splits the current pane in two, side by side. Run a shell, a log tail or a second tool next to the agent.",
-	"ttip.tmux.splitV": "tmux: splits the current pane in two, stacked — the new pane opens below the active one.",
 	"ttip.tmux.nextLayout": "Keeps the main agent on the left half and cycles how the other panes are arranged on the right: rows, columns, grid.",
 	"ttip.tmux.zoom":
 		"tmux: temporarily maximizes the active pane to the whole window. Press again to restore the layout — nothing is closed.",
