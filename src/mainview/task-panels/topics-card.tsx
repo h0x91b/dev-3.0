@@ -246,7 +246,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 	const write = (value: string) => keepReplyDraft(taskId, draftKey, value);
 	/** Newer words stay: another window may have written them while these went. */
 	const clearSent = () => {
-		if (replyDraftOf(taskId, draftKey)?.text === text) write("");
+		if (replyDraftOf(taskId, draftKey)?.text.trim() === own) write("");
 	};
 
 	// Words go with a topic's only open question; beside several they belong to none and go as a message.
