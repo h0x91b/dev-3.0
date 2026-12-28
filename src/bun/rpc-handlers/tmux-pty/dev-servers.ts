@@ -338,16 +338,18 @@ export async function reapDevServerTree(pids: number[], devSession: string): Pro
 // the port is a foreign process — reported, never killed. Ownership is checked
 // via `lsof -d cwd` because env/args inspection (`ps -E`) is blocked for other
 // PIDs under the packaged `.app` hardened runtime (see decisions 095/099).
+//
+// `listeners` must be read BEFORE `knownPids`: a server that starts in between
+// is then either absent from the first or present in the second.
 async function findOrphanedPortHolders(
-	taskId: string,
 	worktreePath: string | undefined,
 	knownPids: Set<number>,
-	ports?: number[],
+	ports: number[],
+	listeners: string,
 ): Promise<{ orphanPids: number[]; foreignHolders: PortInfo[] }> {
-	const assignedPorts = ports ?? portPool.getPortAssignments(taskId);
-	if (assignedPorts.length === 0 || !worktreePath) return { orphanPids: [], foreignHolders: [] };
+	if (ports.length === 0 || !worktreePath) return { orphanPids: [], foreignHolders: [] };
 
-	const holders = await findPortHolders(assignedPorts);
+	const holders = await findPortHolders(ports, listeners);
 	if (holders.length === 0) return { orphanPids: [], foreignHolders: [] };
 
 	// lsof resolves symlinks in cwd paths (e.g. /tmp → /private/tmp).
@@ -398,6 +400,13 @@ export async function killDevServerSession(
 	const native = hostedInNativePane(task);
 	const headless = isDev3Variant(task);
 	const taskSession = taskSessionName(taskId);
+	// Order matters: listeners first, then processes, then live servers. A sibling
+	// that is just starting must never hold a port here and be unknown below. The
+	// fresh `ps` also refills the shared cache every pid walk below reads.
+	const listening = worktreePath && portPool.getPortAssignments(taskId).length > 0 ? await getLsofOutput() : "";
+	const processTree = await buildProcessTree({ maxAgeMs: 0 });
+	// `ps` failed: every child of a sibling would look detached, so sweep nothing.
+	const listeners = processTree.size > 0 ? listening : "";
 	const live = await liveDevServerNames(task, socket);
 	// A teardown names no server, so it takes whatever is live — plus the default
 	// one unconditionally. Discovery can come back empty when the listing itself
@@ -433,7 +442,7 @@ export async function killDevServerSession(
 	// panes) are excluded: an agent-launched server on a pool port is not the
 	// dev server's to kill.
 	const ownedPorts = devServerOwnedPorts(taskId, targets, survivors.length === 0);
-	const { orphanPids, foreignHolders } = await findOrphanedPortHolders(taskId, worktreePath ?? undefined, protectedPids, ownedPorts);
+	const { orphanPids, foreignHolders } = await findOrphanedPortHolders(worktreePath ?? undefined, protectedPids, ownedPorts, listeners);
 	if (orphanPids.length > 0) {
 		log.warn("Reaping detached dev-server processes found via port ownership", { taskId: taskId.slice(0, 8), orphanPids });
 	}
