@@ -10,6 +10,7 @@ import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
 import { AnswerLostError } from "../../rpc-answer-lost";
+import { _resetUnsentText } from "../../unsent-text";
 import { _resetComposerMemory } from "../HarnessComposer";
 import { wantedTopic } from "../topic-store";
 import userEvent from "@testing-library/user-event";
@@ -56,6 +57,7 @@ const request = vi.hoisted(() => ({
 	recallHarnessSteer: vi.fn(),
 	listRecalledHarnessSteers: vi.fn(),
 	releaseRecalledHarnessSteer: vi.fn(),
+	saveUnsentText: vi.fn(),
 }));
 const toastError = vi.hoisted(() => vi.fn());
 const toastInfo = vi.hoisted(() => vi.fn());
@@ -147,6 +149,8 @@ beforeEach(() => {
 	request.getHarnessUsage.mockResolvedValue(NO_USAGE);
 	request.listRecalledHarnessSteers.mockResolvedValue([]);
 	request.releaseRecalledHarnessSteer.mockResolvedValue({ released: true });
+	_resetUnsentText();
+	request.saveUnsentText.mockResolvedValue({ rev: 1 });
 	request.editHarnessMessage.mockResolvedValue({ runId: "run-e" });
 });
 

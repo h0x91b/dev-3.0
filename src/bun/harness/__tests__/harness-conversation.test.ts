@@ -1444,6 +1444,21 @@ describe("taking a pending steer back for editing", () => {
 		expect(requests).toHaveLength(1);
 		expect(pushes.some((push) => push.kind === "steer-delivered")).toBe(false);
 	});
+
+	it("a message taken back outlives dev3 until a view has saved it", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const steer = steerId(await conversations.steer(project, task, "typed"));
+		const { id: queued } = conversations.queue(project, task, "waiting");
+		await conversations.recallSteer(project, task, steer);
+		conversations.takeQueued(project, task, queued, true);
+		const { conversations: next } = service();
+		expect(next.recalledWaiting(project, task).map(({ id, message }) => [id, message.text])).toEqual([[steer, "typed"], [queued, "waiting"]]);
+		for (const id of [steer, queued]) next.releaseRecalled(project, task, id);
+		expect(next.recalledWaiting(project, task)).toEqual([]);
+		release();
+		await ended(1);
+	});
 });
 
 describe("switching a conversation's account", () => {
