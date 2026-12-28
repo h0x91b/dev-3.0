@@ -167,7 +167,12 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 		resting.current = setTimeout(() => {
 			resting.current = null;
 			const el = scrollRef.current;
-			if (touching.current || following.current || !el) return;
+			if (touching.current || !el) return;
+			if (following.current) {
+				if (roomIsOff()) putRight();
+				place.current = null;
+				return;
+			}
 			settle();
 			// Nothing on screen depends on the room below.
 			const room = roomFor(reach.current.newer, perMessage.current ?? 0);
@@ -177,7 +182,7 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 			}
 			rebase();
 		}, REST_MS);
-	}, [rebase, setBelow, settle, settled]);
+	}, [putRight, rebase, roomIsOff, setBelow, settle, settled]);
 	useEffect(() => () => {
 		if (resting.current !== null) clearTimeout(resting.current);
 		resting.current = null;
@@ -191,7 +196,12 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 		if (el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX) follow(true);
 		else if (el.scrollTop < settledTop.current) follow(false);
 		settledTop.current = el.scrollTop;
-		if (following.current) return;
+		if (following.current) {
+			// The view follows new text from here and stays where the reader stopped: only empty room below pulls it up.
+			place.current = null;
+			if (below.current > 0) settle();
+			return;
+		}
 		// Measuring every block in view on every event is what made WebKit drop frames: a line a little out of view holds as well.
 		if (!place.current || Math.abs(el.scrollTop - place.current.scrollTop) > el.clientHeight / 3) settle();
 		if (roomMustGo(above.current, reach.current.hasOlder, el.scrollTop, el.clientHeight)) rebase();
@@ -264,7 +274,7 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, e
 
 	useLayoutEffect(() => {
 		if (following.current) settle();
-	}, [live, tools, ended, stuck, settle]);
+	}, [live, tools, ended, settle]);
 
 	const shownScale = useRef(textScale);
 	useLayoutEffect(() => {

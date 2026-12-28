@@ -77,7 +77,7 @@ import { DecidedCard } from "../harness/OwnDecisions";
 import { AnsweredBy } from "../harness/QuestionHolder";
 import { questionTopicKey } from "../harness/topics";
 import { TopicsWaiting } from "../harness/TopicsWaiting";
-import { CHAT_STRIP_CLEARANCE, CHAT_STRIP_SLOT } from "./task-info-panel/TaskCompletionStrip";
+import { CHAT_STRIP_CLEARANCE } from "./task-info-panel/TaskCompletionStrip";
 import { useTaskStripOffer } from "../completion-offers";
 import { rowsOf } from "../harness/chat-window-view";
 import { anchorRanges } from "../harness/discussion-anchor";
@@ -1843,8 +1843,11 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				dropFiles.current?.(filesOf(e.dataTransfer.files));
 			}}
 		>
-			<div className="relative min-h-0 flex-1">
-				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onKeyDown={onKeyDown} className="absolute inset-0 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+			<p className="sr-only" aria-live="polite">
+				{announcement}
+			</p>
+			<div className="harness-chat-view relative min-h-0 flex-1">
+				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onKeyDown={onKeyDown} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
 					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
@@ -1867,7 +1870,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 						<>
 						<PageEdge side="older" more={hasOlder} status={paging.edges.older} onLoad={paging.load} />
 						{/* The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover. */}
-						<div ref={contentRef} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 pb-2 pt-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
+						<div ref={contentRef} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 pb-4 pt-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
 							{handoff && !hasOlder && (
 								<ConversationHandoff handoff={handoff} onToggle={rest} />
 							)}
@@ -1946,25 +1949,9 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 					{replyComments.menu}
 				</div>
 				<ChatSearch projectId={projectId} taskId={taskId} viewRef={viewRef} clickedInside={clickedInside} scrollRef={scrollRef} revision={stored?.[stored.length - 1]?.id ?? ""} nav={paging.nav} openRef={openSearch} />
+				{/* The completion offer floats over the chat's end; while it waits, `CHAT_STRIP_CLEARANCE` keeps that place free. */}
+				<div className={`${HARNESS_COLUMN} pointer-events-none absolute inset-x-0 bottom-0 z-[5]`}>{completion}</div>
 			</div>
-			<div className={`${HARNESS_COLUMN} relative z-[5] flex shrink-0 items-center gap-3 [container-type:inline-size]`}>
-			{/* The completion offer floats over this row's free side, so it covers no text and moves nothing. */}
-			<div className={CHAT_STRIP_SLOT}>{completion}</div>
-			{!empty && !handoffAlone && (
-				// A row of its own under the transcript, always there: nothing shifts when the pill shows.
-				<div className="dev3-ui flex shrink-0 items-center justify-end gap-3 py-1" data-testid="harness-jump-row">
-					{((!stuck && !markerInView) || hasNewer) && (
-						<button type="button" onClick={showLatest} className={`rounded-full px-3 py-1 text-xs ${PILL_HIT_TARGET}`} data-testid="harness-jump-latest">
-							{t("harness.jumpToLatest")}
-						</button>
-					)}
-					<UserJump viewRef={viewRef} clickedInside={clickedInside} {...userJump} />
-				</div>
-			)}
-			</div>
-			<p className="sr-only" aria-live="polite">
-				{announcement}
-			</p>
 			{replyComments.dock}
 			{!docksQuestions && !readOnly && <TopicsWaiting taskId={taskId} />}
 			<DecisionDock
@@ -2014,6 +2001,17 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				findRef={openSearch}
 				history={history}
 			/>
+			{!empty && !handoffAlone && (
+				// In the composer's own bottom padding, always there: nothing shifts when the pill shows.
+				<div className={`${HARNESS_COLUMN} dev3-ui -mt-5 flex shrink-0 items-center justify-end gap-3 py-1 max-sm:-mt-3 [@media(pointer:coarse)]:-mt-3`} data-testid="harness-jump-row">
+					{((!stuck && !markerInView) || hasNewer) && (
+						<button type="button" onClick={showLatest} className={`h-6 rounded-full px-2.5 !py-0 text-xs ${PILL_HIT_TARGET}`} data-testid="harness-jump-latest">
+							{t("harness.jumpToLatest")}
+						</button>
+					)}
+					<UserJump viewRef={viewRef} clickedInside={clickedInside} {...userJump} />
+				</div>
+			)}
 			{jobSignIn.modal}
 		</section>
 		</HarnessAccountsContext.Provider>

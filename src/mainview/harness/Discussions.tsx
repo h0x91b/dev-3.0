@@ -50,6 +50,8 @@ interface Layout {
 const NOWHERE: Layout = { margin: false, view: 0, items: {} };
 /** A thread that hangs on a reply's text; a coordinator's topic without one is never a margin card. */
 type Anchored = HarnessDiscussion & { anchor: HarnessDiscussionAnchor };
+/** What a card keeps free under it at the chat's end: a gap, and the completion offer's place while one floats there. */
+const endRoom = (scroller: HTMLElement) => CARD_STACK_GAP + (scroller.querySelector<HTMLElement>(".harness-clearance")?.offsetHeight ?? 0);
 const isAnchored = (discussion: HarnessDiscussion): discussion is Anchored => !!discussion.anchor;
 export const flat = (quote: string) => {
 	const line = quote.replace(/\s+/g, " ").trim();
@@ -191,7 +193,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			});
 			// A card lower than the last reply counts as content, so a chat that rests on its end shows the card's field.
 			const end = Math.max(...tops.map((top, index) => top + open[index].height));
-			if (open.length > 0) give(stream, { minHeight: `${Math.round(end + CARD_STACK_GAP - toY(stream.getBoundingClientRect().top))}px` });
+			if (open.length > 0) give(stream, { minHeight: `${Math.round(end + endRoom(scroller) - toY(stream.getBoundingClientRect().top))}px` });
 		} else {
 			const taken = new Map<HTMLElement, number>();
 			for (const item of open) {
@@ -228,9 +230,10 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const view = scroller.getBoundingClientRect();
 		const box = card.getBoundingClientRect();
 		const words = found.current.get(id)?.ranges[0]?.getBoundingClientRect?.();
-		const over = box.bottom + 12 - view.bottom;
+		const clear = endRoom(scroller);
+		const over = box.bottom + clear - view.bottom;
 		const wordsTop = words?.top ?? box.top;
-		const top = box.bottom + 12 - (wordsTop - 24) > view.height ? box.top : Math.min(box.top, wordsTop);
+		const top = box.bottom + clear - (wordsTop - 24) > view.height ? box.top : Math.min(box.top, wordsTop);
 		if (over > 0) scroller.scrollTop += Math.min(over, Math.max(0, top - view.top - 24));
 		onShown();
 	}, [scrollRef, onShown]);
@@ -238,7 +241,10 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 	const fieldEnds = useRef(new WeakMap<Element, number>());
 	/** The user writes in a card and it grew: if its field was wholly on screen, the card comes back whole. One they scrolled away does not call them back. */
 	const keepCardInView = useCallback(() => {
-		const view = scrollRef.current?.getBoundingClientRect().bottom ?? 0;
+		const scroller = scrollRef.current;
+		if (!scroller) return;
+		const view = scroller.getBoundingClientRect().bottom;
+		const clear = endRoom(scroller);
 		for (const [id, card] of cards.current) {
 			const input = card.querySelector("textarea");
 			if (!input) continue;
@@ -247,7 +253,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 			const end = bottom - box.top;
 			const moved = end - (fieldEnds.current.get(card) ?? end);
 			fieldEnds.current.set(card, end);
-			if (input === document.activeElement && moved > 0 && box.bottom + 12 > view && bottom - moved <= view) showCard(id);
+			if (input === document.activeElement && moved > 0 && box.bottom + clear > view && bottom - moved <= view) showCard(id);
 		}
 	}, [scrollRef, showCard]);
 
