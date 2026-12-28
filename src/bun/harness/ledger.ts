@@ -693,6 +693,18 @@ export function returnedSteers(records: readonly LedgerRecord[], runId: string):
 	return records.flatMap((record) => (record.type === "steers-returned" && record.runId === runId ? record.inbox : []));
 }
 
+/** The same for every run at once: asking `returnedSteers` for each record reads the whole ledger each time. */
+export function steerReturned(records: readonly LedgerRecord[]): (runId: string, inbox: string) => boolean {
+	const returned = new Map<string, Set<string>>();
+	for (const record of records) {
+		if (record.type !== "steers-returned") continue;
+		const ofRun = returned.get(record.runId) ?? new Set();
+		for (const inbox of record.inbox) ofRun.add(inbox);
+		returned.set(record.runId, ofRun);
+	}
+	return (runId, inbox) => !!returned.get(runId)?.has(inbox);
+}
+
 /** Turns that started and never ended: they died with the dev3 that ran them. */
 export function unfinishedRuns(records: readonly LedgerRecord[]): string[] {
 	const open = new Set<string>();
