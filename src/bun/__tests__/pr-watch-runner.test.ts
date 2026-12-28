@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 import type { PrWatch } from "../../shared/pr-watch";
+import { recordPullRequestSighting } from "../../shared/task-pull-requests";
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("../rpc-handlers/shared-pure", () => ({
@@ -142,6 +143,30 @@ describe("runPrWatches", () => {
 			expect(sentText()).not.toContain("No watch is left");
 			expect(sentText()).toContain("another open PR");
 			expect(lastStoredWatches()).toHaveLength(1);
+		});
+
+		it("does not count a PR whose merge the watch already reported as open when a follow-up PR merges", async () => {
+			const first = { number: 5, url: "https://github.com/acme/app/pull/5", state: "OPEN" };
+			current = task({
+				prNumber: 5, prUrl: first.url, prStatusCache: { number: 5, mergeState: { state: "OPEN" } } as Task["prStatusCache"],
+				prWatches: [watch("merged", { id: "first", prNumber: 5, pinned: true }), watch("merged")],
+				pullRequests: [{ ...first, firstSeenAt: "" }],
+			});
+			vi.mocked(data.updateTaskWith).mockImplementation(async (_p, _id, mutator) => {
+				const { updates, result } = await mutator(current);
+				current = { ...current, ...updates } as Task;
+				return { task: current, result };
+			});
+			await runPrWatches(project, "t1", { ...merged, number: 5 }, first.url, Date.now(), false, 5);
+			// The follow-up replaces PR 5, whose cache still says OPEN.
+			const pullRequests = recordPullRequestSighting(current, { number: 7, url: URL, state: "MERGED" }, "");
+			current = { ...current, prNumber: 7, prUrl: URL, pullRequests };
+			await runPrWatches(project, "t1", merged, URL, Date.now(), true);
+
+			const text = vi.mocked(sendMessageImmediately).mock.calls[1][1];
+			expect(text).toContain("<pr:7> merged.");
+			expect(text).not.toContain("<pr:5>");
+			expect(text).not.toContain("another open PR");
 		});
 
 		it("says completion waits for local work when the merged PR does not cover the worktree head", async () => {
