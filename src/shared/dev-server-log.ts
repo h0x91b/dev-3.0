@@ -27,6 +27,12 @@ export const DEV_SERVER_LOG_KEEP_BYTES = 8 * 1024 * 1024;
 /** The line the writer leaves where it dropped the head of the file. */
 export const DEV_SERVER_LOG_TRIM_NOTICE = "[dev3] earlier output dropped (log exceeded its size cap)";
 
+/** The most one read of the Output tab takes from a log: a flood skips ahead to the newest output instead of queueing up. */
+export const DEV_SERVER_LOG_READ_BYTES = 64 * 1024;
+
+/** The same while output keeps coming faster than it is read: nobody reads a flood, and laying it out stalls the page. */
+export const DEV_SERVER_LOG_FLOOD_BYTES = 16 * 1024;
+
 /** Default tail length for `dev3 dev-server logs`. */
 export const DEV_SERVER_LOG_DEFAULT_LINES = 200;
 

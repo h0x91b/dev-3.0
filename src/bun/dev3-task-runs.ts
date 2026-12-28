@@ -6,10 +6,10 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import type { Dev3RunKind, Dev3RunView } from "../shared/dev3-task-runs";
-import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
+import type { Dev3RunKind, Dev3RunLog, Dev3RunLogCursor, Dev3RunView } from "../shared/dev3-task-runs";
+import { DEV_SERVER_LOG_FLOOD_BYTES, DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
 import { launchDialectId } from "../shared/platform-launch";
-import { readDevServerLogTail, resetDevServerLog, type DevServerLogTail } from "./dev-server-log";
+import { readDevServerLogFrom, resetDevServerLog } from "./dev-server-log";
 import { createLogger } from "./logger";
 import { getPidCwd, isPidAlive, ownProcessGroup, terminateProcessGroup } from "./process-reaper";
 import { spawn } from "./spawn";
@@ -25,6 +25,7 @@ interface RunRecord {
 	cwd: string;
 	startedAt: string;
 	logPath: string;
+	restarted?: boolean;
 	stoppedAt?: string;
 }
 
@@ -38,6 +39,8 @@ export interface Dev3RunStart {
 	cwd: string;
 	env: Record<string, string>;
 	logPath: string;
+	/** The caller already stopped the running one to start it again. */
+	restarted?: boolean;
 }
 
 /** Processes this app started, by run key: authoritative while it runs; a run from an earlier app is checked by pid. */
@@ -155,6 +158,7 @@ async function viewOf(taskRoot: string, record: RunRecord): Promise<Dev3RunView>
 		exitCode: running ? null : readExitCode(exitPath(taskRoot, record.kind, record.name)),
 		stopped: !!record.stoppedAt,
 		startedAt: record.startedAt,
+		restarted: record.restarted === true,
 		logPath: record.logPath,
 	};
 }
@@ -177,7 +181,7 @@ export function startDev3Run(start: Dev3RunStart): Promise<Dev3RunView> {
 }
 
 async function startUnlocked(start: Dev3RunStart): Promise<Dev3RunView> {
-	await stopUnlocked(start.taskRoot, start.kind, start.name);
+	const replaced = await stopUnlocked(start.taskRoot, start.kind, start.name);
 	mkdirSync(runsDir(start.taskRoot), { recursive: true });
 	resetDevServerLog(start.logPath);
 	const exitFile = exitPath(start.taskRoot, start.kind, start.name);
@@ -193,7 +197,7 @@ async function startUnlocked(start: Dev3RunStart): Promise<Dev3RunView> {
 		stderr: "ignore",
 		...ownProcessGroup(),
 	});
-	const record: RunRecord = { kind: start.kind, name: start.name, pid: proc.pid, cwd: start.cwd, startedAt: new Date().toISOString(), logPath: start.logPath };
+	const record: RunRecord = { kind: start.kind, name: start.name, pid: proc.pid, cwd: start.cwd, startedAt: new Date().toISOString(), logPath: start.logPath, restarted: replaced || start.restarted === true };
 	writeFileSync(recordPath(start.taskRoot, start.kind, start.name), `${JSON.stringify(record)}\n`, { mode: 0o600 });
 	const key = `${start.taskRoot}\0${runFileKey(start.kind, start.name)}`;
 	const child = { pid: proc.pid, exited: false };
@@ -247,9 +251,13 @@ export async function dev3RunPid(taskRoot: string, kind: Dev3RunKind, name: stri
 	return record && (await isRunning(taskRoot, record)) ? record.pid : null;
 }
 
-export function readDev3RunLog(taskRoot: string, kind: Dev3RunKind, name: string, lines: number): DevServerLogTail | null {
+/** The run's output after `after`, or the end of its log without one. */
+export function readDev3RunLog(taskRoot: string, kind: Dev3RunKind, name: string, after: Dev3RunLogCursor | null, flood = false): Dev3RunLog {
 	const record = readRecord(recordPath(taskRoot, kind, name));
-	return record ? readDevServerLogTail(record.logPath, lines) : null;
+	if (!record) return { text: "", cursor: null, reset: false, skipped: false };
+	const same = after?.startedAt === record.startedAt;
+	const chunk = readDevServerLogFrom(record.logPath, same ? after.offset : null, flood ? DEV_SERVER_LOG_FLOOD_BYTES : undefined);
+	return { text: chunk.text, cursor: { startedAt: record.startedAt, offset: chunk.offset }, reset: !!after && !same, skipped: chunk.skipped };
 }
 
 /** Teardown: stops every run of the task, dev servers and scripts alike. */

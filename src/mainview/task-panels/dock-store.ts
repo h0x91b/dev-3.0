@@ -79,6 +79,21 @@ function readRemembered(): Record<string, string> {
 	}
 }
 
+/** The tab each task had in front before the one it has now. */
+const frontBefore = new Map<string, string>();
+const pickListeners = new Set<(taskId: string, panelId: string) => void>();
+
+/** Calls back when the user brings a tab to the front themselves. */
+export function onTaskPanelPick(listener: (taskId: string, panelId: string) => void): void {
+	pickListeners.add(listener);
+}
+
+function picked(taskId: string, panelId: string): void {
+	const front = getTaskDock(taskId).active;
+	if (front && front !== panelId) frontBefore.set(taskId, front);
+	for (const listener of pickListeners) listener(taskId, panelId);
+}
+
 /** The user's last tab pick per task, newest last, capped so it cannot grow forever. */
 function remember(taskId: string, panelId: string): void {
 	const remembered = readRemembered();
@@ -139,6 +154,7 @@ export function openTaskPanel(taskId: string, panelId: string, { activate = true
 		else if (!openDrawers.has(taskId)) markDrawerUnseen(taskId);
 	}
 	if (reveal && keep && !floating) remember(taskId, panelId);
+	if (reveal && !floating) picked(taskId, panelId);
 	const dock = getTaskDock(taskId);
 	const open = dock.open.includes(panelId) ? dock.open : [...dock.open, panelId];
 	const takesFront = front && open !== dock.open && !dock.open.includes(readRemembered()[taskId] ?? "");
@@ -152,6 +168,31 @@ export function openTaskPanel(taskId: string, panelId: string, { activate = true
 	}
 	if (open === dock.open && active === dock.active && floats === dock.floating) return;
 	setDock(taskId, { open, active, floating: floats });
+}
+
+/**
+ * Puts a panel in front without the user asking: a hidden dock or a closed drawer stays shut, and the user's own pick
+ * is kept. False when the user is working inside the panel it would cover; nothing changes then.
+ */
+export function bringTaskPanelForward(taskId: string, panelId: string): boolean {
+	const dock = getTaskDock(taskId);
+	if (dock.active === panelId && dock.open.includes(panelId)) return true;
+	if (focusedDockBody() === taskId) return false;
+	if (dock.active) frontBefore.set(taskId, dock.active);
+	setDock(taskId, { open: dock.open.includes(panelId) ? dock.open : [...dock.open, panelId], active: panelId, floating: dock.floating.filter((id) => id !== panelId) });
+	return true;
+}
+
+/** Takes a panel out of the front: the tab it covered comes back, else the user's last pick, else the first one open. */
+export function sendTaskPanelBack(taskId: string, panelId: string): void {
+	const dock = getTaskDock(taskId);
+	const pinned = seats.get(taskId)?.pinned?.panelId;
+	const others = dockedPanelIds(dock).filter((id) => id !== panelId && id !== pinned);
+	const next = [frontBefore.get(taskId), readRemembered()[taskId]].find((id) => id && others.includes(id)) ?? others[0];
+	if (!next || dock.active !== panelId) return;
+	if (readRemembered()[taskId] === panelId) remember(taskId, next);
+	if (focusIsInDock()) pendingFocus = { target: "tab", taskId, panelId: next };
+	setDock(taskId, { ...dock, active: next });
 }
 
 /** The open panels that sit in the dock as tabs: every open one that is not floating. */
@@ -184,6 +225,7 @@ export function activateTaskPanel(taskId: string, panelId: string, { remember: k
 	const dock = getTaskDock(taskId);
 	if (!dock.open.includes(panelId) || dock.floating.includes(panelId)) return;
 	if (keep) remember(taskId, panelId);
+	picked(taskId, panelId);
 	if (dock.active !== panelId) setDock(taskId, { ...dock, active: panelId });
 }
 
@@ -213,12 +255,18 @@ export function tabDomId(taskId: string, panelId: string): string {
 	return `task-dock-tab-${taskId}-${panelId.replace(/[^\w-]/g, "_")}`;
 }
 
+/** The task whose dock body holds the focus. */
+function focusedDockBody(): string | null {
+	const el = typeof document === "undefined" ? null : document.activeElement;
+	return el?.closest?.(`[${DOCK_BODY_ATTR}]`)?.getAttribute(DOCK_BODY_ATTR) ?? null;
+}
+
 /** Focus is on the panel's tab, or inside its body while it is the one in front. */
 function focusIsOnPanel(taskId: string, panelId: string, active: string | null): boolean {
 	const el = typeof document === "undefined" ? null : document.activeElement;
 	const tab = el?.closest?.('[role="tab"]');
 	if (tab) return tab.id === tabDomId(taskId, panelId);
-	return active === panelId && el?.closest?.(`[${DOCK_BODY_ATTR}]`)?.getAttribute(DOCK_BODY_ATTR) === taskId;
+	return active === panelId && focusedDockBody() === taskId;
 }
 
 /**
@@ -417,6 +465,7 @@ export function useTaskDock(taskId: string): TaskDockState {
 
 export function resetTaskDocksForTests(): void {
 	drawerReturns.clear();
+	frontBefore.clear();
 	docks.clear();
 	seats.clear();
 	seatsVersion = 0;
