@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import type { HarnessActiveCommand, HarnessCommandPart } from "../../shared/harness-conversation";
+import type { HarnessActiveCommand, HarnessCommandPart, HarnessCommandsRunningPart } from "../../shared/harness-conversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
+import { visibleApprovalText } from "../../shared/visible-text";
 import { api } from "../rpc";
 import { useDockTabIcon } from "../task-panels/dock-store";
 import { ToolCard, type ToolCardProps, ToolDetail } from "./HarnessBlocks";
@@ -125,6 +126,25 @@ export function useCommandEndWords(): (part: HarnessCommandPart) => string {
 	const t = useT();
 	return ({ cause, exitCode }) => (cause === "exited" ? (exitCode === 0 ? t("harnessSubagent.done") : t("harness.toolExit", { code: String(exitCode ?? "?") })) : t(END_WORDS[cause]));
 }
+
+/** dev3 reminded the agent of what still runs: nothing for the user to do, so a line of plain text is all it gets. */
+export const CommandsRunningRow = memo(function CommandsRunningRow({ part: { commands } }: { part: HarnessCommandsRunningPart }) {
+	const t = useT();
+	const [locale] = useLocale();
+	return (
+		<div className="min-w-0 pt-1 text-xs text-fg-3" data-testid="harness-commands-running">
+			<p>{t.plural("harnessCommand.reminded", commands.length)}</p>
+			<ul>
+				{commands.map(({ commandId, command, elapsedMs }) => (
+					<li key={commandId} className="flex min-w-0 gap-1.5">
+						<span className="shrink-0 tabular-nums">{formatDuration(elapsedMs, locale, { whole: true })}</span>
+						<span className="min-w-0 truncate font-mono" title={visibleApprovalText(command)}>{visibleApprovalText(command).replace(/\s+/g, " ")}</span>
+					</li>
+				))}
+			</ul>
+		</div>
+	);
+});
 
 /** An ended background command, where the agent got its result or will: a tool call's card under a line that says what it was. */
 export const CommandResultCard = memo(function CommandResultCard({ part, projectId, taskId }: { part: HarnessCommandPart; projectId: string; taskId: string }) {

@@ -12,7 +12,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { FileSink } from "bun";
 import { ENV_UNSET } from "../../shared/agent-accounts";
 import { killProcessTree } from "../process-reaper";
-import { spawn } from "../spawn";
+import { spawn, spawnSync } from "../spawn";
 
 export interface CommandShell {
 	shell: string;
@@ -48,7 +48,7 @@ export interface CommandOutput {
 	dropped: number;
 }
 
-/** `lost`: the thread that watched it died, so nobody saw how it ended. */
+/** `lost`: nobody saw how it ended, as the thread that watched it died or missed its exit (`gone`). */
 export type CommandEndCause = "exited" | "stopped" | "timed-out" | "lost";
 
 export interface CommandEnd {
@@ -56,6 +56,12 @@ export interface CommandEnd {
 	exitCode: number | null;
 	durationMs: number;
 	output: CommandOutput;
+	gone?: true;
+}
+
+/** A look at a running command: how long ago it last printed, null when it never did. */
+export interface CommandPulse {
+	quietMs: number | null;
 }
 
 export interface CommandEngineLimits {
@@ -258,6 +264,8 @@ interface Running {
 	own: () => void;
 	end: () => void;
 	kill: () => void;
+	/** Its process is gone, and no exit was heard. */
+	missed: () => void;
 	timers: ReturnType<typeof setTimeout>[];
 }
 
@@ -304,6 +312,23 @@ async function launch(spec: CommandSpec, platform: NodeJS.Platform) {
 	return { child, end: kill, kill, own: () => void (owned = true), ended: () => void (owned ? job?.closeForTreeTermination() : job?.release()) };
 }
 
+const MISSED_EXIT_MS = 2_000;
+
+/** Whether the process has ended, also when nobody has collected its exit yet: such a one still takes signals. */
+export function processGone(pid: number, platform: NodeJS.Platform = process.platform): boolean {
+	try {
+		process.kill(pid, 0);
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ESRCH";
+	}
+	if (platform === "win32") return false;
+	try {
+		return spawnSync(["ps", "-o", "stat=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore", timeout: 2_000 }).stdout.toString().trim().startsWith("Z");
+	} catch {
+		return false;
+	}
+}
+
 export class CommandEngine {
 	private readonly running = new Map<string, Running>();
 	private readonly limits: CommandEngineLimits;
@@ -322,7 +347,7 @@ export class CommandEngine {
 			log.close();
 			throw error;
 		});
-		const command: Running = { pid: child.pid, log, path: spec.log, ...(spec.feed ? { feed: new Feed(spec.feed) } : {}), wroteAt: began, exited: false, end, kill, own, timers: [] };
+		const command: Running = { pid: child.pid, log, path: spec.log, ...(spec.feed ? { feed: new Feed(spec.feed) } : {}), wroteAt: began, exited: false, end, kill, own, missed: () => void over(null), timers: [] };
 		if (!spec.feed) own();
 		this.running.set(spec.id, command);
 		const readers = [child.stdout, child.stderr].flatMap((stream) => (stream instanceof ReadableStream ? [stream.getReader()] : []));
@@ -334,7 +359,8 @@ export class CommandEngine {
 			}
 		});
 		if (spec.timeoutMs) command.timers.push(setTimeout(() => this.endEarly(command, "timed-out"), spec.timeoutMs));
-		void child.exited.then(async (code) => {
+		const over = async (code: number | null) => {
+			if (command.exited) return;
 			command.exited = true;
 			const durationMs = Math.round(performance.now() - began);
 			for (const timer of command.timers) clearTimeout(timer);
@@ -342,12 +368,12 @@ export class CommandEngine {
 			// What a background command left behind goes with it, and with that the last holders of its output.
 			ended();
 			let timer: ReturnType<typeof setTimeout> | undefined;
-			const over = new Promise<void>((resolve) => {
+			const drained = new Promise<void>((resolve) => {
 				command.drained = resolve;
 				if (!feed) timer = setTimeout(resolve, this.limits.drainMs);
 				else timer = setInterval(() => performance.now() - Math.max(command.wroteAt, began + durationMs) >= LEFT_QUIET_MS && resolve(), LEFT_QUIET_MS / 4);
 			});
-			await Promise.race([Promise.allSettled(pumps), over]);
+			await Promise.race([Promise.allSettled(pumps), drained]);
 			clearTimeout(timer);
 			for (const reader of readers) void reader.cancel().catch(() => {});
 			// The call that waited has read the output already.
@@ -358,9 +384,11 @@ export class CommandEngine {
 			} else log.close();
 			this.running.delete(spec.id);
 			const signal = child.signalCode ? (constants.signals[child.signalCode as NodeJS.Signals] ?? 0) : null;
-			this.onEnd(spec.id, { cause: command.cause ?? "exited", exitCode: command.cause ? null : signal === null ? code : 128 + signal, durationMs, output });
+			const gone = code === null && !command.cause;
+			this.onEnd(spec.id, { cause: gone ? "lost" : (command.cause ?? "exited"), exitCode: command.cause || gone ? null : signal === null ? code : 128 + signal, durationMs, output, ...(gone ? { gone } : {}) });
 			if (!feed) await this.prune(dirname(spec.log));
-		});
+		};
+		void child.exited.then(over);
 		return { pid: child.pid };
 	}
 
@@ -401,6 +429,19 @@ export class CommandEngine {
 
 	read(id: string): CommandOutput | null {
 		return this.running.get(id)?.log.read() ?? null;
+	}
+
+	/** Null once it is over, also when its process is gone and its exit was missed: then its end comes now. */
+	async check(id: string): Promise<CommandPulse | null> {
+		const command = this.running.get(id);
+		if (!command) return null;
+		if (!command.exited && processGone(command.pid, this.platform)) {
+			// An exit this fresh is still on its way.
+			await new Promise((resolve) => setTimeout(resolve, MISSED_EXIT_MS));
+			command.missed();
+			return null;
+		}
+		return { quietMs: command.log.total ? Math.round(performance.now() - command.wroteAt) : null };
 	}
 
 	/** Finished logs past the folder's size, the oldest first. */

@@ -29,6 +29,12 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove(settled, "cancelled")).toBeNull();
 	});
 
+	it("a turn dev3 started to remind the agent takes no card out of Your Review, and still reports a failure", () => {
+		expect(harnessBoardMove({ kind: "started", reminder: true }, "review-by-user")).toBeNull();
+		expect(harnessBoardMove({ ...settled, reminder: true }, "review-by-user")).toBeNull();
+		expect(harnessBoardMove({ ...settled, outcome: "error", error: "no", reminder: true }, "review-by-user")).toMatchObject({ status: "user-questions" });
+	});
+
 	it("a turn that parked a batch asks for the approval in Has Questions, naming the call (H4b-2a)", () => {
 		expect(harnessBoardMove({ ...settled, approval: "bash: rm -rf\nbuild (+1 more)" }, "in-progress")).toEqual({
 			status: "user-questions",

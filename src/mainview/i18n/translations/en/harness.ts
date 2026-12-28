@@ -1088,6 +1088,8 @@ const harness = {
 	"harnessCommand.outcomeStopped": "stopped",
 	"harnessCommand.timedOut": "Timed out",
 	"harnessCommand.interrupted": "Ended when dev3 closed or restarted, exit code unknown",
+	"harnessCommand.reminded_one": "dev3 reminded the agent that a background command still runs",
+	"harnessCommand.reminded_other": "dev3 reminded the agent that {count} background commands still run",
 	"harnessCommand.announceEnd": "Background command “{command}”: {status}",
 	"harnessSubagent.kind": "Subagent",
 	"harnessSubagent.done": "Done",

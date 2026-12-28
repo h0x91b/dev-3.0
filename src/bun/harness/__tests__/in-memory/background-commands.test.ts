@@ -28,6 +28,14 @@ it("never holds the card for a service, for one silent too long, or for one the 
 	});
 });
 
+it("reminds of a command that hangs: an idle agent wakes with its card in place, a busy one reads only the newest, a restart repeats none", () => {
+	expect(out.remind).toEqual({
+		woken: { read: true, moves: ["started", "ended+", "started", "ended+"] },
+		once: { seen: 1, runs: 1 },
+		restarted: { runs: 2, ends: 1, old: false, filed: [] },
+	});
+});
+
 describe("who ends a background command", () => {
 	it("is not the user's Stop of the turn: the commands go on, and an end wakes nobody until the user speaks", () => {
 		expect(out.stop).toEqual({
