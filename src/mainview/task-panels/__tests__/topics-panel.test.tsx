@@ -378,7 +378,7 @@ describe("the list", () => {
 	it("gives the next card's field the focus after an answer, unless the user has turned to something else", async () => {
 		const user = userEvent.setup();
 		const said = (id: string, minute: number) => thread({ id, at: at(minute), messages: [{ id: `${id}-m`, at: at(minute), from: "agent", text: id }] });
-		await show([said("d-1", 1), said("d-2", 2), said("d-3", 3)]);
+		await show([said("d-1", 1), said("d-2", 2), said("d-3", 3), said("d-4", 4)]);
 		const field = (id: string) => within(card(id)).getByTestId("topic-field");
 		await user.type(field("d-1"), "Go{Enter}");
 		await waitFor(() => expect(field("d-2")).toHaveFocus());
@@ -389,9 +389,12 @@ describe("the list", () => {
 		const outside = document.body.appendChild(document.createElement("p"));
 		await user.click(outside);
 		act(() => deliver());
-		await waitFor(() => expect(shownCards()).toEqual(["d-3"]));
+		await waitFor(() => expect(shownCards()).toEqual(["d-3", "d-4"]));
 		expect(document.body).toHaveFocus();
 		outside.remove();
+		// The button is disabled while the close is on its way.
+		await user.click(within(card("d-3")).getByTestId("topic-close"));
+		await waitFor(() => expect(field("d-4")).toHaveFocus());
 	});
 
 	it("follows a topic that finishes while the user types into the Archive, with the words and the caret", async () => {

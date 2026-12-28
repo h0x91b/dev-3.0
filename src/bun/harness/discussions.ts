@@ -835,9 +835,9 @@ export function wordsIn(messages: readonly string[], quote: string, partial = fa
 }
 
 /** What the user wrote in the chat, oldest first. Not an older dev3's message, which has its own topic, nor text that holds no words of theirs. */
-export function writtenInChat(records: readonly LedgerRecord[]): { id: string; pieces: readonly string[]; /** The pieces are parts of one message. */ partial?: true; at: string }[] {
+export function writtenInChat(records: readonly LedgerRecord[]): { id: string; pieces: readonly string[]; at: string }[] {
 	return [...foldThreads(currentConversation(records)).said.values()]
-		.flatMap((message) => (message.topic || message.quoted ? [] : [{ id: message.id, ...(message.pieces ? { pieces: message.pieces, partial: true as const } : { pieces: [message.text] }), at: message.wrote ?? message.at }]))
+		.flatMap((message) => (message.topic || message.quoted ? [] : [{ id: message.id, pieces: message.pieces ?? [message.text], at: message.wrote ?? message.at }]))
 		.sort(byTime);
 }
 

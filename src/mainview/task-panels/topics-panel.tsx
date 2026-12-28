@@ -114,10 +114,25 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 	/** What each card folded in this visit of the tab. */
 	const folds = useRef(new Map<string, ReadonlySet<string>>());
 	const placed = useRef(false);
-	/** The focus is in the list, or left it only with a card that was taken out: React tells of no blur then. */
+	/** Where the user last pressed or moved the focus to is the list. A blur says less: a control disabled while its card sends has one too. */
 	const inList = useRef(false);
-	/** The last press was a finger's: a field focused by dev3 would open the on-screen keyboard. */
+	/** The last press was no mouse's: a field focused by dev3 would open the on-screen keyboard. */
 	const touched = useRef(false);
+	useEffect(() => {
+		const went = (event: Event) => {
+			inList.current = event.target instanceof Node && !!list.current?.contains(event.target);
+			if (event.type === "pointerdown") touched.current = (event as PointerEvent).pointerType !== "mouse";
+		};
+		const typed = () => void (touched.current = false);
+		document.addEventListener("pointerdown", went, true);
+		document.addEventListener("focusin", went, true);
+		document.addEventListener("keydown", typed, true);
+		return () => {
+			document.removeEventListener("pointerdown", went, true);
+			document.removeEventListener("focusin", went, true);
+			document.removeEventListener("keydown", typed, true);
+		};
+	}, []);
 	/** "Show more" pressed from the keyboard: the first new row takes the focus. */
 	const more = useRef<{ from: number; button: Element } | null>(null);
 
@@ -257,8 +272,8 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		const took = before.some((key) => !order.current.includes(key) && (acts.current.has(key) || ending.current?.key === key));
 		if (took && currentKey && inList.current && document.activeElement === document.body && !touched.current) {
 			const card = cards.current.get(currentKey);
-			// A sheet with no thread has no reply field.
-			if (!focusReply(card)) card?.querySelector<HTMLInputElement>("fieldset:enabled input")?.focus({ preventScroll: true });
+			// A sheet with no thread has no reply field: the card itself, where no key changes a pick.
+			if (!focusReply(card)) card?.focus({ preventScroll: true });
 		}
 		remember();
 	});
@@ -338,7 +353,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		// A frame later: a label focuses its own input after this handler. Whatever the user reached meanwhile keeps the focus.
 		requestAnimationFrame(() => {
 			const { activeElement } = document;
-			if (activeElement === option || activeElement === card || activeElement === document.body) focusReply(card);
+			if (activeElement === option || activeElement === card) focusReply(card);
 		});
 	};
 	/** `from`: the field that left, whose caret and selection the new one takes. */
@@ -450,7 +465,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 				})}
 			</div>
 			<OpenableTopics.Provider value={[...(conversation?.discussions ?? []), ...rows]}>
-			<div ref={list} onScroll={scrolled} onFocus={() => { inList.current = true; remember(); }} onBlur={() => { inList.current = false; remember(); }} onClick={clicked} onPointerDownCapture={(event) => void (touched.current = event.pointerType === "touch")} className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [overflow-anchor:none]" style={chatTextScaleStyle(textScale)} data-testid="topic-list">
+			<div ref={list} onScroll={scrolled} onFocus={remember} onBlur={remember} onClick={clicked} className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [overflow-anchor:none]" style={chatTextScaleStyle(textScale)} data-testid="topic-list">
 				{state.status === "loading" && <p className="text-sm-plus text-fg-3">{t("sessionPanel.loading")}</p>}
 				{state.status === "failed" && <FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />}
 				{!inFinished && cardList.map(drawCard)}

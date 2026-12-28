@@ -193,6 +193,8 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 	/** The newest message of the agent, when it is drawn. */
 	const latest = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
+	/** Reply was pressed with a finger or a pen: focusing the field would open the on-screen keyboard. */
+	const finger = useRef(false);
 	const textScale = useChatTextScale();
 
 	const task = discussion?.taskSeq === undefined ? undefined : tasks.find((each) => each.projectId === projectId && each.seq === discussion.taskSeq);
@@ -562,8 +564,9 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 								type="button"
 								// Focus stays in the field: the list holds that in place while the reply arrives.
 								onMouseDown={(event) => event.preventDefault()}
+								onPointerDown={(event) => void (finger.current = event.pointerType !== "mouse")}
 								onClick={() => {
-									if (!isTouchPrimary()) field.current?.focus({ preventScroll: true });
+									if (!finger.current) field.current?.focus({ preventScroll: true });
 									send();
 								}}
 								disabled={!ready}
