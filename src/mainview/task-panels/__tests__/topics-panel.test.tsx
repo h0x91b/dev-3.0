@@ -9,6 +9,7 @@ import type { Project, Task } from "../../../shared/types";
 import { decisionCount, resetDecisionCounts, setTopicsChat, topicCount, unreadAnswerTopics } from "../../harness/decision-count";
 import { _resetDiscussionStore, keepReplyDraft, markDiscussionSeen, replyDraftOf } from "../../harness/discussion-store";
 import { _resetTopicStore, openTopic, setCoordinatorQuestions } from "../../harness/topic-store";
+import { PictureQuestionCard } from "../../harness/PictureQuestion";
 import { _resetPickDrafts } from "../../harness/question-answer";
 import { coordinatorTopics, waitingTopicCount } from "../../harness/topics";
 import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
@@ -270,6 +271,24 @@ describe("replying to a question", () => {
 			{ ...ids, questionId: "q1", option: 0 },
 			{ ...ids, questionId: "s1", picks: [{ options: [0, 1] }, { options: [], text: "atlas" }] },
 		]);
+	});
+
+	it("sends the words typed beside a chosen picture with it", async () => {
+		const user = userEvent.setup();
+		const pictures = question({ pictures: 2 });
+		// A remark left on the card above the composer waits in the draft both share.
+		const chat = render(
+			<I18nProvider>
+				<PictureQuestionCard question={pictures} onAnswer={async () => true} projectId="p1" taskId="t1" />
+			</I18nProvider>,
+		);
+		await user.type(screen.getByTestId("harness-picture-remark"), "Larger type");
+		chat.unmount();
+		await show([thread()], { open: [pictures], settled: [] });
+		expect(screen.getByTestId("topic-picture-remark")).toHaveValue("Larger type");
+		await user.click(radio(/Open it/));
+		await user.type(screen.getByTestId("topic-field"), "Only on staging{Enter}");
+		await waitFor(() => expect(answered()).toEqual([["q1", 0, "Larger type\n\nOnly on staging"]]));
 	});
 
 	it("keeps an unfinished sheet, with its picks and count, while the other answer goes", async () => {

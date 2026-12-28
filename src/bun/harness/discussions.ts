@@ -413,6 +413,11 @@ export function threadOf(records: readonly LedgerRecord[], id: string): Discussi
 	return discussionThreads(records).find((thread) => thread.id === target);
 }
 
+/** What the user typed in topic `id` from `since` to `until`: a comment goes there beside the answers it is about. */
+export function typedInTopic(records: readonly LedgerRecord[], id: string, since: string, until: string): string {
+	return (threadOf(records, id)?.messages ?? []).flatMap((message) => (own(message) && message.at >= since && message.at <= until ? [message.text] : [])).join("\n\n");
+}
+
 /** The run each notice went into, unless that run handed it back or never reached the model. */
 function noticeRuns(records: readonly LedgerRecord[], ends: ReadonlyMap<string, RunEnd>): Map<string, string> {
 	const runs = new Map<string, string>();

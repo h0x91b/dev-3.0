@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { answerWithoutNote, type HarnessQuestion, type HarnessQuestionPick, type HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { discussionWaits, type HarnessDiscussion, type HarnessDiscussionMessage, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
@@ -18,7 +18,7 @@ import { HarnessIcon } from "../harness/HarnessIcon";
 import { PictureRecord } from "../harness/PictureQuestion";
 import { ANSWER_FIELD_TYPE } from "../harness/QuestionFrame";
 import { RecordedAnswerNote } from "../harness/RecordedAnswerNote";
-import { answering, forgetPicks, type HarnessAnswerChoice, hasAnswer, useSheetPicks } from "../harness/question-answer";
+import { answering, forgetPicks, type HarnessAnswerChoice, hasAnswer, sheetChoice, usePickDrafts } from "../harness/question-answer";
 import { DeliveryUnknownError, sendOnce } from "../harness/send-delivery";
 import { clockDated } from "../harness/StreamRow";
 import { TOUCH_TARGET } from "../harness/touch-target";
@@ -183,6 +183,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const [locale] = useLocale();
 	const { key, discussion, open, settled } = topic;
 	const owner = harnessOwnerTaskId(taskId);
+	const cardId = useId();
 	const draftKey = topicDraftKey(key, discussion);
 	const text = useSyncExternalStore(subscribeReplyDrafts, () => replyDraftOf(taskId, draftKey)?.text ?? "");
 	const sending = useSyncExternalStore(subscribeReplyDrafts, () => cardBusy(taskId, draftKey));
@@ -291,27 +292,33 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const write = (value: string) => keepReplyDraft(taskId, draftKey, value);
 
 	// Words go with a topic's only open question; beside several they belong to none and go as a message.
-	const plain = open.filter((question) => !question.items);
-	const sheetPicks = useSheetPicks(taskId, open.filter((question) => question.items));
-	const alone = open.length === 1 ? plain[0] : undefined;
+	const takesWords = open.filter((question) => !question.items);
+	const drafted = usePickDrafts(taskId, open.filter((question) => question.items || question.pictures));
+	// A picture question's pick and remark are in the draft it shares with the card above the composer.
+	const optionOf = (question: HarnessQuestion) => (question.pictures ? drafted.get(question.id)![0].options[0] : view.picks.get(question.id));
+	const remarkOf = (question: HarnessQuestion) => (question.pictures ? (drafted.get(question.id)![0].text?.trim() ?? "") : "");
+	const hasOwnAnswer = (question: HarnessQuestion) => optionOf(question) !== undefined || !!remarkOf(question);
+	const alone = open.length === 1 ? takesWords[0] : undefined;
 	const own = text.trim();
 	/** The question the words answer: with no thread to take them, a lone one does even where it offers options. */
-	const spoken = alone && (view.picks.has(alone.id) || (own && (!discussion || !alone.options.length))) ? alone : undefined;
+	const spoken = alone && (hasOwnAnswer(alone) || (own && (!discussion || !alone.options.length))) ? alone : undefined;
 	/** What this reply answers, in the order shown; an unfinished sheet waits. */
-	const answers = open.filter((question) => (question.items ? sheetPicks.get(question.id)!.every(hasAnswer) : question === spoken || view.picks.has(question.id)));
+	const answers = open.filter((question) => (question.items ? drafted.get(question.id)!.every(hasAnswer) : question === spoken || hasOwnAnswer(question)));
 	const replies = writable && (!!discussion || open.length > 0);
 	/** Words never answer a sheet, so without a thread there is nowhere for them. */
-	const speaks = !!discussion || plain.length > 0;
+	const hasWordsField = !!discussion || takesWords.length > 0;
+	const countId = (question: HarnessQuestion) => `${cardId}-${question.id}`;
+	const unfinished = open.filter((question) => question.items && !drafted.get(question.id)!.every(hasAnswer));
 	const ready = replies && !sending && (answers.length > 0 || (!!own && !!discussion));
 	/** The words that answer no question, then the answers in the order shown. */
 	const reply = async () => {
 		const batch = answers.map((question) => {
-			const option = view.picks.get(question.id);
+			const option = optionOf(question);
 			// A sheet's words are its items' own, and its draft goes with it.
 			const words = question.items ? undefined : question === spoken ? text : "";
-			const note = words?.trim() ?? "";
+			const note = [remarkOf(question), words?.trim()].filter(Boolean).join("\n\n");
 			const choice: HarnessAnswerChoice = question.items
-				? { picks: sheetPicks.get(question.id)!.map(({ options, text: typed }) => ({ options, ...(typed?.trim() ? { text: typed.trim() } : {}) })) }
+				? sheetChoice(drafted.get(question.id)!)
 				: option === undefined ? { text: note } : { option, ...(note ? { text: note } : {}) };
 			return { question, words, choice };
 		});
@@ -330,7 +337,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 				for (const each of batch) {
 					if (await deliver(each.question.id, each.choice, each.words)) {
 						sent.push(each);
-						if (each.question.items) forgetPicks(taskId, each.question.id);
+						if (each.question.items || each.question.pictures) forgetPicks(taskId, each.question.id);
 					}
 					view.picks.delete(each.question.id);
 				}
@@ -519,6 +526,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 						<OpenQuestion
 							key={question.id}
 							question={question}
+							countId={countId(question)}
 							picked={view.picks.get(question.id)}
 							onPick={(at) => {
 								if (at === undefined) view.picks.delete(question.id);
@@ -535,7 +543,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 					))}
 					{replies && (
 						<div className="flex items-end justify-end gap-2" data-topic-reply="">
-							{speaks && <textarea
+							{hasWordsField && <textarea
 								ref={field}
 								rows={1}
 								value={text}
@@ -559,6 +567,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 								}}
 								disabled={!ready}
 								aria-busy={sending}
+								aria-describedby={unfinished.map(countId).join(" ") || undefined}
 								className={`min-h-[38px] shrink-0 rounded-lg border px-3 text-sm-plus font-semibold transition-colors ${ready ? "border-transparent bg-accent-fill text-white hover:bg-accent-fill-hover" : "border-edge text-fg-muted"} ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-send">
 								{t("topics.reply")}
 							</button>

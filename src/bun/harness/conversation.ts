@@ -105,7 +105,7 @@ import { questionEvent } from "./question-tally";
 import { forUser, noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
-import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, quotedMessage, removedDiscussions, saidIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
+import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, quotedMessage, removedDiscussions, saidIn, takenWords, threadOf, topicListing, topicNote, topicPieces, typedInTopic, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
 import type { OwnTaskDetails } from "./own-task-tool";
@@ -3031,8 +3031,11 @@ export class HarnessConversations {
 		}
 		const wording = copies.find((record) => record.type === "question-asked" && record.id === asked);
 		const askedAs = wording?.type === "question-asked" && wording.question !== mine.question ? wording.question : undefined;
+		// The task never sees the coordinator's topic: a condition typed there must not stay behind, nor reach another task.
+		const shared = [...open, ...settled].some((each) => each.topicId === copy.topicId && (sourceOfQuestion(copies, each.id)?.taskId ?? task.id) !== task.id);
+		const beside = copy.topicId && wording && !shared ? typedInTopic(copies, copy.topicId, wording.at, copy.at) : "";
 		const question = copy.outcome === "dismissed" ? this.desk.dismiss(chat, id)
-			: this.desk.answerThrough(chat, id, copy.answer ?? "", { projectId: mine.coordinator?.projectId ?? mine.passed?.projectId ?? project.id, seq: mine.coordinator?.seq ?? mine.passed?.seq ?? 0, title: mine.coordinator?.title ?? "", words: "asked", ...(askedAs ? { askedAs } : {}) });
+			: this.desk.answerThrough(chat, id, `${copy.answer ?? ""}${beside ? `\n\nIn the same topic the user also wrote: “${beside}”` : ""}`, { projectId: mine.coordinator?.projectId ?? mine.passed?.projectId ?? project.id, seq: mine.coordinator?.seq ?? mine.passed?.seq ?? 0, title: mine.coordinator?.title ?? "", words: "asked", ...(askedAs ? { askedAs } : {}) });
 		if (question !== null) this.told(project, task, id, question);
 		return true;
 	}

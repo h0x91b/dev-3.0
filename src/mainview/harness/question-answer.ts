@@ -10,6 +10,8 @@ import { unsentBox } from "./unsent-box";
 export type HarnessAnswerChoice = { option: number; text?: string } | { text: string } | { picks: HarnessQuestionPick[] };
 
 export const hasAnswer = (pick: HarnessQuestionPick): boolean => pick.options.length > 0 || !!pick.text?.trim();
+/** A sheet's answer: each item's picks, its words trimmed and left out when empty. */
+export const sheetChoice = (picks: readonly HarnessQuestionPick[]): HarnessAnswerChoice => ({ picks: picks.map(({ options, text }) => ({ options, ...(text?.trim() ? { text: text.trim() } : {}) })) });
 
 const listeners = new Set<() => void>();
 let version = 0;
@@ -64,16 +66,17 @@ export function usePickDraft(taskId: string, questionId: string, count: number):
 	return [picks, change, forget];
 }
 
-/** A sheet that went: every copy of it drops what was picked. */
+/** A sheet's or picture question's answer went: every copy of it drops the draft. */
 export function forgetPicks(taskId: string, questionId: string): void {
 	drafts.delete(picksKey(taskId, questionId));
 	changed();
 }
 
-/** What is picked on each of these sheets, for the reply that sends them; it redraws the caller as that changes. */
-export function useSheetPicks(taskId: string, sheets: readonly HarnessQuestion[]): ReadonlyMap<string, readonly HarnessQuestionPick[]> {
+/** The drafts of these sheets and picture questions, for the reply that sends them; it redraws the caller as they change. */
+export function usePickDrafts(taskId: string, questions: readonly HarnessQuestion[]): ReadonlyMap<string, readonly HarnessQuestionPick[]> {
 	useSyncExternalStore(subscribe, () => version);
-	return new Map(sheets.map(({ id, items = [] }) => [id, items.map((_, at) => drafts.get(picksKey(taskId, id))?.picks[at] ?? NO_PICK)]));
+	// A sheet has a pick per item, a picture question one.
+	return new Map(questions.map(({ id, items }) => [id, Array.from({ length: items?.length ?? 1 }, (_, at) => drafts.get(picksKey(taskId, id))?.picks[at] ?? NO_PICK)]));
 }
 
 /** Sends or closes a question once: two clicks in one render count as one (review 2576 W1). `onDone` runs when it went. */

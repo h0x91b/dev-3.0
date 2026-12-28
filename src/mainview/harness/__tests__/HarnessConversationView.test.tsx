@@ -921,9 +921,12 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(screen.queryByTestId("harness-tool-card")).toBeNull();
 		expect(input().placeholder).toBe("Message the agent — its question stays open");
 
+		// Words typed before the press go with the option.
+		fireEvent.click(options[2]);
+		fireEvent.change(screen.getByRole("textbox", { name: "Your answer" }), { target: { value: " Only on staging " } });
 		fireEvent.click(options[1]);
 		// The host takes the option's text from its own record, by index, for this very question (review 2576 W2).
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "ask-2", option: 1, draft: expect.anything() }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "ask-2", option: 1, text: "Only on staging", draft: expect.anything() }));
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		pushQuestions(settles({ id: "ask-2", toolCallId: "ask-2", outcome: "answered", at: "", answer: "SQLite" }).questions);
 		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "" });

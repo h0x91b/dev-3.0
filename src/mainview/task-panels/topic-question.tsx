@@ -1,8 +1,8 @@
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useId } from "react";
 import type { HarnessQuestion, HarnessQuestionItem, HarnessQuestionPick } from "../../shared/harness-conversation";
-import { plainRefs } from "../../shared/task-refs";
 import PriorityBadge from "../components/PriorityBadge";
 import { TaskRefText } from "../components/TaskRefText";
+import { ItemWords } from "../harness/DecisionSheet";
 import { OptionLabel } from "../harness/OptionText";
 import { PictureGrid } from "../harness/PictureQuestion";
 import { AnswerField, useQuestionHint } from "../harness/QuestionFrame";
@@ -51,21 +51,16 @@ function OptionList({ label, options, details, advised, picked, multiple, name, 
 	);
 }
 
+/** Cmd/Ctrl+Enter in a question's own field sends the card's reply; Enter alone is a new line. */
+const submitOn = (onSubmit: () => void) => (event: KeyboardEvent<HTMLTextAreaElement>) => {
+	if (event.nativeEvent.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+	event.preventDefault();
+	onSubmit();
+};
+
 /** One decision of a sheet: its options and the user's own words beside or instead of them. */
 function SheetItem({ item, index, pick, name, disabled, onChange, onSubmit }: { item: HarnessQuestionItem; index: number; pick: HarnessQuestionPick; name: string; disabled: boolean; onChange: (change: Partial<HarnessQuestionPick>) => void; onSubmit: () => void }) {
 	const t = useT();
-	const [asked, setAsked] = useState(false);
-	// Words typed in the card above the composer show here too.
-	const writing = asked || !item.options.length || pick.text !== undefined;
-	const field = useRef<HTMLTextAreaElement | null>(null);
-	useEffect(() => {
-		if (asked) field.current?.focus();
-	}, [asked]);
-	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-		if (event.nativeEvent.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-		event.preventDefault();
-		onSubmit();
-	};
 	return (
 		<div className="flex flex-col gap-1.5">
 			<p className="flex gap-2 font-mono text-chat font-semibold [overflow-wrap:anywhere]">
@@ -80,20 +75,14 @@ function SheetItem({ item, index, pick, name, disabled, onChange, onSubmit }: { 
 			)}
 			{/* The kit's button and field, as on the card above the composer. */}
 			<div className="dev3-ui flex">
-				{writing ? (
-					<AnswerField inputRef={field} value={pick.text ?? ""} onChange={(text) => onChange({ text })} onKeyDown={onKeyDown} label={t("harness.sheetOwnWordsLabel", { question: plainRefs(item.question) })} placeholder={t("harness.questionAnswerPlaceholder")} testId="topic-sheet-words" disabled={disabled} />
-				) : (
-					<button type="button" disabled={disabled} onClick={() => setAsked(true)} className="ghost !min-h-8 !px-2.5 !py-1 text-sm max-sm:!min-h-[44px] [@media(pointer:coarse)]:!min-h-[44px]" data-testid="topic-sheet-write">
-						{t("harness.sheetOwnWords")}
-					</button>
-				)}
+				<ItemWords item={item} text={pick.text} testId="topic-sheet" disabled={disabled} fieldDisabled={disabled} onChange={(words) => onChange({ text: words })} onKeyDown={submitOn(onSubmit)} />
 			</div>
 		</div>
 	);
 }
 
 /** A decision sheet's items, in the draft it shares with the card above the composer. The topic's reply sends it. */
-function Sheet({ question, taskId, disabled, onSubmit }: { question: HarnessQuestion; taskId: string; disabled: boolean; onSubmit: () => void }) {
+function Sheet({ question, taskId, countId, disabled, onSubmit }: { question: HarnessQuestion; taskId: string; countId: string; disabled: boolean; onSubmit: () => void }) {
 	const t = useT();
 	const id = useId();
 	const items = question.items ?? [];
@@ -103,15 +92,31 @@ function Sheet({ question, taskId, disabled, onSubmit }: { question: HarnessQues
 			{items.map((item, index) => (
 				<SheetItem key={index} item={item} index={index} pick={picks[index] ?? NO_PICK} name={`${id}-${index}`} disabled={disabled} onChange={(patch) => change(index, patch)} onSubmit={onSubmit} />
 			))}
-			<p aria-live="polite" className="tabular-nums text-fg-3" data-testid="topic-sheet-progress">
+			<p id={countId} aria-live="polite" className="tabular-nums text-fg-3" data-testid="topic-sheet-progress">
 				{t("harness.sheetProgress", { done: String(picks.filter(hasAnswer).length), total: String(items.length) })}
 			</p>
 		</div>
 	);
 }
 
+/** A picture question, in the draft it shares with the card above the composer: a remark made there shows here. */
+function Pictures({ question, projectId, taskId, labelledBy, disabled, onSubmit }: { question: HarnessQuestion; projectId: string; taskId: string; labelledBy: string; disabled: boolean; onSubmit: () => void }) {
+	const t = useT();
+	const [[pick], change] = usePickDraft(taskId, question.id, 1);
+	return (
+		<>
+			<PictureGrid question={question} projectId={projectId} taskId={taskId} chosen={pick.options[0]} onPick={(option) => change(0, { options: option === undefined ? [] : [option] })} disabled={disabled} name={`topic-${question.id}`} labelledBy={labelledBy} captionClass="font-mono text-chat" noteClass={ADVISED} radioClass={RADIO} testId="topic-option" />
+			{pick.text !== undefined && (
+				<div className="dev3-ui flex">
+					<AnswerField value={pick.text} onChange={(text) => change(0, { text })} onKeyDown={submitOn(onSubmit)} label={t("harness.pictureRemarkLabel")} placeholder={t("harness.pictureRemark")} testId="topic-picture-remark" disabled={disabled} />
+				</div>
+			)}
+		</>
+	);
+}
+
 /** An open question of a topic, of any kind. It has no Send: the card's one reply takes it. */
-export function OpenQuestion({ question, picked, onPick, onSubmit, writable, sending, running, projectId, taskId }: { question: HarnessQuestion; picked: number | undefined; onPick: (option: number | undefined) => void; onSubmit: () => void; writable: boolean; /** The reply's batch is built: a pick changed now would be lost. */ sending: boolean; running: boolean; projectId: string; taskId: string }) {
+export function OpenQuestion({ question, countId, picked, onPick, onSubmit, writable, sending, running, projectId, taskId }: { question: HarnessQuestion; /** The element id a sheet's count takes, for what it describes. */ countId: string; picked: number | undefined; onPick: (option: number | undefined) => void; onSubmit: () => void; writable: boolean; /** The reply's batch is built: a pick changed now would be lost. */ sending: boolean; running: boolean; projectId: string; taskId: string }) {
 	const id = useId();
 	const hint = useQuestionHint(question, running);
 	const disabled = !writable || sending;
@@ -123,9 +128,9 @@ export function OpenQuestion({ question, picked, onPick, onSubmit, writable, sen
 			</div>
 			<QuestionWaits question={question} />
 			{question.items ? (
-				<Sheet question={question} taskId={taskId} disabled={disabled} onSubmit={onSubmit} />
+				<Sheet question={question} taskId={taskId} countId={countId} disabled={disabled} onSubmit={onSubmit} />
 			) : question.pictures ? (
-				<PictureGrid question={question} projectId={projectId} taskId={taskId} chosen={picked} onPick={onPick} disabled={disabled} name={`topic-${question.id}`} labelledBy={id} captionClass="font-mono text-chat" noteClass={ADVISED} radioClass={RADIO} testId="topic-option" />
+				<Pictures question={question} projectId={projectId} taskId={taskId} labelledBy={id} disabled={disabled} onSubmit={onSubmit} />
 			) : (
 				question.options.length > 0 && <OptionList label={question.question} options={question.options} details={question.consequences} advised={question.recommended} picked={picked === undefined ? [] : [picked]} name={`topic-${question.id}`} disabled={disabled} onPick={([at]) => onPick(at)} />
 			)}

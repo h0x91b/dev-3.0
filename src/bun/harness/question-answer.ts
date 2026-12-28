@@ -42,9 +42,11 @@ export function composeAnswer(question: HarnessQuestion, choice: AnswerChoice, p
 	const option = question.options[choice.option];
 	if (option === undefined) throw new Error(`The question has no option ${choice.option}`);
 	const own = words(choice.text);
-	const picks = [{ options: [choice.option], ...(own ? { text: own } : {}) }];
 	const shown = question.pictures ? picture(choice.option) : null;
 	// Quoted as in a sheet, so the option and the user's words never run together.
-	if (!shown) return own ? { text: `${option} · “${own}”`, picks } : { text: option };
-	return { text: [`${option} (${shown.path})`, own, shown.changed ? changedPictureNote(shown.path, shown.changed) : ""].filter(Boolean).join("\n\n"), picks };
+	if (!shown) return { text: own ? `${option} · “${own}”` : option };
+	return {
+		text: [`${option} (${shown.path})`, own, shown.changed ? changedPictureNote(shown.path, shown.changed) : ""].filter(Boolean).join("\n\n"),
+		picks: [{ options: [choice.option], ...(own ? { text: own } : {}) }],
+	};
 }

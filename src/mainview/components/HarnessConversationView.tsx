@@ -498,7 +498,7 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 		const consequence = consequences?.[index];
 		const advised = index === recommended;
 		return (
-			<OptionButton key={index} text={option} detail={consequence} note={advised ? t("topics.advised") : undefined} disabled={sending} aria-describedby={describedBy} onClick={() => void send({ option: index })} contentClass={`flex max-w-full items-center px-3 py-2 text-left ${ANSWER_CONTROL}${listed ? " w-full" : ""}`} data-testid="harness-question-option">
+			<OptionButton key={index} text={option} detail={consequence} note={advised ? t("topics.advised") : undefined} disabled={sending} aria-describedby={describedBy} onClick={() => void send({ option: index, ...(draft.trim() ? { text: draft.trim() } : {}) })} contentClass={`flex max-w-full items-center px-3 py-2 text-left ${ANSWER_CONTROL}${listed ? " w-full" : ""}`} data-testid="harness-question-option">
 				{consequence || advised
 					? (words) => (
 						<>
@@ -554,10 +554,10 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 	const pictures = settled?.pictures ?? 0;
 	// The picks say it all, in their place; the composed text is the agent's.
 	const answer = settled?.outcome === "answered" && !settled.picks ? (settled.answer ?? "") : null;
-	// An option with the user's own words beside it.
-	const beside = !settled?.items && !pictures ? settled?.picks?.[0] : undefined;
-	const chosen = beside?.options[0] ?? (answer === null ? -1 : question.options.findIndex((option) => option === answer.trim()));
-	const own = beside?.text ?? (chosen < 0 ? answer : null);
+	const said = answer?.trim() ?? "";
+	const picked = question.options.indexOf(said);
+	// With words beside it, the option comes first and they follow in quotes (`composeAnswer`).
+	const chosen = picked < 0 ? question.options.findIndex((option) => said.startsWith(`${option} · “`)) : picked;
 	const when = settled ? clockMinute(settled.at, locale) : null;
 	const whenKey = settled ? QUESTION_WHEN[settled.outcome] : null;
 	return (
@@ -610,10 +610,10 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg-2"><TaskRefText text={settled.reason} pathLinks={false} /></span>
 				</div>
 			)}
-			{own !== null && (
+			{answer !== null && picked < 0 && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-accent bg-accent/[0.08] px-2.5 py-1.5" data-testid="harness-question-answer">
 					{!settled?.fromChat && !settled?.by && <span className="shrink-0 whitespace-nowrap text-micro font-bold text-accent-emphasis">{t("harness.questionYourAnswer")}</span>}
-					<UserText text={own} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />
+					<UserText text={answer} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />
 				</div>
 			)}
 			{settled?.by && <AnsweredBy by={settled.by} />}

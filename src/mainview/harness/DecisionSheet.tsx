@@ -6,22 +6,42 @@ import { useT } from "../i18n";
 import { HarnessIcon } from "./HarnessIcon";
 import { OptionLabel } from "./OptionText";
 import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, useQuestionHint } from "./QuestionFrame";
-import { hasAnswer, NO_PICK, usePickDraft, useQuestionActions } from "./question-answer";
+import { hasAnswer, NO_PICK, sheetChoice, usePickDraft, useQuestionActions } from "./question-answer";
 import { TOUCH_TARGET } from "./touch-target";
 import { UserText } from "./UserText";
 
 const CHOICE = `flex min-h-8 max-w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1 text-sm transition-colors ${TOUCH_TARGET}`;
 
-/** One decision: its options, one or several, and the user's own words beside or instead of them. */
-function SheetItem({ item, index, pick, name, disabled, onChange, onKeyDown }: { item: HarnessQuestionItem; index: number; pick: HarnessQuestionPick; name: string; disabled: boolean; onChange: (change: Partial<HarnessQuestionPick>) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void }) {
+/** The user's own words on one item: a button until asked for, then the field; at once where the item has no options. */
+export function ItemWords({ item, text, testId, disabled, fieldDisabled, onChange, onKeyDown }: { item: HarnessQuestionItem; text: string | undefined; testId: string; disabled: boolean; fieldDisabled?: boolean; onChange: (text: string) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void }) {
 	const t = useT();
 	const [asked, setAsked] = useState(false);
 	// Words typed in the card's other copy show here too.
-	const writing = asked || !item.options.length || pick.text !== undefined;
+	const writing = asked || !item.options.length || text !== undefined;
 	const field = useRef<HTMLTextAreaElement | null>(null);
 	useEffect(() => {
 		if (asked) field.current?.focus();
 	}, [asked]);
+	return writing ? (
+		<div className="flex min-w-0 basis-full">
+			<AnswerField inputRef={field} value={text ?? ""} onChange={onChange} onKeyDown={onKeyDown} label={t("harness.sheetOwnWordsLabel", { question: plainRefs(item.question) })} placeholder={t("harness.questionAnswerPlaceholder")} testId={`${testId}-words`} disabled={fieldDisabled} />
+		</div>
+	) : (
+		<button
+			type="button"
+			disabled={disabled}
+			onClick={() => setAsked(true)}
+			className="ghost !min-h-8 !px-2.5 !py-1 text-sm max-sm:!min-h-[44px] [@media(pointer:coarse)]:!min-h-[44px]"
+			data-testid={`${testId}-write`}
+		>
+			{t("harness.sheetOwnWords")}
+		</button>
+	);
+}
+
+/** One decision: its options, one or several, and the user's own words beside or instead of them. */
+function SheetItem({ item, index, pick, name, disabled, onChange, onKeyDown }: { item: HarnessQuestionItem; index: number; pick: HarnessQuestionPick; name: string; disabled: boolean; onChange: (change: Partial<HarnessQuestionPick>) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void }) {
+	const t = useT();
 	const toggle = (option: number) => {
 		const chosen = pick.options.includes(option);
 		if (item.multiple) onChange({ options: chosen ? pick.options.filter((each) => each !== option) : [...pick.options, option].sort((a, b) => a - b) });
@@ -60,22 +80,7 @@ function SheetItem({ item, index, pick, name, disabled, onChange, onKeyDown }: {
 						/>
 					);
 				})}
-				{!writing && (
-					<button
-						type="button"
-						disabled={disabled}
-						onClick={() => setAsked(true)}
-						className="ghost !min-h-8 !px-2.5 !py-1 text-sm max-sm:!min-h-[44px] [@media(pointer:coarse)]:!min-h-[44px]"
-						data-testid="harness-sheet-write"
-					>
-						{t("harness.sheetOwnWords")}
-					</button>
-				)}
-				{writing && (
-					<div className="flex min-w-0 basis-full">
-						<AnswerField inputRef={field} value={pick.text ?? ""} onChange={(text) => onChange({ text })} onKeyDown={onKeyDown} label={t("harness.sheetOwnWordsLabel", { question: plainRefs(item.question) })} placeholder={t("harness.questionAnswerPlaceholder")} testId="harness-sheet-words" />
-					</div>
-				)}
+				<ItemWords item={item} text={pick.text} testId="harness-sheet" disabled={disabled} onChange={(words) => onChange({ text: words })} onKeyDown={onKeyDown} />
 			</div>
 		</fieldset>
 	);
@@ -93,7 +98,7 @@ export function DecisionSheetCard({ question, onAnswer, onDismiss, running = fal
 	const complete = done === items.length;
 	const progressId = `${id}-progress`;
 	const send = () => {
-		if (complete) void state.send({ picks: picks.map(({ options, text }) => ({ options, ...(text?.trim() ? { text: text.trim() } : {}) })) });
+		if (complete) void state.send(sheetChoice(picks));
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.nativeEvent.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
