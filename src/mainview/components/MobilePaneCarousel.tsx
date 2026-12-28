@@ -6,6 +6,7 @@ import BottomSheet from "./BottomSheet";
 import PaneMapSheet from "./PaneMapSheet";
 import { ClosePaneIcon, ManagePanesIcon, NewWindowIcon, SplitHIcon, SplitVIcon } from "./TmuxIcons";
 import { fetchPaneState, runPaneAction } from "../pane-state-bus";
+import { taskPaneSupports } from "../../shared/task-panes";
 
 type ManageAction = "splitH" | "splitV" | "newWindow" | "close";
 
@@ -34,6 +35,8 @@ interface PaneInfo {
 	zoomed: boolean;
 	labels: string[];
 	paneIds: string[];
+	/** The native backend has no windows. */
+	canOpenWindow: boolean;
 }
 
 function prefersReducedMotion(): boolean {
@@ -42,7 +45,7 @@ function prefersReducedMotion(): boolean {
 
 function MobilePaneCarousel({ taskId, refreshKey, children }: { taskId: string; refreshKey?: number | string | null; children: ReactNode }) {
 	const t = useT();
-	const [info, setInfo] = useState<PaneInfo>({ count: 0, activeIndex: 0, zoomed: false, labels: [], paneIds: [] });
+	const [info, setInfo] = useState<PaneInfo>({ count: 0, activeIndex: 0, zoomed: false, labels: [], paneIds: [], canOpenWindow: false });
 	const [dragDx, setDragDx] = useState(0);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [mapOpen, setMapOpen] = useState(false);
@@ -90,6 +93,7 @@ function MobilePaneCarousel({ taskId, refreshKey, children }: { taskId: string; 
 					zoomed: !!state.zoomedPaneId,
 					labels: state.panes.map((p) => p.label),
 					paneIds: state.panes.map((p) => p.paneId),
+					canOpenWindow: taskPaneSupports(state, "newWindow"),
 				};
 				setInfo(res);
 				return res;
@@ -315,11 +319,11 @@ function MobilePaneCarousel({ taskId, refreshKey, children }: { taskId: string; 
 			labelKey: "tmux.splitVDesc",
 			icon: <SplitVIcon className={manageIconClass} />,
 		},
-		{
-			action: "newWindow",
-			labelKey: "cheatSheet.newWindow",
+		...(info.canOpenWindow ? [{
+			action: "newWindow" as const,
+			labelKey: "cheatSheet.newWindow" as const,
 			icon: <NewWindowIcon className={manageIconClass} />,
-		},
+		}] : []),
 	];
 
 	return (
@@ -486,9 +490,11 @@ function MobilePaneCarousel({ taskId, refreshKey, children }: { taskId: string; 
 						<span className="flex-1">{t("tmux.closePaneDesc")}</span>
 					</button>
 
-					<p className="mt-2 px-1 text-micro leading-snug text-fg-muted">
-						{t("panePager.windowHint")}
-					</p>
+					{info.canOpenWindow && (
+						<p className="mt-2 px-1 text-micro leading-snug text-fg-muted">
+							{t("panePager.windowHint")}
+						</p>
+					)}
 				</div>
 			</BottomSheet>
 		</div>

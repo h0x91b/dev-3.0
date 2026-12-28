@@ -15,7 +15,8 @@ import type { TaskSessionController } from "../useTaskSession";
 import { TaskHeaderProvider, TaskHeaderRegionItems, type TaskHeaderLayout, type TaskHeaderSurface } from "../scope";
 
 vi.mock("../../rpc", () => ({ api: { request: { getAgents: vi.fn(async () => []), getNativeTerminalAvailability: vi.fn(async () => ({ tmuxSupported: true })) } } }));
-vi.mock("../../harness/chat-selection", async (original) => ({ ...await original<object>(), focusHarnessChat: vi.fn() }));
+const beside = vi.hoisted(() => ({ shown: true, selected: false }));
+vi.mock("../../harness/chat-selection", async (original) => ({ ...await original<object>(), focusHarnessChat: vi.fn(), useDev3TaskTerminal: () => beside }));
 vi.mock("../../components/ScheduledMessagesChip", () => ({ default: () => <i data-testid="scheduled-chip" /> }));
 vi.mock("../../components/task-info-panel/TaskPaneControls", () => ({
 	default: ({ compact }: { compact?: boolean }) => <i data-testid="pane-controls" data-compact={String(!!compact)} />,
@@ -99,6 +100,16 @@ describe("session items", () => {
 		fireEvent.click(screen.getByTestId("task-actions-new-terminal"));
 		expect(sheet.openTerminal).toHaveBeenCalledOnce();
 		expect(closeSheet).toHaveBeenCalledOnce();
+	});
+
+	it("offers the pane buttons on a dev3 task only while its terminal is in front of the chat", () => {
+		const task = { ...baseTask, agentId: "builtin-dev3", userTerminal: { backend: "tmux", openedAt: "1" } } as Task;
+		for (const selected of [false, true]) {
+			beside.selected = selected;
+			renderSession({ task });
+			expect(screen.queryAllByTestId("pane-controls")).toHaveLength(selected ? 1 : 0);
+			cleanup();
+		}
 	});
 
 	it("closes the sheet before the hibernate flow asks", () => {
