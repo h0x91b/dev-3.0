@@ -5,7 +5,7 @@
  * decisions/2026/12/24/profile-level-label-under-answers.md
  */
 import type { KnowledgeLevel, ProfileTopic } from "../../shared/user-profile";
-import { currentConversation, type LedgerRecord, returnedSteers } from "./ledger";
+import { currentConversation, type LedgerRecord, steerReturned } from "./ledger";
 import type { ExtensionFactory } from "./turn";
 
 export const LEVEL_NOTE_EXTENSION = "dev3-level-note";
@@ -27,6 +27,7 @@ export function untoldLevels(records: readonly LedgerRecord[], resent?: string):
 	const current = currentConversation(records);
 	const unreached = new Set<string>(resent ? [resent] : []);
 	const undelivered = new Set<string>();
+	const returned = steerReturned(current);
 	for (const record of current) {
 		if (record.type !== "run-end") continue;
 		if (record.promptSent === false || record.outcome === "refused") unreached.add(record.runId);
@@ -48,7 +49,7 @@ export function untoldLevels(records: readonly LedgerRecord[], resent?: string):
 			if (record.undo && !heard.has(record.topicId)) waiting.delete(record.topicId);
 			else waiting.set(record.topicId, record);
 		} else if (record.type === "run-start" && !unreached.has(record.runId)) tell(record.levels);
-		else if (record.type === "steer" && !undelivered.has(`${record.runId} ${record.inbox}`) && !returnedSteers(current, record.runId).includes(record.inbox)) tell(record.levels);
+		else if (record.type === "steer" && !undelivered.has(`${record.runId} ${record.inbox}`) && !returned(record.runId, record.inbox)) tell(record.levels);
 	}
 	return [...waiting.values()];
 }
