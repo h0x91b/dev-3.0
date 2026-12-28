@@ -248,7 +248,7 @@ describe("TaskImageViewer comment mode", () => {
 		await waitFor(() => expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "one.png"));
 		stubLayout();
 
-		await waitFor(() => expect(savedMarkers()).toEqual([{ kind: "point", n: "1" }, { kind: "point", n: "2" }, { kind: "point", n: "3" }]));
+		await waitFor(() => expect(savedMarkers()).toEqual([{ kind: "point", n: "1.1" }, { kind: "point", n: "1.2" }, { kind: "point", n: "1.3" }]));
 		expect(screen.queryByTestId("image-review-region")).toBeNull();
 	});
 });
