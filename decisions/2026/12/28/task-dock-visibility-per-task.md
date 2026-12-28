@@ -13,7 +13,7 @@ Hide on the task dock (`src/mainview/task-panels/dock-store.ts`) was one app-wid
 
 ## Risks
 
-- Past 200 hidden tasks, the oldest one shows its panels again.
+- Past 200 hidden tasks, the oldest one shows its panels again after a reload.
 - A second window that is already open keeps its own view of the choices until it reloads.
 
 ## Alternatives considered
