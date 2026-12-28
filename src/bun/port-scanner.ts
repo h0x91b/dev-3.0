@@ -320,8 +320,8 @@ export function collectDescendants(pid: number, tree: Map<number, number[]>): nu
  * module graph. Without a reader, native tasks are skipped.
  */
 export type NativePaneRecordsReader = {
-	listTaskIds: () => string[];
-	readPanes: (taskId: string) => Array<{ hostPid: number; shellPid: number; command: string[] }>;
+	listTaskIds: () => Promise<string[]>;
+	readPanes: (taskId: string) => Promise<Array<{ hostPid: number; shellPid: number; command: string[] }>>;
 };
 
 let nativePaneRecordsReader: NativePaneRecordsReader | null = null;
@@ -333,24 +333,22 @@ export function setNativePaneRecordsReader(reader: NativePaneRecordsReader): voi
 type NativePaneRecord = { hostPid: number; shellPid: number; command: string[] };
 
 /** Ids of the tasks that own a native pane set on disk — read from records, no process spawned. */
-export function listNativeTaskIds(): string[] {
-	return nativePaneRecordsReader?.listTaskIds() ?? [];
+export async function listNativeTaskIds(): Promise<string[]> {
+	return (await nativePaneRecordsReader?.listTaskIds()) ?? [];
 }
 
-function readNativePanes(taskId: string): NativePaneRecord[] {
-	return nativePaneRecordsReader?.readPanes(taskId) ?? [];
+export async function readNativePanes(taskId: string): Promise<NativePaneRecord[]> {
+	return (await nativePaneRecordsReader?.readPanes(taskId)) ?? [];
 }
 
 /**
- * The live shell of every native pane a task owns, from the on-disk records only.
+ * The live shell of every native pane a task owns, from its on-disk records (`readNativePanes`) only.
  * A pane counts when its host (which spawns the shell directly) still has that
  * shell as a child — no ownership recovery, so pollers can call it every tick.
- * `panes` lets a caller that already read the records pass them in.
  */
 export function nativeTaskPaneRoots(
-	taskId: string,
 	tree: Map<number, number[]>,
-	panes: NativePaneRecord[] = readNativePanes(taskId),
+	panes: NativePaneRecord[],
 ): Array<{ hostPid: number; shellPid: number; command: string[] }> {
 	return panes
 		.filter((pane) => tree.get(pane.hostPid)?.includes(pane.shellPid));
@@ -358,12 +356,11 @@ export function nativeTaskPaneRoots(
 
 /** Every PID of a native task's panes: each live shell and all its descendants. */
 export function nativeTaskPids(
-	taskId: string,
 	tree: Map<number, number[]>,
-	panes?: NativePaneRecord[],
+	panes: NativePaneRecord[],
 ): Set<number> {
 	const pids = new Set<number>();
-	for (const { shellPid } of nativeTaskPaneRoots(taskId, tree, panes)) {
+	for (const { shellPid } of nativeTaskPaneRoots(tree, panes)) {
 		pids.add(shellPid);
 		for (const d of collectDescendants(shellPid, tree)) pids.add(d);
 	}
@@ -700,10 +697,10 @@ async function poll(generation: number) {
 		// session, so it is found from the records instead.
 		const nativePanes = new Map<string, NativePaneRecord[]>();
 		if (process.platform !== "win32") {
-			for (const s of bound) if (s.tmuxSocket === "") nativePanes.set(s.taskId, readNativePanes(s.taskId));
-			for (const taskId of listNativeTaskIds()) {
+			for (const s of bound) if (s.tmuxSocket === "") nativePanes.set(s.taskId, await readNativePanes(s.taskId));
+			for (const taskId of await listNativeTaskIds()) {
 				if (nativePanes.has(taskId)) continue;
-				const panes = readNativePanes(taskId);
+				const panes = await readNativePanes(taskId);
 				if (panes.length > 0) nativePanes.set(taskId, panes);
 			}
 		}
@@ -717,7 +714,7 @@ async function poll(generation: number) {
 			}
 			for (const [taskId, panes] of nativePanes) {
 				if (bound.some((s) => s.taskId === taskId)) continue;
-				if (nativeTaskPaneRoots(taskId, processTree, panes).length > 0) sessions.push({ taskId, tmuxSocket: "" });
+				if (nativeTaskPaneRoots(processTree, panes).length > 0) sessions.push({ taskId, tmuxSocket: "" });
 			}
 		}
 		const activeTaskIds = new Set(sessions.map((s) => s.taskId));
@@ -759,7 +756,7 @@ async function poll(generation: number) {
 			const sessionName = taskSessionName(taskId);
 			try {
 				const owned = tmuxSocket === ""
-					? parseLsofOutput(lsofOutput, nativeTaskPids(taskId, processTree, nativePanes.get(taskId)))
+					? parseLsofOutput(lsofOutput, nativeTaskPids(processTree, nativePanes.get(taskId) ?? []))
 					: await scanTaskPorts(tmuxSocket, sessionName, lsofOutput, processTree, paneMaps.get(tmuxSocket));
 				// A containerised devScript never owns its published socket — the
 				// container runtime's daemon does — so ownership alone leaves the UI

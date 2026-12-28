@@ -478,9 +478,9 @@ export async function nativeTaskPaneCommandsStrict(taskId: string): Promise<Nati
 }
 
 /** Ids of the tasks with a native pane set on disk. Reads files only — no recovery, no `ps`. */
-export function nativeTaskIdsOnDisk(): string[] {
+export async function nativeTaskIdsOnDisk(): Promise<string[]> {
 	const prefix = nativeTaskSessionId("");
-	return getBackend().listCoordinatorIds()
+	return (await getBackend().listCoordinatorIds())
 		.filter((id) => id.startsWith(prefix))
 		.map((id) => id.slice(prefix.length));
 }
@@ -488,7 +488,7 @@ export function nativeTaskIdsOnDisk(): string[] {
 /** A task's pane records as written, with no ownership check. For pollers that cross-check `ps` themselves. */
 export function nativeTaskPaneRecords(
 	taskId: string,
-): Array<{ paneId: string; hostPid: number; shellPid: number; command: string[] }> {
+): Promise<Array<{ paneId: string; hostPid: number; shellPid: number; command: string[] }>> {
 	return getBackend().readPaneRecords(coordinatorId(taskId));
 }
 
