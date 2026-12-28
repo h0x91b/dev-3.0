@@ -31,10 +31,12 @@ function Harness(props: {
 			terminalPathOpenMode={undefined}
 			terminalShell={props.terminalShell}
 			shellAvailability={props.availability}
+			codexFullScreen={undefined}
 			dimInactivePanes={undefined}
 			onNewTaskTerminalBackendChange={vi.fn()}
 			onTerminalPathOpenModeChange={vi.fn()}
 			onTerminalShellChange={props.onTerminalShellChange}
+			onCodexFullScreenToggle={vi.fn()}
 			onDimInactivePanesToggle={vi.fn()}
 			terminalFullWidth={undefined}
 			onTerminalLineLimitToggle={vi.fn()}
@@ -92,10 +94,12 @@ function renderFontSection(family = "", size = DEFAULT_TERMINAL_FONT_SIZE) {
 				terminalPathOpenMode="preview"
 				terminalShell={undefined}
 				shellAvailability={MAC}
+				codexFullScreen={undefined}
 				dimInactivePanes={undefined}
 				onNewTaskTerminalBackendChange={vi.fn()}
 				onTerminalPathOpenModeChange={vi.fn()}
 				onTerminalShellChange={vi.fn()}
+				onCodexFullScreenToggle={vi.fn()}
 				onDimInactivePanesToggle={vi.fn()}
 				terminalFullWidth={undefined}
 				onTerminalLineLimitToggle={vi.fn()}

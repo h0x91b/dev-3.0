@@ -134,6 +134,7 @@ function BuiltinTerminalSection() {
 			terminalShell={s.globalSettings.terminalShell}
 			shellAvailability={s.shellAvailability}
 			terminalFullWidth={s.globalSettings.terminalFullWidth}
+			codexFullScreen={s.globalSettings.codexFullScreen}
 			dimInactivePanes={s.globalSettings.dimInactivePanes}
 			paneTitles={s.globalSettings.paneTitles}
 			confirmClosePane={s.globalSettings.confirmClosePane}
@@ -145,6 +146,7 @@ function BuiltinTerminalSection() {
 			onTerminalPathOpenModeChange={s.handleTerminalPathOpenModeChange}
 			onTerminalShellChange={s.handleTerminalShellChange}
 			onTerminalLineLimitToggle={s.handleTerminalLineLimitToggle}
+			onCodexFullScreenToggle={s.handleCodexFullScreenToggle}
 			onDimInactivePanesToggle={s.handleDimInactivePanesToggle}
 			onPaneTitlesToggle={s.handlePaneTitlesToggle}
 			onConfirmClosePaneToggle={s.handleConfirmClosePaneToggle}

@@ -227,6 +227,7 @@ describe("saveSettings", () => {
 			artifactTemplatePath: "/Users/me/my-template",
 			terminalPathOpenMode: "reveal",
 			terminalShell: "sh",
+			codexFullScreen: false,
 			dimInactivePanes: false,
 			terminalFullWidth: true,
 			paneTitles: true,

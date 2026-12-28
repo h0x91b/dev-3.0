@@ -176,7 +176,7 @@ function createCodexReasoningPresets(
 		groupLabel: modelLabel,
 		modeLabel: `Bypass [${CODEX_REASONING_LABELS[effort]}]`,
 		version: 3,
-		additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", `model_reasoning_effort="${effort}"`],
+		additionalArgs: ["-p", "dev3", "-a", "on-request", "--sandbox", "danger-full-access", "-c", `model_reasoning_effort="${effort}"`],
 	}));
 	const standard = standardEfforts.map((effort): AgentConfiguration => ({
 		id: `${idPrefix}-${effort}`,
@@ -185,7 +185,7 @@ function createCodexReasoningPresets(
 		groupLabel: modelLabel,
 		modeLabel: `Standard [${CODEX_REASONING_LABELS[effort]}]`,
 		version: 3,
-		additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "-c", 'default_permissions="dev3"', "-c", `model_reasoning_effort="${effort}"`],
+		additionalArgs: ["-p", "dev3", "-a", "on-request", "-c", 'default_permissions="dev3"', "-c", `model_reasoning_effort="${effort}"`],
 	}));
 	return [...bypass, ...standard];
 }
@@ -402,7 +402,7 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				groupLabel: "GPT-6.3 Astra",
 				modeLabel: "Bypass [Medium] — Default",
 				version: 13,
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="medium"'],
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="medium"'],
 			},
 			...createCodexReasoningPresets(
 				"gpt-6.3-astra",
@@ -436,7 +436,7 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				modeLabel: "Plan [High]",
 				version: 8,
 				appendPrompt: "First, produce a concrete implementation plan with risks and checkpoints. Do not start making code changes until that plan is complete.",
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "-c", 'default_permissions="dev3"', "-c", 'model_reasoning_effort="high"'],
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "-c", 'default_permissions="dev3"', "-c", 'model_reasoning_effort="high"'],
 			},
 			{
 				id: "codex-plan-then-bypass",
@@ -446,7 +446,7 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				modeLabel: "Plan → Bypass [High]",
 				version: 8,
 				appendPrompt: "First, produce a concrete implementation plan with risks and checkpoints. Do not start making code changes until that plan is complete.",
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="high"'],
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="high"'],
 			},
 			// --- GPT-6.1 Terra (writing, visual understanding, computer use) ---
 			...createCodexReasoningPresets(
@@ -520,7 +520,7 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				groupLabel: "GPT-5.5",
 				modeLabel: "Bypass [Medium]",
 				version: 6,
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="medium"'],
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="medium"'],
 			},
 			{
 				id: "codex-5.4-heavy-bypass",
@@ -529,7 +529,7 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				groupLabel: "GPT-5.5",
 				modeLabel: "Bypass [High]",
 				version: 6,
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="high"'],
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="high"'],
 			},
 			{
 				id: "codex-5.4-medium",
@@ -538,7 +538,7 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				groupLabel: "GPT-5.5",
 				modeLabel: "Standard [Medium]",
 				version: 6,
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "-c", 'default_permissions="dev3"', "-c", 'model_reasoning_effort="medium"'],
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "-c", 'default_permissions="dev3"', "-c", 'model_reasoning_effort="medium"'],
 			},
 			{
 				id: "codex-5.4-heavy",
@@ -547,7 +547,7 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				groupLabel: "GPT-5.5",
 				modeLabel: "Standard [High]",
 				version: 6,
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "-c", 'default_permissions="dev3"', "-c", 'model_reasoning_effort="high"'],
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "-c", 'default_permissions="dev3"', "-c", 'model_reasoning_effort="high"'],
 			},
 		],
 		defaultConfigId: "codex-default",

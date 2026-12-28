@@ -1,5 +1,7 @@
 # Shift+select quotes the selection into the agent prompt
 
+> Updated on 2026-12-28 by `decisions/2026/12/28/codex-full-screen-by-default.md`: Codex now runs full-screen by default and does track the mouse. Quoting was measured again and works on both backends.
+
 ## Context
 Users quote agent output back to the agent ("> what you said" + a comment). Selecting text in a task terminal already copies it: on tmux the renderer forwards the drag as SGR mouse reports, tmux selects in copy mode, `copy-pipe` emits OSC 52, the PTY server lifts it into the `osc52Clipboard` push. On the native backend ghostty-web selects and `copyTerminalSelection` copies. Neither tmux nor the native path knows that Shift was held: the renderer deliberately does not encode Shift into SGR reports.
 
