@@ -21,7 +21,7 @@ import {
 	type TopicTurn,
 } from "../../shared/harness-discussions";
 import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
-import { currentConversation, type LedgerRecord, type LedgerTopic, openRetryWait, pendingApproval, returnedSteers, runStartOf } from "./ledger";
+import { currentConversation, type LedgerRecord, type LedgerTopic, openRetryWait, pendingApproval, returnedSteers, runStartOf, steerReturned } from "./ledger";
 import { ledgerCursor, requireFullFold } from "./ledger-cursor";
 import { questionState, quotedQuestion } from "./questions";
 import { LATEST_TOPIC, MIN_SETTLE_QUOTE_CHARS, SETTLE_QUESTION_TOOL } from "./topic-tool";
@@ -354,10 +354,14 @@ export function threadOf(records: readonly LedgerRecord[], id: string): Discussi
 /** The run each notice went into, unless that run handed it back or never reached the model. */
 function noticeRuns(records: readonly LedgerRecord[], ends: ReadonlyMap<string, RunEnd>): Map<string, string> {
 	const runs = new Map<string, string>();
+	const returned = steerReturned(records);
+	const take = (notice: string, runId: string) => {
+		if (!returned(runId, notice)) runs.set(notice, runId);
+	};
 	for (const record of records) {
 		if (record.type === "steer") {
-			if (!ends.get(record.runId)?.steersUndelivered?.includes(record.inbox)) runs.set(record.inbox, record.runId);
-		} else if (record.type === "run-start" && ends.get(record.runId)?.promptSent !== false) for (const id of record.inbox ?? []) runs.set(id, record.runId);
+			if (!ends.get(record.runId)?.steersUndelivered?.includes(record.inbox)) take(record.inbox, record.runId);
+		} else if (record.type === "run-start" && ends.get(record.runId)?.promptSent !== false) for (const id of record.inbox ?? []) take(id, record.runId);
 	}
 	return runs;
 }

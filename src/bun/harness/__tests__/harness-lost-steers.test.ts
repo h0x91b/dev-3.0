@@ -2,9 +2,12 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { enqueueInbox, inboxLedgerState, readInbox } from "../inbox";
+import { enqueueInbox, fileNotice, inboxLedgerState, readInbox } from "../inbox";
+import { discussionNotices } from "../discussions";
 import { appendLedger, latestRun, readLedger } from "../ledger";
 import { returnLostSteers } from "../lost-steers";
+import { recoveryFor, saveInput } from "../recovery";
+import { readHarnessTranscript } from "../transcript";
 
 const DEAD_PID = 2 ** 30;
 const at = (second: number) => new Date(Date.UTC(2026, 11, 22, 12, 0, second)).toISOString();
@@ -62,5 +65,25 @@ describe("steers of a run dev3 died in", () => {
 		expect(returnLostSteers(dir, "task")).toEqual(returned);
 		expect(waiting(dir)).toEqual(returned);
 		expect(returnLostSteers(dir, "task")).toEqual([]);
+	});
+
+	it.each([true, false])("goes on by itself when the user wrote in a discussion before the model's first word, stored: %s", async (stored) => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-lost-steers-"));
+		const sent = new Date().toISOString();
+		const checkpoint = { ...saveInput(dir, { text: "the prompt", images: [], pastes: [] }, "binding", sent), worktree: "tree" };
+		appendLedger(dir, { type: "run-start", runId: "run", at: sent, pid: DEAD_PID, instance: "gone", checkpoint, goesOn: true });
+		appendLedger(dir, { type: "discussion-opened", at: sent, id: "d-1", anchor: { entryId: "e", quote: "q", before: "", after: "", nth: 0 }, anchorAt: sent, text: "my remark", notice: "n-1" });
+		const [{ text, part }] = discussionNotices(readLedger(dir));
+		fileNotice(dir, "n-1", text, part);
+		appendLedger(dir, { type: "steer", runId: "run", at: sent, inbox: "n-1" });
+		const line = (index: number, said: string) => JSON.stringify({ type: "message", id: `m${index}`, parentId: index ? `m${index - 1}` : null, timestamp: sent, message: { role: "user", content: said } });
+		writeFileSync(join(dir, "2026_dev3-task.jsonl"), `${["the prompt", ...(stored ? [text] : [])].map((said, index) => line(index, said)).join("\n")}\n`);
+
+		returnLostSteers(dir, "task");
+		const records = readLedger(dir);
+		const { messages } = await readHarnessTranscript(dir, "dev3-task");
+		expect(recoveryFor(dir, records, messages, join(dir, "2026_dev3-task.jsonl"))?.plan.automatic).toBe(true);
+		// Read with the turn that goes on, or sent again: once either way.
+		expect(discussionNotices(records).map(({ notice }) => notice)).toEqual(stored ? [] : ["n-1"]);
 	});
 });

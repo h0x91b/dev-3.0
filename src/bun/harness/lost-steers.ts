@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { noticePartOf, readInboxLog } from "./inbox";
+import { readInboxLog } from "./inbox";
 import { appendLedger, harnessSessionId, latestRun, readLedger, returnedSteers } from "./ledger";
 import { pidAlive } from "./lock";
 import { findHarnessSessionFile, type SessionEntry, textOf } from "./transcript";
@@ -43,8 +43,7 @@ export function returnLostSteers(dir: string, taskId: string): string[] {
 		// The run's own prompt comes first.
 		else if (position > 0) return [];
 	}
-	// A notice about a question or a discussion has its own way back.
-	const lost = missing.filter((id) => !noticePartOf(log.get(id)));
-	if (lost.length) appendLedger(dir, { type: "steers-returned", runId: run.start.runId, at: new Date().toISOString(), inbox: lost });
-	return lost;
+	// A notice about a question, a discussion or a result is no longer taken either: `outstandingNotices` sends it again.
+	if (missing.length) appendLedger(dir, { type: "steers-returned", runId: run.start.runId, at: new Date().toISOString(), inbox: missing });
+	return missing;
 }
