@@ -47,6 +47,13 @@ export function useQuestionHint(question: HarnessQuestion, running: boolean): st
 	return null;
 }
 
+/** Cmd/Ctrl+Enter in a question's own field sends its card; Enter alone is a new line. */
+export const submitOn = (onSubmit: () => void) => (event: KeyboardEvent<HTMLTextAreaElement>) => {
+	if (event.nativeEvent.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+	event.preventDefault();
+	onSubmit();
+};
+
 /** One line that grows with the text: the kit's tall textarea would push the question out of the docked card. */
 export function AnswerField({ value, onChange, onKeyDown, label, describedBy, placeholder, testId, inputRef, disabled }: { disabled?: boolean; value: string; onChange: (value: string) => void; onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void; label: string; describedBy?: string; placeholder: string; testId: string; inputRef?: Ref<HTMLTextAreaElement | null> }) {
 	const field = useRef<HTMLTextAreaElement>(null);

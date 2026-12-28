@@ -12,7 +12,9 @@ Every task asked the person directly, so a coordinator could not answer what the
 
 - `answer_task_question` by `user_words`: dev3 checks the quote against what the person wrote in the coordinator's chat. Words from before the question need three words or more, because an old "yes" was about something else.
 - `answer_task_question` by `own_decision`: dev3 checks the switches of the coordinator's board and of the task's board, and records it in "Decided for you".
-- `ask_user` with `taskQuestionId`: a copy in the coordinator's queue. Either card answers both.
+- `ask_user` with `taskQuestionId`: a copy in the coordinator's queue. Either card answers both. What the person typed in the copy's topic since it was asked goes along, so a condition is not lost.
+
+**An answer whose words are unclear waits.** Another matter's question waited in that topic meanwhile, or the coordinator had already replied to those words: dev3 cannot tell what they are about. The task then gets nothing yet. The coordinator is told so with the answer, picks the condition and hands both over with `answer_task_question` by `user_answer`; dev3 checks that quote and sends the person's answer as they gave it. No timer lets the bare answer out. The person chose this over a warning beside the answer, which only asks the task to behave.
 
 **The task's ledger is the only judge.** Its first settling record wins, so two answers cannot both count, whoever gives them and whichever dev3 process runs.
 

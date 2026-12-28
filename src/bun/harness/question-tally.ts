@@ -21,9 +21,9 @@ export function questionEvent(records: readonly LedgerRecord[], id: string): Que
 	if (settled.outcome === "withdrawn") return { kind: "ended", outcome: "withdrawn", ...level };
 	const waitMs = Math.max(0, Date.parse(settled.at) - Date.parse(asked.at));
 	if (settled.outcome === "dismissed") return { kind: "ended", outcome: "dismissed", waitMs, ...level };
-	const { picks, answer } = settled;
+	const { picks, option, answer } = settled;
 	const choices = asked.items
 		? asked.items.map((item, index) => choiceOf(item.options, item.recommended === undefined ? -1 : item.options.indexOf(item.recommended), picks?.[index], undefined))
-		: [choiceOf(asked.options, asked.recommended ?? -1, picks?.[0], answer)];
+		: [choiceOf(asked.options, asked.recommended ?? -1, picks?.[0] ?? (option === undefined ? undefined : { options: [option] }), answer)];
 	return { kind: "ended", outcome: "answered", waitMs, choices, ...level };
 }

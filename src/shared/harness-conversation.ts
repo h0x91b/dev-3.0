@@ -619,6 +619,8 @@ export interface HarnessSettledQuestion {
 	pictures?: number;
 	/** What was picked: one entry per item, or one for a picture question. */
 	picks?: HarnessQuestionPick[];
+	/** The option picked with words beside it; `answer` holds both. */
+	option?: number;
 	/** The topic it belongs to, with what its card needs once the transcript is out of reach. */
 	topicId?: string;
 	question?: string;

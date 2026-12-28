@@ -18,7 +18,7 @@ import { HarnessIcon } from "../harness/HarnessIcon";
 import { PictureRecord } from "../harness/PictureQuestion";
 import { ANSWER_FIELD_TYPE } from "../harness/QuestionFrame";
 import { RecordedAnswerNote } from "../harness/RecordedAnswerNote";
-import { answering, forgetPicks, type HarnessAnswerChoice, hasAnswer, sheetChoice, usePickDrafts } from "../harness/question-answer";
+import { answering, answerKey, answerWords, forgetPicks, type HarnessAnswerChoice, hasAnswer, sheetChoice, usePickDrafts } from "../harness/question-answer";
 import { DeliveryUnknownError, sendOnce } from "../harness/send-delivery";
 import { clockDated } from "../harness/StreamRow";
 import { TOUCH_TARGET } from "../harness/touch-target";
@@ -294,9 +294,9 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	// Words go with a topic's only open question; beside several they belong to none and go as a message.
 	const takesWords = open.filter((question) => !question.items);
 	const drafted = usePickDrafts(taskId, open.filter((question) => question.items || question.pictures));
-	// A picture question's pick and remark are in the draft it shares with the card above the composer.
+	// Words typed on the card above the composer wait in drafts shared with it, as a picture question's pick does.
 	const optionOf = (question: HarnessQuestion) => (question.pictures ? drafted.get(question.id)![0].options[0] : view.picks.get(question.id));
-	const remarkOf = (question: HarnessQuestion) => (question.pictures ? (drafted.get(question.id)![0].text?.trim() ?? "") : "");
+	const remarkOf = (question: HarnessQuestion) => (question.pictures ? drafted.get(question.id)![0].text : answerWords.get(answerKey(taskId, question.id))?.text)?.trim() ?? "";
 	const hasOwnAnswer = (question: HarnessQuestion) => optionOf(question) !== undefined || !!remarkOf(question);
 	const alone = open.length === 1 ? takesWords[0] : undefined;
 	const own = text.trim();
@@ -338,6 +338,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 					if (await deliver(each.question.id, each.choice, each.words)) {
 						sent.push(each);
 						if (each.question.items || each.question.pictures) forgetPicks(taskId, each.question.id);
+						else answerWords.delete(answerKey(taskId, each.question.id));
 					}
 					view.picks.delete(each.question.id);
 				}

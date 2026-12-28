@@ -18,7 +18,7 @@ function checkedPick(options: readonly string[], multiple: boolean, pick: unknow
 }
 
 /** `changed` names a picture's file and where dev3 keeps what the user saw, when the file is no longer that picture. */
-export function composeAnswer(question: HarnessQuestion, choice: AnswerChoice, picture: (index: number) => { path: string; changed?: string } | null): { text: string; picks?: HarnessQuestionPick[] } {
+export function composeAnswer(question: HarnessQuestion, choice: AnswerChoice, picture: (index: number) => { path: string; changed?: string } | null): { text: string; picks?: HarnessQuestionPick[]; option?: number } {
 	if ("picks" in choice) {
 		const items = question.items ?? [];
 		if (!items.length || choice.picks.length !== items.length) throw new Error("The answer does not fit the question's items");
@@ -44,7 +44,7 @@ export function composeAnswer(question: HarnessQuestion, choice: AnswerChoice, p
 	const own = words(choice.text);
 	const shown = question.pictures ? picture(choice.option) : null;
 	// Quoted as in a sheet, so the option and the user's words never run together.
-	if (!shown) return { text: own ? `${option} · “${own}”` : option };
+	if (!shown) return own ? { text: `${option} · “${own}”`, option: choice.option } : { text: option };
 	return {
 		text: [`${option} (${shown.path})`, own, shown.changed ? changedPictureNote(shown.path, shown.changed) : ""].filter(Boolean).join("\n\n"),
 		picks: [{ options: [choice.option], ...(own ? { text: own } : {}) }],

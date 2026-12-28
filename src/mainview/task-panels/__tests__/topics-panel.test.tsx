@@ -10,7 +10,7 @@ import { decisionCount, resetDecisionCounts, setTopicsChat, topicCount, unreadAn
 import { _resetDiscussionStore, keepReplyDraft, markDiscussionSeen, replyDraftOf } from "../../harness/discussion-store";
 import { _resetTopicStore, openTopic, setCoordinatorQuestions } from "../../harness/topic-store";
 import { PictureQuestionCard } from "../../harness/PictureQuestion";
-import { _resetPickDrafts } from "../../harness/question-answer";
+import { _resetPickDrafts, answerKey, answerWords } from "../../harness/question-answer";
 import { coordinatorTopics, waitingTopicCount } from "../../harness/topics";
 import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
 import { I18nProvider } from "../../i18n";
@@ -70,6 +70,7 @@ beforeEach(() => {
 	_resetDiscussionStore();
 	_resetTopicStore();
 	_resetPickDrafts();
+	answerWords.clear();
 	setCoordinatorQuestions("topics");
 	resetDecisionCounts();
 	vi.mocked(toast.success).mockClear();
@@ -289,6 +290,19 @@ describe("replying to a question", () => {
 		await user.click(radio(/Open it/));
 		await user.type(screen.getByTestId("topic-field"), "Only on staging{Enter}");
 		await waitFor(() => expect(answered()).toEqual([["q1", 0, "Larger type\n\nOnly on staging"]]));
+	});
+
+	it("shows the words left for a question above the composer, and sends them as edited with the pick", async () => {
+		const user = userEvent.setup();
+		const draft = answerKey("t1", "q1");
+		answerWords.set(draft, { text: "As a draft" });
+		await show([thread()], { open: [question()], settled: [] });
+		expect(screen.getByTestId("topic-question-words")).toHaveValue("As a draft");
+		await user.type(screen.getByTestId("topic-question-words"), ", today");
+		await user.click(radio(/Open it/));
+		await user.click(screen.getByTestId("topic-send"));
+		await waitFor(() => expect(answered()).toEqual([["q1", 0, "As a draft, today"]]));
+		await waitFor(() => expect(answerWords.get(draft)).toBeUndefined());
 	});
 
 	it("keeps an unfinished sheet, with its picks and count, while the other answer goes", async () => {

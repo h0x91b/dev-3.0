@@ -547,17 +547,14 @@ const OPTION_CHIP = "inline-flex max-w-full items-center gap-1.5 rounded-full px
  * the question and when it was answered, its options as chips (the chosen one marked, the rest struck through) or the
  * user's own words under them. A question nobody answered keeps its options plain.
  */
-export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks" | "fromChat" | "by" | "sourceTopicId"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
+export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "option" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks" | "fromChat" | "by" | "sourceTopicId"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const headingId = `harness-question-${question.toolCallId}`;
 	const pictures = settled?.pictures ?? 0;
 	// The picks say it all, in their place; the composed text is the agent's.
 	const answer = settled?.outcome === "answered" && !settled.picks ? (settled.answer ?? "") : null;
-	const said = answer?.trim() ?? "";
-	const picked = question.options.indexOf(said);
-	// With words beside it, the option comes first and they follow in quotes (`composeAnswer`).
-	const chosen = picked < 0 ? question.options.findIndex((option) => said.startsWith(`${option} · “`)) : picked;
+	const chosen = settled?.option ?? (answer === null ? -1 : question.options.findIndex((option) => option === answer.trim()));
 	const when = settled ? clockMinute(settled.at, locale) : null;
 	const whenKey = settled ? QUESTION_WHEN[settled.outcome] : null;
 	return (
@@ -610,7 +607,7 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg-2"><TaskRefText text={settled.reason} pathLinks={false} /></span>
 				</div>
 			)}
-			{answer !== null && picked < 0 && (
+			{answer !== null && (chosen < 0 || settled?.option !== undefined) && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-accent bg-accent/[0.08] px-2.5 py-1.5" data-testid="harness-question-answer">
 					{!settled?.fromChat && !settled?.by && <span className="shrink-0 whitespace-nowrap text-micro font-bold text-accent-emphasis">{t("harness.questionYourAnswer")}</span>}
 					<UserText text={answer} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />

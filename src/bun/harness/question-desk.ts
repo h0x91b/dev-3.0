@@ -118,9 +118,9 @@ export class QuestionDesk {
 		const records = this.read(chat);
 		const open = questionState(records).open.find((each) => each.id === id);
 		if (!open) return null;
-		const { text, picks } = composeAnswer(open, choice, (index) => pictureChanged(chat.dir, records, id, index));
+		const { text, ...picked } = composeAnswer(open, choice, (index) => pictureChanged(chat.dir, records, id, index));
 		if (text.length > MAX_ANSWER_CHARS) throw new Error(`An answer is limited to ${MAX_ANSWER_CHARS} characters`);
-		return this.settle(chat, id, (notice) => ({ type: "question-answered", at: this.at(), id, text, notice, ...(picks ? { picks } : {}) })) ? open.question : null;
+		return this.settle(chat, id, (notice) => ({ type: "question-answered", at: this.at(), id, text, notice, ...picked })) ? open.question : null;
 	}
 
 	/** An answer that came through the task's coordinator; the question's text when this one counts. */

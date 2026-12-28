@@ -413,9 +413,10 @@ export function threadOf(records: readonly LedgerRecord[], id: string): Discussi
 	return discussionThreads(records).find((thread) => thread.id === target);
 }
 
-/** What the user typed in topic `id` from `since` to `until`: a comment goes there beside the answers it is about. */
-export function typedInTopic(records: readonly LedgerRecord[], id: string, since: string, until: string): string {
-	return (threadOf(records, id)?.messages ?? []).flatMap((message) => (own(message) && message.at >= since && message.at <= until ? [message.text] : [])).join("\n\n");
+/** What the user typed in topic `id` from `since` to `until`; `answered`: the agent wrote there after it, by `until`. */
+export function typedInTopic(records: readonly LedgerRecord[], id: string, since: string, until: string): { text: string; answered: boolean }[] {
+	const messages = (threadOf(records, id)?.messages ?? []).filter((message) => message.at >= since && message.at <= until);
+	return messages.flatMap((message, index) => (own(message) ? [{ text: message.text, answered: agentAfter(messages, index) }] : []));
 }
 
 /** The run each notice went into, unless that run handed it back or never reached the model. */

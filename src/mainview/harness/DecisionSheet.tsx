@@ -5,7 +5,7 @@ import { TaskRefText } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { HarnessIcon } from "./HarnessIcon";
 import { OptionLabel } from "./OptionText";
-import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, useQuestionHint } from "./QuestionFrame";
+import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, submitOn, useQuestionHint } from "./QuestionFrame";
 import { hasAnswer, NO_PICK, sheetChoice, usePickDraft, useQuestionActions } from "./question-answer";
 import { TOUCH_TARGET } from "./touch-target";
 import { UserText } from "./UserText";
@@ -100,11 +100,6 @@ export function DecisionSheetCard({ question, onAnswer, onDismiss, running = fal
 	const send = () => {
 		if (complete) void state.send(sheetChoice(picks));
 	};
-	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-		if (event.nativeEvent.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-		event.preventDefault();
-		send();
-	};
 	return (
 		<QuestionFrame
 			id={id}
@@ -127,7 +122,7 @@ export function DecisionSheetCard({ question, onAnswer, onDismiss, running = fal
 		>
 			<div className="mt-3 flex flex-col gap-3.5 pb-1">
 				{items.map((item, index) => (
-					<SheetItem key={index} item={item} index={index} pick={picks[index] ?? NO_PICK} name={`${id}-${index}`} disabled={state.sending} onChange={(patch) => change(index, patch)} onKeyDown={onKeyDown} />
+					<SheetItem key={index} item={item} index={index} pick={picks[index] ?? NO_PICK} name={`${id}-${index}`} disabled={state.sending} onChange={(patch) => change(index, patch)} onKeyDown={submitOn(send)} />
 				))}
 			</div>
 		</QuestionFrame>

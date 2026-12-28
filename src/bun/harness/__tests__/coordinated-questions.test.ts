@@ -8,8 +8,7 @@ import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import type { HarnessTurnChange } from "../board";
 import { type ConversationDeps, HarnessConversations } from "../conversation";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
-import { realQuestionClock } from "../question-desk";
-import { readLedger } from "../ledger";
+import { appendLedger, readLedger } from "../ledger";
 import { markDev3HostThread } from "../lock";
 import type { HarnessTurnRequest } from "../protocol";
 import type { TaskAnswer } from "../task-question-tool";
@@ -198,17 +197,29 @@ describe("a child's question goes to its coordinator", () => {
 		expect(records(child, "question-answered")).toHaveLength(2);
 	});
 
-	it("carries what the user typed beside the answer in the coordinator's topic to the task", async () => {
-		const conversations = await working({ questionClock: realQuestionClock });
+	it.each([false, true])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer for the coordinator when another task's question is there too: %s", async (mixed) => {
+		const conversations = await working({ questionClock: { ...clock.clock, now: Date.now } });
 		const id = await held(conversations);
 		const items = [{ question: "Merge?", options: ["Yes", "No"] }, { question: "Tag?", options: ["Yes", "No"] }];
 		const copy = await now(turns.boss).ask({ action: "ask", toolCallId: "b1", question: "Banner?", options: [], items, wait: false, context: "The banner task asks.", task: 24, taskQuestionId: id });
 		if (!copy.ok) throw new Error(copy.error);
 		const { topicId } = (await open(conversations, boss))[0];
+		if (mixed) appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "question-asked", at: new Date().toISOString(), id: "q-other", toolCallId: "b2", question: "Tag it?", options: ["Yes"], topicId, from: { projectId: project.id, taskId: "another-task", questionId: "q-theirs", seq: 25, title: "Prices" } });
 		await conversations.discussionMessage(project, boss, { discussionId: topicId!, text: "Only on staging", messageId: crypto.randomUUID() });
 		await conversations.answer(project, boss, copy.questionId, { picks: [{ options: [0] }, { options: [1] }] });
-		await vi.waitFor(() => expect(now(told.child)).toContain("In the same topic the user also wrote: “Only on staging”"));
-		expect(now(told.child)).toContain("1. Merge?\n   → Yes\n2. Tag?\n   → No");
+		const picks = "1. Merge?\n   → Yes\n2. Tag?\n   → No";
+		if (mixed) {
+			await vi.waitFor(() => expect(told.boss.join("\n")).toContain(`has NOT got this answer to its question ${id}`));
+			// Held for as long as it takes: no time that passes lets the bare answer out.
+			clock.advance(600 * MINUTE);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(told.child.join("\n")).not.toContain("Merge?");
+			expect(await open(conversations, child)).toMatchObject([{ id }]);
+			expect(await answer({ questionId: id, by: "user_answer", quote: "Only in production" })).toMatchObject({ ok: false });
+			expect(await answer({ questionId: id, by: "user_answer", quote: "Only on staging" })).toMatchObject({ ok: true });
+		}
+		await vi.waitFor(() => expect(now(told.child)).toContain(picks));
+		expect(now(told.child)).toContain("“Only on staging”");
 	});
 
 	it("goes to the user at once when it is reserved, urgent, about pictures, or they lead the task themselves", async () => {

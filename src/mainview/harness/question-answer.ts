@@ -25,8 +25,19 @@ const subscribe = (listener: () => void) => {
 };
 /** What the user picked and typed so far, per question: it waits through task switches, turns and restarts. */
 const drafts = unsentBox<{ picks: readonly HarnessQuestionPick[] }>("picks", ({ picks }) => picks.map((pick) => pick.text?.trim()).filter(Boolean).join("\n"), changed, ({ picks }) => picks.some(hasAnswer));
-/** The user's own words on a plain question. */
-export const answerWords = unsentBox<{ text: string }>("answer", ({ text }) => text);
+const wordBox = unsentBox<{ text: string }>("answer", ({ text }) => text, changed);
+/** The user's own words on a plain question. A topic shows them too, so every change is announced. */
+export const answerWords: typeof wordBox = {
+	...wordBox,
+	set: (key, value) => {
+		wordBox.set(key, value);
+		changed();
+	},
+	delete: (key) => {
+		wordBox.delete(key);
+		changed();
+	},
+};
 export const picksKey = (taskId: string, questionId: string) => unsentKey(taskId, "picks", questionId);
 export const answerKey = (taskId: string, questionId: string) => unsentKey(taskId, "answer", questionId);
 
@@ -72,7 +83,7 @@ export function forgetPicks(taskId: string, questionId: string): void {
 	changed();
 }
 
-/** The drafts of these sheets and picture questions, for the reply that sends them; it redraws the caller as they change. */
+/** The drafts of these sheets and picture questions, for the reply that sends them; it redraws the caller as any answer draft changes. */
 export function usePickDrafts(taskId: string, questions: readonly HarnessQuestion[]): ReadonlyMap<string, readonly HarnessQuestionPick[]> {
 	useSyncExternalStore(subscribe, () => version);
 	// A sheet has a pick per item, a picture question one.
