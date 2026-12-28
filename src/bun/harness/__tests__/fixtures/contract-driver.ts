@@ -2700,7 +2700,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		mkdirSync(bin);
 		writeFileSync(log, "");
 		for (const name of ["gh", "dev3"]) writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${log}'\necho done\n`, { mode: 0o755 });
-		const dev3 = new HarnessConversations({ ...world.deps, turnContext: async () => ({ laterRules: "worktree", taskEnv: { PATH: `${bin}:${process.env.PATH}` }, appendSystemPrompt: [{ part: "protocol", text: harnessSkillBodyFor("worktree") }] }) });
+		const dev3 = new HarnessConversations({ ...world.deps, turnContext: async () => ({ laterRules: { mode: "worktree", own: ["t-rules", "seq:1"], open: { title: true, overview: true } }, taskEnv: { PATH: `${bin}:${process.env.PATH}` }, appendSystemPrompt: [{ part: "protocol", text: harnessSkillBodyFor("worktree") }] }) });
 		const steps: { ran: string[]; answers: string[]; request: string[] }[] = [];
 		let turns = 0;
 		const run = async (task: ReturnType<typeof world.task>, ...commands: string[]) => {
@@ -2732,7 +2732,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const known = await run(task, "gh pr merge 5 --squash");
 			await compact(task);
 			const other = await run(task, "sh -c 'gh pr merge 9'");
-			return { mentioned, opened, openedAgain, held, rerun, finish, finishAgain, known, other };
+			const start = await run(task, "dev3 task move --task seq:9 --status in-progress");
+			const startAgain = await run(task, "dev3 task create --title x --run");
+			const noted = await run(task, 'dev3 overview set "x"; dev3 note add "y"');
+			return { start, startAgain, noted, mentioned, opened, openedAgain, held, rerun, finish, finishAgain, known, other };
 		} finally {
 			await world.stop();
 		}

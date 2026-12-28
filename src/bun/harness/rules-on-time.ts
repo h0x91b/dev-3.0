@@ -9,6 +9,7 @@
 import type { ProtocolMode } from "../../shared/types/project";
 import { harnessLaterRules, type HarnessLaterRule } from "../../shared/agent-skill-content";
 import { shellCommands } from "./shell-commands";
+import type { OpenAtStart } from "./start-checklist";
 import type { ExtensionFactory } from "./turn";
 
 export const RULES_EXTENSION = "dev3-rules-on-time";
@@ -27,12 +28,18 @@ export interface RuleSession {
 	buildSessionProjection(): { entries: readonly unknown[] };
 }
 
-/** Rules whose first call is held; the others come with the call's result. */
-const HELD: ReadonlySet<HarnessLaterRule> = new Set(["merge", "completion"]);
+/** Rules whose first call is held; the others come with the call's result. Only for a merge or a completion does it matter which one. */
+const HELD: ReadonlySet<HarnessLaterRule> = new Set(["merge", "completion", "tasks"]);
 const HEAD: Readonly<Record<HarnessLaterRule, string>> = {
 	merge: "[dev3 rules: merging a pull request]",
 	completion: "[dev3 rules: completing a task]",
 	pr: "[dev3 rules: pull requests]",
+	tasks: "[dev3 rules: other tasks]",
+	message: "[dev3 rules: messages to other tasks]",
+	notes: "[dev3 rules: notes]",
+	artifact: "[dev3 rules: artifacts]",
+	attention: "[dev3 rules: the user's attention]",
+	issue: "[dev3 rules: a public issue about dev3]",
 };
 const HELD_NOTE = "Nothing in this call ran. dev3 holds the first one of this kind in a chat so that you read its rules before you act. If they allow it, make the same call again: it goes straight through. If they do not, leave it.";
 
@@ -50,7 +57,30 @@ function runs(words: readonly string[], first: string, second: string): readonly
 	return at < 0 || at > 4 ? null : words.slice(at + 2);
 }
 
-function triggersOf(command: readonly string[]): RuleTrigger[] {
+/** dev3 subcommands whose rules come with their first result, by the first word. */
+const FIRST_USE: ReadonlyMap<string, HarnessLaterRule> = new Map([
+	["message", "message"], ["note", "notes"], ["artifact-template", "artifact"], ["show-artifact", "artifact"], ["live", "artifact"],
+	["attention", "attention"], ["notify", "attention"], ["show-image", "attention"], ["show-media", "attention"], ["ui", "attention"], ["vents", "issue"],
+]);
+
+/** The task a command names, unless it is the chat's own. */
+function otherTask(words: readonly string[], own: readonly string[]): string | undefined {
+	const named = option(words, "--task") ?? option(words, "--task-id") ?? (words.some((word) => word.startsWith("--tasks-from")) ? "many" : undefined);
+	return named === undefined || own.some((id) => id === named || (named.length >= 8 && id.startsWith(named))) ? undefined : named;
+}
+
+function dev3Task(words: readonly string[], own: readonly string[]): RuleTrigger[] {
+	if (runs(words, "task", "create") || runs(words, "task", "hibernate") || runs(words, "task", "wake")) return [{ rule: "tasks", target: "new" }];
+	if (["spawn", "resume", "promote", "exit"].some((verb) => runs(words, "agent", verb))) return [{ rule: "tasks", target: "agent" }];
+	const move = runs(words, "task", "move");
+	const change = move ?? runs(words, "task", "update");
+	if (!change) return [];
+	const other = otherTask(words, own);
+	if (other) return [{ rule: "tasks", target: other }];
+	return move && /^(completed|cancelled)$/.test(option(move, "--status") ?? "") ? [{ rule: "completion", target: "own" }] : [];
+}
+
+function triggersOf(command: readonly string[], own: readonly string[]): RuleTrigger[] {
 	const [program, ...words] = command;
 	// `$DEV3 task move …`: only the shell knows the program, its words are clear enough.
 	const could = (name: string) => program === name || program.startsWith("$");
@@ -65,26 +95,30 @@ function triggersOf(command: readonly string[]): RuleTrigger[] {
 			return [];
 		}
 		if (runs(words, "pr", "create")) return [{ rule: "pr", target: "own" }];
+		if (runs(words, "issue", "create") && words.some((word) => /h0x91b\/dev-3\.0/.test(word))) return [{ rule: "issue", target: "own" }];
 	}
+	if (program === "cp" && words.some((word) => word.includes("DEV3_ARTIFACT_TEMPLATE_DIR"))) return [{ rule: "artifact", target: "own" }];
 	if (could("dev3")) {
 		const auto = runs(words, "pr", "auto-merge");
 		if (auto) return [{ rule: auto.includes("--off") ? "pr" : "merge", target: option(auto, "--pr") ?? number(auto) }];
 		const create = runs(words, "pr", "create");
 		if (create) return [{ rule: "pr", target: "own" }, ...(create.includes("--auto-merge") ? [{ rule: "merge" as const, target: "own" }] : [])];
 		if (runs(words, "pr", "watch")) return [{ rule: "pr", target: "own" }];
-		const move = runs(words, "task", "move");
-		if (move && /^(completed|cancelled)$/.test(option(move, "--status") ?? "")) return [{ rule: "completion", target: option(move, "--task") ?? "own" }];
+		const task = dev3Task(words, own);
+		if (task.length) return task;
+		const used = FIRST_USE.get(words[0]?.startsWith("--project") && !words[0].includes("=") ? words[2] : words[0]);
+		if (used) return [{ rule: used, target: "own" }];
 	}
 	return [];
 }
 
-/** What a tool call would do that has rules of its own; empty for almost every call. */
-export function ruleTriggers(tool: string, input: unknown): RuleTrigger[] {
+/** What a tool call would do that has rules of its own; empty for almost every call. `own`: the ids of the chat's task. */
+export function ruleTriggers(tool: string, input: unknown, own: readonly string[] = []): RuleTrigger[] {
 	const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
 	// A GitHub MCP server's own tool, whatever prefix its server has.
 	if (/(^|_)(merge_pull_request|enable_pull_request_auto_merge)$/.test(tool)) return [{ rule: "merge", target: String(args.pullNumber ?? args.pull_number ?? "api") }];
-	if (tool !== "bash" || typeof args.command !== "string" || !/\b(gh|dev3)\b|\$/.test(args.command)) return [];
-	return shellCommands(args.command).flatMap(triggersOf);
+	if (tool !== "bash" || typeof args.command !== "string" || !/gh|dev3|DEV3|\$/.test(args.command)) return [];
+	return shellCommands(args.command).flatMap((command) => triggersOf(command, own));
 }
 
 const textBlocks = (content: unknown): string[] => (Array.isArray(content) ? (content as Block[]).flatMap((block) => (typeof block?.text === "string" ? [block.text] : [])) : []);
@@ -96,7 +130,7 @@ const says = (content: unknown, rule: HarnessLaterRule): boolean => textBlocks(c
  * What the agent already read of a rule when it made this call: `here` while a result still holds the text,
  * and every target it was ever shown it for. Results of the same message do not count: it had not read them.
  */
-function readBefore(session: RuleSession, rule: HarnessLaterRule, callId: string): { here: boolean; targets: ReadonlySet<string> } {
+function readBefore(session: RuleSession, rule: HarnessLaterRule, callId: string, own: readonly string[]): { here: boolean; targets: ReadonlySet<string> } {
 	const branch = session.getBranch() as readonly Entry[];
 	// Not stored yet while its message is being finished: then everything stored came before it.
 	const made = branch.findIndex((entry) => entry.message?.role === "assistant" && callsOf(entry).some((block) => block.id === callId));
@@ -105,7 +139,7 @@ function readBefore(session: RuleSession, rule: HarnessLaterRule, callId: string
 	const calls = new Map(branch.flatMap((entry) => callsOf(entry).map((block) => [String(block.id), block] as const)));
 	const targets = said.flatMap((entry) => {
 		const call = calls.get(String(entry.message?.toolCallId));
-		return call ? ruleTriggers(String(call.name), call.arguments).filter((each) => each.rule === rule).map((each) => each.target) : [];
+		return call ? ruleTriggers(String(call.name), call.arguments, own).filter((each) => each.rule === rule).map((each) => each.target) : [];
 	});
 	const ids = new Set(said.map((entry) => entry.id));
 	const shown = session.buildSessionProjection().entries as readonly { sourceEntry: { id: string }; messages: readonly { content?: unknown }[] }[];
@@ -113,22 +147,36 @@ function readBefore(session: RuleSession, rule: HarnessLaterRule, callId: string
 }
 
 /** The rules this call must be answered with instead of running. A rerun passes, also after a cleanup took the text. */
-export function heldRules(session: RuleSession, callId: string, tool: string, input: unknown): HarnessLaterRule[] {
-	const held = ruleTriggers(tool, input).filter((each) => HELD.has(each.rule));
+export function heldRules(chat: LaterRules, session: RuleSession, callId: string, tool: string, input: unknown): HarnessLaterRule[] {
+	const held = ruleTriggers(tool, input, chat.own).filter((each) => HELD.has(each.rule) && !chat.given?.includes(each.rule));
 	return [...new Set(held.map((each) => each.rule))].filter((rule) => {
-		const { here, targets } = readBefore(session, rule, callId);
+		const { here, targets } = readBefore(session, rule, callId, chat.own);
+		if (rule === "tasks") return !here && targets.size === 0;
 		return !here && held.some((each) => each.rule === rule && !targets.has(each.target));
 	});
 }
 
-export function rulesOnTimeExtension(mode: ProtocolMode, added: (chars: number) => void): ExtensionFactory {
-	const text = (rule: HarnessLaterRule) => `${HEAD[rule]}\n${harnessLaterRules(mode)[rule]}`;
+/** How the rules of a chat reach it, from the host. */
+export interface LaterRules {
+	mode: ProtocolMode;
+	artifactsOff?: true;
+	/** The ids of the chat's own task: the full one and `seq:<N>`. */
+	own: readonly string[];
+	/** Rules the start text holds in full for this role. */
+	given?: readonly HarnessLaterRule[];
+	/** What the start asked for and the task still lacks (`start-checklist.ts`); absent for a chat that does not speak for its task. */
+	open?: OpenAtStart;
+}
+
+export function rulesOnTimeExtension(chat: LaterRules, added: (chars: number) => void): ExtensionFactory {
+	const rulesText = harnessLaterRules(chat.mode, chat.artifactsOff);
+	const text = (rule: HarnessLaterRule) => `${HEAD[rule]}\n${rulesText[rule]}`;
 	return (pi) => {
 		/** Rules on their way with a result of the running message: a sibling call does not carry them again. */
 		let sent = new Set<HarnessLaterRule>();
 		pi.on("turn_start", () => void (sent = new Set()));
 		pi.on("tool_call", (event, ctx) => {
-			const rules = heldRules(ctx.sessionManager, event.toolCallId, event.toolName, event.input);
+			const rules = heldRules(chat, ctx.sessionManager, event.toolCallId, event.toolName, event.input);
 			if (!rules.length) return undefined;
 			for (const rule of rules) sent.add(rule);
 			const reason = [...rules.map(text), HELD_NOTE].join("\n\n");
@@ -138,7 +186,7 @@ export function rulesOnTimeExtension(mode: ProtocolMode, added: (chars: number) 
 		pi.on("tool_result", (event, ctx) => {
 			// A script's own call: its result goes to the script, not to the agent.
 			if (event.parentToolCallId) return undefined;
-			const rules = [...new Set(ruleTriggers(event.toolName, event.input).map((each) => each.rule))].filter((rule) => !sent.has(rule) && !says(event.content, rule) && !readBefore(ctx.sessionManager, rule, event.toolCallId).here);
+			const rules = [...new Set(ruleTriggers(event.toolName, event.input, chat.own).map((each) => each.rule))].filter((rule) => !sent.has(rule) && !chat.given?.includes(rule) && !says(event.content, rule) && !readBefore(ctx.sessionManager, rule, event.toolCallId, chat.own).here);
 			if (!rules.length) return undefined;
 			for (const rule of rules) sent.add(rule);
 			const blocks = rules.map((rule) => ({ type: "text" as const, text: text(rule) }));

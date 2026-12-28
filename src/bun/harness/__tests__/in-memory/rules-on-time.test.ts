@@ -5,7 +5,7 @@ const output = scenariosInMemory(["rules-on-time"]);
 
 describe("rules that arrive when they matter", () => {
 	type Step = { ran: string[]; answers: string[]; request: string[] };
-	type Name = "mentioned" | "opened" | "openedAgain" | "held" | "rerun" | "finish" | "finishAgain" | "known" | "other";
+	type Name = "mentioned" | "opened" | "openedAgain" | "held" | "rerun" | "finish" | "finishAgain" | "known" | "other" | "start" | "startAgain" | "noted";
 	const steps = () => output<Record<Name, Step>>("rules-on-time");
 	const MERGE = "Merging needs the user's or a coordinator's explicit word";
 	const GATE = "Preservation gate (mandatory)";
@@ -27,6 +27,15 @@ describe("rules that arrive when they matter", () => {
 		expect(known.answers[0]).toContain(MERGE);
 		expect(other.ran).toEqual([]);
 		expect(other.answers[0]).toContain(MERGE);
+	});
+
+	it("holds the first command for another task once, and says once that the task still has no title", () => {
+		const { start, startAgain, noted } = steps();
+		expect(start.ran).toEqual([]);
+		expect(start.answers[0]).toContain("never launch one yourself");
+		expect(startAgain.ran).toEqual(["dev3 task create --title x --run"]);
+		expect(noted.answers[0]).toContain("A task keeps its 50 most recent notes");
+		expect(Object.values(steps()).flatMap((step) => step.answers).filter((answer) => answer.includes("Not set yet for this task"))).toEqual([expect.stringContaining("the title, the overview")]);
 	});
 
 	it("adds the pull request rules to the first result only, and each request extends the one before", () => {
