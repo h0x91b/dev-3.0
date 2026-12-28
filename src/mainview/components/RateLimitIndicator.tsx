@@ -92,7 +92,7 @@ function RateLimitIndicator({
 	// the only way to the panel that says "no recent data". A keyless one never
 	// gets a reading, so it does not hold an empty pill up; Settings says why.
 	// A credits-only reading has nothing to draw either, so it counts as none.
-	const reading = latestWindow || unlimited ? latestSnapshot : null;
+	const reading = latestSnapshot && (latestSnapshot.windows.length > 0 || unlimited) ? latestSnapshot : null;
 	const noReading = !reading && (scoped?.usageProviders ?? []).some((p) => !p.missingKey);
 	if (!scoped || (!reading && !noReading)) return null;
 
@@ -108,7 +108,7 @@ function RateLimitIndicator({
 	const pillWindows = reading
 		? headerPillWindows(reading)
 		: [{ id: "none", usedPercent: 0, resetsAt: null, windowMinutes: null }];
-	const ariaLabel = !reading
+	const ariaLabel = !reading || (!unlimited && !latestWindow)
 		? `${t("rateLimits.panelTitle")}: ${t("rateLimits.noRecentData")}`
 		: unlimited
 		? `${t("rateLimits.panelTitle")}: ${SOURCE_NAMES[reading.source] ?? reading.source} ${t("rateLimits.unlimited")}`
@@ -175,10 +175,10 @@ function RateLimitIndicator({
 									<span key={w.id}>
 										{i > 0 ? <span className="mx-1 font-normal opacity-50">·</span> : null}
 										<span className="mr-0.5 font-normal opacity-70">{labelOf(w)}</span>
-										{Math.round(w.usedPercent)}%
+										{w.expired ? "–" : `${Math.round(w.usedPercent)}%`}
 									</span>
 								))}
-								<span className="ml-0.5 text-nano font-normal opacity-70">{t("rateLimits.used")}</span>
+								{latestWindow && <span className="ml-0.5 text-nano font-normal opacity-70">{t("rateLimits.used")}</span>}
 							</>
 						)}
 					</span>

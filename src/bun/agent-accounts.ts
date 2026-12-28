@@ -985,6 +985,7 @@ function accountOf(identity: AgentAccountIdentity | null, savedDigest: string | 
 const registries = new ChangedFiles<Registry>(parseRegistry);
 /** Claude's own state file can be megabytes: only who is signed in is kept of it. */
 const claudeIdentities = new ChangedFiles<AgentAccountIdentity>((text) => parseClaudeIdentity(JSON.parse(text)));
+const codexIdentities = new ChangedFiles<AgentAccountIdentity>((text) => parseCodexIdentity(JSON.parse(text)));
 
 /** What the rate-limit poll asks of the managed accounts, read off this thread and only when a file changed. */
 export interface AccountsReading {
@@ -994,6 +995,10 @@ export interface AccountsReading {
 	codexDirs: string[];
 	/** As {@link claudeAccountDir}. */
 	claudeDir: (id: string) => string;
+	/** Managed Claude accounts that are API profiles: they spend no subscription, whatever their folder says. */
+	claudeApiIds: ReadonlySet<string>;
+	/** The identity in a CODEX_HOME's auth.json. */
+	codexIdentityIn: (home: string) => Promise<AgentAccountIdentity | null>;
 	/** As {@link readClaudeConfigDirIdentity}. */
 	identityIn: (configDir: string) => Promise<AgentAccountIdentity | null>;
 	/** As {@link claudeAccountForIdentity}. */
@@ -1008,6 +1013,8 @@ export async function readAccounts(paths: AccountPaths = defaultAccountPaths()):
 		claudeDirs: registry.claude.accounts.map(({ id }) => claudeDir(id)),
 		codexDirs: registry.codex.accounts.map(({ id }) => codexAccountDir(id, paths)),
 		claudeDir,
+		claudeApiIds: new Set(registry.claude.accounts.flatMap(({ id, auth }) => (auth === "api" ? [id] : []))),
+		codexIdentityIn: (home) => codexIdentities.read(join(home, "auth.json")),
 		identityIn,
 		async claudeAccountFor(identity, savedDigest) {
 			if (!identity?.accountId && !savedDigest) return null;

@@ -10,9 +10,14 @@ import path, { join } from "node:path";
 import { type AgentAccountIdentity, ENV_UNSET } from "./agent-accounts";
 
 // A folder can change logins. Keep provider identifiers out of the account dump.
-export function claudeLoginDigest(identity: AgentAccountIdentity | null): string | undefined {
+export function claudeLoginDigest(identity: Pick<AgentAccountIdentity, "accountId" | "organizationId"> | null): string | undefined {
 	if (!identity?.accountId) return undefined;
 	return createHash("sha256").update(JSON.stringify([identity.accountId, identity.organizationId])).digest("hex");
+}
+
+/** Which subscription a Claude login spends: the person and the organization. Null unless both are known, since one person can hold several. */
+export function claudeSubscriptionKey(identity: Pick<AgentAccountIdentity, "accountId" | "organizationId"> | null): string | null {
+	return identity?.accountId && identity.organizationId ? (claudeLoginDigest(identity) ?? null) : null;
 }
 
 export interface ClaudeConfigLocation {

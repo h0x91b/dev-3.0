@@ -206,13 +206,13 @@ function LimitsGlance({ t, limits }: { t: TFunction; limits: AgentRateLimitSnaps
 	const labelOf = useWindowLabel();
 	const windows = headerPillWindows(limits);
 	const worst = worstSnapshotWindow({ ...limits, windows });
-	if (!worst) return null;
+	if (windows.length === 0) return null;
 	const percentOf = (usedPercent: number) => Math.round(usedPercent);
-	const warned = percentOf(worst.usedPercent) >= RATE_LIMIT_WARN_PERCENT;
+	const warned = worst && percentOf(worst.usedPercent) >= RATE_LIMIT_WARN_PERCENT;
 	return (
 		<span className="contents" data-testid="harness-meter-limits">
 			<span className="sr-only">
-				{t("harness.accountLimits")}: {windows.map((w) => `${labelOf(w)} ${t("rateLimits.percentUsed", { percent: percentOf(w.usedPercent) })}`).join(", ")},{" "}
+				{t("harness.accountLimits")}: {windows.map((w) => `${labelOf(w)} ${w.expired ? t("rateLimits.expiredHint") : t("rateLimits.percentUsed", { percent: percentOf(w.usedPercent) })}`).join(", ")},{" "}
 			</span>
 			<span className="hidden [@container(min-width:7rem)]:block">
 				<LimitMiniBars windows={windows} />
@@ -221,10 +221,10 @@ function LimitsGlance({ t, limits }: { t: TFunction; limits: AgentRateLimitSnaps
 				{windows.map((w, i) => (
 					<span key={w.id}>
 						{i > 0 && <span className="mx-1 text-fg-muted">·</span>}
-						<span className="text-fg-3">{labelOf(w)}</span> <span className={severityText(percentOf(w.usedPercent))}>{percentOf(w.usedPercent)}%</span>
+						<span className="text-fg-3">{labelOf(w)}</span> {w.expired ? <span className="text-fg-3">–</span> : <span className={severityText(percentOf(w.usedPercent))}>{percentOf(w.usedPercent)}%</span>}
 					</span>
 				))}{" "}
-				<span className="text-fg-3">{t("rateLimits.used")}</span>
+				{worst && <span className="text-fg-3">{t("rateLimits.used")}</span>}
 			</span>
 			{warned && (
 				<span aria-hidden="true" className={`hidden whitespace-nowrap [@container(min-width:16rem)]:inline [@container(min-width:35rem)]:!hidden ${severityText(percentOf(worst.usedPercent))}`}>
@@ -247,7 +247,7 @@ function LimitsSection({ t, limits }: { t: TFunction; limits: AgentRateLimitSnap
 				<CapturedAgeSuffix capturedAt={limits.capturedAt} now={now} />
 			</h3>
 			{headerPillWindows(limits).map((w) => (
-				<WindowBarRow key={w.id} label={labelOf(w)} usedPercent={w.usedPercent} resetsAt={w.resetsAt} now={now} />
+				<WindowBarRow key={w.id} label={labelOf(w)} usedPercent={w.usedPercent} resetsAt={w.resetsAt} expired={w.expired} now={now} />
 			))}
 		</section>
 	);

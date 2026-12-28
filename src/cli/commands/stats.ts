@@ -284,7 +284,7 @@ async function limits(args: ParsedArgs, socketPath: string): Promise<void> {
 				: (s.accountId ?? "system");
 		if (s.windows.length === 0) return [[s.source, account, "-", "no limits reported", "-", formatWhen(s.capturedAt)]];
 		return s.windows.map((w) => [
-			s.source, account, w.id, `${Math.round(w.usedPercent)}%`, formatWhen(w.resetsAt), formatWhen(s.capturedAt),
+			s.source, account, w.id, w.expired ? "unknown" : `${Math.round(w.usedPercent)}%`, formatWhen(w.resetsAt), formatWhen(w.measuredAt ?? s.capturedAt),
 		]);
 	});
 	printTable(["AGENT", "ACCOUNT", "WINDOW", "USED", "RESETS", "CAPTURED"], rows);

@@ -38,7 +38,7 @@ import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { useDialogPanelPosition } from "../utils/useDialogPanelPosition";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import { useStreamerMode } from "../streamer-mode";
-import { CapturedAgeSuffix, LimitsNotReported, UsageBar, severityText, useSpendLimitDetail, useWindowLabel, windowCaptureTimes } from "./rate-limit-ui";
+import { CapturedAgeSuffix, ExpiredReading, LimitsNotReported, UnknownUsageBar, UsageBar, severityText, useSpendLimitDetail, useWindowLabel, windowCaptureTimes } from "./rate-limit-ui";
 
 /** Fired on window after any account mutation (switch from this popover,
  *  add/remove/switch in Settings → Agent Accounts), so every mounted listener
@@ -237,6 +237,7 @@ interface QuotaLine {
 	label: string;
 	usedPercent: number;
 	resetsAt: number | null;
+	expired?: boolean;
 	detail?: string | null;
 	/** Capture time to show on this line; null when another line carries it. */
 	capturedAt: number | null;
@@ -257,6 +258,7 @@ function quotaLines(
 		label: labelOf(win),
 		usedPercent: win.usedPercent,
 		resetsAt: win.resetsAt,
+		expired: win.expired,
 		detail: win.id === "spend_limit" ? spendDetail(snap.spendLimit) : null,
 		capturedAt: captured[index] ?? null,
 	}));
@@ -306,11 +308,15 @@ function RowQuota({ usage, now }: { usage: RowUsage; now: number }) {
 					{/* Wraps like WindowBarRow: a long localized reading drops under the bar. */}
 					<span className="flex flex-wrap items-center gap-x-1.5">
 						<span className="min-w-[1.5rem] shrink-0 text-xs text-fg-3 tabular-nums whitespace-nowrap">{line.label}</span>
-						<UsageBar percent={line.usedPercent} className="h-1 min-w-[3rem] flex-1" />
+						{line.expired ? <UnknownUsageBar className="min-w-[3rem] flex-1" /> : <UsageBar percent={line.usedPercent} className="h-1 min-w-[3rem] flex-1" />}
 						<span className="ml-auto shrink-0 text-xs tabular-nums whitespace-nowrap">
-							<span className={`font-semibold ${severityText(percent)}`}>
-								{t("rateLimits.percentUsed", { percent: String(percent) })}
-							</span>
+							{line.expired ? (
+								<ExpiredReading resetsAt={line.resetsAt} now={now} />
+							) : (
+								<span className={`font-semibold ${severityText(percent)}`}>
+									{t("rateLimits.percentUsed", { percent: String(percent) })}
+								</span>
+							)}
 							{reset && <span className="text-fg-3"> · {t("rateLimits.resetsIn", { time: reset })}</span>}
 							{/* Provenance rides a quota line: a reading is only as good as its age,
 							    and a separate line per account doubled the block's height. */}
