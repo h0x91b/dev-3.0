@@ -29,7 +29,7 @@ import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { type ChatPayment, dev3FallbackAccount, type HarnessSignInKind } from "../../shared/harness-accounts";
-import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery } from "../harness/conversation";
+import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery, TASK_CLOSING_ERROR } from "../harness/conversation";
 import type { ChatOfferContext } from "../harness/offer-context";
 import { primaryChat, provenDev3Agent, sendingChatId, speaksForTask } from "../harness-sender";
 import { taskWatchAllowed, topicsAllowed } from "../harness-task-watch";
@@ -68,6 +68,13 @@ import { isScratchPlaceholderDescription } from "../board-operations/task-metada
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
 export function harnessTaskTakesMessages(task: Task): boolean {
 	return isDev3Variant(task) && ACTIVE_STATUSES.includes(task.status) && !task.hibernated && task.runtimeState?.runtime !== "tearing-down";
+}
+
+/** Why a task that neither takes nor keeps messages refuses one, and what its sender can do. */
+function refusalOf(task: Task): string {
+	if (!ACTIVE_STATUSES.includes(task.status)) return `the task is in ${task.status}, so no agent works on it. Nothing was sent. Start it first: \`dev3 task move --status in-progress\` asks the user`;
+	if (task.runtimeState?.failed) return "closing the task stopped on an error. Nothing was sent. Ask the user to look at the task's card";
+	return TASK_CLOSING_ERROR;
 }
 
 /** A conversation's permission question that waits for the user now. */
@@ -431,7 +438,7 @@ export async function enqueueHarnessPrompt(
 	const { chatId, origin, composed, userLeads, ...delivery } = options;
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });
 	const hold = harnessTaskParked(fresh);
-	if (!hold && !harnessTaskTakesMessages(fresh)) throw new Error(`A harness task in ${fresh.status} takes no messages`);
+	if (!hold && !harnessTaskTakesMessages(fresh)) throw new Error(refusalOf(fresh));
 	const preparing = chatId && chatOf(fresh, chatId).handoff?.state === "preparing";
 	const waits = hold || !!preparing;
 	if (userLeads) conversations.userLeads(project, fresh);

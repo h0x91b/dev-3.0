@@ -286,6 +286,8 @@ interface TaskTurn {
 
 type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; agent?: HarnessQueueItem; notice?: true; users?: true; spend?: HarnessSpend[] };
 
+export const TASK_CLOSING_ERROR = "the task is being stopped or closed. Nothing was sent. If it is still open on the board in a minute, send again; a closed task takes messages only after it is reopened";
+
 /** The user's own steers pi has not taken yet, in the order they were sent. */
 const pendingUserSteers = (turn: TaskTurn) => [...turn.steers].flatMap(([id, steer]) => (steer.delivered || steer.recalled || steer.agent || steer.notice ? [] : [id]));
 
@@ -1403,6 +1405,11 @@ export class HarnessConversations {
 		return waiting.filter((message) => !notices.includes(message));
 	}
 
+	/** What the running turn has read already; the files stay until it ends. */
+	private readSteers(taskId: string): Set<string> {
+		return new Set([...(this.turns.get(taskId)?.steers ?? [])].flatMap(([id, steer]) => (steer.delivered ? [id] : [])));
+	}
+
 	/** The waiting messages in the order they go: the user's own arrangement first, then the rest as they arrived. */
 	private ordered(project: StorageProject & { id: string }, task: ConversationTask): InboxMessage[] {
 		const claimed = this.claimed.get(task.id);
@@ -1691,11 +1698,10 @@ export class HarnessConversations {
 	 * the running turn. `hold`: their task sleeps, so it only waits.
 	 */
 	private file(project: StorageProject & { id: string }, task: ConversationTask, message: UserMessage, options: { quiet?: true; sent?: boolean; later?: true; hold?: boolean; id?: string } = {}): InboxMessage {
-		if (!options.hold && this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
+		if (!options.hold && this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
 		this.waiting(project, task);
 		this.userSpoke(project, task);
-		const read = new Set([...(this.turns.get(task.id)?.steers ?? [])].flatMap(([id, steer]) => (steer.delivered ? [id] : [])));
-		const filed = enqueueInbox(this.dir(project, task.id), message.prompt, { id: options.id, user: { images: message.images, pieces: message.pieces, composed: message.composed, sent: options.sent, now: !options.later, read } });
+		const filed = enqueueInbox(this.dir(project, task.id), message.prompt, { id: options.id, read: this.readSteers(task.id), user: { images: message.images, pieces: message.pieces, composed: message.composed, sent: options.sent, now: !options.later } });
 		if (!options.quiet) this.pushQueued(project, task);
 		return filed;
 	}
@@ -1968,7 +1974,7 @@ export class HarnessConversations {
 		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean; id?: string } = {},
 	): { id: string } {
 		this.assertEnabled();
-		if (!options.hold && this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
+		if (!options.hold && this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
 		const message = text.trim();
 		if (!message) throw new Error("An empty message is not sent");
 		if (message.length > MAX_INBOX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_INBOX_MESSAGE_CHARS} characters`);
@@ -1977,7 +1983,7 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		if (options.origin?.from.kind === "task" && options.origin.from.role === "coordinator") this.noteLead(project, task, "coordinator");
 		const known = options.id !== undefined && (inboxFileIds(dir).includes(options.id) || inboxLedgerState(readLedger(dir)).taken.has(options.id));
-		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin }).id;
+		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin, read: this.readSteers(task.id) }).id;
 		const steered = !options.hold && this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		if (!options.hold && !steered) void this.drain(project, task);

@@ -165,7 +165,7 @@ function readRecords(dir: string, limit: number): Map<string, InboxLogRecord> {
 
 export class HarnessInboxFullError extends Error {
 	constructor(readonly queued: number) {
-		super(`The harness task already has ${queued} queued messages waiting for its next turn`);
+		super(`the task's dev3 Agent queue is full: ${queued} messages wait unread. Nothing was sent. Wait until the agent has read them, then send what still matters as one message`);
 		this.name = "HarnessInboxFullError";
 	}
 }
@@ -214,13 +214,13 @@ let lastStamp = 0;
 /**
  * Queues `text`; the name sorts by arrival, and an exclusive create never overwrites another message.
  * `first` puts it ahead of everything already waiting (a task's description, decision B). `user` files the user's own
- * message, under the composer's limits instead of the traffic bound; `read` names those a running turn took already, which
- * wait for nothing. `id` is the sender's own, for a repeatable delivery.
+ * message, under the composer's limits instead of the traffic bound. `read` names what the running turn has read, which
+ * waits for nothing and fills no bound though its file stays until the turn ends. `id` is the sender's own, for a repeatable delivery.
  */
 export function enqueueInbox(
 	dir: string,
 	text: string,
-	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessAgentMessagePart; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[]; composed?: true; sent?: boolean; now?: boolean; read?: ReadonlySet<string> } } = {},
+	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessAgentMessagePart; read?: ReadonlySet<string>; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[]; composed?: true; sent?: boolean; now?: boolean } } = {},
 ): InboxMessage {
 	const now = options.now ?? new Date();
 	const files = inboxFiles(dir);
@@ -231,7 +231,7 @@ export function enqueueInbox(
 	for (const name of files) {
 		// Each bound counts its own kind: the user's images never starve traffic, nor traffic the user.
 		const filed = inboxFileId(name) ?? "";
-		if ((log.get(filed)?.user === true) !== own || options.user?.read?.has(filed)) continue;
+		if ((log.get(filed)?.user === true) !== own || options.read?.has(filed)) continue;
 		count++;
 		try {
 			bytes += statSync(join(inboxPath(dir), name)).size;

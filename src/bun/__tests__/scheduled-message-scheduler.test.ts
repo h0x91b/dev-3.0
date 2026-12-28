@@ -236,6 +236,19 @@ describe("a peer's message to a harness task (review 2575 B1)", () => {
 	});
 });
 
+describe("a dev3 Agent task that refuses a message (#3215)", () => {
+	it("tells the sender and the user the harness's own reason, immediate and scheduled", async () => {
+		const { enqueueHarnessPrompt } = await import("../rpc-handlers/harness-conversation");
+		const task = makeTask({ agentId: "builtin-dev3", sessionState: undefined });
+		mockUpdateTaskWith(task);
+		vi.mocked(enqueueHarnessPrompt).mockRejectedValueOnce(new Error("the queue is full"));
+		await expect(sendMessageImmediately(task as never, "hello")).rejects.toThrow("Could not deliver the message — the queue is full");
+		vi.mocked(enqueueHarnessPrompt).mockRejectedValueOnce(new Error("the queue is full"));
+		await fireScheduledMessage(project, task as never, makeMessage() as never, { late: false });
+		expect(pushFn.mock.calls.some((call) => JSON.stringify(call).includes("not delivered — the queue is full"))).toBe(true);
+	});
+});
+
 describe("fireScheduledMessage — notification semantics", () => {
 	it("is NEVER silent on an unconfirmed delivery, even a non-late one", async () => {
 		// The message leaves the queue whatever happened, so silence would read as

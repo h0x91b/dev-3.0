@@ -522,6 +522,10 @@ export async function fireScheduledMessage(
 	});
 }
 
+/** The recipient's own words for a refusal, written to be shown; other failures get the caller's wording. */
+const namedRefusal = (delivery: AgentPromptDelivery): string | undefined =>
+	delivery.reason === AGENT_PROMPT_CLAUDE_MOD || delivery.reason === "harness-refused" ? delivery.detail : undefined;
+
 const destinationOf = (message: ScheduledMessage, delivery: MessageDelivery): MessageDestination => ({
 	target: message.target,
 	...(delivery.paneId ? { paneId: delivery.paneId } : {}),
@@ -590,7 +594,7 @@ async function fireReminderDigestNow(project: Project, before: Task, addressee: 
 		return nothing("the task is finished");
 	}
 	const reportUndelivered = (delivery: AgentPromptDelivery, text: string) => {
-		const why = delivery.reason === AGENT_PROMPT_CLAUDE_MOD ? delivery.detail : "the agent that set it is gone";
+		const why = namedRefusal(delivery) ?? "the agent that set it is gone";
 		notifyOutcome(project, task, {
 			toast: `Reply reminder not delivered — ${why}: "${messagePreview(text)}"`,
 			level: "error",
@@ -725,7 +729,7 @@ async function fireQueuedMessage(
 	}
 	const preview = messagePreview(sent.text);
 	if (delivery.status === "not-delivered") {
-		const who = delivery.reason === AGENT_PROMPT_CLAUDE_MOD ? delivery.detail : !message.author ? "no live agent" : message.source ? "the addressed agent is gone" : "the agent that scheduled it is gone";
+		const who = namedRefusal(delivery) ?? (!message.author ? "no live agent" : message.source ? "the addressed agent is gone" : "the agent that scheduled it is gone");
 		notifyOutcome(project, task, {
 			toast: `Scheduled message not delivered — ${who}: "${preview}"`,
 			level: "error",
@@ -1093,7 +1097,7 @@ async function sendNow(
 	await recordMessageAttempt(task, sent, delivery, external ?? undefined);
 	if (delivery.status === "not-delivered") {
 		// A bound message says which agent is gone; a bare refusal keeps the old wording.
-		const why = message.author || delivery.reason === "pane-absent" || delivery.reason === AGENT_PROMPT_CLAUDE_MOD ? delivery.detail : undefined;
+		const why = message.author || delivery.reason === "pane-absent" ? delivery.detail : namedRefusal(delivery);
 		throw new Error(`Could not deliver the message — ${why ?? "the task has no live agent session."}`);
 	}
 	return { ...delivery, spilledPath: sent.spilledPath ?? null, messageId: id };
