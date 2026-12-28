@@ -188,7 +188,7 @@ async function write(key: UnsentKey, slot: Slot): Promise<void> {
 		if ((value === null || saved.older) && !slot.dirty) {
 			if (value !== null && !(plain(value) && textOf(saved.value).includes(textOf(value)))) await setAside?.(key, value);
 			if (!slot.dirty) return adopt(key, saved.value);
-		} else if (!(plain(saved.value) && textOf(value).includes(textOf(saved.value)))) await setAside?.(key, saved.value);
+		} else if (sendId || !(plain(saved.value) && textOf(value).includes(textOf(saved.value)))) await setAside?.(key, saved.value);
 		if (attempt >= 5) throw new Error("another window keeps changing this text");
 	}
 }

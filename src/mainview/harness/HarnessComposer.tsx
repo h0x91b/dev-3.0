@@ -1439,8 +1439,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const gone = { text, images, pastes, from };
 		settleOutgoing(from ? recalledKey(taskId) : draftKey(taskId));
 		noteFailure(taskId, null);
-		// Another window's text took the box while this was on its way: none of it went out.
-		if (!from && adoptionsAtSend !== undefined && adoptionsOf(draftKey(taskId)) !== adoptionsAtSend && textDraft(taskId) && textDraft(taskId) !== text) return;
+		// Another window's draft took the box while this was on its way: it stays whole, as on disk.
+		if (!from && adoptionsAtSend !== undefined && adoptionsOf(draftKey(taskId)) !== adoptionsAtSend && hasUnsentDraft(taskId)) return;
 		const held = heldCopies.get(taskId);
 		if (held && held === from) Object.assign(held, cutSnapshot(held, gone));
 		const target = clearTargets.get(taskId);

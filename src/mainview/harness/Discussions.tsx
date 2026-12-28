@@ -71,10 +71,12 @@ function blockUnder(range: Range, root: HTMLElement): HTMLElement {
 
 /** The field of a discussion not sent yet. */
 function NewDiscussionForm({ taskId, ...form }: { taskId: string } & Omit<Parameters<typeof DiscussionForm>[0], "text" | "sending" | "onChange" | "error" | "onError">) {
-	const error = useSyncExternalStore(subscribeDrafts, () => cardFailure(taskId, NEW_DISCUSSION));
+	// Kept by the message that failed: a draft that took its place does not show it.
+	const messageId = useSyncExternalStore(subscribeDrafts, () => newDiscussionOf(taskId)?.messageId ?? "");
+	const error = useSyncExternalStore(subscribeDrafts, () => cardFailure(taskId, messageId));
 	const text = useSyncExternalStore(subscribeDrafts, () => newDiscussionOf(taskId)?.text ?? "");
 	const sending = useSyncExternalStore(subscribeDrafts, () => cardBusy(taskId, NEW_DISCUSSION));
-	return <DiscussionForm {...form} text={text} sending={sending} onChange={(words) => keepNewDiscussionText(taskId, words)} error={error} onError={(reason) => setCardFailure(taskId, NEW_DISCUSSION, reason)} />;
+	return <DiscussionForm {...form} text={text} sending={sending} onChange={(words) => keepNewDiscussionText(taskId, words)} error={error} onError={(reason) => setCardFailure(taskId, messageId, reason)} />;
 }
 
 interface LayerProps {
@@ -534,13 +536,11 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		const anchor = stream && anchorOf(range, excerpt, stream);
 		if (!anchor) return;
 		hold();
-		setCardFailure(taskId, NEW_DISCUSSION, null);
 		// The words already typed stay when the user only picks another place for them.
 		keepNewDiscussion(taskId, { anchor, text: newDiscussionOf(taskId)?.text ?? "", messageId: crypto.randomUUID() });
 	}, [scrollRef, taskId, hold]);
 	const closeDraft = useCallback(() => {
 		hold();
-		setCardFailure(taskId, NEW_DISCUSSION, null);
 		keepNewDiscussion(taskId, null);
 		composerInput.current?.focus({ preventScroll: true });
 	}, [taskId, composerInput, hold]);
