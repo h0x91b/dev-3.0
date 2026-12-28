@@ -96,7 +96,7 @@ describe("task dock controls", () => {
 	});
 
 	it("keeps Hide per task, shared by the task's chats, across a reload", async () => {
-		setTaskDockHidden("t1", true);
+		setTaskDockHidden(harnessConversationKey("t1", "c1"), true);
 		expect(isTaskDockHidden("t2")).toBe(false);
 		setTaskDockHidden("t2", true);
 		openTaskPanel("t2", "ext:open");

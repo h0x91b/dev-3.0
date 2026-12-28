@@ -1,5 +1,7 @@
 # A chat added to a terminal task docks its side panels like any dev3 chat
 
+Superseded in part on 2026-12-28 by `decisions/2026/12/28/task-dock-visibility-per-task.md`: Hide is one choice per task, no longer an app-wide flag.
+
 ## Context
 
 A chat added beside a terminal agent (`Task.harnessChats`) showed its side panels as a drawer at every pane width. A

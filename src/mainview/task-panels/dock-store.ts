@@ -45,7 +45,7 @@ const seats = new Map<string, Seat>();
 const listeners = new Set<() => void>();
 let docksSnapshot: ReadonlyMap<string, TaskDockState> = new Map();
 let seatsVersion = 0;
-const hidden = readHidden();
+const hiddenTaskIds = readHiddenTaskIds();
 let side = readSide();
 /** Tasks whose drawer is open. Never stored: a narrow pane starts with the chat at full width. */
 const openDrawers = new Set<string>();
@@ -53,7 +53,7 @@ const openDrawers = new Set<string>();
 const unseenDrawers = new Set<string>();
 
 /** Owner task ids with a hidden dock, newest last. Anything else stored there hides nothing. */
-function readHidden(): Set<string> {
+function readHiddenTaskIds(): Set<string> {
 	try {
 		const parsed: unknown = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]");
 		return new Set(Array.isArray(parsed) && parsed.every((id) => typeof id === "string") ? parsed : []);
@@ -192,7 +192,7 @@ export function activateTaskPanel(taskId: string, panelId: string, { remember: k
  * keeps its tabs and panels; they wait offscreen until it shows again.
  */
 export function isTaskDockHidden(taskId: string): boolean {
-	return hidden.has(harnessOwnerTaskId(taskId));
+	return hiddenTaskIds.has(harnessOwnerTaskId(taskId));
 }
 
 /** Marks the dock, its resize handle and the Show button: focus inside them moves with a hide or show. */
@@ -227,11 +227,11 @@ function focusIsOnPanel(taskId: string, panelId: string, active: string | null):
  */
 export function setTaskDockHidden(taskId: string, next: boolean, { moveFocus }: { moveFocus?: boolean } = {}): void {
 	const owner = harnessOwnerTaskId(taskId);
-	if (hidden.has(owner) === next) return;
+	if (hiddenTaskIds.has(owner) === next) return;
 	if (moveFocus ?? (seats.has(taskId) && focusIsInDock())) pendingFocus = next ? { target: "show" } : { target: "tab" };
 	// Re-read, so this write keeps another window's choices for other tasks.
-	const stored = readHidden();
-	for (const set of [hidden, stored]) {
+	const stored = readHiddenTaskIds();
+	for (const set of [hiddenTaskIds, stored]) {
 		if (next) set.add(owner);
 		else set.delete(owner);
 	}
@@ -420,7 +420,7 @@ export function resetTaskDocksForTests(): void {
 	docks.clear();
 	seats.clear();
 	seatsVersion = 0;
-	hidden.clear();
+	hiddenTaskIds.clear();
 	side = "right";
 	openDrawers.clear();
 	unseenDrawers.clear();

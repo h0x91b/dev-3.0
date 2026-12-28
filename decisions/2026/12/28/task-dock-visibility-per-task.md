@@ -11,6 +11,11 @@ Hide on the task dock (`src/mainview/task-panels/dock-store.ts`) was one app-wid
 - **The old value `"1"` is ignored.** Read as a default, it would hide the dock in every new task with no way to change it.
 - **Opening a panel reveals the dock of its own task only.**
 
+## Risks
+
+- Past 200 hidden tasks, the oldest one shows its panels again.
+- A second window that is already open keeps its own view of the choices until it reloads.
+
 ## Alternatives considered
 
 - **Keep the app-wide flag as a default under per-task choices:** nothing in the UI could change the default.
