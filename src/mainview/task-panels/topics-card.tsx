@@ -30,6 +30,7 @@ import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { openTaskBySeq } from "../task-ref-open";
 import { toast } from "../toast";
+import { pressedByTouch } from "../utils/last-press";
 import { isTouchPrimary } from "../utils/platform";
 import { isTaskDockDrawer, setTaskDockDrawerOpen } from "./dock-store";
 import { showConversation } from "./session-panel";
@@ -143,8 +144,6 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 	/** The newest message of the agent, when it is drawn. */
 	const latest = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
-	/** Reply was pressed with a finger or a pen: focusing the field would open the on-screen keyboard. */
-	const touched = useRef(false);
 	const textScale = useChatTextScale();
 
 	const task = discussion?.taskSeq === undefined ? undefined : tasks.find((each) => each.projectId === projectId && each.seq === discussion.taskSeq);
@@ -515,10 +514,8 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 								type="button"
 								// Focus stays in the field: the list holds that in place while the reply arrives.
 								onMouseDown={(event) => event.preventDefault()}
-								onPointerDown={(event) => void (touched.current = event.pointerType !== "mouse")}
-								onClick={(event) => {
-									// No click count: the keyboard pressed it.
-									if (event.detail === 0 || !touched.current) field.current?.focus({ preventScroll: true });
+								onClick={() => {
+									if (!pressedByTouch()) field.current?.focus({ preventScroll: true });
 									send();
 								}}
 								disabled={!ready}

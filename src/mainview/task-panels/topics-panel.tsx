@@ -14,7 +14,7 @@ import { coordinatorTopics, deriveTopics, finishedUnread, type Topic, type Topic
 import { runningRunIdOf, type TailRead, useHarnessConversation } from "../harness/useHarnessConversation";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
-import { isTouchPrimary } from "../utils/platform";
+import { pressedByTouch } from "../utils/last-press";
 import { FailedLine } from "./panel-cards";
 import type { TaskPanelProps } from "./registry";
 import { TopicCard } from "./topics-card";
@@ -119,15 +119,11 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 	const placed = useRef(false);
 	/** Where the user last pressed or moved the focus to is the list. A blur says less: a control disabled while its card sends has one too. */
 	const inList = useRef(false);
-	/** The last press was no mouse's: a field focused by dev3 would open the on-screen keyboard. */
-	const touched = useRef(isTouchPrimary());
 	useEffect(() => {
 		const went = (event: Event) => {
 			inList.current = event.target instanceof Node && !!list.current?.contains(event.target);
-			if (event.type === "pointerdown") touched.current = (event as PointerEvent).pointerType !== "mouse";
 		};
 		const typed = (event: Event) => {
-			touched.current = false;
 			// A press elsewhere may have left the caret here, as dragging the panel's edge does.
 			inList.current ||= event.target instanceof Node && !!list.current?.contains(event.target);
 		};
@@ -177,6 +173,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		const to = over ? "finished" : found?.place === "agent" ? "agent" : "user";
 		if (view.filter !== to) {
 			view.filter = to;
+			taken.current = null;
 			held.current = null;
 			order.current = [];
 		}
@@ -278,7 +275,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		// The user's own act took a card, and the focus with it: the next card's reply field takes it.
 		const took = !!taken.current && before.includes(taken.current) && !order.current.includes(taken.current);
 		if (took) taken.current = null;
-		if (took && currentKey && inList.current && document.activeElement === document.body && !touched.current) {
+		if (took && currentKey && inList.current && document.activeElement === document.body && !pressedByTouch()) {
 			const card = cards.current.get(currentKey);
 			// A sheet with no thread has no reply field: the card itself, where no key changes a pick.
 			if (!focusReply(card)) card?.focus({ preventScroll: true });
@@ -310,7 +307,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		const node = key ? cards.current.get(holder(key)) : undefined;
 		if (!node) return;
 		node.scrollIntoView?.({ block: "nearest" });
-		if (touched.current || !replyInSight(node) || !focusReply(node)) node.focus({ preventScroll: true });
+		if (pressedByTouch() || !replyInSight(node) || !focusReply(node)) node.focus({ preventScroll: true });
 		remember();
 	}, [version, !conversation, taskId]);
 
@@ -360,7 +357,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		const target = event.target as Element;
 		const card = target.closest<HTMLElement>("[data-topic]");
 		// No click count: the keyboard's, and arrows and Tab stay on the radios. A portal's content is not in the list.
-		if (event.detail === 0 || touched.current || !card || !event.currentTarget.contains(card) || window.getSelection()?.toString()) return;
+		if (event.detail === 0 || pressedByTouch() || !card || !event.currentTarget.contains(card) || window.getSelection()?.toString()) return;
 		if (target.closest("button, a, summary, audio, video, textarea, input:not([type=radio]):not([type=checkbox])")) return;
 		const option = target.closest("label")?.control ?? target;
 		// With more to answer in the card, the next pick comes first: Enter in the field would send this one alone.
@@ -380,6 +377,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		if (to === "finished") view.opened.add(key);
 		if (view.filter !== to) {
 			view.filter = to;
+			taken.current = null;
 			order.current = [];
 		}
 		held.current = null;
@@ -400,7 +398,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		view.current = key;
 		holdAt(row, row);
 		redraw();
-		if (!touched.current) requestAnimationFrame(() => focusReply(cards.current.get(key)));
+		if (!pressedByTouch()) requestAnimationFrame(() => focusReply(cards.current.get(key)));
 	};
 	const showMore = (event: MouseEvent<HTMLButtonElement>) => {
 		if (pages.loading || !pages.next) return;
