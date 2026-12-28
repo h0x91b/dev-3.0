@@ -19,6 +19,7 @@ import { StreamRow } from "./StreamRow";
 import { ROWS_MOVED_EVENT } from "./transcript-scroll";
 
 const STREAM = '[data-testid="harness-stream"]';
+type LaidStyles = Partial<Record<"marginBlockEnd" | "minHeight" | "paddingInlineEnd", string>>;
 /** The id a discussion not sent yet goes by in the layout. */
 const NEW = "new";
 const MEASURE_REM = 48;
@@ -66,10 +67,17 @@ function blockUnder(range: Range, root: HTMLElement): HTMLElement {
 	return block ?? root;
 }
 
+/** False once the user went on somewhere else, such as the main composer: a request that ends then must not take the focus. */
+function focusStaysIn(card: string): boolean {
+	const at = document.activeElement;
+	return !at || at === document.body || !!at.closest(card);
+}
+
 /** The field of a discussion not sent yet. */
-function NewDiscussionForm({ taskId, ...form }: { taskId: string } & Omit<Parameters<typeof DiscussionForm>[0], "text" | "onChange">) {
+function NewDiscussionForm({ taskId, ...form }: { taskId: string } & Omit<Parameters<typeof DiscussionForm>[0], "text" | "onChange" | "error" | "onError">) {
+	const [error, setError] = useState<string | null>(null);
 	const text = useSyncExternalStore(subscribeDrafts, () => newDiscussionOf(taskId)?.text ?? "");
-	return <DiscussionForm {...form} text={text} onChange={(words) => keepNewDiscussionText(taskId, words)} />;
+	return <DiscussionForm {...form} text={text} onChange={(words) => keepNewDiscussionText(taskId, words)} error={error} onError={setError} />;
 }
 
 interface LayerProps {
@@ -82,8 +90,8 @@ interface LayerProps {
 	writable: boolean;
 	scrollRef: RefObject<HTMLDivElement | null>;
 	textScale: number;
-	/** The thread to bring forward, and a count that changes with each request. */
-	focus: { id: string; asked: number } | null;
+	/** The thread to bring forward, whether the focus goes there too, and a count that changes with each request. */
+	focus: { id: string; takesFocus: boolean; asked: number } | null;
 	/** Changes when the user folds or opens a thread. */
 	revision: number;
 	onShown: () => void;
@@ -123,9 +131,9 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 	activeRef.current = active;
 	const found = useRef(new Map<string, { anchor: HarnessDiscussionAnchor; ranges: Range[]; roots: HTMLElement[]; text: string }>());
 	/** Inline styles this layer put on the reply's own elements: no node is ever added there, so React keeps its tree. */
-	const styled = useRef(new Map<HTMLElement, Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>>());
+	const styled = useRef(new Map<HTMLElement, LaidStyles>());
 
-	const applyStyles = useCallback((next: Map<HTMLElement, Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>>) => {
+	const applyStyles = useCallback((next: Map<HTMLElement, LaidStyles>) => {
 		for (const [element, styles] of styled.current) for (const key of Object.keys(styles) as (keyof typeof styles)[]) if (next.get(element)?.[key] === undefined) element.style[key] = "";
 		for (const [element, styles] of next) for (const key of Object.keys(styles) as (keyof typeof styles)[]) if (element.style[key] !== styles[key]) element.style[key] = styles[key] as string;
 		styled.current = next;
@@ -145,8 +153,8 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		const host = scroller.getBoundingClientRect();
 		const toX = (x: number) => x - host.left + scroller.scrollLeft;
 		const toY = (y: number) => y - host.top + scroller.scrollTop;
-		const styles = new Map<HTMLElement, Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>>();
-		const give = (element: HTMLElement, style: Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>) => styles.set(element, { ...styles.get(element), ...style });
+		const styles = new Map<HTMLElement, LaidStyles>();
+		const give = (element: HTMLElement, style: LaidStyles) => styles.set(element, { ...styles.get(element), ...style });
 		const pad = Number.parseFloat(getComputedStyle(stream).paddingLeft) || 0;
 		const width = stream.clientWidth - pad * 2;
 		const left = toX(stream.getBoundingClientRect().left) + pad;
@@ -187,6 +195,9 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 				const line = item.lines[0];
 				result[item.id] = { lines: item.lines, card, ...(line ? { leader: leaderPath({ x: Math.round(line.right), y: Math.round(line.bottom) }, { x: card.left, y: card.top + CARD_HEAD_CENTRE }) } : {}) };
 			});
+			// A card lower than the last reply counts as content, so a chat that rests on its end shows the card's field.
+			const end = Math.max(...open.map((item, index) => Math.round(tops[index]) + item.height));
+			if (open.length > 0) give(stream, { minHeight: `${Math.round(end + CARD_STACK_GAP - toY(stream.getBoundingClientRect().top))}px` });
 		} else {
 			const taken = new Map<HTMLElement, number>();
 			for (const item of open) {
@@ -294,7 +305,7 @@ const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discu
 		if (!focus) return;
 		setActive(focus.id);
 		const frame = requestAnimationFrame(() => {
-			focusThread(focus.id);
+			if (focus.takesFocus) focusThread(focus.id);
 			showCard(focus.id);
 		});
 		return () => cancelAnimationFrame(frame);
@@ -464,12 +475,12 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	const [sending, setSending] = useState<string | null>(null);
 	const arrived = sending !== null && draft !== null && discussions.some((each) => each.anchor?.entryId === draft.entryId && each.anchor.nth === draft.nth && each.anchor.quote === draft.quote && each.messages[0]?.text === sending);
 	const [revision, setRevision] = useState(0);
-	const [focus, setFocus] = useState<{ id: string; asked: number } | null>(null);
+	const [focus, setFocus] = useState<LayerProps["focus"]>(null);
 	// A live row that becomes the stored one changes this too: its words are then looked up in the new row.
 	const shown = useMemo(() => [...messages.map((message) => message.id), ...(liveEntries ?? []).flatMap((id) => (id ? [`live ${id}`] : []))].join(" "), [messages, liveEntries]);
 	const list = useRef(discussions);
 	list.current = discussions;
-	const bring = useCallback((id: string) => setFocus((current) => ({ id, asked: (current?.asked ?? 0) + 1 })), []);
+	const bring = useCallback((id: string, takesFocus = true) => setFocus((current) => ({ id, takesFocus, asked: (current?.asked ?? 0) + 1 })), []);
 
 	const start = useCallback((range: Range, excerpt: string) => {
 		const stream = scrollRef.current?.querySelector(STREAM);
@@ -493,11 +504,12 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		try {
 			const { discussionId } = await sendingUnsent(openingKey(taskId), kept.text, (outgoing) => api.request.discussHarnessReply({ projectId, taskId, anchor: kept.anchor, text, messageId: kept.messageId, draft: outgoing }));
 			if (!list.current.some((each) => each.id === discussionId)) await reload();
+			const takesFocus = focusStaysIn('[data-testid="harness-discussion-new"]');
 			if (newDiscussionOf(taskId) === kept) {
 				keepNewDiscussion(taskId, null);
 				setDraft(null);
 			}
-			bring(discussionId);
+			bring(discussionId, takesFocus);
 		} finally {
 			setSending(null);
 		}
@@ -516,7 +528,7 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		hold();
 		await api.request.resolveHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, resolved });
 		announce(t(resolved ? "harness.discussionResolvedAnnounce" : "harness.discussionReopenedAnnounce"));
-		bring(discussion.id);
+		bring(discussion.id, focusStaysIn(`[data-discussion-id="${discussion.id}"]`));
 	}, [projectId, taskId, announce, bring, hold, t]);
 	const remove = useCallback(async (discussionId: string) => {
 		hold();

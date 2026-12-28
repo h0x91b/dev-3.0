@@ -133,6 +133,21 @@ describe("discussing text of a reply", () => {
 		await waitFor(() => expect(ids()).toHaveLength(3));
 		expect(ids()[2]).not.toBe(first);
 	});
+
+	it("leaves the focus in the composer when the user went there before the new discussion was created", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		let create = () => {};
+		request.discussHarnessReply.mockImplementationOnce(() => new Promise((done) => (create = () => done({ discussionId: "d-1" }))));
+		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss here" }));
+		await user.type(within(await screen.findByTestId("harness-discussion-new")).getByRole("textbox"), "Why?{Enter}");
+		const composer = screen.getByRole("textbox", { name: "Message" });
+		await user.click(composer);
+		create();
+		await waitFor(() => expect(screen.queryByTestId("harness-discussion-new")).toBeNull());
+		await act(() => new Promise((done) => setTimeout(done, 50)));
+		expect(composer).toHaveFocus();
+	});
 });
 
 describe("discussing a reply while its turn still runs", () => {
@@ -282,17 +297,6 @@ describe("a discussion's card", () => {
 		expect(field).toHaveValue("");
 		expect(field).not.toHaveAttribute("readonly");
 		expect(request.replyHarnessDiscussion).toHaveBeenCalledTimes(1);
-	});
-
-	it("opens a long thread on its last three answers, whole, and shows the rest on one press", async () => {
-		const user = userEvent.setup();
-		const talk: HarnessDiscussion["messages"] = [1, 2, 3, 4].flatMap((n) => [{ id: `q${n}`, at, from: "user", text: `Question ${n}` }, { id: `r${n}`, at, from: "agent", text: `Answer ${n}\n\nEnd of answer ${n}` }]);
-		await show({ discussions: [thread({ messages: talk })] });
-		const shown = () => screen.getAllByTestId("harness-discussion-message").map((each) => each.textContent);
-		await waitFor(() => expect(shown()).toEqual([2, 3, 4].flatMap((n) => [expect.stringContaining(`Question ${n}`), expect.stringContaining(`End of answer ${n}`)])));
-		await user.click(screen.getByTestId("harness-discussion-earlier"));
-		expect(shown()).toHaveLength(8);
-		expect(screen.queryByTestId("harness-discussion-earlier")).toBeNull();
 	});
 
 	it("removes a thread only after a second, deliberate press, and leaves nothing of it", async () => {

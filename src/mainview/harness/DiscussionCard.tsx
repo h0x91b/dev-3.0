@@ -7,7 +7,7 @@ import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HarnessIcon } from "./HarnessIcon";
 import { isTouchPrimary } from "../utils/platform";
 import { useChatTextScale } from "./chat-text-size";
-import { cardBusy, claimMemoryNote, discussionUnread, hasMemoryNote, replyDraftOf, setCardBusy, subscribeDrafts } from "./discussion-store";
+import { cardBusy, cardFailure, claimMemoryNote, discussionUnread, hasMemoryNote, replyDraftOf, setCardBusy, setCardFailure, subscribeDrafts } from "./discussion-store";
 import { useDiscussionPreviews } from "./discussion-preview-store";
 import { failureText } from "./provider-failure";
 import { clockMinute, SpeakerBadge } from "./StreamRow";
@@ -162,21 +162,6 @@ function useListEnd(list: RefObject<HTMLOListElement | null>, own: number, conte
 		for (const row of node.children) observer.observe(row);
 		return () => observer.disconnect();
 	}, [content, settle, list]);
-	/** The reader's line, counted from the end, while earlier messages are added above it. */
-	const kept = useRef<number | null>(null);
-	const keepPlace = useCallback(() => {
-		const node = list.current;
-		if (!node) return;
-		kept.current = node.scrollHeight - node.scrollTop;
-	}, [list]);
-	useLayoutEffect(() => {
-		const node = list.current;
-		if (!node || kept.current === null) return;
-		node.scrollTop = node.scrollHeight - kept.current;
-		top.current = node.scrollTop;
-		following.current = node.scrollHeight - node.scrollTop - node.clientHeight <= AT_END_PX;
-		kept.current = null;
-	});
 	const onScroll = useCallback(() => {
 		const node = list.current;
 		if (!node) return;
@@ -189,16 +174,15 @@ function useListEnd(list: RefObject<HTMLOListElement | null>, own: number, conte
 		if ((list.current?.scrollTop ?? 0) > 0) following.current = false;
 	}, [list]);
 	const onWheel = useCallback((event: WheelEvent) => void (event.deltaY < 0 && letGo()), [letGo]);
-	return { scrolls, keepPlace, handlers: { onScroll, onWheel, onTouchMove: letGo, onTouchEnd: onScroll } };
+	return { scrolls, handlers: { onScroll, onWheel, onTouchMove: letGo, onTouchEnd: onScroll } };
 }
 
 /** The field a discussion is written in: Enter sends where there is a keyboard, and what was typed stays after a failure. */
-export function DiscussionForm({ text, sending = false, onChange, onSend, onCancel, onGrow, fieldRef, placeholder }: { text: string; /** A send of these words is under way, maybe one that an earlier form of this thread began. */ sending?: boolean; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; onCancel?: () => void; /** The field got taller while being typed in. */ onGrow: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
+export function DiscussionForm({ text, sending = false, onChange, onSend, error, onError, onCancel, onGrow, fieldRef, placeholder }: { text: string; /** A send of these words is under way, maybe one that an earlier form of this thread began. */ sending?: boolean; onChange: (text: string) => void; onSend: (text: string) => Promise<void>; /** Why the last send failed. */ error: string | null; onError: (error: string | null) => void; onCancel?: () => void; /** The field got taller while being typed in. */ onGrow: () => void; fieldRef: RefObject<HTMLTextAreaElement | null>; placeholder: string }) {
 	const t = useT();
 	const [busy, setBusy] = useState(false);
 	const inFlight = useRef(false);
 	const locked = busy || sending;
-	const [error, setError] = useState<string | null>(null);
 	const errorId = useId();
 	const box = useRef<HTMLDivElement>(null);
 	const fittedWidth = useRef(0);
@@ -249,14 +233,14 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, onCanc
 		if (!own || sending || inFlight.current) return;
 		inFlight.current = true;
 		setBusy(true);
-		setError(null);
+		onError(null);
 		try {
 			await onSend(own);
 			// Not when the user went elsewhere meanwhile.
 			const at = document.activeElement;
 			if (!isTouchPrimary() && (!at || at === document.body || box.current?.contains(at))) fieldRef.current?.focus({ preventScroll: true });
 		} catch (cause) {
-			setError(t("harness.sendFailed", { error: String((cause as Error)?.message ?? cause) }));
+			onError(t("harness.sendFailed", { error: String((cause as Error)?.message ?? cause) }));
 		} finally {
 			inFlight.current = false;
 			setBusy(false);
@@ -264,7 +248,7 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, onCanc
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.nativeEvent.isComposing) return;
-		if (event.key === "Enter" && ((event.metaKey || event.ctrlKey) || (!isTouchPrimary() && !event.shiftKey && !event.altKey))) {
+		if (event.key === "Enter" && ((event.metaKey || event.ctrlKey) || (!isTouchPrimary() && !event.shiftKey))) {
 			event.preventDefault();
 			void send();
 		} else if (event.key === "Escape") {
@@ -289,14 +273,14 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, onCanc
 					placeholder={placeholder}
 					onChange={(event) => onChange(event.target.value)}
 					onKeyDown={onKeyDown}
-					className="harness-discussion-field block w-full resize-none border-0 bg-transparent py-2.5 pe-[max(3.5rem,56px)] ps-3 font-mono text-sm-plus text-fg !outline-none placeholder:text-fg-3"
+					className="harness-discussion-field block w-full resize-none border-0 bg-transparent py-2.5 pe-[max(3rem,48px)] ps-3 font-mono text-sm-plus text-fg !outline-none placeholder:text-fg-3"
 					data-own-size=""
 					data-testid="harness-discussion-field"
 				/>
 				<button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => {
 					if (!isTouchPrimary()) fieldRef.current?.focus({ preventScroll: true });
 					void send();
-				}} aria-disabled={locked || !text.trim()} aria-busy={locked} aria-label={t("harness.discussionSend")} title={t("harness.discussionSend")} className={`absolute bottom-1 end-3 grid size-8 place-items-center rounded-full bg-accent-fill text-white hover:bg-accent-fill-hover aria-disabled:cursor-default aria-disabled:opacity-45 after:absolute after:-inset-y-1 after:-start-1 after:end-0 after:content-[''] [@media(pointer:coarse)]:after:bottom-auto [@media(pointer:coarse)]:after:top-1/2 [@media(pointer:coarse)]:after:-translate-y-1/2 [@media(pointer:coarse)]:after:start-auto [@media(pointer:coarse)]:after:size-[44px] ${PRESS}`} data-testid="harness-discussion-send">
+				}} aria-disabled={locked || !text.trim()} aria-busy={locked} aria-label={t("harness.discussionSend")} title={t("harness.discussionSend")} className={`absolute bottom-1 end-1 grid size-8 place-items-center rounded-full bg-accent-fill text-white hover:bg-accent-fill-hover aria-disabled:cursor-default aria-disabled:opacity-45 after:absolute after:-inset-y-1 after:-start-1 after:end-0 after:content-[''] [@media(pointer:coarse)]:after:bottom-auto [@media(pointer:coarse)]:after:top-1/2 [@media(pointer:coarse)]:after:-translate-y-1/2 [@media(pointer:coarse)]:after:start-auto [@media(pointer:coarse)]:after:size-[44px] ${PRESS}`} data-testid="harness-discussion-send">
 					<HarnessIcon name="send-horizontal" className="size-4" />
 				</button>
 			</div>
@@ -325,24 +309,12 @@ interface DiscussionCardProps {
 	onGrow: () => void;
 }
 
-const ANSWERS_SHOWN = 3;
-
-/** Where a thread's card opens: the last three answers with the questions before them, and everything still unanswered. */
-function historyStart(messages: readonly HarnessDiscussionMessage[]): number {
-	const answers = messages.flatMap((message, index) => (message.from === "agent" ? [index] : []));
-	if (answers.length <= ANSWERS_SHOWN) return 0;
-	let start = answers[answers.length - ANSWERS_SHOWN];
-	while (start > 0 && messages[start].from !== "user") start--;
-	while (start > 0 && messages[start - 1].from === "user") start--;
-	const unsettled = messages.findIndex((message) => message.state);
-	return unsettled < 0 ? start : Math.min(start, unsettled);
-}
-
-/** One thread: its latest messages and the earlier ones on demand, where the newest one is, a follow-up, Resolve, and the removal that cannot be undone. */
+/** One thread: its messages with the newest in view, a follow-up, Resolve, and the removal that cannot be undone. */
 export function DiscussionCard({ cardRef, discussion, projectId, taskId, active, writable, lost, onDraft, onActive, onFold, onSend, onResolve, onRemove, onRetry, onGrow }: DiscussionCardProps) {
 	const t = useT();
 	const text = useSyncExternalStore(subscribeDrafts, () => replyDraftOf(taskId, discussion.id)?.text ?? "");
 	const sending = useSyncExternalStore(subscribeDrafts, () => cardBusy(taskId, discussion.id));
+	const failure = useSyncExternalStore(subscribeDrafts, () => cardFailure(taskId, discussion.id));
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [refused, setRefused] = useState(false);
@@ -350,12 +322,6 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 	const field = useRef<HTMLTextAreaElement>(null);
 	const list = useRef<HTMLOListElement>(null);
 	const { messages } = discussion;
-	/** The first message shown, chosen as the card opens; `null` shows all. New ones only add below. */
-	const [first, setFirst] = useState(() => {
-		const start = historyStart(discussion.messages);
-		return start ? discussion.messages[start].id : null;
-	});
-	const hidden = Math.max(0, messages.findIndex((message) => message.id === first));
 	const written = useDiscussionPreviews(projectId, taskId, discussion);
 	const resolved = !!discussion.resolvedAt;
 	const newest = [...messages].reverse().find((message) => message.from === "agent")?.id;
@@ -368,7 +334,15 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 	}, [news, discussion.id]);
 	useReadWhenSeen(answer, projectId, taskId, discussion);
 	// The newest message is the one to read: a long thread opens on it.
-	const { scrolls, keepPlace, handlers } = useListEnd(list, messages.filter((message) => message.from === "user").length, `${hidden} ${messages.length + written.length} ${messages[messages.length - 1]?.state ?? ""}`, written.length > 0);
+	const { scrolls, handlers } = useListEnd(list, messages.filter((message) => message.from === "user").length, `${messages.length + written.length} ${messages[messages.length - 1]?.state ?? ""}`, written.length > 0);
+	const show = useRef(onGrow);
+	show.current = onGrow;
+	// A message came while the user writes here: the card moves up, so its field stays on screen.
+	useEffect(() => {
+		if (!field.current || document.activeElement !== field.current) return;
+		const frame = requestAnimationFrame(() => show.current());
+		return () => cancelAnimationFrame(frame);
+	}, [messages.length]);
 	const run = async (action: () => Promise<void>) => {
 		if (busy) return;
 		setBusy(true);
@@ -396,32 +370,18 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 		});
 		if (sure) await run(onRemove);
 	};
-	const showEarlier = () => {
-		keepPlace();
-		setFirst(null);
-		// The pressed button goes: focus stays with the list.
-		list.current?.focus({ preventScroll: true });
-	};
 	// One keyed list: an answer that is accepted takes over the row it was written in, so nothing is drawn anew. While it
 	// is written its row says so, in place of the line under the user's message.
 	const all: (HarnessDiscussionMessage & { writing?: true })[] = [...messages, ...written.map((each) => ({ ...each, at: "", from: "agent" as const, writing: true as const }))];
-	const shown = all.slice(hidden);
-	const rows = shown.map((message, index) => {
+	const rows = all.map((message, index) => {
 		const state = message.state && !(written.length && message.state === "answering") ? message : undefined;
-		return <Message key={message.id} id={message.id} at={message.at} from={message.from} text={message.text} state={state} writing={message.writing} itemRef={message.id === newest ? answer : undefined} projectId={projectId} taskId={taskId} last={index === shown.length - 1} busy={busy || !writable} onRetry={onRetryMessage} />;
+		return <Message key={message.id} id={message.id} at={message.at} from={message.from} text={message.text} state={state} writing={message.writing} itemRef={message.id === newest ? answer : undefined} projectId={projectId} taskId={taskId} last={index === all.length - 1} busy={busy || !writable} onRetry={onRetryMessage} />;
 	});
 	const anchored = discussion.anchor.quote;
 	const quote = anchored.replace(/\s+/g, " ");
 	return (
 		<DiscussionFrame cardRef={cardRef} quote={anchored} name={t("harness.discussionLabel", { quote })} resolved={resolved} active={active} onFold={onFold} onActive={onActive} testId="harness-discussion" id={discussion.id}>
 			<ol ref={list} {...handlers} tabIndex={scrolls ? 0 : -1} aria-label={scrolls ? t("harness.discussionMessages") : undefined} className="harness-discussion-messages flex flex-col gap-3 overflow-y-auto overscroll-contain px-3 py-3">
-				{hidden > 0 && (
-					<li className="shrink-0">
-						<button type="button" onClick={showEarlier} className={`${TEXT_BUTTON} -ms-2.5 text-accent hover:bg-accent/10 hover:text-accent-emphasis`} data-testid="harness-discussion-earlier">
-							{t.plural("topics.earlier", hidden)}
-						</button>
-					</li>
-				)}
 				{rows}
 			</ol>
 			{remembers && !resolved && <p className="shrink-0 pb-2.5 pe-3 ps-[2.875rem] text-xs text-fg-3" data-testid="harness-discussion-memory">{t("harness.discussionMemory")}</p>}
@@ -433,6 +393,8 @@ export function DiscussionCard({ cardRef, discussion, projectId, taskId, active,
 					fieldRef={field}
 					text={text}
 					sending={sending}
+					error={failure}
+					onError={(reason) => setCardFailure(taskId, discussion.id, reason)}
 					placeholder={t("harness.discussionReplyPlaceholder")}
 					onChange={onDraft}
 					onGrow={onGrow}
