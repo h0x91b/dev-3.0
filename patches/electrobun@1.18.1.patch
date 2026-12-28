@@ -2,7 +2,23 @@ diff --git a/dist/api/bun/core/Updater.ts b/dist/api/bun/core/Updater.ts
 index 39daf6d..449ef4d 100644
 --- a/dist/api/bun/core/Updater.ts
 +++ b/dist/api/bun/core/Updater.ts
-@@ -425,20 +425,23 @@ const Updater = {
+@@ -158,6 +158,15 @@
+ 	}
+ }
+ 
++/** zig-zstd takes a cut-off archive for a whole one; a whole tar ends in 1024 zero bytes, a cut one does not. */
++async function endsLikeWholeTar(path: string): Promise<boolean> {
++	const size = statSync(path).size;
++	if (size < 1024) return false;
++	// Not slice(-1024): on a Bun.file that is empty.
++	const tail = await Bun.file(path).slice(size - 1024, size).arrayBuffer();
++	return new Uint8Array(tail).every((byte) => byte === 0);
++}
++
+ const Updater = {
+ 	updateInfo: () => {
+ 		return updateInfo;
+@@ -425,20 +434,23 @@ const Updater = {
  				}
  
  				try {
@@ -38,7 +54,7 @@ index 39daf6d..449ef4d 100644
  						if (updateInfo) {
  							updateInfo.error =
  								stderr ||
-@@ -689,14 +692,16 @@ const Updater = {
+@@ -689,14 +701,16 @@ const Updater = {
  					emitStatus("error", updateInfo.error, { zstdPath });
  					console.error("zig-zstd not found:", zstdPath);
  				} else {
@@ -57,7 +73,7 @@ index 39daf6d..449ef4d 100644
  							"--no-timing",
  						],
  						{
-@@ -705,7 +710,7 @@ const Updater = {
+@@ -705,7 +719,7 @@ const Updater = {
  							stderr: "inherit",
  						},
  					);
@@ -66,9 +82,12 @@ index 39daf6d..449ef4d 100644
  						updateInfo.error = `zig-zstd failed with exit code ${decompressResult.exitCode}`;
  						emitStatus("error", updateInfo.error, {
  							zstdPath,
-@@ -716,6 +721,7 @@ const Updater = {
+@@ -716,6 +730,10 @@ const Updater = {
  							zstdPath,
  						});
++					} else if (!(await endsLikeWholeTar(partialTarPath))) {
++						updateInfo.error = "The downloaded update is cut off";
++						emitStatus("error", updateInfo.error, { zstdPath });
  					} else {
 +						renameSync(partialTarPath, latestTarPath);
  						emitStatus("decompressing", "Decompression complete");
