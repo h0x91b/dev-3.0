@@ -428,8 +428,8 @@ describe("the run's note in a coordinator's chat", () => {
 	it("allows the user's own words to settle a question", () => {
 		const text = questionNoteText({ open: [{ id: "q-1", question: "Which?" }], dismissed: [], settle: true });
 		expect(text).toContain("settle_question");
-		expect(text).not.toContain("no other message is");
-		expect(questionNoteText({ open: [{ id: "q-1", question: "Which?" }], dismissed: [] })).toContain("no other message is");
+		expect(text).not.toContain("never another message");
+		expect(questionNoteText({ open: [{ id: "q-1", question: "Which?" }], dismissed: [] })).toContain("never another message");
 	});
 
 	it("lists the open and the finished topics for a message of the user's, not for a run that only goes on", () => {

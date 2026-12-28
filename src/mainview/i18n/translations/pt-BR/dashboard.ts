@@ -260,6 +260,8 @@ const dashboard = {
 	"rateLimits.defaultSwitched": "{label} agora é o padrão para novas execuções",
 	"rateLimits.makeDefault": "Tornar {label} a conta padrão",
 	"rateLimits.used": "usado",
+	"rateLimits.expired": "desconhecido · reiniciou há {time}",
+	"rateLimits.expiredHint": "A janela reiniciou depois da última leitura e ninguém a mediu ainda. A próxima resposta desta assinatura fará isso.",
 	"rateLimits.percentUsed": "{percent}% usado",
 	"rateLimits.resetsIn": "renova em {time}",
 	"rateLimits.credits": "créditos: {balance}",

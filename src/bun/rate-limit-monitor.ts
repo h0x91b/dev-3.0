@@ -26,6 +26,7 @@ import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { loadAllAccountLimits, readAllAccountLimits } from "./harness/account-limits";
+import { defaultHarnessAccountsRoot, harnessSubscriptionKeys, readHarnessAccountIds, registeredHarnessAccountIds } from "./harness/accounts";
 import { CLAUDE_ARTIFACT_SKILL_OVERRIDES } from "../shared/artifacts-switch";
 import type { AgentRateLimitSnapshot, AgentRateLimitsReport, StatusLineSegmentMode } from "../shared/rate-limits";
 import {
@@ -51,13 +52,15 @@ import { readModelCatalog, readProviderKeys } from "./model-catalog-store";
 import { loadProjects, loadTasks, loadVirtualProjects } from "./data";
 import { TERMINAL_STATUSES, getTaskTitle } from "../shared/types";
 import type { Project, Task, TaskStatus } from "../shared/types";
+import { codexLoginKey } from "../shared/agent-accounts";
 import { type AccountsReading, readAccounts } from "./agent-accounts";
 import { ChangedFiles, eachOf, type FileFacts, filesIn } from "./changed-files";
-import { CLAUDE_PIN_DUMPS, claudeDumpFilePath, claudeLoginDigest, managedClaudeAccountIdForConfigDir } from "../shared/claude-config-dir";
+import { CLAUDE_PIN_DUMPS, claudeDumpFilePath, claudeLoginDigest, claudeSubscriptionKey, managedClaudeAccountIdForConfigDir } from "../shared/claude-config-dir";
 import { withClaudeMeasurements } from "../shared/claude-usage-evidence";
 import { DEV3_HOME } from "./paths";
 import { createLogger } from "./logger";
 import { traceJob } from "./stall-breadcrumbs";
+import { joinSubscriptionUsage, type LoginUsage, noteTerminalUsage, terminalUsage } from "./subscription-usage";
 import { loadSettings } from "./settings";
 
 const log = createLogger("rate-limit-monitor");
@@ -523,6 +526,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 	const now = Date.now();
 	if (!(await trackingEnabled())) {
 		cachedReport = null;
+		noteTerminalUsage([]);
 		return { snapshots: [], generatedAt: now };
 	}
 	const byAccount = new Map<string, AgentRateLimitSnapshot>();
@@ -531,13 +535,13 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 	const addSnapshot = (snapshot: AgentRateLimitSnapshot | null): void => {
 		if (!snapshot || !isRateLimitSnapshotRecent(snapshot, now)) return;
 		if (snapshot.source === "claude" && snapshot.accountId && !knownClaudeAccountIds.has(snapshot.accountId)) return;
-		snapshot = withElapsedResets(snapshot, now);
 		const key = rateLimitLoginKey(snapshot);
 		const existing = byAccount.get(key);
 		byAccount.set(key, existing ? combineLoginSnapshots(existing, snapshot, now) : snapshot);
 	};
 
-	(await readClaudeSnapshotsInOrder(RATE_LIMITS_DIR, knownClaudeAccountIds, accounts)).forEach(addSnapshot);
+	const claudeReadings = await readClaudeSnapshotsInOrder(RATE_LIMITS_DIR, knownClaudeAccountIds, accounts);
+	claudeReadings.forEach(addSnapshot);
 
 	for (const { path } of await filesIn(AGY_RATE_LIMITS_DIR, isJson)) addSnapshot(await agyDumps.read(path));
 
@@ -571,18 +575,19 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 		addSnapshot(cachedKimiSnapshots.get(p.id) ?? null);
 	}
 
-	const snapshots = [...byAccount.values()].sort(
-		(a, b) => SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source] || rateLimitActivityAt(b) - rateLimitActivityAt(a),
-	);
+	// Any age: a folder no terminal used lately can still be signed in to a subscription dev3 Agent uses.
+	const pinnedDirs = new Set(claudeReadings.flatMap(({ configDir }) => (configDir ? [configDir] : [])));
+	noteTerminalUsage(await terminalLogins(accounts, pinnedDirs, byAccount));
 	const sessions = await attachTaskIdentity(await readClaudeSessionDumps(CLAUDE_SESSION_STATS_DIR, now));
-	let dev3Agent: AgentRateLimitSnapshot[];
+	let own: AgentRateLimitSnapshot[];
+	const dev3Ids = await readHarnessAccountIds().catch(() => []);
 	let pushes: number;
 	do {
 		pushes = dev3AgentPushes;
-		dev3Agent = (await loadAllAccountLimits()).map((snapshot) => withElapsedResets(snapshot, now));
+		own = await loadAllAccountLimits();
 	} while (pushes !== dev3AgentPushes); // A push in between read newer limits than these.
 	const report: AgentRateLimitsReport = {
-		snapshots,
+		...joinedUsage(own, dev3Ids, now),
 		sessions,
 		usageProviders: usageProviders.map((p) => ({
 			id: p.id,
@@ -590,16 +595,52 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 			source: "kimi-code",
 			...(keys[p.id]?.trim() ? {} : { missingKey: true }),
 		})),
-		dev3Agent,
 		generatedAt: now,
 	};
 	cachedReport = report;
 	return report;
 }
 
-/** At any age: an account that is still signed in shows its last reading and how old it is. */
-function dev3AgentSnapshots(now: number): AgentRateLimitSnapshot[] {
-	return readAllAccountLimits().map((snapshot) => withElapsedResets(snapshot, now));
+/** Every terminal login with the subscription it spends, plus the readings of logins that are gone. */
+async function terminalLogins(accounts: AccountsReading, pinnedDirs: ReadonlySet<string>, byAccount: ReadonlyMap<string, AgentRateLimitSnapshot>): Promise<LoginUsage[]> {
+	const claude = async (dir: string, accountId: string | null, configDir?: string) => ({
+		login: { source: "claude" as const, accountId, ...(configDir ? { configDir } : {}) },
+		subscription: accountId && accounts.claudeApiIds.has(accountId) ? null : claudeSubscriptionKey(await accounts.identityIn(dir)),
+	});
+	const known = await Promise.all([
+		claude(homedir(), null),
+		...accounts.claudeDirs.map((dir) => claude(dir, basename(dir))),
+		...[...pinnedDirs].map((dir) => claude(dir, null, dir)),
+		...codexSessionRoots(accounts.codexDirs).map(async ({ home, accountId }) => ({ login: { source: "codex" as const, accountId }, subscription: codexLoginKey(await accounts.codexIdentityIn(home)) })),
+	]);
+	const left = new Map(byAccount);
+	const logins: LoginUsage[] = known.map((each) => {
+		const key = rateLimitLoginKey(each.login);
+		const own = left.get(key) ?? null;
+		left.delete(key);
+		return { ...each, own };
+	});
+	return [...logins, ...[...left.values()].map((own) => ({ login: own, subscription: null, own }))];
+}
+
+/** The terminal logins and dev3 Agent's accounts, each with the freshest figures of its subscription. `own`: dev3 Agent's readings, at any age. */
+function joinedUsage(own: AgentRateLimitSnapshot[], accountIds: readonly string[], now: number): Required<Pick<AgentRateLimitsReport, "snapshots" | "dev3Agent">> {
+	const root = defaultHarnessAccountsRoot();
+	const read = new Set(own.map((snapshot) => rateLimitLoginKey(snapshot)));
+	const dev3: LoginUsage[] = own.map((snapshot) => ({ login: snapshot, subscription: harnessSubscriptionKeys(root, snapshot.accountId!)[snapshot.providerId!] ?? null, own: snapshot }));
+	for (const accountId of accountIds) {
+		for (const [providerId, subscription] of Object.entries(harnessSubscriptionKeys(root, accountId))) {
+			const login = { source: providerId === "anthropic" ? "claude" as const : "codex" as const, accountId, providerId };
+			if (!read.has(rateLimitLoginKey(login))) dev3.push({ login, subscription, own: null });
+		}
+	}
+	const joined = joinSubscriptionUsage([...terminalUsage(), ...dev3], now).map((snapshot) => withElapsedResets(snapshot, now));
+	const mine = new Set(dev3.map(({ login }) => rateLimitLoginKey(login)));
+	const isDev3 = (snapshot: AgentRateLimitSnapshot) => mine.has(rateLimitLoginKey(snapshot));
+	return {
+		snapshots: joined.filter((snapshot) => !isDev3(snapshot)).sort((a, b) => SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source] || rateLimitActivityAt(b) - rateLimitActivityAt(a)),
+		dev3Agent: joined.filter(isDev3),
+	};
 }
 
 let dev3AgentPushes = 0;
@@ -608,7 +649,7 @@ let dev3AgentPushes = 0;
 export function pushDev3AgentLimits(): void {
 	dev3AgentPushes++;
 	if (!cachedReport || !pushMessageFn) return;
-	const report = { ...cachedReport, dev3Agent: dev3AgentSnapshots(Date.now()) };
+	const report = { ...cachedReport, ...joinedUsage(readAllAccountLimits(), registeredHarnessAccountIds(), Date.now()) };
 	const key = reportKey(report);
 	if (key === reportKey(cachedReport)) return;
 	cachedReport = report;
@@ -621,7 +662,7 @@ function reportKey(report: AgentRateLimitsReport): string {
 	return [...report.snapshots, ...(report.dev3Agent ?? [])]
 		.map(
 			(s) =>
-				`${rateLimitLoginKey(s)}:${s.capturedAt}:${s.activeAt ?? ""}:${s.windows.map((w) => `${w.id}=${w.usedPercent}@${w.resetsAt}`).join(",")}:${s.creditsBalance}:${s.monthlyCredits ? `${s.monthlyCredits.used}/${s.monthlyCredits.limit}@${s.monthlyCredits.resetsAt}` : ""}:${s.spendLimit ? `${s.spendLimit.usedUsd}/${s.spendLimit.limitUsd}/${s.spendLimit.period}` : ""}`,
+				`${rateLimitLoginKey(s)}:${s.capturedAt}:${s.activeAt ?? ""}:${s.windows.map((w) => `${w.id}=${w.expired ? "?" : w.usedPercent}@${w.resetsAt}@${w.measuredAt ?? ""}`).join(",")}:${s.creditsBalance}:${s.monthlyCredits ? `${s.monthlyCredits.used}/${s.monthlyCredits.limit}@${s.monthlyCredits.resetsAt}` : ""}:${s.spendLimit ? `${s.spendLimit.usedUsd}/${s.spendLimit.limitUsd}/${s.spendLimit.period}` : ""}`,
 		)
 		.join("|")
 		.concat(
@@ -666,6 +707,7 @@ export function stopRateLimitMonitor(): void {
 	pushMessageFn = null;
 	lastPushedKey = "";
 	cachedReport = null;
+	noteTerminalUsage([]);
 	cachedCodexLiveSnapshots.clear();
 	codexLiveAttemptedAt.clear();
 	codexLiveRequests.clear();

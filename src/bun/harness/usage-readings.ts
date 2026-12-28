@@ -1,6 +1,7 @@
 /**
  * The last limits each dev3 account's own subscriptions reported, one file per account dir, so they go with the account.
- * Read off the replies of that account's turns only: nothing is asked of a provider, and no terminal agent's data is used.
+ * Read off the replies of that account's turns only: nothing is asked of a provider, and no terminal agent's data is stored here.
+ * A decision reads `subscriptionReading`, which adds what a terminal agent learned of the very same subscription.
  */
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -9,7 +10,8 @@ import { isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { type HarnessUsageReading, mergeUsageWindows, parseUsageWindows, spentUntil } from "../../shared/harness-usage";
 import { createLogger } from "../logger";
 import { traceBlocking } from "../stall-breadcrumbs";
-import { defaultHarnessAccountsRoot, harnessAccountDir, isRegisteredHarnessAccount, readHarnessSignIns } from "./accounts";
+import { withTerminalUsage } from "../subscription-usage";
+import { defaultHarnessAccountsRoot, harnessAccountDir, harnessSubscriptionKeys, isRegisteredHarnessAccount, readHarnessSignIns } from "./accounts";
 import type { HarnessEvent } from "./protocol";
 
 const log = createLogger("harness-usage");
@@ -63,6 +65,11 @@ function orNothing<T>(text: () => string, parse: (text: string) => Record<string
 
 export function readUsageReadings(accountId: string, root: string = defaultHarnessAccountsRoot()): Readings {
 	return orNothing(() => readFileSync(fileOf(accountId, root), "utf8"), parseReadings);
+}
+
+/** The freshest known limits of the subscription behind a sign-in, from this account's replies or a terminal agent on the same one. */
+export function subscriptionReading(accountId: string, provider: string, now: number = Date.now(), root: string = defaultHarnessAccountsRoot()): HarnessUsageReading | null {
+	return withTerminalUsage(readUsageReadings(accountId, root)[provider] ?? null, provider, harnessSubscriptionKeys(root, accountId)[provider], now);
 }
 
 /** Subscriptions that answered and never named a limit, as some ChatGPT plans do, with the time of that answer. */
@@ -182,7 +189,7 @@ export function _resetUsageReadings(): void {
 
 /** Until when a subscription is known to be out, by its last reading or a refusal; null when nothing says so. */
 export function harnessAccountSpentUntil(accountId: string, provider: string, now: number = Date.now()): number | null {
-	const known = readUsageReadings(accountId)[provider];
+	const known = subscriptionReading(accountId, provider, now);
 	const until = Math.max((known && spentUntil(known, now)) ?? 0, harnessAccountRefusedUntil(accountId, provider, now) ?? 0);
 	return until || null;
 }

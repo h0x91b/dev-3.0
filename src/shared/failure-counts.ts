@@ -26,7 +26,7 @@ export type ToolFailure = (typeof TOOL_FAILURES)[number];
 /** The kinds of text dev3 puts into a chat by itself. */
 export const ADDED_TEXTS = [
 	"meter", "response-style", "level-note", "question-note", "subagent-kinds", "watch-digest", "skills", "tools-gone", "approval", "images-left-out",
-	"go-on", "handoff", "discussion-removed", "peer-message", "notice", "vent-reminder",
+	"go-on", "handoff", "discussion-removed", "peer-message", "notice", "vent-reminder", "rules-on-time",
 	"section-addendum", "section-rules", "section-tools", "section-skills", "section-project-context", "section-progress", "section-profile", "section-notes", "section-other",
 ] as const;
 export type AddedText = (typeof ADDED_TEXTS)[number];

@@ -158,11 +158,27 @@ export function UsageBar({ percent, className }: { percent: number; className: s
 	);
 }
 
+/** The track of a window nobody measured since it reset: no fill, and no solid empty bar that would read as 0%. */
+export function UnknownUsageBar({ className }: { className: string }) {
+	return <span aria-hidden="true" className={`block h-0 border-t border-dashed border-fg/30 ${className}`} />;
+}
+
+/** In place of "x% used" for a window that has reset since it was measured. */
+export function ExpiredReading({ resetsAt, now }: { resetsAt: number | null; now: number }) {
+	const t = useT();
+	return (
+		<span className="text-fg-3" title={t("rateLimits.expiredHint")}>
+			{t("rateLimits.expired", { time: formatAge(Math.max(0, now - (resetsAt ?? now))) })}
+		</span>
+	);
+}
+
 /** One mini bar per window, stacked, each filled to its own usage; `null` is an unlimited account's full bar. */
 export function LimitMiniBars({ windows }: { windows: (RateLimitWindow | null)[] }) {
 	return (
 		<span aria-hidden="true" className="flex w-7 shrink-0 flex-col gap-[0.0625rem]">
 			{windows.map((w) => {
+				if (w?.expired) return <span key={w.id} className={`block w-full border-t border-dashed border-fg/30 ${windows.length > 1 ? "h-[0.125rem]" : "h-[0.1875rem]"}`} />;
 				const percent = w ? Math.round(w.usedPercent) : 100;
 				const clamped = Math.max(0, Math.min(100, percent));
 				return (
@@ -193,6 +209,7 @@ export function WindowBarRow({
 	usedPercent,
 	resetsAt,
 	now,
+	expired,
 	detail,
 	trailing,
 }: {
@@ -200,6 +217,7 @@ export function WindowBarRow({
 	usedPercent: number;
 	resetsAt: number | null;
 	now: number;
+	expired?: boolean;
 	detail?: string;
 	/** Rides the last line of a card (capture age), instead of its own line. */
 	trailing?: ReactNode;
@@ -213,10 +231,16 @@ export function WindowBarRow({
 			    drops under the bar, right-aligned, when it cannot share the line with label and bar. */}
 			<div className="flex flex-wrap items-center gap-x-1.5 gap-y-[0.125rem]">
 				<span className="min-w-[1.5rem] shrink-0 font-medium tabular-nums text-fg-3">{label}</span>
-				<UsageBar percent={usedPercent} className="h-1 min-w-[3rem] flex-1" />
+				{expired ? <UnknownUsageBar className="min-w-[3rem] flex-1" /> : <UsageBar percent={usedPercent} className="h-1 min-w-[3rem] flex-1" />}
 				<span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
-					<span className={`font-semibold ${severityText(percent)}`}>{t("rateLimits.percentUsed", { percent })}</span>
-					{reset && <span className="text-fg-3"> · {t("rateLimits.resetsIn", { time: reset })}</span>}
+					{expired ? (
+						<ExpiredReading resetsAt={resetsAt} now={now} />
+					) : (
+						<>
+							<span className={`font-semibold ${severityText(percent)}`}>{t("rateLimits.percentUsed", { percent })}</span>
+							{reset && <span className="text-fg-3"> · {t("rateLimits.resetsIn", { time: reset })}</span>}
+						</>
+					)}
 					{trailing}
 				</span>
 			</div>
@@ -292,10 +316,10 @@ export function AccountLimitsCompact({ snap, now }: { snap: AgentRateLimitSnapsh
 				return (
 					<span key={win.id} className="flex items-center gap-1.5 whitespace-nowrap">
 						<span className="font-medium text-fg-3">{labelOf(win)}</span>
-						<UsageBar percent={win.usedPercent} className="h-1 w-10" />
+						{win.expired ? <UnknownUsageBar className="w-10" /> : <UsageBar percent={win.usedPercent} className="h-1 w-10" />}
 						<span>
-							<span className={`font-semibold ${severityText(percent)}`}>{t("rateLimits.percentUsed", { percent })}</span>
-							{index === snap.windows.length - 1 && <CapturedAgeSuffix capturedAt={snap.capturedAt} now={now} />}
+							{win.expired ? <ExpiredReading resetsAt={win.resetsAt} now={now} /> : <span className={`font-semibold ${severityText(percent)}`}>{t("rateLimits.percentUsed", { percent })}</span>}
+							{!win.expired && index === snap.windows.length - 1 && <CapturedAgeSuffix capturedAt={snap.capturedAt} now={now} />}
 						</span>
 					</span>
 				);
@@ -374,6 +398,7 @@ export function AccountQuotaLines({ snap, now }: { snap: AgentRateLimitSnapshot;
 					detail={win.id === "spend_limit" ? (spendDetail(snap.spendLimit) ?? undefined) : undefined}
 					usedPercent={win.usedPercent}
 					resetsAt={win.resetsAt}
+					expired={win.expired}
 					now={now}
 					trailing={captured[index] != null ? <CapturedAgeSuffix capturedAt={captured[index]} now={now} /> : undefined}
 				/>
@@ -436,8 +461,10 @@ export function CapturedAgeSuffix({ capturedAt, now }: { capturedAt: number; now
  * window kept from an older one must not borrow the newer age: then every line shows its own.
  */
 export function windowCaptureTimes(snap: AgentRateLimitSnapshot, windows: RateLimitWindow[]): Array<number | null> {
-	const mixed = windows.some((w) => w.measuredAt != null && snap.capturedAt - w.measuredAt > STALE_AFTER_MS);
-	return windows.map((w, index) => (mixed ? (w.measuredAt ?? snap.capturedAt) : index === windows.length - 1 ? snap.capturedAt : null));
+	// A window that has reset says since when nothing is known; the age of its old figure would only confuse.
+	const known = windows.filter((w) => !w.expired);
+	const mixed = known.some((w) => w.measuredAt != null && Math.abs(snap.capturedAt - w.measuredAt) > STALE_AFTER_MS);
+	return windows.map((w) => (w.expired ? null : mixed ? (w.measuredAt ?? snap.capturedAt) : w === known[known.length - 1] ? snap.capturedAt : null));
 }
 
 /** Compact age like "12m" or "3h" for the staleness note. */

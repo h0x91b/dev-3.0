@@ -33,7 +33,8 @@ const keys = (id: string) => paletteShortcutKeys(id, isMac(), isRemote());
 /**
  * The media viewer's annotation strip: on/off, the marker tools and the comments
  * aside, docked between the viewer chrome and the stage so none of it reads as
- * part of the picture. The strip tints while annotating; the stage draws its own ring.
+ * part of the picture. Labels go by the strip's own width, which the open comments narrow; on a phone the line
+ * widths and undo take a second row. The strip tints while annotating; the stage draws its own ring.
  */
 export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, model = false, comments, stroke, onUndo }: MediaAnnotateBarProps) {
 	const t = useT();
@@ -55,7 +56,7 @@ export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, 
 			aria-label={t("imageViewer.annotateBar")}
 			data-testid="annotate-bar"
 			data-annotate={on ? "on" : "off"}
-			className={`flex h-11 flex-shrink-0 items-center gap-3 border-b border-edge px-3 transition-colors ${EASE} ${on ? "bg-accent/10" : "bg-raised"}`}
+			className={`flex min-h-11 flex-shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-edge px-3 py-1 transition-colors [container-type:inline-size] ${EASE} ${on ? "bg-accent/10" : "bg-raised"}`}
 		>
 			<Tooltip content={t("imageViewer.annotate")} kbd={toggleKeys || undefined} placement="bottom">
 				<button
@@ -70,7 +71,7 @@ export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, 
 					<span aria-hidden="true" className={`relative h-[18px] w-8 flex-shrink-0 rounded-full transition-colors ${EASE} ${on ? "bg-accent" : "bg-base ring-1 ring-inset ring-edge-active"}`}>
 						<span className={`absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${EASE} ${on ? "translate-x-3.5" : ""}`} />
 					</span>
-					<span>{t("imageViewer.annotate")}</span>
+					<span className="[@container(max-width:33rem)]:sr-only">{t("imageViewer.annotate")}</span>
 				</button>
 			</Tooltip>
 			<div role="group" aria-label={t("imageViewer.markerTools")} data-testid="marker-tools" className="flex flex-shrink-0 items-center gap-0.5 rounded-lg border border-edge bg-base p-0.5">
@@ -93,7 +94,7 @@ export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, 
 								}`}
 							>
 								<ToolGlyph kind={kind} />
-								<span className="hidden xl:inline">{label}</span>
+								<span className="hidden [@container(min-width:60rem)]:inline">{label}</span>
 							</button>
 						</Tooltip>
 					);
@@ -101,7 +102,7 @@ export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, 
 			</div>
 			{tool === "freehand" && (
 				<Tooltip content={t("imageViewer.strokeWidth")} kbd={widthKeys || undefined} placement="bottom">
-					<div role="radiogroup" aria-label={t("imageViewer.strokeWidth")} data-testid="stroke-widths" className="flex flex-shrink-0 items-center gap-0.5 rounded-lg border border-edge bg-base p-0.5">
+					<div role="radiogroup" aria-label={t("imageViewer.strokeWidth")} data-testid="stroke-widths" className="[@container(max-width:31rem)]:order-last flex flex-shrink-0 items-center gap-0.5 rounded-lg border border-edge bg-base p-0.5">
 						{FREEHAND_WIDTH_ORDER.map((width) => {
 							const active = stroke.width === width;
 							return (
@@ -134,13 +135,17 @@ export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, 
 						aria-keyshortcuts={undoKeys ? undoKeys.toLowerCase() : undefined}
 						data-testid="marker-undo"
 						onClick={onUndo}
-						className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-fg-2 outline-none transition-[background-color,color,transform] ${EASE} hover:bg-raised-hover hover:text-fg active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-accent`}
+						className={`[@container(max-width:31rem)]:order-last flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-fg-2 outline-none transition-[background-color,color,transform] ${EASE} hover:bg-raised-hover hover:text-fg active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-accent`}
 					>
 						<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{"\uf0e2"}</span>
 					</button>
 				</Tooltip>
 			)}
-			<p aria-live="polite" data-testid="annotate-hint" className="hidden min-w-0 flex-1 truncate text-xs text-fg-3 md:block">{hint}</p>
+			{/* Whole or not at all: a hint too long for what is left wraps under the clipped edge, in any language. */}
+			<div className="flex h-8 min-w-0 flex-1 flex-wrap overflow-hidden">
+				<span aria-hidden="true" className="h-full w-0" />
+				<p aria-live="polite" data-testid="annotate-hint" className="flex h-full items-center whitespace-nowrap text-xs text-fg-3">{hint}</p>
+			</div>
 			<button
 				type="button"
 				aria-pressed={comments.open}
@@ -151,7 +156,7 @@ export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, 
 				}`}
 			>
 				<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{"\uf075"}</span>
-				<span className="max-sm:sr-only">{t("imageViewer.comments")}</span>
+				<span className="[@container(max-width:42rem)]:sr-only">{t("imageViewer.comments")}</span>
 				{comments.count > 0 && (
 					<span data-testid="image-viewer-comment-count" className="min-w-5 rounded-full bg-base px-1.5 py-0.5 text-center font-mono text-micro leading-none tabular-nums text-fg-2">{comments.count}</span>
 				)}

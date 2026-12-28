@@ -280,6 +280,8 @@ const dashboard = {
 	"rateLimits.defaultSwitched": "{label} теперь аккаунт по умолчанию для новых запусков",
 	"rateLimits.makeDefault": "Сделать {label} аккаунтом по умолчанию",
 	"rateLimits.used": "использовано",
+	"rateLimits.expired": "неизвестно · сброс {time} назад",
+	"rateLimits.expiredHint": "После последнего измерения окно сбросилось, и новых данных ещё нет. Они придут со следующим ответом по этой подписке.",
 	"rateLimits.percentUsed": "{percent}% использовано",
 	"rateLimits.resetsIn": "сброс через {time}",
 	"rateLimits.credits": "кредиты: {balance}",

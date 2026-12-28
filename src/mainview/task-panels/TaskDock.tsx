@@ -116,7 +116,7 @@ export function dev3DockWidth(chosen: number | null, total: number): number {
 export default function TaskDock({ taskId, covered, canDock, task, dev3 = false, paneWidth = 0, explorerWidth = 0 }: TaskDockProps) {
 	const t = useT();
 	const dock = useTaskDock(taskId);
-	const hidden = useTaskDockHidden();
+	const hidden = useTaskDockHidden(taskId);
 	const side = useTaskDockSide();
 	const left = side === "left";
 	const taken = dev3 ? explorerWidth : 0;

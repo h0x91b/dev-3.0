@@ -1,5 +1,7 @@
 # Hold agent messages behind open prompts
 
+> Superseded in part on 2026-12-28 by `decisions/2026/12/28/held-user-messages-come-back-as-drafts.md`: what the user wrote now has a copy on disk and comes back as a draft.
+
 > Superseded in part on 2026-12-22 by `decisions/2026/12/22/peer-messages-through-the-claude-mod.md`: a Claude session launched with dev3's mod gets peer messages through it, not by this path. Other sessions are unchanged.
 
 ## Context

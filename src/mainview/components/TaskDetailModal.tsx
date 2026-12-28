@@ -36,6 +36,7 @@ import { removeImagePath } from "../utils/imageAttachments";
 import { PlayIcon } from "./TaskIcons";
 import { isTouchPrimary, modifierLabel } from "../utils/platform";
 import { setTaskPriority } from "../utils/setTaskPriority";
+import { forgetUnsentEdit, hasUnsentEdit, openUnsentEdit, type UnsentEdit, useUnsentEdit } from "../unsent-edits";
 
 interface TaskDetailModalProps {
 	task: Task;
@@ -63,6 +64,8 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 	const isArchived = task.status === "completed" || task.status === "cancelled";
 	const [isEditing, setIsEditing] = useState(false);
 	const [editValue, setEditValue] = useState(task.description);
+	const [edit, setEdit] = useState<UnsentEdit<string> | null>(null);
+	useUnsentEdit(isEditing ? edit : null, editValue, task.description);
 	const [focusNoteId, setFocusNoteId] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [statusMenuOpen, setStatusMenuOpen] = useState(false);
@@ -89,7 +92,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 		} else if (isRenaming) {
 			setIsRenaming(false);
 		} else if (isEditing) {
-			setIsEditing(false);
+			stopEditing();
 		} else {
 			onClose();
 		}
@@ -109,9 +112,23 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 	function handleStartEdit() {
 		// A finished task just put back in To Do may still lack its description: saving would replace the real one.
 		if (task.cardOnly) return;
-		setEditValue(task.description);
+		const next = openUnsentEdit(task.id, "description", task.description);
+		setEdit(next);
+		setEditValue(next.left ?? task.description);
 		setIsEditing(true);
 	}
+
+	/** Saved or cancelled: nothing of this edit comes back. */
+	function stopEditing() {
+		forgetUnsentEdit(edit);
+		setIsEditing(false);
+	}
+
+	// An edit cut off by a restart opens by itself: nobody remembers which task it was in.
+	const canEdit = isTodo && !task.cardOnly;
+	useEffect(() => {
+		if (canEdit && hasUnsentEdit(task.id, "description", task.description)) handleStartEdit();
+	}, [task.id, canEdit]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	// Insert an uploaded/pasted path into the edit textarea at the caret, mirroring
 	// CreateTaskModal so editing a todo task supports drag-drop and paste image upload.
@@ -151,7 +168,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 	async function handleSave(): Promise<Task | null> {
 		const trimmed = editValue.trim();
 		if (!trimmed || trimmed === task.description) {
-			setIsEditing(false);
+			stopEditing();
 			return task;
 		}
 		setSaving(true);
@@ -163,7 +180,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 			});
 			dispatch({ type: "updateTask", task: updated });
 			trackEvent("task_edited");
-			setIsEditing(false);
+			stopEditing();
 			return updated;
 		} catch (err) {
 			toast.error(t("task.failedEdit", { error: String(err) }), { taskId: task.id });
@@ -246,7 +263,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 	function handleEditKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
 		if (e.key === "Escape") {
 			e.preventDefault();
-			setIsEditing(false);
+			stopEditing();
 		} else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 			e.preventDefault();
 			handleSave();
@@ -620,7 +637,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 									</span>
 									{touch && (
 										<button
-											onClick={() => setIsEditing(false)}
+											onClick={() => stopEditing()}
 											className="ml-auto text-xs px-2.5 py-1 rounded-lg text-fg-2 hover:bg-fg/8 transition-colors"
 											disabled={saving}
 										>

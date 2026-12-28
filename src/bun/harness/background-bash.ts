@@ -37,8 +37,8 @@ const DESCRIPTION = " With background: true it returns a handle at once and goes
 const MOVES = " A call that takes over 2 minutes moves to the background by itself.";
 
 const GUIDELINES = [
-	"Run a server, a watcher or anything long with bash background: true, never with nohup or &. Its end wakes you: never sleep or poll for it. If nothing is left to do until then, say what runs and end your turn: your task stays in progress until then. For what never ends by itself (a server, a watcher) add service: true: nobody waits for its end. Give a finite job that may run over 2 hours, or 30 minutes without output, a generous timeout of its own: that keeps your task in progress for it.",
-	`Use ${BACKGROUND_COMMAND_TOOL} to see a background command's output so far or to stop it; stop a server once nobody needs it.`,
+	"Run a server, a watcher or anything long with bash background: true, never with nohup or &. Its end wakes you: never sleep or poll for it. Nothing left to do until then: say what runs and end your turn; your task stays in progress. Add service: true for what never ends by itself. Give a job that may run over 2 hours, or 30 minutes without output, a generous timeout of its own.",
+	`Stop a server with ${BACKGROUND_COMMAND_TOOL} once nobody needs it.`,
 ];
 
 const plainEnv = (env: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined));
@@ -166,7 +166,7 @@ export function hostBash(pi: PiModule, cwd: string, options: BashOptions, host: 
 		...bash,
 		description: `${bash.description}${DESCRIPTION}${MOVES}`,
 		promptGuidelines,
-		parameters: { ...parameters, properties: { ...parameters.properties, background: { type: "boolean", description: "true: run it in the background and return at once" }, service: { type: "boolean", description: "true, with background: a server or a watcher, which never ends by itself, so your task does not wait for it" } } } as never,
+		parameters: { ...parameters, properties: { ...parameters.properties, background: { type: "boolean", description: "true: run it in the background" }, service: { type: "boolean", description: "true, with background: it never ends by itself" } } } as never,
 		execute,
 	} as BashTool;
 }
@@ -180,7 +180,7 @@ export function backgroundExtension(host: HarnessCommandHost): ExtensionFactory 
 			description: "Read the output so far of a background bash command, or stop it. Without a handle: list the running ones.",
 			parameters: {
 				type: "object",
-				properties: { handle: { type: "string", description: "The command's handle (cmd-…)" }, stop: { type: "boolean", description: "true: stop it and return the end of its output" }, service: { type: "boolean", description: "true: it is a server or a watcher, so your task does not wait for its end" } },
+				properties: { handle: { type: "string", description: "The command's handle (cmd-…)" }, stop: { type: "boolean", description: "true: stop it and return the end of its output" }, service: { type: "boolean", description: "true: it never ends by itself" } },
 				additionalProperties: false,
 			} as never,
 			async execute(toolCallId: string, { handle, stop, service }: { handle?: string; stop?: boolean; service?: boolean }) {

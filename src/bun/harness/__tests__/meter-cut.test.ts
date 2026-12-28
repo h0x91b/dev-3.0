@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CallCount } from "../context-projection";
 import { METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, STAMP_ENTRY_TYPE } from "../meter";
 import { type CutEntry, editedSinceRequest } from "../meter-cut";
@@ -10,14 +10,14 @@ const isStamp = (entry: CutEntry) => (entry as { customType?: string }).customTy
 /** A session driven through the real meter handler, one request at a time. `stamps: false`: a build from before them. */
 function session() {
 	const branch: CutEntry[] = [];
-	let clock = 0;
+	let clock = Date.now() - 60_000;
 	let handler: Handler = async () => ({ messages: [] });
 	const stamp = async (at: readonly unknown[], call?: CallCount) => {
-		branch.push({ id: `s${branch.length}`, type: "custom", customType: STAMP_ENTRY_TYPE, data: meterStamp(at, Date.parse("2026-12-22T09:00:00") + ++clock * 1_000, 0, undefined, call) } as unknown as CutEntry);
+		branch.push({ id: `s${branch.length}`, type: "custom", customType: STAMP_ENTRY_TYPE, data: meterStamp(at, ++clock, 0, undefined, call) } as unknown as CutEntry);
 	};
 	const limits = () => ({ soft: 0.8, compactsAt: null });
 	meterExtension({ subscriptions: () => new Set(), limits, before: limits, stamp })({ on: (_: string, fn: Handler) => (handler = fn), getAllTools: () => [] } as never);
-	const push = (id: string, message: Record<string, unknown>) => (branch.push({ id, type: "message", message: { ...message, timestamp: ++clock } } as CutEntry), self);
+	const push = (id: string, message: Record<string, unknown>) => (branch.push({ id, type: "message", message: { timestamp: ++clock, ...message } } as CutEntry), self);
 	/** pi's projection: what a compaction kept, each entry as its newest edit leaves it. */
 	const context = () => {
 		const compaction = branch.filter((entry) => entry.type === "compaction").pop();
@@ -32,10 +32,10 @@ function session() {
 		branch,
 		user: (id: string, content = id) => push(id, { role: "user", content }),
 		result: (id: string, content = `${id} output`) => push(id, { role: "toolResult", content }),
-		reply: (id: string, extra: Record<string, unknown> = {}) => push(id, { role: "assistant", content: [{ type: "text", text: id }], provider: "p", model: "m", usage: { totalTokens: 1_000 }, ...extra }),
+		reply: (id: string, extra: Record<string, unknown> = {}) => push(id, { role: "assistant", content: [{ type: "text", text: id }], provider: "p", model: "claude-opus-5-6", usage: { totalTokens: 1_000 }, ...extra }),
 		edit: (targetId: string, content: string | null) => (branch.push({ id: `x${branch.length}`, type: "context_edit", targetId, replacement: content === null ? null : { content } }), self),
 		compact: (firstKeptEntryId: string) => (branch.push({ id: `k${branch.length}`, type: "compaction", firstKeptEntryId }), self),
-		request: async () => (await handler({ messages: context() }, { model: { provider: "p", id: "m", contextWindow: 100_000 }, sessionManager: { getBranch: () => [...branch] } })).messages,
+		request: async (id = "claude-opus-5-6") => (await handler({ messages: context() }, { model: { provider: "p", id, contextWindow: 100_000 }, sessionManager: { getBranch: () => [...branch] } })).messages,
 		/** One step: the request, its reply, that reply's result. */
 		step: async (n: number) => {
 			const sent = await self.request();
@@ -80,5 +80,25 @@ describe("which old meter lines a request leaves out", () => {
 		const retried = await self.request();
 		expect(bytes(retried).slice(0, -1)).toEqual(bytes(failed).slice(0, -1));
 		expect(self.stamps().filter((stamp) => stamp.cut)).toHaveLength(1);
+	});
+
+	it("takes every old line out after a pause that outlived the cache, for good, and never from a model that would lose its thinking", async () => {
+		const lines = (messages: Sent[]) => shape(messages).filter((part) => part === "|").length;
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const [self, gpt, warmed] = [await worked(), await worked(), await worked()];
+			vi.setSystemTime(Date.now() + 2 * 24 * 60 * 60_000);
+			expect(lines(await gpt.request("gpt-6.2"))).toBe(5);
+			warmed.branch.push({ id: "w", type: "usage", kind: "cache_warm", timestamp: new Date().toISOString() } as unknown as CutEntry);
+			expect(lines(await warmed.request())).toBe(5);
+			const first = await self.request();
+			expect(lines(first)).toBe(1);
+			self.reply("a5", { timestamp: Date.now() }).result("r5");
+			const next = await self.request();
+			expect(lines(next)).toBe(2);
+			expect(bytes(next).slice(0, first.length)).toEqual(bytes(first));
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

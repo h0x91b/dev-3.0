@@ -140,4 +140,17 @@ describe("startRendererHeartbeat", () => {
 		document.dispatchEvent(new Event("visibilitychange"));
 		expect(heartbeat).not.toHaveBeenCalled();
 	});
+
+	// The beat after the goodbye kept a closed page alive for minutes, and its unsent text was not offered again.
+	it("sends nothing after its goodbye, until the browser brings the page back", () => {
+		stop = startRendererHeartbeat("win-a");
+		window.dispatchEvent(new Event("pagehide"));
+		heartbeat.mockClear();
+		setVisibility("hidden");
+		document.dispatchEvent(new Event("visibilitychange"));
+		vi.advanceTimersByTime(10_000);
+		expect(heartbeat).not.toHaveBeenCalled();
+		window.dispatchEvent(new Event("pageshow"));
+		expect(heartbeat).toHaveBeenCalledTimes(1);
+	});
 });

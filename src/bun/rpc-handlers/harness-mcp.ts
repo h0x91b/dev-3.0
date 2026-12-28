@@ -1,5 +1,5 @@
 /**
- * Settings → Extensions → MCP servers (dev3 Agent chats). Adding, importing and approving decide what runs on this
+ * Settings → Agents → dev3 Agent → MCP servers. Adding, importing and approving decide what runs on this
  * computer, so like installing an extension they are desktop only (D12). A remote session may switch a server off,
  * remove it, or test one already approved: no more than a chat turn it can start does.
  * `decisions/2026/12/21/harness-mcp-servers.md`.

@@ -10,6 +10,8 @@ import AutomationAgentField, { automationChoiceOf, automationChoiceReady } from 
 import HelpSpot from "./HelpSpot";
 import Select from "./Select";
 import { useFocusTrap } from "../utils/useFocusTrap";
+import { NEW_TASK_OWNER } from "../../shared/unsent-text";
+import { forgetUnsentEdit, openUnsentEdit, useUnsentEdit } from "../unsent-edits";
 
 interface AutomationEditModalProps {
 	project: Project;
@@ -84,7 +86,7 @@ function weekdayLabels(locale: string, weekStart: number): Array<{ dow: number; 
 	}));
 }
 
-function AutomationEditModal({ project, automation, onClose, onSaved }: AutomationEditModalProps) {
+function AutomationEditModal({ project, automation, onClose: closeForm, onSaved }: AutomationEditModalProps) {
 	const t = useT();
 	const [locale] = useLocale();
 	const trapRef = useFocusTrap<HTMLDivElement>();
@@ -99,8 +101,15 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 		}
 	}, [automation]);
 
-	const [name, setName] = useState(automation?.name ?? "");
-	const [prompt, setPrompt] = useState(automation?.prompt ?? "");
+	const [savedWords] = useState(() => ({ name: automation?.name ?? "", prompt: automation?.prompt ?? "" }));
+	const [edit] = useState(() => openUnsentEdit(NEW_TASK_OWNER, `automation:${project.id}:${automation?.id ?? "new"}`, savedWords));
+	const [name, setName] = useState((edit.left ?? savedWords).name);
+	const [prompt, setPrompt] = useState((edit.left ?? savedWords).prompt);
+	useUnsentEdit(edit, { name, prompt }, savedWords);
+	const onClose = () => {
+		forgetUnsentEdit(edit);
+		closeForm();
+	};
 	const [mode, setMode] = useState<ScheduleMode>(parsedSpec ? scheduleModeFor(parsedSpec) : "daily");
 	const [time, setTime] = useState(parsedSpec && parsedSpec.byHour.length === 1 ? `${pad2(parsedSpec.byHour[0])}:${pad2(parsedSpec.byMinute[0] ?? 0)}` : "09:00");
 	// FREQ=WEEKLY carries the chosen weekdays; FREQ=DAILY (or a fresh draft) means every day.

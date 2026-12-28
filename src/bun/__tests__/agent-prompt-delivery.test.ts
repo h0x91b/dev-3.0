@@ -144,9 +144,10 @@ describe("deliverAgentPrompt — a hand-off into a pane showing a prompt (#2342)
 	it("holds a tmux hand-off behind the prompt instead of typing it, and says so", async () => {
 		openPrompt("%1");
 		vi.mocked(holdMessageForPane).mockResolvedValue(HELD_BEHIND_PROMPT);
-		await expect(deliverAgentPrompt(task(), "create the PR")).resolves.toEqual(HELD_BEHIND_PROMPT);
+		const fate = { lost: () => {} };
+		await expect(deliverAgentPrompt(task(), "create the PR", { kind: "agent" }, { fate })).resolves.toEqual(HELD_BEHIND_PROMPT);
 		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
-		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: TASK_ID }), "%1", "create the PR", undefined);
+		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: TASK_ID }), "%1", "create the PR", undefined, undefined, undefined, fate);
 		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ taskId: TASK_ID, messageKey: "kanban.handoffHeldBehindPrompt" }));
 	});
 

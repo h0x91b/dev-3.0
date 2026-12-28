@@ -22,6 +22,8 @@ export interface SignInProfile {
 	checkedAt?: number;
 	/** Hash of the subject it is about, where the sign-in's token names one: another person's token never gets it. */
 	subject?: string;
+	/** Digest of the person and the organization (`claudeSubscriptionKey`): the same subscription in a terminal has the same one. */
+	subscription?: string | null;
 }
 
 type Profiles = Record<string, SignInProfile>;
@@ -42,12 +44,13 @@ function storedTeam(value: unknown): SignInTeam | null {
 export function readProfiles(agentDir: string): Profiles {
 	const profiles: Profiles = {};
 	try {
-		const { emails, teams, plans, checked, subjects } = record(JSON.parse(readFileSync(profileFile(agentDir), "utf8")));
+		const { emails, teams, plans, checked, subjects, subscriptions } = record(JSON.parse(readFileSync(profileFile(agentDir), "utf8")));
 		for (const [provider, email] of Object.entries(record(emails))) if (typeof email === "string" && email.includes("@")) profiles[provider] = { email };
 		for (const [provider, team] of Object.entries(record(teams))) profiles[provider] = { ...profiles[provider], team: storedTeam(team) };
 		for (const [provider, plan] of Object.entries(record(plans))) profiles[provider] = { ...profiles[provider], planLabel: typeof plan === "string" && plan ? plan : null };
 		for (const [provider, at] of Object.entries(record(checked))) if (typeof at === "number") profiles[provider] = { ...profiles[provider], checkedAt: at };
 		for (const [provider, subject] of Object.entries(record(subjects))) if (typeof subject === "string") profiles[provider] = { ...profiles[provider], subject };
+		for (const [provider, key] of Object.entries(record(subscriptions))) if (typeof key === "string" && key) profiles[provider] = { ...profiles[provider], subscription: key };
 	} catch {
 		// Never looked up, or damaged: the lookup writes it again.
 	}
@@ -59,7 +62,7 @@ export function writeProfiles(agentDir: string, profiles: Profiles): void {
 	const target = profileFile(agentDir);
 	const tmp = `${target}.${process.pid}.tmp`;
 	const each = <K extends keyof SignInProfile>(key: K) => Object.fromEntries(Object.entries(profiles).flatMap(([provider, profile]) => (profile[key] !== undefined ? [[provider, profile[key]]] : [])));
-	writeFileSync(tmp, JSON.stringify({ emails: each("email"), teams: each("team"), plans: each("planLabel"), checked: each("checkedAt"), subjects: each("subject") }, null, 2), { mode: 0o600 });
+	writeFileSync(tmp, JSON.stringify({ emails: each("email"), teams: each("team"), plans: each("planLabel"), checked: each("checkedAt"), subjects: each("subject"), subscriptions: each("subscription") }, null, 2), { mode: 0o600 });
 	renameSync(tmp, target);
 }
 

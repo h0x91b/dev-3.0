@@ -20,6 +20,18 @@ import { genericFieldKeys } from "../components/project-settings/SchemaConfigFie
 import { CONFIG_BOOLEAN_DEFAULTS, encodeGitHubAccountValue, getEffectiveCompareRef, type ProjectConfigValues } from "../components/project-settings/config-values";
 import type { ProjectSettingsTab } from "./registry";
 import { unionClonePaths, withoutClonePaths } from "../../shared/clone-paths";
+import { NEW_TASK_OWNER } from "../../shared/unsent-text";
+import { forgetUnsentEdit, openUnsentEdit, useUnsentEdit } from "../unsent-edits";
+
+interface ProjectWords {
+	scripts: Pick<ProjectConfigValues, "setupScript" | "devScript" | "devServers" | "cleanupScript">;
+	aiReview: string;
+	reviewMode: string;
+	coordinator: string;
+}
+
+const projectWords = ({ setupScript, devScript, devServers, cleanupScript }: ProjectConfigValues, aiReview: string, reviewMode: string, coordinator: string): ProjectWords =>
+	({ scripts: { setupScript, devScript, devServers, cleanupScript }, aiReview, reviewMode, coordinator });
 
 function normalizeReviewPrompt(prompt: string): string {
 	return prompt.trim() === DEFAULT_REVIEW_PROMPT ? "" : prompt.trim();
@@ -167,7 +179,11 @@ export function useProjectSettingsController({
 		extraFolders: p.extraFolders,
 		env: p.env,
 	}), []);
-	const [projectConfig, setProjectConfig] = useState<ProjectConfigValues>(() => project ? projectConfigFromProject(project) : {});
+	// Scripts and prompts only: the rest is picked, and environment values are not copied to a second place.
+	const [edit] = useState(() => openUnsentEdit<ProjectWords>(NEW_TASK_OWNER, `project:${projectId}`, projectWords(
+		project ? projectConfigFromProject(project) : {}, project?.builtinColumnAgents?.["review-by-ai"]?.prompt || DEFAULT_REVIEW_PROMPT, project?.reviewModePrompt ?? "", project?.coordinatorPrompt ?? "",
+	)));
+	const [projectConfig, setProjectConfig] = useState<ProjectConfigValues>(() => project ? { ...projectConfigFromProject(project), ...edit.left?.scripts } : {});
 	const [savingProject, setSavingProject] = useState(false);
 	const loadedProjectConfig = useRef<ProjectConfigValues>(project ? projectConfigFromProject(project) : {});
 
@@ -241,7 +257,7 @@ export function useProjectSettingsController({
 	const availableAgents = useMemo(() => withoutDev3Agent(agents), [agents]);
 	const savedReviewConfigId = reviewConfig?.configId || defaultReviewConfigId(availableAgents);
 	const [aiReviewConfigId, setAiReviewConfigId] = useState(savedReviewConfigId);
-	const [aiReviewPrompt, setAiReviewPrompt] = useState(reviewConfig?.prompt || DEFAULT_REVIEW_PROMPT);
+	const [aiReviewPrompt, setAiReviewPrompt] = useState(edit.left?.aiReview ?? (reviewConfig?.prompt || DEFAULT_REVIEW_PROMPT));
 	const initialAiReviewRef = useRef({
 		agentId: reviewConfig?.agentId ?? DEFAULT_REVIEW_AGENT_ID,
 		configId: savedReviewConfigId,
@@ -251,10 +267,15 @@ export function useProjectSettingsController({
 
 	// Review-toggle prompt: blank = inherit the global setting (itself falling back
 	// to the localized built-in text).
-	const [reviewModePrompt, setReviewModePrompt] = useState(project?.reviewModePrompt ?? "");
+	const [reviewModePrompt, setReviewModePrompt] = useState(edit.left?.reviewMode ?? project?.reviewModePrompt ?? "");
 	const initialReviewModePromptRef = useRef(project?.reviewModePrompt ?? "");
-	const [coordinatorPrompt, setCoordinatorPrompt] = useState(project?.coordinatorPrompt ?? "");
+	const [coordinatorPrompt, setCoordinatorPrompt] = useState(edit.left?.coordinator ?? project?.coordinatorPrompt ?? "");
 	const initialCoordinatorPromptRef = useRef(project?.coordinatorPrompt ?? "");
+	useUnsentEdit(
+		project ? edit : null,
+		projectWords(projectConfig, aiReviewPrompt, reviewModePrompt, coordinatorPrompt),
+		projectWords(loadedProjectConfig.current, initialAiReviewRef.current.prompt, initialReviewModePromptRef.current, initialCoordinatorPromptRef.current),
+	);
 	const [globalCoordinatorPrompt, setGlobalCoordinatorPrompt] = useState<string | undefined>(undefined);
 	const [globalReviewModePrompt, setGlobalReviewModePrompt] = useState<string | undefined>(undefined);
 	const inheritedReviewModePrompt = resolvePresetPrompt(undefined, globalReviewModePrompt, DEFAULT_PR_REVIEW_PROMPT);
@@ -802,6 +823,9 @@ export function useProjectSettingsController({
 		setAiReviewAgentId(initial.agentId);
 		setAiReviewConfigId(initial.configId);
 		setAiReviewPrompt(initial.prompt);
+		setReviewModePrompt(initialReviewModePromptRef.current);
+		setCoordinatorPrompt(initialCoordinatorPromptRef.current);
+		forgetUnsentEdit(edit);
 	}
 
 	function discardWorktreeConfig() {

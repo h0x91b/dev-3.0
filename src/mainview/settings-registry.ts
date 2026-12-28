@@ -1,4 +1,5 @@
 import type { TranslationKey } from "./i18n";
+import { DEV3_AGENT_ID } from "../shared/dev3-agent";
 import { ownHarnessOn } from "../shared/own-harness";
 import type { GlobalSettings } from "../shared/types";
 
@@ -103,9 +104,16 @@ export const LEGACY_SETTINGS_CATEGORY_MAP: Record<
 	developer: "system",
 };
 
+/** The inner pages of Agents, each opened from its list: dev3 Agent's, any terminal agent's, and what only Claude Code has. */
+export type AgentSettingsPage = "dev3" | "terminal" | "claude";
+
+/** The agent whose page holds the settings only Claude Code has. A stock agent, so it cannot be deleted. */
+export const CLAUDE_SETTINGS_AGENT_ID = "builtin-claude";
+
 /**
  * The built-in sections of Global Settings, in page order within each category.
  * Each registers into the `settingsSections` slot; its entries are the rows naming it.
+ * One with a `page` is on that inner page of Agents, not on the category's own page.
  */
 export const BUILTIN_SETTINGS_SECTIONS = [
 	{ id: "appearance", category: "appearance" },
@@ -116,10 +124,11 @@ export const BUILTIN_SETTINGS_SECTIONS = [
 	{ id: "keyboard", category: "keyboard" },
 	{ id: "terminal", category: "terminal" },
 	{ id: "agents", category: "agents" },
-	{ id: "dev3-agent", category: "agents" },
-	{ id: "agent-rate-limit", category: "agents" },
-	{ id: "agent-env-defaults", category: "agents" },
-	{ id: "claude-mods", category: "agents" },
+	{ id: "agents-shared", category: "agents" },
+	{ id: "dev3-agent", category: "agents", page: "dev3" },
+	{ id: "terminal-agent", category: "agents", page: "terminal" },
+	{ id: "claude-status-line", category: "agents", page: "claude" },
+	{ id: "claude-mods", category: "agents", page: "claude" },
 	{ id: "accounts", category: "accounts" },
 	{ id: "models", category: "models" },
 	{ id: "extensions", category: "extensions" },
@@ -129,7 +138,7 @@ export const BUILTIN_SETTINGS_SECTIONS = [
 	{ id: "pxpipe-proxy", category: "system" },
 	{ id: "advanced-experience", category: "system" },
 	{ id: "developer-tools", category: "system" },
-] as const satisfies readonly { readonly id: string; readonly category: SettingsCategoryId }[];
+] as const satisfies readonly { readonly id: string; readonly category: SettingsCategoryId; readonly page?: AgentSettingsPage }[];
 
 export type BuiltinSettingsSectionId = (typeof BUILTIN_SETTINGS_SECTIONS)[number]["id"];
 
@@ -674,7 +683,7 @@ export const SETTINGS_ENTRIES = [
 	{
 		id: "rate-limit-tracking",
 		category: "agents",
-		section: "agent-rate-limit",
+		section: "agents-shared",
 		titleKey: "settings.rateLimitTracking",
 		descriptionKey: "settings.rateLimitTrackingDesc",
 		anchor: "rate-limit-tracking",
@@ -684,7 +693,7 @@ export const SETTINGS_ENTRIES = [
 	{
 		id: "rate-limit-statusline-account",
 		category: "agents",
-		section: "agent-rate-limit",
+		section: "claude-status-line",
 		titleKey: "settings.statusLineShowAccount",
 		descriptionKey: "settings.statusLineShowAccountDesc",
 		anchor: "rate-limit-statusline-account",
@@ -694,7 +703,7 @@ export const SETTINGS_ENTRIES = [
 	{
 		id: "rate-limit-statusline-hide",
 		category: "agents",
-		section: "agent-rate-limit",
+		section: "claude-status-line",
 		titleKey: "settings.statusLineHideUsage",
 		descriptionKey: "settings.statusLineHideUsageDesc",
 		anchor: "rate-limit-statusline-hide",
@@ -704,7 +713,7 @@ export const SETTINGS_ENTRIES = [
 	{
 		id: "project-claude-folder",
 		category: "agents",
-		section: "agent-env-defaults",
+		section: "agents-shared",
 		titleKey: "settings.projectClaudeFolder",
 		descriptionKey: "settings.projectClaudeFolderDesc",
 		anchor: "project-claude-folder",
@@ -713,7 +722,7 @@ export const SETTINGS_ENTRIES = [
 	{
 		id: "agent-env-defaults",
 		category: "agents",
-		section: "agent-env-defaults",
+		section: "agents-shared",
 		titleKey: "settings.agentEnvDefaults",
 		descriptionKey: "settings.agentEnvDefaultsDesc",
 		anchor: "agent-env-defaults",
@@ -1027,8 +1036,8 @@ export const SETTINGS_ENTRIES = [
 	},
 	{
 		id: "harness-mcp-servers",
-		category: "extensions",
-		section: "extensions",
+		category: "agents",
+		section: "dev3-agent",
 		titleKey: "harness.mcp.title",
 		descriptionKey: "harness.mcp.desc",
 		anchor: "harness-mcp-servers",
@@ -1336,6 +1345,28 @@ export function normalizeSettingsCategoryId(
 		LEGACY_SETTINGS_CATEGORY_MAP[section as LegacySettingsSectionId] ??
 		(isSettingsCategoryId(section) ? section : SETTINGS_CATEGORIES[0].id)
 	);
+}
+
+export interface SettingsTarget {
+	section?: SettingsRouteSectionId;
+	/** The agent whose page is open; `anchor` and `preset` imply one of their own. */
+	agent?: string;
+	anchor?: string;
+	preset?: { agentId: string };
+}
+
+/** The inner page of Agents that shows a row, or null for one on its category's own page. */
+export function settingsEntryPage(entry: SettingsEntry): AgentSettingsPage | null {
+	const section = BUILTIN_SETTINGS_SECTIONS.find(({ id }) => id === entry.section);
+	return section && "page" in section ? section.page : null;
+}
+
+/** The page a target opens. A named row decides over `section`, so a link written before the row moved still lands on it. */
+export function settingsLocation({ section, agent, anchor, preset }: SettingsTarget): { category: SettingsCategoryId; agentId: string | null } {
+	const entry = anchor ? (SETTINGS_ENTRIES as readonly SettingsEntry[]).find((candidate) => candidate.anchor === anchor) : undefined;
+	const page = entry && settingsEntryPage(entry);
+	const agentId = agent ?? preset?.agentId ?? (page === "dev3" ? DEV3_AGENT_ID : page === "claude" ? CLAUDE_SETTINGS_AGENT_ID : null);
+	return { category: agentId ? "agents" : (entry?.category ?? normalizeSettingsCategoryId(section)), agentId };
 }
 
 /** The rows a built-in section owns, in registry order. */

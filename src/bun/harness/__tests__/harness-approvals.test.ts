@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessParkedCall } from "../../../shared/harness-conversation";
-import { APPROVAL_MESSAGE_TYPE, APPROVED_OUTPUT_LIMIT, approvalGate, approvalMessage, ApprovedCalls, approvedTool, argsHash, CHANGED_AFTER_APPROVAL_REASON, type LiveConfirm, isGatedTool, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, runsOnlyInItsTurn, TOOL_REPLACED_REASON } from "../approvals";
+import { APPROVAL_MESSAGE_TYPE, APPROVED_OUTPUT_LIMIT, approvalGate, approvalMessage, ApprovedCalls, approvedTool, argsHash, CHANGED_AFTER_APPROVAL_REASON, type LiveConfirm, isGatedTool, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, RULES_FIRST_REASON, runsOnlyInItsTurn, TOOL_REPLACED_REASON } from "../approvals";
 
 describe("which calls wait for an approval (H4b-2a)", () => {
 	it("lets through only pi's own read-only built-ins and dev3's own tools, by who registered them (review 2577 W3)", () => {
@@ -120,6 +120,17 @@ describe("approvalGate with a live confirm (H4b-2b)", () => {
 		expect(gate.parked).toEqual([]);
 		gate.turnStart();
 		expect(gate.abort).not.toHaveBeenCalled();
+	});
+
+	it("asks about nothing in a message with a call dev3 answers with its rules, and runs no changing sibling of it", async () => {
+		const handlers = new Map<string, Handler>();
+		const confirm = vi.fn<LiveConfirm>(async () => "run");
+		const pi = { on: (event: string, handler: Handler) => handlers.set(event, handler), getAllTools: () => [{ name: "bash", sourceInfo: { path: "builtin:bash" } }] };
+		(approvalGate(() => {}, confirm, undefined, true, undefined, (_id, _name, input) => (input as { command: string }).command === "gh pr merge 5") as unknown as (api: typeof pi) => void)(pi);
+		const content = ["gh pr merge 5", "rm -rf build"].map((command, i) => ({ type: "toolCall", id: `c${i}`, name: "bash", arguments: { command } }));
+		await handlers.get("message_end")?.({ message: { role: "assistant", stopReason: "toolUse", content } }, { abort: () => {} });
+		expect(confirm).not.toHaveBeenCalled();
+		expect(handlers.get("tool_call")?.({ toolCallId: "c1" }, { abort: () => {} })).toEqual({ block: true, reason: RULES_FIRST_REASON });
 	});
 
 	it("parks as before when no answer came, and when the confirm itself failed (fail closed)", async () => {

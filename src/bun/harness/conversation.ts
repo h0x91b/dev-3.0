@@ -817,6 +817,8 @@ export interface HarnessTurnContext {
 	taskEnv?: Record<string, string>;
 	claudeDir?: string;
 	appendSystemPrompt?: HarnessSystemPart[];
+	/** With the protocol in `appendSystemPrompt`: the rules it leaves out come when they matter. */
+	laterRules?: HarnessTurnRequest["laterRules"];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
 	subagentKinds?: HarnessTurnRequest["subagentKinds"];

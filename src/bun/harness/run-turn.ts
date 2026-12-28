@@ -129,6 +129,7 @@ export interface HarnessTaskTurn {
 	profileTopics?: readonly ProfileTopic[];
 	/** The user wrote this turn's message: what they changed under an answer goes beside it. */
 	userWrote?: boolean;
+	laterRules?: HarnessTurnRequest["laterRules"];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
 	subagentKinds?: HarnessTurnRequest["subagentKinds"];
@@ -406,6 +407,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.contextChoices ? { contextChoices: turn.contextChoices } : {}),
 			...(decision ? { decision } : {}),
 			appendSystemPrompt: turn.appendSystemPrompt,
+			...(turn.laterRules ? { laterRules: turn.laterRules } : {}),
 			...(turn.handoffSummary ? { handoffSummary: turn.handoffSummary } : {}),
 			...(turn.responseStyle ? { responseStyle: turn.responseStyle } : {}),
 			...(turn.subagentKinds !== undefined ? { subagentKinds: turn.subagentKinds } : {}),

@@ -7,10 +7,13 @@ import {
 	FALLBACK_FPS,
 	FrameRateMeter,
 	PLAYBACK_RATES,
-	frameAt,
+	frameOnScreen,
 	frameSeekTime,
 	knownFrameRate,
+	lastFrameIndex,
 	rememberFrameRate,
+	scrubTarget,
+	spreadMarks,
 	stepPlaybackRate,
 	timelinePercent,
 } from "../utils/video-playback";
@@ -40,17 +43,11 @@ export const HOLD_DELAY_MS = 500;
 /** Repeat rate of a held frame step, as a share of the clip's own frame rate. */
 export const HOLD_RATE_OF_FPS = 0.5;
 
-/** Index of the clip's last frame; the clip's end is past it, so never count one too many. */
-export function lastFrameIndex(duration: number, fps: number): number | null {
-	return Number.isFinite(duration) ? Math.max(0, Math.ceil(duration * fps - 1e-6) - 1) : null;
-}
-
 /** Where `frames` frames from the intended playhead is, clamped to the clip; null when already at the edge. */
 function frameStepTarget(video: HTMLVideoElement, frames: number, fps: number | null): number | null {
 	const rate = fps ?? FALLBACK_FPS;
 	const last = lastFrameIndex(video.duration, rate) ?? Number.POSITIVE_INFINITY;
-	// At the clip's very end the playhead reads one past the last frame.
-	const from = Math.min(last, frameAt(intendedTime(video), rate));
+	const from = frameOnScreen(intendedTime(video), rate, video.duration);
 	const to = Math.min(last, Math.max(0, from + frames));
 	if (to === from && (frames < 0 ? from === 0 : from === last)) return null;
 	return frameSeekTime(to, rate, video.duration);
@@ -330,6 +327,23 @@ function usePlaybackState(video: HTMLVideoElement): PlaybackState {
 	return state;
 }
 
+/** Width of a timeline mark's button, in rem: neighbours are kept this far apart, so each can be clicked. */
+const MARK_REM = 1.25;
+
+/** The marks' row in px, and the px of one rem (the app's zoom scales it). */
+function useMarkRow(): [(node: HTMLElement | null) => void, { width: number; rem: number }] {
+	const [node, setNode] = useState<HTMLElement | null>(null);
+	const [row, setRow] = useState({ width: 0, rem: 16 });
+	useEffect(() => {
+		if (!node || typeof ResizeObserver === "undefined") return;
+		const measure = () => setRow({ width: node.clientWidth, rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16 });
+		const observer = new ResizeObserver(measure);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [node]);
+	return [setNode, row];
+}
+
 interface VideoReviewBarProps {
 	video: HTMLVideoElement;
 	fps: number | null;
@@ -378,9 +392,10 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 		if (!track || !Number.isFinite(video.duration)) return;
 		const rect = track.getBoundingClientRect();
 		const ratio = rect.width > 0 ? Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) : 0;
-		setScrubTime(ratio * video.duration);
-		seeker.current?.seek(ratio * video.duration);
-	}, [video]);
+		const target = scrubTarget(ratio, video.duration, fps);
+		setScrubTime(target);
+		seeker.current?.seek(target);
+	}, [video, fps]);
 	const endScrub = () => {
 		scrubbing.current = false;
 		if (seeker.current?.target() == null) setScrubTime(null);
@@ -401,10 +416,15 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 
 	const shownTime = scrubTime ?? state.time;
 	const played = timelinePercent(shownTime, state.duration);
-	// The clip's end is past its last frame; never count one frame too many.
+	const [markRowRef, markRow] = useMarkRow();
+	const markGap = Math.min(MARK_REM * markRow.rem, markers.length > 1 ? markRow.width / (markers.length - 1) : Number.POSITIVE_INFINITY);
+	const markAt = markRow.width > 0 && Number.isFinite(state.duration)
+		? spreadMarks(markers.map((marker) => (timelinePercent(marker.time, state.duration) / 100) * markRow.width), markRow.width, markGap)
+		: null;
 	const lastFrame = fps !== null ? lastFrameIndex(state.duration, fps) : null;
-	const frame = fps !== null ? Math.min(frameAt(shownTime, fps), lastFrame ?? Number.POSITIVE_INFINITY) : null;
-	const now = formatReviewTimestamp(shownTime);
+	const frame = fps !== null ? frameOnScreen(shownTime, fps, state.duration) : null;
+	// The start of the frame on screen, as its comments are labelled: a rounded playhead can name the next frame's time.
+	const now = formatReviewTimestamp(frame !== null && fps !== null ? frame / fps : shownTime);
 	const total = Number.isFinite(state.duration) ? formatReviewTimestamp(state.duration) : "–:––";
 	// Sized for the last frame, so a growing readout never shifts the timeline under a dragging pointer.
 	const frameWidth = lastFrame !== null ? `${t("imageViewer.frameNumber", { frame: String(lastFrame) }).length}ch` : undefined;
@@ -448,7 +468,7 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 	};
 
 	return (
-		<div data-testid="video-review-bar" className="flex flex-shrink-0 flex-col border-t border-edge bg-raised px-3 pb-1.5">
+		<div data-testid="video-review-bar" className="flex flex-shrink-0 flex-col border-t border-edge bg-raised px-3 pb-1.5 [container-type:inline-size]">
 			{/* Markers are a sibling layer, not children of the slider: ARIA makes a
 			    slider's children presentational, which would hide them from screen readers. */}
 			<div className="relative h-9 w-full">
@@ -493,8 +513,8 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 						style={{ left: `${played}%` }}
 					/>
 				</div>
-				<div className="pointer-events-none absolute inset-x-0 top-0.5 h-3.5">
-					{markers.map((marker) => {
+				<div ref={markRowRef} className="pointer-events-none absolute inset-x-0 top-0.5 h-3.5">
+					{markers.map((marker, i) => {
 						const active = marker.id === activeMarkerId;
 						return (
 							<button
@@ -505,8 +525,8 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 								data-testid="video-marker"
 								data-active={active ? "true" : undefined}
 								onClick={() => onMarker(marker.id)}
-								className="pointer-events-auto absolute top-0 flex h-full w-5 -translate-x-1/2 items-center justify-center outline-none focus-visible:[&>span]:ring-2 focus-visible:[&>span]:ring-accent/60"
-								style={{ left: `${timelinePercent(marker.time, state.duration)}%` }}
+								className="pointer-events-auto absolute top-0 flex h-full -translate-x-1/2 items-center justify-center outline-none focus-visible:[&>span]:ring-2 focus-visible:[&>span]:ring-accent/60"
+								style={markAt ? { left: markAt[i], width: markGap } : { left: `${timelinePercent(marker.time, state.duration)}%`, width: `${MARK_REM}rem` }}
 							>
 								<span
 									className={`block h-2 w-2 rotate-45 rounded-[2px] shadow-[0_0_0_1.5px_rgb(var(--surface-raised))] transition-transform ${
@@ -519,18 +539,18 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 				</div>
 			</div>
 
-			{/* Readout | transport (Play centred) | tools. Below `sm` the row wraps and
-			    the ±5 frame buttons go first, so the transport fits a phone. */}
-			<div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-				<span data-testid="video-time" className="order-2 flex-shrink-0 font-mono text-xs text-fg-2 tabular-nums sm:order-none sm:justify-self-start">
+			{/* Readout | transport (Play centred) | tools. By the bar's own width, not the window's: the open comments
+			    narrow it. Too narrow for one row, the transport takes its own; on a phone the ±5 frame buttons go. */}
+			<div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 [@container(max-width:28rem)]:justify-center [@container(min-width:52rem)]:grid [@container(min-width:52rem)]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+				<span data-testid="video-time" className="order-2 flex-shrink-0 whitespace-nowrap font-mono text-xs text-fg-2 tabular-nums [@container(min-width:52rem)]:order-none [@container(min-width:52rem)]:justify-self-start">
 					<span className="inline-block text-right" style={{ minWidth: `${total.length}ch` }}>{now}</span><span className="text-fg-muted"> / {total}</span>
 					{frame !== null && <span className="ml-2 inline-block text-fg-3" style={{ minWidth: frameWidth }}>{t("imageViewer.frameNumber", { frame: String(frame) })}</span>}
 				</span>
 
-				<div role="group" aria-label={t("imageViewer.transport")} data-testid="video-transport" className="order-1 flex flex-wrap items-center justify-center gap-0.5 sm:order-none">
+				<div role="group" aria-label={t("imageViewer.transport")} data-testid="video-transport" className="order-1 flex basis-full items-center justify-center gap-0.5 [@container(min-width:52rem)]:order-none">
 					{transportBtn({ testId: "video-to-start", label: t("imageViewer.toStart"), shortcut: "media-seek-start", keys: "Home", glyph: "\uf049", onClick: () => seekVideoToEdge(video, "start") })}
 					{transportBtn({ testId: "video-jump-back", label: t("imageViewer.jumpBack"), shortcut: "media-jump-back", keys: "j", glyph: "\u{f1946}", big: true, onClick: () => jumpVideo(video, -1) })}
-					{transportBtn({ testId: "video-frames-back", label: t("imageViewer.framesBack", { count: String(FRAME_JUMP) }), glyph: "\uf04a", className: "max-sm:hidden", onClick: () => stepVideoFrame(video, -FRAME_JUMP, fps) })}
+					{transportBtn({ testId: "video-frames-back", label: t("imageViewer.framesBack", { count: String(FRAME_JUMP) }), glyph: "\uf04a", className: "[@container(max-width:28rem)]:hidden", onClick: () => stepVideoFrame(video, -FRAME_JUMP, fps) })}
 					{transportBtn({ testId: "video-frame-back", label: t("imageViewer.frameBack"), shortcut: "media-frame-back", keys: ",", glyph: "\uf048", className: "touch-none select-none", ...holdHandlers(-1) })}
 					<button
 						type="button"
@@ -543,12 +563,12 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 						<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{state.paused ? "\uf04b" : "\uf04c"}</span>
 					</button>
 					{transportBtn({ testId: "video-frame-forward", label: t("imageViewer.frameForward"), shortcut: "media-frame-forward", keys: ".", glyph: "\uf051", className: "touch-none select-none", ...holdHandlers(1) })}
-					{transportBtn({ testId: "video-frames-forward", label: t("imageViewer.framesForward", { count: String(FRAME_JUMP) }), glyph: "\uf04e", className: "max-sm:hidden", onClick: () => stepVideoFrame(video, FRAME_JUMP, fps) })}
+					{transportBtn({ testId: "video-frames-forward", label: t("imageViewer.framesForward", { count: String(FRAME_JUMP) }), glyph: "\uf04e", className: "[@container(max-width:28rem)]:hidden", onClick: () => stepVideoFrame(video, FRAME_JUMP, fps) })}
 					{transportBtn({ testId: "video-jump-forward", label: t("imageViewer.jumpForward"), shortcut: "media-jump-forward", keys: "l", glyph: "\u{f193a}", big: true, onClick: () => jumpVideo(video, 1) })}
 					{transportBtn({ testId: "video-to-end", label: t("imageViewer.toEnd"), shortcut: "media-seek-end", keys: "End", glyph: "\uf050", onClick: () => seekVideoToEdge(video, "end") })}
 				</div>
 
-				<div className="order-3 flex flex-shrink-0 items-center gap-1 sm:justify-self-end">
+				<div className="order-3 flex flex-shrink-0 items-center gap-1 [@container(min-width:52rem)]:justify-self-end">
 					<label className="flex flex-shrink-0 items-center" title={`${t("imageViewer.playbackSpeed")} (${keys("media-speed-down")} / ${keys("media-speed-up")})`}>
 						<span className="sr-only">{t("imageViewer.playbackSpeed")}</span>
 						<select

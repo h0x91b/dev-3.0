@@ -4,8 +4,9 @@ import type { ComponentType } from "react";
 import type { BuiltinPlugin } from "../plugins/runtime";
 import AdvancedExperienceSection from "../components/global-settings/AdvancedExperienceSection";
 import AgentAccountsSection from "../components/global-settings/AgentAccountsSection";
-import AgentEnvDefaultsSection from "../components/global-settings/AgentEnvDefaultsSection";
-import AgentRateLimitSettingsSection from "../components/global-settings/AgentRateLimitSettingsSection";
+import SharedAgentSettingsSection from "../components/global-settings/SharedAgentSettingsSection";
+import ClaudeStatusLineSection from "../components/global-settings/ClaudeStatusLineSection";
+import TerminalAgentSection from "../components/global-settings/TerminalAgentSection";
 import Dev3AgentSettingsSection from "../components/global-settings/Dev3AgentSettingsSection";
 import AgentSettingsSection from "../components/global-settings/AgentSettingsSection";
 import AppearanceSettingsSection from "../components/global-settings/AppearanceSettingsSection";
@@ -15,7 +16,6 @@ import DeveloperToolsSection from "../components/global-settings/DeveloperToolsS
 import EpicsSettingsSection from "../components/global-settings/EpicsSettingsSection";
 import UserProfileSettingsSection from "../components/global-settings/UserProfileSettingsSection";
 import ExtensionsSettingsSection from "../components/global-settings/ExtensionsSettingsSection";
-import HarnessMcpSection from "../components/global-settings/HarnessMcpSection";
 import KeyboardSettingsSection from "../components/global-settings/KeyboardSettingsSection";
 import ModelCatalogSection from "../components/global-settings/ModelCatalogSection";
 import NotificationSettingsSection from "../components/global-settings/NotificationSettingsSection";
@@ -25,6 +25,7 @@ import TelemetrySettingsSection from "../components/global-settings/TelemetrySet
 import TerminalSettingsSection from "../components/global-settings/TerminalSettingsSection";
 import WorkspaceSettingsSection from "../components/global-settings/WorkspaceSettingsSection";
 import { BUILTIN_SETTINGS_SECTIONS, settingsEntriesOfSection, type BuiltinSettingsSectionId } from "../settings-registry";
+import { MCP_SETTINGS_ANCHOR } from "../harness/mcp-settings";
 import { useSettingsController } from "./controller";
 // Defines the `settingsSections` slot on the app root before the built-ins install.
 import "./registry";
@@ -168,7 +169,27 @@ function BuiltinAgentsSection() {
 			onDefaultConfigChange={s.handleDefaultConfigChange}
 			onCoordinatorDefaultChange={s.handleCoordinatorDefaultChange}
 			onCoordinatorAccountChange={s.handleCoordinatorAccountChange}
+			availability={s.agentAvailability}
+			onOpenAgent={s.openAgent}
+		/>
+	);
+}
+
+function BuiltinTerminalAgentSection() {
+	const s = useSettingsController();
+	const agent = s.agents.find((item) => item.id === s.openAgentId);
+	if (!agent) return null;
+	return (
+		<TerminalAgentSection
+			key={agent.id}
+			t={s.t}
+			agent={agent}
+			agents={s.agents}
+			globalSettings={s.globalSettings}
+			availability={s.agentAvailability}
+			onAgentsChange={s.persistAgents}
 			onGlobalSettingsChange={s.setGlobalSettings}
+			onDeleted={s.openAgentList}
 			focusPreset={s.focusPreset}
 			onFocusPresetHandled={s.clearFocusPreset}
 		/>
@@ -184,30 +205,31 @@ function BuiltinDev3AgentSection() {
 			onResponseStyleChange={s.handleHarnessResponseStyleChange}
 			onAutoCopyToggle={s.handleHarnessAutoCopyToggle}
 			onCoordinatorQuestionsChange={s.handleCoordinatorQuestionsChange}
+			onOpenAccounts={() => s.openSettings({ section: "accounts" })}
 		/>
 	);
 }
 
-function BuiltinAgentRateLimitSection() {
+function BuiltinSharedAgentSection() {
 	const s = useSettingsController();
 	return (
-		<AgentRateLimitSettingsSection
+		<SharedAgentSettingsSection
 			t={s.t}
 			globalSettings={s.globalSettings}
-			onToggle={s.handleRateLimitTrackingToggle}
+			onRateLimitTrackingToggle={s.handleRateLimitTrackingToggle}
+			onChange={s.handleAgentEnvDefaultsChange}
+		/>
+	);
+}
+
+function BuiltinClaudeStatusLineSection() {
+	const s = useSettingsController();
+	return (
+		<ClaudeStatusLineSection
+			t={s.t}
+			globalSettings={s.globalSettings}
 			onShowAccountToggle={s.handleStatusLineShowAccountToggle}
 			onHideUsageToggle={s.handleStatusLineHideUsageToggle}
-		/>
-	);
-}
-
-function BuiltinAgentEnvDefaultsSection() {
-	const s = useSettingsController();
-	return (
-		<AgentEnvDefaultsSection
-			t={s.t}
-			globalSettings={s.globalSettings}
-			onChange={s.handleAgentEnvDefaultsChange}
 		/>
 	);
 }
@@ -236,10 +258,7 @@ function BuiltinModelsSection() {
 function BuiltinExtensionsSection() {
 	const s = useSettingsController();
 	return (
-		<>
-			<ExtensionsSettingsSection t={s.t} />
-			{ownHarnessOn(s.globalSettings) && <HarnessMcpSection t={s.t} />}
-		</>
+		<ExtensionsSettingsSection t={s.t} onOpenMcpServers={ownHarnessOn(s.globalSettings) ? () => s.openSettings({ section: "agents", anchor: MCP_SETTINGS_ANCHOR }) : undefined} />
 	);
 }
 
@@ -342,8 +361,9 @@ const SECTION_COMPONENTS: Record<BuiltinSettingsSectionId, ComponentType<{ ctx: 
 	terminal: BuiltinTerminalSection,
 	agents: BuiltinAgentsSection,
 	"dev3-agent": BuiltinDev3AgentSection,
-	"agent-rate-limit": BuiltinAgentRateLimitSection,
-	"agent-env-defaults": BuiltinAgentEnvDefaultsSection,
+	"agents-shared": BuiltinSharedAgentSection,
+	"terminal-agent": BuiltinTerminalAgentSection,
+	"claude-status-line": BuiltinClaudeStatusLineSection,
 	"claude-mods": BuiltinClaudeModsSection,
 	accounts: BuiltinAccountsSection,
 	models: BuiltinModelsSection,
@@ -368,7 +388,7 @@ export const BUILTIN_SETTINGS_SECTIONS_PLUGIN: BuiltinPlugin = {
 				BUILTIN_SETTINGS_SECTIONS.forEach((section, order) => {
 					pluginCtx.settingsSections.register({
 						id: `builtin:${section.id}`,
-						region: section.category,
+						region: "page" in section ? `agents.${section.page}` : section.category,
 						order,
 						entries: settingsEntriesOfSection(section.id),
 						component: SECTION_COMPONENTS[section.id],

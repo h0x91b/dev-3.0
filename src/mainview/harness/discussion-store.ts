@@ -43,6 +43,8 @@ export const isThread = (discussion: HarnessDiscussion, id: string) => discussio
 
 /** Drafts whose card action is under way: a card opened anew must not send the same words. */
 const busyCards = new Set<string>();
+/** The id the discussion not sent yet goes by among them. */
+export const NEW_DISCUSSION = "\u0000new";
 /** Why a card's last action failed: it shows in a card opened anew too. */
 const draftFailures = new Map<string, string>();
 export function subscribeDrafts(onChange: () => void): () => void {

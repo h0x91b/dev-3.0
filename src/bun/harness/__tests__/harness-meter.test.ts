@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type MeterMessage, meterAt, withMeters } from "../meter";
+import { briefLine, type MeterMessage, meterAt, meterStamp, STAMP_ENTRY_TYPE, withMeters } from "../meter";
 import type { MeterPricing } from "../meter";
 
 const NO_BASE: never[] = [];
@@ -78,3 +78,31 @@ describe("withMeters", () => {
 	});
 });
 
+describe("when a call's line repeats the user's standing wishes", () => {
+	it("does at a turn's start and whenever the turn's own whole line is gone or the user wrote, not on every tool call", () => {
+		const branch: object[] = [];
+		let clock = 0;
+		const says = (role: string, content = "", stopReason = "toolUse") => branch.push({ type: "message", id: `m${++clock}`, message: { role, content, timestamp: clock, stopReason } });
+		/** One call of the turn begun at `turnAt`: whether its line is the short one. */
+		const call = (turnAt: number, stopReason?: string) => {
+			const brief = briefLine(branch, turnAt);
+			branch.push({ type: "custom", customType: STAMP_ENTRY_TYPE, data: meterStamp([...branch], ++clock, turnAt) });
+			says("assistant", "", stopReason);
+			return brief;
+		};
+		says("user", "fix it");
+		expect([call(1, "error"), call(1), call(1)]).toEqual([false, false, true]);
+		says("user", "<dev3-ai-message>\nstatus");
+		says("user", "[dev3] Background command cmd-1 ended");
+		expect(call(1)).toBe(true);
+		says("user", "no, the other file");
+		expect([call(1), call(1)]).toEqual([false, true]);
+		says("user", "[dev3] The user answered your question q-1");
+		expect([call(1), call(1)]).toEqual([false, true]);
+		branch.push({ type: "compaction", id: "k1" });
+		expect([call(1), call(1)]).toEqual([false, true]);
+		// A peer's letter that starts a turn starts it with the whole line too.
+		says("user", "<dev3-ai-message>\nnew work");
+		expect([call(2), call(2)]).toEqual([false, true]);
+	});
+});

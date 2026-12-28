@@ -5,8 +5,8 @@ import userEvent from "@testing-library/user-event";
 import GlobalSettings from "../GlobalSettings";
 import { I18nProvider } from "../../i18n";
 import type { CodingAgent, GlobalSettings as GlobalSettingsType } from "../../../shared/types";
-import type { SettingsSectionId } from "../../state";
-import type { SettingsEntryAnchor } from "../../settings-registry";
+import { act, useCallback, useReducer, type Dispatch } from "react";
+import { reducer, initialState, type AppAction, type NavigateOptions, type Route, type SettingsSectionId } from "../../state";
 import { applyBuiltinPlugins } from "../../plugins/runtime";
 import { BUILTIN_SETTINGS_SECTIONS_PLUGIN } from "../../settings-sections/builtins";
 
@@ -28,6 +28,7 @@ vi.mock("../../rpc", () => ({
 	api: {
 		request: {
 			getHarnessImageGen: vi.fn(async () => null),
+			listHarnessAccounts: vi.fn(async () => ({ accounts: [], defaultId: null })),
 			getAgents: vi.fn(),
 			saveAgents: vi.fn(),
 			getGlobalSettings: vi.fn(),
@@ -113,10 +114,22 @@ const mockGlobalSettings: GlobalSettingsType = {
 	updateChannel: "stable",
 };
 
-function renderGlobalSettings(section?: SettingsSectionId, anchor?: SettingsEntryAnchor) {
+type SettingsRoute = Extract<Route, { screen: "settings" }>;
+
+let dispatchApp: Dispatch<AppAction>;
+
+/** The screen over the app's real history, so Back means what it means in the app. */
+function RoutedSettings({ route }: { route: SettingsRoute }) {
+	const [state, dispatch] = useReducer(reducer, { ...initialState, route, routeHistory: [route] });
+	dispatchApp = dispatch;
+	const navigate = useCallback((next: Route, options?: NavigateOptions) => dispatch({ type: "navigate", route: next, replace: options?.replace }), []);
+	return state.route.screen === "settings" ? <GlobalSettings route={state.route} navigate={navigate} /> : null;
+}
+
+function renderGlobalSettings(section?: SettingsSectionId, agent?: string) {
 	return render(
 		<I18nProvider>
-			<GlobalSettings section={section} anchor={anchor} />
+			<RoutedSettings route={{ screen: "settings", section, agent }} />
 		</I18nProvider>,
 	);
 }
@@ -157,18 +170,9 @@ async function waitForLoad() {
 	});
 }
 
-/** Wait for the agents category to finish rendering its library. */
+/** Wait for an agent's page to show its presets. */
 async function waitForAgentLibrary() {
-	await screen.findByText("Show launch command");
-	await waitFor(() => {
-		expect(document.getElementById("agent-library-agent")).not.toBeNull();
-	});
-}
-
-/** Point the library's one detail pane at `name`'s own agent settings. */
-async function openAgent(user: ReturnType<typeof userEvent.setup>, name: string) {
-	await user.click(document.getElementById("agent-library-agent")!);
-	await user.click(screen.getByRole("option", { name: new RegExp(`^${name}`) }));
+	await screen.findByRole("listbox", { name: "Configurations" });
 }
 
 /** Open a preset row in the library's editor (the agent must already be active). */
@@ -308,16 +312,28 @@ describe("GlobalSettings", () => {
 		});
 	});
 
-	// Settings → Agents is a library: one agent picker, a filterable preset list,
-	// and exactly one detail pane. These drive it at screen level (agent CRUD and
-	// save serialization); per-field editing lives in AgentSettingsSection.test.tsx.
+	// Settings → Agents lists the agents; each opens on a page with its presets. These
+	// drive it at screen level; per-field editing lives in TerminalAgentSection.test.tsx.
 	describe("agent management", () => {
+		it("opens an agent from the list, and Back returns to its row", async () => {
+			setupMocks();
+			const user = userEvent.setup();
+			renderGlobalSettings("agents");
+			await user.click(await screen.findByRole("button", { name: /^Codex/ }));
+			await waitForAgentLibrary();
+			expect(screen.getByRole("heading", { name: "Codex" })).toBeInTheDocument();
+
+			act(() => dispatchApp({ type: "goBack" }));
+			expect(await screen.findByRole("button", { name: /^Codex/ })).toHaveFocus();
+			expect(screen.queryByRole("listbox", { name: "Configurations" })).toBeNull();
+		});
+
 		it("adds a new agent", async () => {
 			setupMocks();
 			const user = userEvent.setup();
 			renderGlobalSettings("agents");
 			await waitForLoad();
-			await waitForAgentLibrary();
+			await screen.findByText("Show launch command");
 
 			await user.click(screen.getByText(/Add Agent/));
 
@@ -331,10 +347,9 @@ describe("GlobalSettings", () => {
 		it("deletes a non-default agent once the deletion is confirmed", async () => {
 			setupMocks();
 			const user = userEvent.setup();
-			renderGlobalSettings("agents");
+			renderGlobalSettings("agents", "agent-2");
 			await waitForLoad();
 			await waitForAgentLibrary();
-			await openAgent(user, "Codex");
 
 			await user.click(screen.getByText("Delete"));
 
@@ -350,7 +365,7 @@ describe("GlobalSettings", () => {
 		it("deletes a preset when there are multiple", async () => {
 			setupMocks();
 			const user = userEvent.setup();
-			renderGlobalSettings("agents");
+			renderGlobalSettings("agents", "agent-1");
 			await waitForLoad();
 			await waitForAgentLibrary();
 			await openPreset(user, /Plan/);
@@ -369,7 +384,7 @@ describe("GlobalSettings", () => {
 		it("updates defaultConfigId when active config is deleted", async () => {
 			setupMocks(mockAgents, { ...mockGlobalSettings, defaultConfigId: "cfg-2" });
 			const user = userEvent.setup();
-			renderGlobalSettings("agents");
+			renderGlobalSettings("agents", "agent-1");
 			await waitForLoad();
 			await waitForAgentLibrary();
 			await openPreset(user, /Plan/);
@@ -408,7 +423,7 @@ describe("GlobalSettings", () => {
 			);
 
 			const user = userEvent.setup();
-			renderGlobalSettings("agents");
+			renderGlobalSettings("agents", "agent-1");
 			await waitForLoad();
 			await waitForAgentLibrary();
 			await openPreset(user, /Plan/);

@@ -2,7 +2,7 @@ import type { Context } from "cordis";
 import type { ComponentType } from "react";
 import { defineAppSlot } from "../plugins/root";
 import { SlotRegistry } from "../plugins/slot-registry";
-import type { SettingsCategoryId, SettingsEntry } from "../settings-registry";
+import type { AgentSettingsPage, SettingsCategoryId, SettingsEntry } from "../settings-registry";
 
 // Internal slot: built-ins only until the extension API opens it (no manifest kind yet,
 // so the runtime guard unloads any extension that registers here).
@@ -15,8 +15,8 @@ declare module "cordis" {
 /** The fixed tabs of Project Settings; each tab body is a region of this slot. */
 export type ProjectSettingsTab = "global" | "project" | "worktree" | "automations";
 
-/** A Global Settings category, or a Project Settings tab (`projectSettings.<tab>`). */
-export type SettingsSectionRegion = SettingsCategoryId | `projectSettings.${ProjectSettingsTab}`;
+/** A Global Settings category, an inner page of Agents, or a Project Settings tab (`projectSettings.<tab>`). */
+export type SettingsSectionRegion = SettingsCategoryId | `agents.${AgentSettingsPage}` | `projectSettings.${ProjectSettingsTab}`;
 
 /** One block of a settings page: a Global Settings category or a Project Settings tab. */
 export interface SettingsSectionItem {

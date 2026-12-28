@@ -162,6 +162,32 @@ describe("unsent text on disk", () => {
 		expect(input().value).toBe("half a thought");
 	});
 
+	it("words typed after another window's text took the box during a send are not cut as sent", async () => {
+		await startUnsentText();
+		await renderView();
+		type("First");
+		await waitFor(() => expect(JSON.stringify(disk.list())).toContain("First"));
+		let answer = () => {};
+		request.sendHarnessMessage.mockImplementation((params: { draft: Parameters<UnsentTextStore["take"]>[0] }) => new Promise((done) => (answer = () => {
+			disk.take(params.draft);
+			done({ runId: "run-1" });
+		})));
+		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalled());
+		const value = { text: "Firstly" };
+		const { rev } = disk.save({ key: "t1/draft", base: disk.list()[0].rev, value, idleMs: 0, by: "other" }) as { rev: number };
+		act(() => void window.dispatchEvent(new CustomEvent("rpc:unsentTextChanged", { detail: { key: "t1/draft", rev, value, by: "other" } })));
+		type("Firstly!");
+		// Past the pause a save waits for.
+		await act(() => new Promise((done) => setTimeout(done, 400)));
+		await act(async () => {
+			answer();
+			await new Promise((done) => setTimeout(done, 400));
+		});
+		expect(input().value).toBe("Firstly!");
+		expect(disk.value("t1/draft")).toEqual({ text: "Firstly!" });
+	});
+
 	it("text the disk refuses holds a restart; saved text does not", async () => {
 		await startUnsentText();
 		await renderView();

@@ -1,6 +1,6 @@
 import type { TFunction } from "./i18n";
 import { api } from "./rpc";
-import { OPEN_SETTINGS_SECTION_EVENT } from "./state";
+import { OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail } from "./state";
 import { toast } from "./toast";
 
 export interface StaleAgentPathDetail {
@@ -27,7 +27,7 @@ export function showStaleAgentPathToast(detail: StaleAgentPathDetail, t: TFuncti
 		durationMs: 15_000,
 		actions: [
 			{ label: t("toast.staleAgentPathReset"), emphasis: true, onClick: () => void resetPath() },
-			{ label: t("toast.staleAgentPathSettings"), onClick: () => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_SECTION_EVENT, { detail: "agents" })) },
+			{ label: t("toast.staleAgentPathSettings"), onClick: () => window.dispatchEvent(new CustomEvent<OpenSettingsSectionDetail>(OPEN_SETTINGS_SECTION_EVENT, { detail: { section: "agents", agent: detail.agentId } })) },
 		],
 	});
 }

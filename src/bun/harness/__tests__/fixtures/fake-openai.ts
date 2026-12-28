@@ -285,9 +285,9 @@ export const FAKE_BIG_FILE = "big.txt";
 
 type ChatMessage = { role: string; content: unknown };
 
-/** A meter line without its stamp: ` · time [date] 14:03:22 · turn 2m14s[ · user last active 37m ago]`. */
+/** A meter line without its stamp: ` · time [date] 14:03[:22][ · turn 2m14s][ · user away 37m]`. */
 function untimed(line: string): string {
-	return line.replace(/ · time (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}:\d{2} · turn \w+(?: · user last active (?:now|unknown|\w+ ago))?/, "");
+	return line.replace(/ · time (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}(?::\d{2})?(?: · turn \w+)?(?: · user away \w+(?: \d+m)?)?/, "");
 }
 
 function isMeter(message: ChatMessage): boolean {

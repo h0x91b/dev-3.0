@@ -1,7 +1,8 @@
 import AutoHibernateSuggestions from "./components/AutoHibernateSuggestions";
 import InterfaceOnboarding from "./components/InterfaceOnboarding";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { useAppState, canGoBack, routeTaskId, routeShowsTaskWorkspace, projectIdForRoute, routeSpaceId, routeAfterTaskClosed, routeIsTaskView, taskOpenRoute, getTaskOpenMode, OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail, type NavigateOptions, type Route } from "./state";
+import { useAppState, AGENTS_SETTINGS_ROUTE, canGoBack, routeTaskId, routeShowsTaskWorkspace, projectIdForRoute, routeSpaceId, routeAfterTaskClosed, routeIsTaskView, taskOpenRoute, getTaskOpenMode, OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail, type NavigateOptions, type Route } from "./state";
+import { settingsLocation } from "./settings-registry";
 import { isPageReload, leaveBoardUrl, takeBoardUrlProject } from "./board-url";
 import { lastProjectForSpace, rememberProjectForSpace } from "./utils/spaceBoardMemory";
 import { digitTargets, isDigitTargetOnScreen, mixedEntryId, type MixedEntry } from "./utils/digitOrder";
@@ -1135,6 +1136,7 @@ function App() {
 			navigate({
 				screen: "settings",
 				section: detail.section,
+				agent: detail.agent,
 				anchor: detail.anchor,
 				preset: detail.preset,
 			});
@@ -3525,7 +3527,8 @@ function App() {
 	// Track page views on route changes. The path names the screen only — no
 	// project or task identifier goes into it (see AnalyticsLocation).
 	useEffect(() => {
-		trackPageView(state.route);
+		// Moving between settings pages stays one visit.
+		if (state.route.screen !== "settings" || pageScreen.name !== "settings") trackPageView(state.route);
 		pageScreen.name = state.route.screen;
 	}, [state.route]);
 
@@ -3549,7 +3552,9 @@ function App() {
 				else navigate({ screen: "dashboard" });
 			} else if (route.screen === "settings") {
 				e.preventDefault();
-				navigate({ screen: "dashboard" });
+				// One level at a time: an agent's page steps back to the list of agents first.
+				if (settingsLocation(route).agentId) navigate(AGENTS_SETTINGS_ROUTE, { replace: true });
+				else navigate({ screen: "dashboard" });
 			} else if (route.screen === "project-settings") {
 				e.preventDefault();
 				navigate({ screen: "project", projectId: route.projectId });
@@ -3890,6 +3895,7 @@ function App() {
 							<button
 								onClick={() => {
 									const { route, options } = pendingNavigation;
+									navigationGuardRef.current?.onDiscard();
 									navigationGuardRef.current = null;
 									setPendingNavigation(null);
 									commitNavigation(route, options);
@@ -4494,7 +4500,7 @@ function App() {
 					/>
 				);
 			case "settings":
-				return <GlobalSettings section={route.section} anchor={route.anchor} preset={route.preset} />;
+				return <GlobalSettings route={route} navigate={navigate} />;
 			case "changelog":
 				return (
 					<DestinationBody

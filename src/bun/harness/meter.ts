@@ -9,6 +9,8 @@
  * `meterAt` is the seam anything that later manages the context for the model reads its numbers from.
  */
 
+import type { ContextEditDraft, ContextProjectedEntry } from "./context-edit";
+import { planOldResults } from "./old-results";
 import { isSubscriptionSignIn } from "../../shared/harness-accounts";
 /** The soft limit the meter names, and where pi compacts; null when the account's own pi settings decide that (review 2690 N2). */
 export interface SoftLimit {
@@ -35,8 +37,8 @@ import { branchFacts, firstFrom } from "./branch-facts";
 import { type Fold, folded } from "./branch-fold";
 import { type CleanupEvent, type CleanupLimits, type CleanupState, cleanupAfter, cleanupUnder, MAX_BATCHES, MAX_IDLE_REPLIES, MAX_SMALL_BATCHES, NO_CLEANUP } from "./cleanup";
 import { contextRewritten } from "./context-rewrite";
-import { type CallCount, confirmedTokens, type ContextNow, countCall, type LinesOut, modelKeyOf, type RequestLedger, standsTo } from "./context-projection";
-import { type CountedMessage, countModel, messageKey, messageParts, sumOf } from "./context-tokens";
+import { type CallCount, confirmedTokens, type ContextNow, countCall, failedReply, type LinesOut, modelKeyOf, type RequestLedger, standsTo } from "./context-projection";
+import { type CountedMessage, type CountModel, countModel, messageKey, messageParts, sumOf } from "./context-tokens";
 import { type CutEntry, cutReplies, editedSinceRequest } from "./meter-cut";
 import { SUBAGENT_EXTENSION } from "./subagents";
 import { appendsSystemText, asOnePrompt, nextSystemCut, type PlacedCut, sectionUse, systemTokens, withoutSuperseded } from "./system-cut";
@@ -228,6 +230,8 @@ export interface MeterStamp extends Partial<CallCount> {
 	delegate?: string;
 	/** What a turn in a large chat starts with, word for word (`delegation.ts`). */
 	largeChat?: string;
+	/** A later call of a turn: its line holds the context's size, the time and what needs acting on, no reminder of the style. */
+	brief?: true;
 }
 
 export function stampOf(entry: { type: string; customType?: string; data?: unknown }): MeterStamp | null {
@@ -246,13 +250,15 @@ export function span(ms: number): string {
 	return minutes < 60 ? `${minutes}m${two(seconds % 60)}s` : `${Math.floor(minutes / 60)}h${two(minutes % 60)}m`;
 }
 
-/** How long ago the user last touched the machine; `now` under a minute, as `dev3 ui state` calls that active. */
-export function lastActive(idleSeconds: number | null): string {
-	if (idleSeconds === null) return "unknown";
+/** Below this the user counts as here, and the line says nothing of them. */
+const AWAY_AFTER_SECONDS = 10 * 60;
+
+/** That the user has been away from the machine for more than ten minutes, or "": here, or not known. */
+export function awayWords(idleSeconds: number | null | undefined): string {
+	if (idleSeconds === null || idleSeconds === undefined || idleSeconds <= AWAY_AFTER_SECONDS) return "";
 	const minutes = Math.floor(idleSeconds / 60);
-	if (minutes < 1) return "now";
-	if (minutes < 60) return `${minutes}m ago`;
-	return minutes < 48 * 60 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1_440)}d ago`;
+	if (minutes < 60) return `user away ${minutes}m`;
+	return minutes < 48 * 60 ? `user away ${Math.floor(minutes / 60)}h ${minutes % 60}m` : `user away ${Math.floor(minutes / 1_440)}d`;
 }
 
 const cutOf = (entry: CutEntry) => stampOf(entry as BranchEntry)?.cut ?? null;
@@ -268,14 +274,26 @@ interface BranchMarks {
 	pending: MeterStamp | null;
 	/** The newest stamp, answered or not. */
 	sent: MeterStamp | null;
+	/** The turn whose whole line the model still has before it: null again with a message of the user's own or a compaction. */
+	told: number | null;
 	/** The replies whose line named the day it was sent on. */
 	dated: { index: number; key: string; id?: string; day: string }[];
 	limits: { index: number; value: LimitsRecord }[];
 	styles: { index: number; value: string }[];
 }
 
+/** What dev3 or another agent sent into a turn. An answer and a discussion bring the user's own words. */
+const DEV3_TRAFFIC = /^(?:<dev3-|\[dev3 |\[dev3\] (?!The user answered |Discussion ))/;
+
+function messageWords(message: MeterMessage): string {
+	const { content } = message as { content?: unknown };
+	if (typeof content === "string") return content;
+	const first = Array.isArray(content) ? (content as { type?: string; text?: string }[]).find(({ type }) => type === "text") : undefined;
+	return first?.text ?? "";
+}
+
 const MARKS: Fold<BranchEntry, BranchMarks> = {
-	start: () => ({ systemCuts: [], wholeUntil: -1, stamps: new Map(), pending: null, sent: null, dated: [], limits: [], styles: [] }),
+	start: () => ({ systemCuts: [], wholeUntil: -1, stamps: new Map(), pending: null, sent: null, told: null, dated: [], limits: [], styles: [] }),
 	add(marks, entry, index) {
 		if (entry.type === "custom") {
 			const stamp = stampOf(entry);
@@ -290,7 +308,10 @@ const MARKS: Fold<BranchEntry, BranchMarks> = {
 			if (style !== null) marks.styles.push({ index, value: style });
 			return;
 		}
+		if (entry.type === "compaction" || (entry.message?.role === "user" && !DEV3_TRAFFIC.test(messageWords(entry.message)))) marks.told = null;
 		if (entry.type !== "message" || entry.message?.role !== "assistant") return;
+		// A failed call's line left the context with it: the next one says everything again.
+		if (!failedReply(entry.message) && marks.sent) marks.told = marks.sent.turnAt;
 		const reply = key(entry.message);
 		if (marks.pending && !marks.stamps.has(reply)) marks.stamps.set(reply, marks.pending);
 		marks.pending = null;
@@ -313,14 +334,22 @@ function toldDay(branch: readonly BranchEntry[], cutFrom: string | null): string
 	return null;
 }
 
-/** The stamp of a call made at `now`. `idleSeconds`: a coordinator's user, null when unknown; undefined says nothing of them. */
+/**
+ * Whether the line of the call being made is the short one: the turn's whole line, with the reminder of the style, was
+ * answered and still stands. A turn's start, the user's own message in it, a compaction and a cut of lines ask for it anew.
+ */
+export const briefLine = (branch: readonly unknown[], turnAt: number, call?: CallCount): boolean => marksOf(branch as readonly BranchEntry[]).told === turnAt && !call?.cut;
+
+/** The stamp of a call made at `now`. The turn's time is news from its second call on. `idleSeconds`: a coordinator's user, null when unknown. */
 export function meterStamp(branch: readonly unknown[], now: number, turnAt: number, idleSeconds?: number | null, call?: CallCount): MeterStamp {
 	const at = new Date(now);
 	const day = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
 	const clock = `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
 	const date = toldDay(branch as readonly BranchEntry[], call?.cut?.from ?? null) === day ? "" : `${day} `;
-	const user = idleSeconds === undefined ? "" : ` · user last active ${lastActive(idleSeconds)}`;
-	return { text: `time ${date}${clock} · turn ${span(now - turnAt)}${user}`, day, turnAt, ...call };
+	if (briefLine(branch, turnAt, call)) return { text: `time ${date}${clock.slice(0, 5)}`, day, turnAt, brief: true, ...call };
+	const goesOn = marksOf(branch as readonly BranchEntry[]).sent?.turnAt === turnAt;
+	const text = [`time ${date}${clock}`, goesOn ? `turn ${span(now - turnAt)}` : "", awayWords(idleSeconds)].filter(Boolean).join(" · ");
+	return { text, day, turnAt, ...call };
 }
 
 /**
@@ -740,9 +769,9 @@ export function softLimitWords(limits: LineLimits, contextWindow: number | null 
 function projectionWords(now: ContextNow, confirmed: number | null, contextWindow: number, inTokens: boolean): string[] {
 	const share = (value: number, about = "") => (inTokens ? "" : ` (${about}${percent(value / contextWindow)}%)`);
 	return [
-		`context now ~${tokens(now.tokens)} of ${tokens(contextWindow)} tokens${share(now.tokens, "~")}, estimated after ${now.system ? "dev3 took outdated system text out" : "your edits"} ±${tokens(Math.ceil(now.margin / 100) * 100)}`,
+		`context now ~${tokens(now.tokens)} of ${tokens(contextWindow)} tokens${share(now.tokens, "~")}, estimated after ${now.system ? "dev3 took outdated system text out" : now.old ? "dev3 took old results out" : "your edits"} ±${tokens(Math.ceil(now.margin / 100) * 100)}`,
 		`~${tokens(Math.max(0, contextWindow - now.tokens))} free`,
-		confirmed === null ? "no confirmed reading yet" : `last confirmed, before ${now.system ? "that" : "them"}: ${tokens(confirmed)}${share(confirmed)}`,
+		confirmed === null ? "no confirmed reading yet" : `last confirmed, before ${now.system || now.old ? "that" : "them"}: ${tokens(confirmed)}${share(confirmed)}`,
 	];
 }
 
@@ -751,9 +780,11 @@ function projectionWords(now: ContextNow, confirmed: number | null, contextWindo
  * build has no stamp and keeps the cost it was sent with. `inTokens`: sizes without percentages, as words 8 write them.
  */
 export function formatMeter(meter: Meter, softLimit: LineLimits | null = null, style: string | null = null, stamp: MeterStamp | null = null, inTokens = (softLimit?.words ?? METER_WORDS) >= 8): string {
-	const parts = [`message ${meter.message}`, `call ${meter.call}`];
+	const brief = stamp?.brief === true;
+	const parts = brief ? [] : [`message ${meter.message}`, `call ${meter.call}`];
 	const now = stamp?.now;
 	if (meter.contextWindow !== null && now) parts.push(...projectionWords(now, meter.contextTokens, meter.contextWindow, inTokens));
+	else if (meter.contextWindow !== null && brief) parts.push(`context ${meter.contextTokens === null ? "unknown" : tokens(meter.contextTokens)} of ${tokens(meter.contextWindow)}`);
 	else if (meter.contextWindow !== null) {
 		parts.push(
 			meter.contextTokens === null
@@ -765,7 +796,7 @@ export function formatMeter(meter: Meter, softLimit: LineLimits | null = null, s
 	else if (meter.costUsd !== null) parts.push(`cost so far $${meter.costUsd.toFixed(meter.costUsd < 1 ? 3 : 2)}`);
 	const words = softLimit && (softLimit.repeat && softLimit.words >= 5 ? cleanupWords(softLimit, meter.contextWindow, now) : softLimitWords(softLimit, meter.contextWindow));
 	if (words) parts.push(words);
-	if (style) parts.push(style);
+	if (style && !brief) parts.push(style);
 	if (stamp?.largeChat) parts.push(stamp.largeChat);
 	if (stamp?.delegate) parts.push(stamp.delegate);
 	if (stamp?.progress) parts.push(stamp.progress);
@@ -869,9 +900,25 @@ function systemWasInFront(branch: readonly BranchEntry[], sessionManager: object
 /** Whether the last call is so long ago that this one is read anew whatever it holds. */
 function cacheRanOut(branch: readonly BranchEntry[], api: string | undefined, now: number): boolean {
 	const { replies } = branchFacts(branch as readonly CutEntry[]);
-	const last = replies.length > 0 ? branch[replies[replies.length - 1].index].message?.timestamp : undefined;
+	const reply = replies[replies.length - 1]?.index;
+	if (reply === undefined) return false;
+	let last = branch[reply].message?.timestamp;
+	// pi may have kept the cache alive since, by a request of its own.
+	for (const entry of branch.slice(reply + 1) as readonly { kind?: string; timestamp?: string }[]) if (entry.kind === "cache_warm" && entry.timestamp) last = Math.max(last ?? 0, Date.parse(entry.timestamp));
 	return last !== undefined && now - last > (CACHE_LIFE_MS[api ?? ""] ?? LONGEST_CACHE_LIFE_MS);
 }
+
+/**
+ * Whether changing old text costs nothing now: the cache ran out, so all of it is read anew. Not where the provider then
+ * withholds earlier thinking.
+ */
+const changesForFree = (branch: readonly unknown[], api: string | undefined, model: CountModel, now: number): boolean => !model.dropsReasoningAfterEdit && cacheRanOut(branch as readonly BranchEntry[], api, now);
+
+/** The old, large results to take out before a turn's first request: none while the provider may still hold the chat. */
+export const oldResultsToTakeOut = (branch: readonly unknown[], entries: readonly ContextProjectedEntry[], given: { id?: string; api?: string } | undefined, now: number, kept?: ReadonlySet<string>): ContextEditDraft[] => {
+	const model = countModel(given?.id);
+	return changesForFree(branch, given?.api, model, now) ? planOldResults(entries, model, kept) : [];
+};
 
 /** Keys of the system messages an earlier call sent whole. */
 function wholeSystems(branch: readonly BranchEntry[]): ReadonlySet<string> {
@@ -934,16 +981,18 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 			let call: CallCount | undefined;
 			let cleaning = false;
 			if (options.limits) {
+				const model = countModel(ctx.model?.id);
+				const ranOut = cacheRanOut(branch, ctx.model?.api, Date.now());
+				const wholeCut = changesForFree(branch, ctx.model?.api, model, Date.now()) ? (branch.find((entry) => entry.id !== undefined)?.id ?? null) : null;
 				// Only a chat that stamps its calls can pin a cut; one that cannot keeps every line.
-				const cutFrom = options.stamp ? editedSinceRequest(branch as readonly CutEntry[], (entry) => stampOf(entry as BranchEntry) !== null) : null;
+				const cutFrom = options.stamp ? (wholeCut ?? editedSinceRequest(branch as readonly CutEntry[], (entry) => stampOf(entry as BranchEntry) !== null)) : null;
 				const { limits, messages, shown, out, whole } = lines(branch, cutFrom);
 				const wire = (each: readonly CountedMessage[]) => asChanges(each, whole);
-				const model = countModel(ctx.model?.id);
 				const size = limits?.shown ?? window;
 				const { stamps } = marksOf(branch);
 				// All but the fresh line: it depends on this count.
 				const earlier = messages.slice(0, -1);
-				const system = appends && options.stamp ? nextSystemCut(earlier, branch as readonly CutEntry[], model, window, cutFrom, answeredByAnother(branch, modelKey) || cacheRanOut(branch, ctx.model?.api, Date.now()) || systemWasInFront(branch, ctx.sessionManager), wire) : null;
+				const system = appends && options.stamp ? nextSystemCut(earlier, branch as readonly CutEntry[], model, window, cutFrom, answeredByAnother(branch, modelKey) || ranOut || systemWasInFront(branch, ctx.sessionManager), wire) : null;
 				const stated = !appends ? asOnePrompt(earlier) : system ? withoutSuperseded(earlier, branch as readonly CutEntry[], [{ from: system.from, end: branch.length }]) : earlier;
 				const sent = wire(stated);
 				const outSince = (anchor: number): LinesOut => {

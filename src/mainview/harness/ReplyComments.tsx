@@ -64,6 +64,8 @@ interface UseReplyCommentsOptions {
 	composerInput: RefObject<HTMLTextAreaElement | null>;
 	/** The menu's other way to talk about the text: in a discussion beside it (Discussions.tsx). */
 	onDiscuss?: (range: Range, excerpt: string) => void;
+	/** A new discussion is still on its way: the item waits for it. */
+	discussSending?: boolean;
 }
 
 /**
@@ -72,7 +74,7 @@ interface UseReplyCommentsOptions {
  * (`chat-text`), sent through the one review send path. The menu lives in the transcript, the
  * composer and the unsent comments in a dock above the chat composer; neither exists without a reason.
  */
-export function useReplyComments({ projectId, taskId, review: stored, scrollRef, composerInput, onDiscuss }: UseReplyCommentsOptions): { menu: ReactNode; dock: ReactNode } {
+export function useReplyComments({ projectId, taskId, review: stored, scrollRef, composerInput, onDiscuss, discussSending }: UseReplyCommentsOptions): { menu: ReactNode; dock: ReactNode } {
 	const t = useT();
 	const owner = harnessOwnerTaskId(taskId);
 	const reviewTask = useMemo(() => ({ id: owner, review: stored }), [owner, stored]);
@@ -98,7 +100,7 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 		drafts.set(draftKey(taskId), { excerpt, body: "" });
 		setPending(excerpt);
 	}, [taskId]);
-	const textMenu = useChatTextMenu({ taskId, scrollRef, onComment: start, onDiscuss });
+	const textMenu = useChatTextMenu({ taskId, scrollRef, onComment: start, onDiscuss, discussSending });
 
 	useEscapeKey(() => {
 		if (textMenu.isOpen) textMenu.close();

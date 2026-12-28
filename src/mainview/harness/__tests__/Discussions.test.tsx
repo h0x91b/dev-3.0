@@ -136,6 +136,36 @@ describe("discussing text of a reply", () => {
 		expect(ids()[2]).not.toBe(first);
 	});
 
+	it("does not take a question on its way along to another passage", async () => {
+		const user = userEvent.setup();
+		await show({ messages: [messages[0], { id: "a1", at, role: "assistant", blocks: [{ kind: "text", text: `A **${QUOTE}** and a **second passage**.` }] }] });
+		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss here" }));
+		request.discussHarnessReply.mockImplementation(() => new Promise(() => {}));
+		await user.type(await screen.findByTestId("harness-discussion-field"), "Why?{Enter}");
+		await user.click(within(await openMenu("second passage")).getByRole("menuitem", { name: /^Discuss here/ }));
+		await act(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+		await user.type(screen.getByTestId("harness-discussion-field"), "{Enter}");
+		expect(request.discussHarnessReply.mock.calls.map(([params]) => (params as { anchor: { quote: string } }).anchor.quote)).toEqual([QUOTE]);
+	});
+
+	it("keeps a question on its way from being sent again by a chat shown anew, and says why it failed", async () => {
+		const user = userEvent.setup();
+		const view = await show();
+		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss here" }));
+		let refuse = () => {};
+		request.discussHarnessReply.mockImplementation(() => new Promise((_done, fail) => (refuse = () => fail(new Error("offline")))));
+		await user.type(await screen.findByTestId("harness-discussion-field"), "Why?{Enter}");
+		view.unmount();
+		await show();
+		const field = screen.getByTestId("harness-discussion-field");
+		expect(field).toHaveAttribute("readonly");
+		await user.type(field, "{Enter}");
+		expect(request.discussHarnessReply).toHaveBeenCalledTimes(1);
+		await act(async () => refuse());
+		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: offline");
+		expect(field).toHaveValue("Why?");
+	});
+
 	it("leaves the focus in the composer when the user went there before the new discussion was created", async () => {
 		const user = userEvent.setup();
 		await show({ discussions: [thread()] });
@@ -313,6 +343,19 @@ describe("a discussion's card", () => {
 		await act(async () => deliver());
 		await waitFor(() => expect(field).not.toHaveAttribute("readonly"));
 		expect(field).toHaveValue("From another window");
+	});
+
+	it("leaves a card where it stands when its words are scrolled off the screen", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+		vi.spyOn(Element.prototype, "scrollTop", "get").mockReturnValue(1000);
+		vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([new DOMRect(-100, -500, 100, 20)] as unknown as DOMRectList);
+		await show({ discussions: [thread(), thread({ id: "d-2" })] });
+		const lower = screen.getAllByTestId("harness-discussion").find((each) => each.dataset.discussionId === "d-2") as HTMLElement;
+		const { top } = lower.parentElement!.style;
+		expect(top).toBe("798px");
+		await user.click(within(lower).getByTestId("harness-discussion-field"));
+		expect(lower.parentElement!.style.top).toBe(top);
 	});
 
 	it("removes a thread only after a second, deliberate press, and leaves nothing of it", async () => {

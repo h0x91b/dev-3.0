@@ -750,7 +750,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 			description:
 				"Load a skill from your catalog by name: its full instructions arrive as this result. If the current text is already in your context, you get a one-line receipt instead of a second copy. An older version in context is followed by the new one. pin: true keeps it through cleanups: dev3 puts it back once each time a context cleanup takes it, unless its file changed.",
 			promptSnippet: "Load a skill's full instructions by name",
-			promptGuidelines: [`Load a skill from <available_skills> with ${SKILL_LOAD_TOOL} rather than read, and ${SKILL_UNLOAD_TOOL} it when its work is done. A summary or a receipt that names a skill is not its text: ${SKILL_STATUS_TOOL} says what you really hold.`],
+			promptGuidelines: [`When a task matches a skill's description in <available_skills>, load it with ${SKILL_LOAD_TOOL} rather than read.`],
 			parameters: { type: "object", properties: { name, pin: { type: "boolean", description: "true to pin, false to unpin; omit to leave as is" } }, required: ["name"], additionalProperties: false } as never,
 			async execute(toolCallId: string, params: { name: string; pin?: boolean }, _signal: unknown, _onUpdate: unknown, ctx: unknown) {
 				return load(toolCallId, params, ctx as ToolContext);
@@ -761,7 +761,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 			label: "Unload a skill",
 			exposure: "model-only",
 			description:
-				"Stop following a skill and unpin it. Nothing is erased at once, since that would re-send the conversation: its text stays, and counts, until your next context_edit or context_fold that starts before it, or a summary of the conversation, takes it out. Loading it again before that adds no second copy.",
+				"Stop following a skill once its work is done, and unpin it. Nothing is erased at once, since that would re-send the conversation: its text stays, and counts, until your next context_edit or context_fold that starts before it, or a summary of the conversation, takes it out. Loading it again before that adds no second copy.",
 			promptSnippet: "Stop following a skill and let the next cleanup remove its text",
 			parameters: { type: "object", properties: { name }, required: ["name"], additionalProperties: false } as never,
 			async execute(toolCallId: string, params: { name: string }, _signal: unknown, _onUpdate: unknown, ctx: unknown) {
@@ -772,7 +772,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 			name: SKILL_STATUS_TOOL,
 			label: "Show loaded skills",
 			exposure: "model-only",
-			description: "Show which skills your context really holds: loaded, outdated (the file changed), evicted (a cleanup took the text) or not loaded, with pins and rough token counts.",
+			description: "Show which skills your context really holds: loaded, outdated (the file changed), evicted (a cleanup took the text) or not loaded, with pins and rough token counts. A summary or a receipt that names a skill is not its text.",
 			promptSnippet: "Show which skills are loaded, outdated or evicted",
 			parameters: { type: "object", properties: { name: { ...name, description: "One skill; omit for every skill you used" } }, additionalProperties: false } as never,
 			async execute(_toolCallId: string, params: { name?: string }, _signal: unknown, _onUpdate: unknown, ctx: unknown) {

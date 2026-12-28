@@ -1,5 +1,7 @@
 # When a dev3 Agent draws a chart without being asked
 
+Superseded in part on 2026-12-28 by `decisions/2026/12/28/start-text-says-each-rule-once.md`: `SKILL_INLINE_CHARTS_HARNESS` is gone. The skill-list line of `dev3-charts` names the fields of a plain chart.
+
 ## Context
 Balanced and Rich already mentioned charts, yet agents answered trends and comparisons with tables and lists of numbers. The user wants charts by default where they help, with Minimal unchanged.
 

@@ -7,21 +7,27 @@ import {
 	useState,
 } from "react";
 import { useT, type TFunction } from "../i18n";
-import type { SettingsPresetTarget, SettingsSectionId } from "../state";
+import { DEV3_AGENT, DEV3_AGENT_ID } from "../../shared/dev3-agent";
+import { agentKey } from "../../shared/agent-adapters/families";
+import type { CodingAgent } from "../../shared/types";
+import { ownHarnessOn } from "../../shared/own-harness";
+import { AGENTS_SETTINGS_ROUTE, type NavigateOptions, type Route, type SettingsPresetTarget } from "../state";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { useIsControlHidden } from "../hooks/useIsControlHidden";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import {
+	CLAUDE_SETTINGS_AGENT_ID,
 	filterSettingsEntries,
 	groupSettingsEntriesByCategory,
-	normalizeSettingsCategoryId,
 	SETTINGS_CATEGORIES,
+	settingsEntryPage,
 	settingsEntryShown,
+	settingsLocation,
 	type SettingsCategoryId,
 	type SettingsEntryAnchor,
 	type SettingsEntry as SettingsRegistryEntry,
 } from "../settings-registry";
-import { SettingsControllerContext, useGlobalSettingsController } from "../settings-sections/controller";
+import { SettingsControllerContext, type SettingsNavigation as SettingsPageNavigation, useGlobalSettingsController } from "../settings-sections/controller";
 import { SettingsCategoryPage, useRegisteredSettingsSections } from "../settings-sections/SettingsCategoryPage";
 
 const ANCHOR_WAIT_MS = 5_000;
@@ -58,15 +64,27 @@ function flashLandedEntry(element: HTMLElement): void {
 	});
 }
 
+/** Claude Code's own rows belong to any agent that runs it, and to stock Claude, where their links lead. */
+function hasClaudeSettings(agent: CodingAgent): boolean {
+	return agent.id === CLAUDE_SETTINGS_AGENT_ID || agentKey(agent.baseCommand, agent.agentFamily) === "claude";
+}
+
+/** The inner page a search result is on; null for one on its category's own page. */
+function entryPageName(entry: SettingsRegistryEntry): string | null {
+	const page = settingsEntryPage(entry);
+	return page === "dev3" ? DEV3_AGENT.name : page === "claude" ? "Claude" : null;
+}
+
+type SettingsRoute = Extract<Route, { screen: "settings" }>;
+
+/** The route says which page is open, so Back, Forward and links all land where the user has been. */
 function GlobalSettings({
-	section,
-	anchor,
-	preset,
+	route,
+	navigate,
 }: {
-	section?: SettingsSectionId;
-	anchor?: SettingsEntryAnchor;
-	preset?: SettingsPresetTarget;
-} = {}) {
+	route: SettingsRoute;
+	navigate: (route: Route, options?: NavigateOptions) => void;
+}) {
 	const t = useT();
 	const narrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
 	// The "keyboard-shortcut-editor" control (§5.10) hides the Keyboard category
@@ -75,30 +93,42 @@ function GlobalSettings({
 	const visibleSettingsCategories = keyboardEditorHidden
 		? SETTINGS_CATEGORIES.filter((category) => category.id !== "keyboard")
 		: SETTINGS_CATEGORIES;
-	const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>(() =>
-		normalizeSettingsCategoryId(section),
-	);
-	const [mobileCategory, setMobileCategory] = useState<SettingsCategoryId | null>(
-		() => (section ? normalizeSettingsCategoryId(section) : null),
-	);
-	useEffect(() => {
-		if (keyboardEditorHidden && activeCategory === "keyboard") {
-			// Fall back into the currently visible list, not the unfiltered one —
-			// correct today only because "appearance" happens never to be hidden.
-			setActiveCategory(visibleSettingsCategories[0].id);
-		}
-	}, [keyboardEditorHidden, activeCategory, visibleSettingsCategories]);
+	const location = settingsLocation(route);
+	// A hidden category falls back into the visible list, not to a page with no row in the menu.
+	const activeCategory: SettingsCategoryId = visibleSettingsCategories.some(({ id }) => id === location.category) ? location.category : visibleSettingsCategories[0].id;
+	// Narrow: the list of categories first, one page at a time after it.
+	const listOnly = narrow && !route.section && !route.anchor && !location.agentId;
 	const [searchQuery, setSearchQuery] = useState("");
-	const [pendingAnchor, setPendingAnchor] = useState<string | null>(anchor ?? null);
+	const [pendingAnchor, setPendingAnchor] = useState<string | null>(route.anchor ?? null);
 	// A deep-link that names a preset, held until the agents list has loaded and
 	// the Agents page has actually pointed at it. One-shot: leaving it set would
 	// yank the selection back on every later visit to this screen.
-	const [focusPreset, setFocusPreset] = useState<SettingsPresetTarget | null>(preset ?? null);
+	const [focusPreset, setFocusPreset] = useState<SettingsPresetTarget | null>(route.preset ?? null);
 	const clearFocusPreset = useCallback(() => setFocusPreset(null), []);
 	const detailHeadingRef = useRef<HTMLHeadingElement>(null);
 	const stopFollowingAnchorRef = useRef<() => void>(() => {});
 	useEffect(() => () => stopFollowingAnchorRef.current(), []);
-	const controller = useGlobalSettingsController({ focusPreset, clearFocusPreset });
+	const detailRef = useRef<HTMLElement>(null);
+	// An agent's page is a step of its own: Back, Esc and its back button all return to the list.
+	const openAgent = useCallback(
+		(agentId: string) => {
+			navigate(AGENTS_SETTINGS_ROUTE, { replace: true });
+			navigate({ ...AGENTS_SETTINGS_ROUTE, agent: agentId });
+		},
+		[navigate],
+	);
+	const openAgentList = useCallback(() => navigate(AGENTS_SETTINGS_ROUTE, { replace: true }), [navigate]);
+	const openSettings = useCallback<SettingsPageNavigation["openSettings"]>((target) => navigate({ screen: "settings", ...target }), [navigate]);
+	const controller = useGlobalSettingsController({ focusPreset, clearFocusPreset, openAgentId: location.agentId, openAgent, openAgentList, openSettings });
+	const { agents } = controller;
+	const terminalAgent = location.agentId === DEV3_AGENT_ID ? undefined : agents.find(({ id }) => id === location.agentId);
+	// An agent that is gone, or dev3 Agent while it is off, has no page: its list shows instead.
+	const agentPage = !location.agentId
+		? null
+		: location.agentId === DEV3_AGENT_ID
+			? (ownHarnessOn(controller.globalSettings) ? "dev3" : null)
+			: terminalAgent || agents.length === 0 ? "terminal" : null;
+	const pageKey = agentPage ? `agents/${location.agentId}` : activeCategory;
 	const sections = useRegisteredSettingsSections();
 	const registeredEntries = useMemo(() => sections.flatMap((section) => section.def.entries), [sections]);
 	const visibleCategoryIds = useMemo(
@@ -120,30 +150,29 @@ function GlobalSettings({
 		() => groupSettingsEntriesByCategory(filteredSettingsEntries),
 		[filteredSettingsEntries],
 	);
-	// Deep-links keep accepting legacy section ids while the visible route uses
-	// the current category vocabulary.
 	useEffect(() => {
-		const nextCategory = normalizeSettingsCategoryId(section);
-		setActiveCategory(nextCategory);
-		if (narrow && section) setMobileCategory(nextCategory);
-	}, [narrow, section]);
+		setSearchQuery("");
+		setPendingAnchor(route.anchor ?? null);
+		setFocusPreset(route.preset ?? null);
+		if (route.preset && detailRef.current) detailRef.current.scrollTop = 0;
+	}, [route]);
 
+	// A page opens at its top. Coming back from an agent, the list keeps that agent's row focused and in view.
+	const shownPageRef = useRef<{ key: string; agentId: string | null }>({ key: pageKey, agentId: agentPage && location.agentId });
 	useEffect(() => {
-		if (anchor) setPendingAnchor(anchor);
-	}, [anchor]);
-
-	useEffect(() => {
-		if (!narrow) setMobileCategory(null);
-	}, [narrow]);
-
-	// A named preset also scrolls the page to the editor that holds it — landing
-	// on the right category and leaving the user to scroll is most of the way to
-	// not having deep-linked at all.
-	useEffect(() => {
-		if (!preset) return;
-		setFocusPreset(preset);
-		setPendingAnchor("agents-editor");
-	}, [preset]);
+		const from = shownPageRef.current;
+		if (from.key === pageKey) return;
+		shownPageRef.current = { key: pageKey, agentId: agentPage && location.agentId };
+		if (detailRef.current) detailRef.current.scrollTop = 0;
+		if (agentPage) detailHeadingRef.current?.focus({ preventScroll: true });
+		else if (from.agentId && activeCategory === "agents") {
+			const row = detailRef.current?.querySelector<HTMLElement>(`[data-agent-row="${CSS.escape(from.agentId)}"]`);
+			// A row of the folded part is hidden again: its toggle stands for it.
+			const target = (row?.closest("[hidden]")?.previousElementSibling as HTMLElement | null | undefined) ?? row;
+			target?.focus({ preventScroll: true });
+			target?.scrollIntoView?.({ block: "nearest" });
+		}
+	}, [pageKey, agentPage, location.agentId, activeCategory]);
 
 	useEffect(() => {
 		if (!pendingAnchor || searchQuery.trim()) return;
@@ -170,42 +199,38 @@ function GlobalSettings({
 			window.clearTimeout(timer);
 		};
 		// `sections`: an anchor inside a section registered after this render still lands.
-	}, [activeCategory, pendingAnchor, searchQuery, sections]);
+	}, [pageKey, pendingAnchor, searchQuery, sections]);
 
-	const selectCategory = useCallback(
-		(category: SettingsCategoryId) => {
-			setSearchQuery("");
-			setPendingAnchor(null);
-			setActiveCategory(category);
-			if (narrow) setMobileCategory(category);
-		},
-		[narrow],
-	);
+	const selectCategory = useCallback((category: SettingsCategoryId) => {
+		setSearchQuery("");
+		navigate({ screen: "settings", section: category }, { replace: true });
+	}, [navigate]);
 
 	const selectSearchResult = useCallback(
 		(entry: SettingsRegistryEntry) => {
 			setSearchQuery("");
-			setActiveCategory(entry.category);
-			setPendingAnchor(entry.anchor ?? null);
-			if (narrow) setMobileCategory(entry.category);
+			const inner = settingsEntryPage(entry) !== null;
+			if (inner) navigate(AGENTS_SETTINGS_ROUTE, { replace: true });
+			navigate({ screen: "settings", section: entry.category, anchor: entry.anchor as SettingsEntryAnchor | undefined }, { replace: !inner });
 		},
-		[narrow],
+		[navigate],
 	);
 
 	const returnToCategoryList = useCallback(() => {
 		setSearchQuery("");
-		setPendingAnchor(null);
-		setMobileCategory(null);
-	}, []);
+		navigate({ screen: "settings" }, { replace: true });
+	}, [navigate]);
 
 	const selectedCategory =
 		visibleSettingsCategories.find((category) => category.id === activeCategory) ??
 		visibleSettingsCategories[0];
+	const pageTitle = agentPage === "dev3" ? DEV3_AGENT.name : agentPage ? (terminalAgent?.name ?? "") : t(selectedCategory.labelKey);
+	const pageDescription = agentPage === "dev3" ? t("settings.dev3AgentSectionDesc") : agentPage ? t("settings.terminalAgentPageDesc") : t(selectedCategory.descriptionKey);
 	const settingsNavigation = (
 		<SettingsNavigation
 			t={t}
 			categories={visibleSettingsCategories}
-			activeCategory={activeCategory}
+			activeCategory={listOnly ? null : activeCategory}
 			query={searchQuery}
 			narrow={narrow}
 			searchGroups={groupedSearchResults}
@@ -216,10 +241,11 @@ function GlobalSettings({
 	);
 	const settingsDetail = (
 		<section
+			ref={detailRef}
 			className="min-w-0 min-h-0 flex-1 overflow-y-auto p-5 md:p-7"
 			aria-labelledby="settings-category-title"
 		>
-			{narrow ? (
+			{narrow && (!agentPage || searchQuery.trim()) ? (
 				<button
 					type="button"
 					onClick={returnToCategoryList}
@@ -239,23 +265,41 @@ function GlobalSettings({
 				) : (
 					<>
 						<div className="mb-7">
+							{agentPage ? (
+								<button
+									type="button"
+									onClick={openAgentList}
+									data-testid="settings-back-to-agents"
+									className={`-ml-2 mb-2 inline-flex items-center gap-1 rounded-lg px-2 text-sm font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${narrow ? "min-h-11" : "min-h-8"}`}
+								>
+									<span aria-hidden="true" className="rtl:rotate-180">‹</span>
+									{t("settings.categoryAgents")}
+								</button>
+							) : null}
 							<h2
 								id="settings-category-title"
 								ref={detailHeadingRef}
 								tabIndex={-1}
 								className="text-fg text-xl font-semibold tracking-tight outline-none"
 							>
-								{t(selectedCategory.labelKey)}
+								{pageTitle}
 							</h2>
 							<p className="mt-1 text-sm text-fg-3">
-								{t(selectedCategory.descriptionKey)}
+								{pageDescription}
 							</p>
 						</div>
 						{/* Body reads the same resolved id as the heading above it (§5.10
 					    finding #3) — `activeCategory` alone could name a category the
 					    fallback effect hasn't caught up to yet, painting one frame of
 					    the wrong page under the right heading, or vice versa. */}
-					<SettingsCategoryPage region={selectedCategory.id} sections={sections} />
+					{agentPage ? (
+						<div className="space-y-8">
+							<SettingsCategoryPage region={`agents.${agentPage}`} sections={sections} />
+							{terminalAgent && hasClaudeSettings(terminalAgent) ? <SettingsCategoryPage region="agents.claude" sections={sections} /> : null}
+						</div>
+					) : (
+						<SettingsCategoryPage region={selectedCategory.id} sections={sections} />
+					)}
 					</>
 				)}
 			</div>
@@ -268,7 +312,7 @@ function GlobalSettings({
 				<div className="min-h-0 flex-1 p-2 sm:p-4 md:p-6">
 					<div className="h-full min-h-0 max-w-6xl mx-auto overflow-hidden flex flex-col md:flex-row bg-glass-panel border border-edge/50 rounded-2xl">
 						{narrow ? (
-							mobileCategory ? settingsDetail : settingsNavigation
+							listOnly ? settingsNavigation : settingsDetail
 						) : (
 							<>
 								{settingsNavigation}
@@ -295,7 +339,8 @@ function SettingsNavigation({
 }: {
 	t: TFunction;
 	categories: readonly (typeof SETTINGS_CATEGORIES)[number][];
-	activeCategory: SettingsCategoryId;
+	/** Null while the list is the whole screen: nothing is open then. */
+	activeCategory: SettingsCategoryId | null;
 	query: string;
 	narrow: boolean;
 	searchGroups: ReturnType<typeof groupSettingsEntriesByCategory>;
@@ -424,7 +469,7 @@ function SettingsSearchResults({
 									</span>
 									<span className="mt-2 block text-micro text-fg-muted">
 										{t("settings.searchResultCategory", {
-											category: t(group.category.labelKey),
+											category: [t(group.category.labelKey), entryPageName(entry)].filter(Boolean).join(" → "),
 										})}
 									</span>
 								</button>

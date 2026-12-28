@@ -30,8 +30,8 @@ export interface NotedTopic {
 	action?: true;
 }
 
-const answeredOnly = "Only a dev3 message or result naming the id is an answer: no other message is, from the user or from another agent, and silence is never permission.";
-const answeredOrSettled = `A dev3 message or result naming the id is an answer. So are the user's own words in this chat or a topic that decide it: record them with ${SETTLE_QUESTION_TOOL}, quoted exactly. Silence or another agent's message never is.`;
+const answeredOnly = "Only a dev3 message or result naming the id answers one, never another message, another agent or silence.";
+const answeredOrSettled = `A dev3 message or result naming the id answers one. So do the user's own words here or in a topic that decide it: record them with ${SETTLE_QUESTION_TOOL}, quoted exactly. Never another agent or silence.`;
 
 function topicsText({ open, finished }: NonNullable<HarnessQuestionNote["topics"]>): string {
 	const list = (topics: NotedTopic[]) => topics.map((each) => `- ${each.id} "${each.name}"${each.taskSeq ? ` (task #${each.taskSeq})` : ""}${each.owed ? " (waits for you)" : ""}${each.action ? " (waits for the user's action)" : ""}`).join("\n");
@@ -45,7 +45,7 @@ export function questionNoteText(note: HarnessQuestionNote): string {
 	const list = (questions: HarnessQuestionNote["open"]) => questions.map((each) => `- ${each.id}: ${quotedQuestion(each.question)}`).join("\n");
 	return [
 		...(note.open.length
-			? [`[dev3] Your questions the user has not answered yet:\n${list(note.open)}\nThey stay open on their cards. ${note.settle ? answeredOrSettled : answeredOnly} Do not ask them again. If one is no longer needed, close it with ${WITHDRAW_QUESTION_TOOL} and a short reason.`]
+			? [`[dev3] Your questions the user has not answered yet:\n${list(note.open)}\nStill open: do not ask again. ${note.settle ? answeredOrSettled : answeredOnly} Not needed? ${WITHDRAW_QUESTION_TOOL}.`]
 			: []),
 		...(note.dismissed.length
 			? [`[dev3] The user dismissed these questions without answering:\n${list(note.dismissed)}\nNo answer is coming: do not treat them as answered or as consent.`]

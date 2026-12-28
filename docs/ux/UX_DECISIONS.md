@@ -12,6 +12,8 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-28 — Hiding the task dock hides it in that task only, shared by its chats and terminal; a task with no choice shows it. Record `task-dock-visibility-per-task`.
+
 2026-12-25 — A subagent waiting for an account reads "Waiting for an account, not started", in amber, never as working. Record `subagents-say-when-they-wait-for-an-account`.
 
 2026-12-25 — The task dock stands left or right, one side app-wide: drag its strip or a button. Record `task-dock-on-either-side`.
@@ -748,3 +750,5 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-27 — An inline discussion card takes the width the reply leaves, its field is always there, and a long thread opens on its newest message with all earlier ones a scroll away. Rejected: a press for earlier messages, a text Reply button, a Reply step before the field, narrowing the main text for the card. `margin-discussions`.
 2026-12-28 — A dev3 Agent chat runs down to the frame under it (a strip without a frame gets a line), and the jump buttons lie under the message box; a completion offer floats over the chat's end (was: beside the jump buttons). Rejected: a row for them above it (text looked clipped in empty space), floating over the text, the box's control row, fading the last lines. Replaces the jump row of 2026-12-24 and the offer's place of 2026-12-26. `jump-between-own-messages`.
 2026-12-28 — From its second job on, a first-screen coordinator shows the ordinary launch dialog for 10 s; "Not now" replaces Decline, Launch has the focus, a checkbox skips it for good. No completion dialog in the user's own folder. Rejected: a dialog on the first job, asking when a queued job's turn comes. `launch-dialog-from-the-second-job`.
+2026-12-28 — Usage window that reset since its last reading: "unknown · reset 3h ago" over a dashed track, a dash in the header pill, same line. Rejected: 0%, "was 81%".
+2026-12-28 — Settings → Agents: every agent opens from one list on an inner page; the menu stays at twelve. MCP servers moved to dev3 Agent's page, a link stays in Extensions. Rejected: menu items per kind, tabs by owner. `agents-open-from-one-list`.

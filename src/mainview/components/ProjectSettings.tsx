@@ -15,14 +15,14 @@ function ProjectSettings({ navigate: _navigate, navigationGuardRef, ...props }: 
 	const sections = useRegisteredSettingsSections();
 	// The unsaved-changes guard stays with the page: tab bodies only report into it.
 	const dirtyHost = useSectionDirtyHost();
-	const { isDirty, save } = dirtyHost;
+	const { isDirty, save, discard } = dirtyHost;
 	useEffect(() => {
 		if (!navigationGuardRef) return;
-		navigationGuardRef.current = { isDirty, onSave: save };
+		navigationGuardRef.current = { isDirty, onSave: save, onDiscard: discard };
 		return () => {
 			navigationGuardRef.current = null;
 		};
-	}, [navigationGuardRef, isDirty, save]);
+	}, [navigationGuardRef, isDirty, save, discard]);
 
 	if (!controller) {
 		return (

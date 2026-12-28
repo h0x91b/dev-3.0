@@ -39,6 +39,7 @@ import type { RemovedDiscussions } from "./discussion-cleanup";
 import { isErased, type StoredEntry } from "./discussion-erase";
 import { type MeterMessage, tokens as short } from "./meter";
 import { RESPONSE_STYLE_MESSAGE_TYPE } from "../../shared/harness-response-style";
+import { isOldResultStub } from "./old-results";
 import type { SectionUse } from "./system-cut";
 import type { ExtensionFactory } from "./turn";
 
@@ -738,6 +739,18 @@ function planResult(plan: ContextEditPlan, done: string | null, nothing: string)
 	return { content: [{ type: "text" as const, text: text.join("\n") }], details: done === null ? { refused: plan.refused } : { drafts: plan.drafts, freedTokens: plan.freedTokens, ...(plan.refused.length ? { refused: plan.refused } : {}) } };
 }
 
+/** Where every edit has the provider read the chat anew, one that frees less than this costs more than it saves. */
+export const MIN_FREED_TOKENS = 10_000;
+/** The share of the hard limit from which any room counts. */
+const NEAR_FULL = 0.9;
+
+/** Why this call's edits are not worth it on this model; null: queue them. Beside an edit already queued they are free. */
+export function tooSmallEdit(freed: number, pending: readonly unknown[], last: Pick<LastRequest, "model" | "total" | "full"> | null): string | null {
+	if (!last?.model.dropsReasoningAfterEdit || freed >= MIN_FREED_TOKENS || pending.length > 0) return null;
+	if (last.full !== null && last.total >= NEAR_FULL * last.full) return null;
+	return `Not done: this frees only ~${short(freed)} tokens, and on this model any edit makes the provider read the chat anew, which costs more. Put at least ${short(MIN_FREED_TOKENS)} into one call; if there is not that much to clear, carry on with your work without a cleanup.`;
+}
+
 /** What the skill lifecycle knows of the entries the context tools touch, by entry id with the skills' names. */
 export interface SkillTexts {
 	/** Pinned: `context_edit` leaves them alone. */
@@ -756,9 +769,9 @@ interface ToolSessionContext {
  * starts at the soft limit goes on until a meter reading at its target. The agent has no way to compact by itself.
  */
 export const CLEANUP_POLICY =
-	"Over the soft limit a cleanup is on, across calls and turns, until the meter reads its target: falling back under the soft limit does not end it. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start here, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first. Keep every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, open work and the next step. " +
-	"The meter line after a batch estimates how far the target is; only a confirmed reading ends the cleanup, so never stop because of what a batch was to free, and clear nothing more once the line says reached or about there. If nothing more is safe to clear, carry on: the meter pauses by itself and says why. " +
-	"You cannot summarise the whole conversation: pi does it near the hard limit. If the user asks for that, tell them to send /compact.";
+	"Over the soft limit a cleanup is on, across turns, until the meter reads its target, not just the soft limit. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start here, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first. Keep every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, open work and the next step. " +
+	"After a batch the meter estimates how far the target is: go by that line, not by what a batch was to free, and clear nothing more once it says reached or about there. Nothing more safe to clear: carry on, the meter pauses by itself. " +
+	"You cannot summarise the whole conversation; a user who asks for that sends /compact.";
 
 /** The context tools, and the boundary that commits what `context_edit` queued before the next model call. */
 export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: RequestLedger = { last: null }, discussions: RemovedDiscussions = NO_DISCUSSIONS): ExtensionFactory {
@@ -805,9 +818,8 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			label: "Edit context",
 			exposure: "model-only",
 			description:
-				`Free context space: drop an earlier reply with its tool results, replace a tool result with a shorter text, or fold a block of a user message into your summary (the rest stays word for word; context_read reads the original back). A user message is never dropped or replaced, and your latest reply cannot be edited. A text is at most ${MAX_REPLACEMENT_CHARS} characters and shorter than what it stands for; a foldable block has ${MIN_BLOCK_TOKENS} tokens or more. Valid edits go in even when others are refused. They take effect from your next call; the user's history is kept.`,
+				`Free context space: drop an earlier reply with its tool results, replace a tool result with a shorter text, or fold a block of a user message into your summary (the rest stays word for word; context_read reads the original back). A user message is never dropped or replaced, and your latest reply cannot be edited. A text is at most ${MAX_REPLACEMENT_CHARS} characters and shorter than what it stands for; a foldable block has ${MIN_BLOCK_TOKENS} tokens or more. Valid edits go in even when others are refused. They take effect from your next call; the user's history is kept. Use it only on entries you no longer need word for word, and send all your edits in one call: fold every block of a message you are done with together, since each fold re-sends that message.`,
 			promptSnippet: "Drop or shorten earlier replies and tool results, or fold big blocks in user messages, to free context",
-			promptGuidelines: ["Use context_edit only on entries you no longer need word for word, and send all your edits in one call: fold every block of a message you are done with together, since each fold re-sends that message."],
 			parameters: {
 				type: "object",
 				properties: {
@@ -841,6 +853,8 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 				// A fold counts once, by its record: its message's edit is bookkeeping.
 				const count = plan.gone.length + plan.drafts.filter((draft) => draft.type === "custom" || !refolded.has(draft.targetId)).length;
 				if (count === 0) return planResult(plan, null, "Nothing was edited:");
+				const small = tooSmallEdit(plan.freedTokens, pending, ledger.last);
+				if (small) return planResult({ ...plan, refused: [] }, null, small);
 				const inForce = skills.inForce(ctx);
 				const lost = new Set(plan.drafts.flatMap((draft) => (draft.type === "context_edit" && !refolded.has(draft.targetId) ? (inForce.get(draft.targetId) || []) : [])));
 				plan.notes.push(...[...lost].map(skillTaken));
@@ -857,9 +871,8 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			label: "Fold a finished topic",
 			exposure: "model-only",
 			description:
-				`Fold a finished topic into one summary in your context: whole turns, from the user message \`from\` to the end of the turn \`to\` starts, both listed by context_list. Say what was done, decided and is still open, each in at most ${MAX_TOPIC_SECTION_CHARS} characters (about 300 words), at least one of them; all of it must be shorter than the topic. Skills you loaded stay: skill_unload first what you no longer follow. The user's history is kept, and context_read reads any folded message back. It re-sends everything after \`from\` once, so do it in the same cleanup pass as your other edits.`,
+				`Fold a finished topic into one summary in your context: whole turns, from the user message \`from\` to the end of the turn \`to\` starts, both listed by context_list. Say what was done, decided and is still open, each in at most ${MAX_TOPIC_SECTION_CHARS} characters (about 300 words), at least one of them; all of it must be shorter than the topic. Skills you loaded stay: skill_unload first what you no longer follow. The user's history is kept, and context_read reads any folded message back. It re-sends everything after \`from\` once, so do it in the same cleanup pass as your other edits. Fold only a topic you have finished, keep every user instruction that still applies, and keep working from the summary instead of redoing what it says is done.`,
 			promptSnippet: "Fold a finished topic into one summary of what was done, decided and still open",
-			promptGuidelines: ["Fold only a topic you have finished, keep every user instruction that still applies, and keep working from the summary instead of redoing what it says is done."],
 			parameters: {
 				type: "object",
 				properties: {
@@ -876,6 +889,8 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			async execute(_toolCallId: string, params: TopicFoldRequest, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
 				const plan = planTopicFold(ctx.sessionManager.buildSessionProjection().entries, pending, params ?? { from: "", to: "" }, ledger.last ?? undefined, skills.inForce(ctx));
 				if (plan.drafts.length === 0) return planResult(plan, null, "Nothing was folded:");
+				const small = tooSmallEdit(plan.freedTokens, pending, ledger.last);
+				if (small) return planResult({ ...plan, refused: [] }, null, small);
 				pending = [...pending, ...plan.drafts];
 				const folded = plan.drafts.filter((draft) => draft.type === "context_edit").length;
 				return planResult(plan, `Queued the fold of ${folded} messages (~${short(plan.freedTokens)} tokens to free, estimated). It takes effect from your next call: its meter line says what the context holds then, and how far the target is.`, "");
@@ -886,12 +901,12 @@ export function contextExtension(skills: SkillTexts = NO_SKILLS, ledger: Request
 			label: "Read folded context",
 			exposure: "model-only",
 			description:
-				`Read back what you folded, word for word: a block (an image comes back as an image), a folded topic's list of messages, or one of those messages; at most ${READ_MAX_CHARS} characters a call.`,
+				`Read back what you folded, or an old result dev3 took out, word for word: a block (an image comes back as an image), a folded topic's list of messages, one of those messages, or the result; at most ${READ_MAX_CHARS} characters a call.`,
 			promptSnippet: "Read back a folded block's original by lines",
 			parameters: {
 				type: "object",
 				properties: {
-					id: { type: "string", description: "An id a fold marker names: <entry>/b1, <from>/topic, or a message id from a topic's list" },
+					id: { type: "string", description: "An id a marker names: <entry>/b1, <from>/topic, a message id from a topic's list, or an old result's id" },
 					offset: { type: "integer", minimum: 1, description: "The first line to read, from 1 (default 1)" },
 					limit: { type: "integer", minimum: 1, description: `How many lines (default ${READ_DEFAULT_LINES}, at most ${READ_MAX_LINES})` },
 				},
@@ -931,6 +946,8 @@ export function readFolded(entries: readonly ContextProjectedEntry[], pending: r
 		if (isErased(source as StoredEntry)) return { kind: "refused", text: `[${id}]: ${USER_REMOVED}.` };
 		return readLines(originalText(source), offset, limit, "message");
 	}
+	const shortened = view.byId.get(id);
+	if (shortened?.messages.length && isOldResultStub((shortened.messages[0] as { content?: unknown }).content)) return readLines(originalText(shortened.sourceEntry), offset, limit, "result");
 	const ref = parseBlockId(id);
 	const fold = ref && view.foldsOf(ref.entryId).find((candidate) => candidate.block.n === ref.n);
 	if (!ref || !fold) return { kind: "refused", text: `Only a folded block, a folded topic or one of its messages can be read, by an id a marker names: [${id}] is not one.` };

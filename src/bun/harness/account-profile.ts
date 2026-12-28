@@ -3,6 +3,7 @@
  * accounts looked the same; Anthropic's own profile endpoint names the email, the organization and the plan. They are kept in dev3's own file in the account dir: pi rewrites auth.json on every token refresh.
  */
 import { claudePlanLabel } from "../../shared/agent-accounts";
+import { claudeSubscriptionKey } from "../../shared/claude-config-dir";
 import type { SignInTeam } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 import { oauthAccessTokens, readProfiles, record, type SignInProfile, shortHash, writeProfiles } from "./profile-store";
@@ -45,10 +46,12 @@ const PROFILE_LOOKUPS: Record<string, (access: string, fetchImpl: typeof fetch) 
 		});
 		if (!response.ok) throw new Error(`profile lookup answered ${response.status}`);
 		const { account, organization } = record(await response.json());
-		const { email } = record(account);
+		const { email, uuid } = record(account);
+		const { uuid: organizationUuid } = record(organization);
 		if (typeof email !== "string" || !email.includes("@")) return null;
 		const team = claudeTeam(organization, email);
-		return { email, team, planLabel: claudePlan(organization, team) };
+		const id = (value: unknown) => (typeof value === "string" && value ? value : null);
+		return { email, team, planLabel: claudePlan(organization, team), subscription: claudeSubscriptionKey({ accountId: id(uuid), organizationId: id(organizationUuid) }) };
 	},
 };
 

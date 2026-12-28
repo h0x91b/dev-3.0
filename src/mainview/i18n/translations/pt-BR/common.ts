@@ -11,6 +11,7 @@ const common = {
 	"secret.run": "Usar segredo e executar",
 
 	// Landmark labels
+	"unsentEdit.cameBack": "Seu texto não salvo voltou. Salve-o ou cancele para descartá-lo.",
 	"nav.appHeader": "Cabeçalho do aplicativo",
 	"nav.activeTasks": "Tarefas ativas",
 	// Menu bar (browser / Remote Access mode only)

@@ -46,6 +46,9 @@ vi.mock("../../confirm", () => ({
 
 import { api } from "../../rpc";
 import { confirm } from "../../confirm";
+import { _resetUnsentEdits } from "../../unsent-edits";
+
+beforeEach(() => _resetUnsentEdits());
 
 const mockedApi = vi.mocked(api, true);
 const mockedConfirm = vi.mocked(confirm);

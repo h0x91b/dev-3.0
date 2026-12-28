@@ -14,6 +14,7 @@ import { ARTIFACT_SKILL_NAMES, isArtifactsOffEnv } from "../../shared/artifacts-
 import { DEV3_SKILL_NAMES, HARNESS_SKILL_NAMES } from "../../shared/dev3-skill-names";
 import type { HarnessSkillInfo, HarnessSkillSource } from "../../shared/types";
 import { isCheckoutDir, isInsideDir, readInstructionFile } from "./instruction-files";
+import { withOwnLine } from "./own-skill-lines";
 
 /** Where dev3 installs the skills only its own harness reads (`dev3-ui-blocks`, `dev3-charts`); terminal agents never see it. */
 export const harnessSkillsDir = (dev3Home: string): string => join(dev3Home, "harness-skills");
@@ -322,7 +323,7 @@ export function turnSkills<T extends { name: string; disableModelInvocation?: bo
 	claudeDir?: string,
 ): (LoaderSkill | T)[] {
 	const catalog = harnessSkillCatalog({ home, dev3Dirs: request.skillPaths, worktree: request.cwd, foreignCode: request.foreignCode, claudeDir });
-	const own = loaderSkills(catalog.skills);
+	const own = loaderSkills(catalog.skills).map(withOwnLine);
 	const names = new Set([...own.map((skill) => skill.name), ...TERMINAL_ONLY_SKILLS]);
 	const hidden = new Set(request.contextChoices?.hiddenSkills ?? []);
 	// Artifacts turned off: their skills become the user's alone, so `/skill:dev3-artifact` still works.

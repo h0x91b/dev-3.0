@@ -61,17 +61,15 @@ description: "The catalog of dev3's inline UI blocks: tags, classes, limits and 
 
 # dev3 inline UI blocks
 
-dev3 draws a fenced block tagged \`dev3\` as real UI in your reply, in the user's theme. Use it for state a person takes in at a glance. Reasoning stays prose. One or two blocks in a reply is plenty. A report may take more.
-
-A report for the user stays in the reply. A dev3 artifact is only for other people, on request, or for a page with filters, a form or live data; if off here, only on request. Never repeat a reply in one.
+dev3 draws a fenced block tagged \`dev3\` as real UI in your reply, in the user's theme. Use it for state a person takes in at a glance. Reasoning stays prose.
 
 ## Fence rules
 
 - Static HTML only, and never \`\`\` inside (it ends the fence). No \`<script>\`, \`<style>\`, \`style=\`, \`on*=\`, iframes, SVG, forms or buttons; \`<media>\`, never \`<img>\`, \`<video>\` or \`<audio>\`.
 - Anything not listed here is removed without a trace: unknown tags keep their text, unknown classes and attributes vanish. A block with nothing left, or over ~24 KB, shows as its source.
-- Links: \`<a href>\`, \`https:\` or \`http:\` only, opening in a new tab. Always plain underlined text (no class, never in a pill), with the host shown after it unless the text names it.
+- Links: \`<a href>\`, \`https:\` or \`http:\` only. No class, never in a pill.
 - Write task and PR refs as plain text (\`seq:12\`, \`pr:7\`), not in \`<code>\` or links: they become ref chips.
-- Each element is drawn as soon as it closes, a table only when whole: put what matters most first.
+- It is drawn as you write it: put what matters most first.
 
 Tags: \`div span p br hr section header footer h2 h3 h4 strong b em i u s small sub sup abbr code kbd pre blockquote a ul ol li dl dt dd table caption thead tbody tfoot tr th td progress details summary media\`
 
@@ -91,31 +89,30 @@ Attributes: \`class\`, \`title\`, \`aria-label\`, \`dir\` anywhere; \`href\` on 
 - th, td: \`num\` right-aligned figure (on its header too), \`pick\` highlighted column, \`good\` green, \`bad\` red, \`muted\`
 - progress: \`success|warning|danger\`, accent when plain
 
-A plain \`<table>\` gets a frame and scrolls sideways when too wide.
+A plain \`<table>\` gets its own frame.
 
 ## Media
 
 \`<media src="…" alt="What it shows" />\` shows one picture, video, sound or 3D model (GLB, glTF, FBX, OBJ, STL, PLY, USDZ, DAE, 3MF).
 
-- \`src\`, always quoted: a worktree path (\`shots/after.png\`), shown at once and so preferred, or an \`https:\` link, only a card naming its host until the user clicks Load: never say "as you can see" about it, and put what matters in words too.
-- Always write \`alt\`: the user reads it before loading, under the file and in the viewer.
-- \`type="image|video|audio|model"\` only when the name does not say (a signed or extensionless URL). A hint: the file's real type wins.
-- Neighbouring \`<media>\` form one gallery. Pictures and videos open in the task's media viewer, where the user can mark them and comment to you; video and audio play in place, never on their own. A 3D model shows its picture and opens there; it must be a worktree file, with its .bin, .mtl and textures beside it.
+- \`src\`, always quoted: a worktree path (\`shots/after.png\`), shown at once and so preferred, or an \`https:\` link, which stays a card until the user clicks Load: never say "as you can see" about it, and put what matters in words too.
+- Always write \`alt\`.
+- \`type="image|video|audio|model"\` only when the name does not say (a signed or extensionless URL).
+- Neighbouring \`<media>\` form one gallery. The user can open them, mark them and comment to you. A 3D model must be a worktree file, with its .bin, .mtl and textures beside it.
 - Refused: a link that redirects to another host (GitHub attachments do), \`http:\`, bare IPs, local network names, \`data:\`, \`file:\`. A dev-server page is a link, not media. A signed link expires: save the file into the worktree if it should last.
 - A worktree picture over 4 MB is not shown. At most 24 files in a block. Not inside a link, \`summary\` or pill.
 - A worktree file you show is also kept in the task's Media: no \`dev3 show-image\` or \`show-media\` for it, except to call the user from outside the chat.
 
 ## Groups
 
-\`<div class="group">\` holds two or three independent siblings of one kind and similar length (options, findings, risks, areas, workstreams, states), each one \`card\`, \`callout\` or \`section\` wrapping its own heading, text, list and pills, never loose siblings. dev3 fits 3, 2 or 1 across to the pane, in source order: never guess the screen size or repeat content for a layout.
+Put two or three independent siblings of one kind and similar length (options, findings, risks, areas, workstreams, states) in one \`<div class="group">\`, each one \`card\`, \`callout\` or \`section\` wrapping its own heading, text, list and pills, never loose siblings. dev3 fits them to the pane: never guess the screen size.
 
-- Exactly two (for/against, before/after): \`<div class="group pair">\`, halves of the row; write it in the opening tag, never later. Four or more: two groups or a table. One item or a short answer: no group.
+- Exactly two (for/against, before/after): \`<div class="group pair">\`, written in the opening tag. Four or more: two groups or a table. One item: no group.
 - Steps, cause and effect, an argument or anything read in order stays prose, \`steps\` or a list.
-- A table, code or a long paragraph goes outside, or in a child with \`wide\` (the whole row; tables and \`pre\` take it anyway).
+- A table, code or a long paragraph goes outside, or in a child with \`wide\`.
 
 ## Style
 
-- The pattern in three or more comparable numbers is an \`echarts\` chart (\`dev3-charts\` skill) under Balanced and Rich, not \`stats\` or a table.
 - Short labels, numbers in \`stat-value\`, at most four stats in a row, tables of six columns or fewer.
 - Colour means something: green done/good, yellow needs attention, red broken, else neutral.
 - Never wrap a whole answer in a block or repeat in prose what it says.

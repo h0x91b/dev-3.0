@@ -100,6 +100,8 @@ export function isLoadingString(value: string): boolean {
 // Values ECharts writes into a style attribute (tooltip CSS, its colour markers): no `;`, `:` or quotes.
 const STYLE_SAFE = /^[#\w\s().,%+\-/$]*$/;
 const STYLE_KEYS = /^(color|.*Color|fill|stroke|fontFamily|fontWeight|fontStyle|align|verticalAlign|position|padding|className|borderType|type)$/;
+// Where "$viz-1" names a colour, candlestick's `color0` and `borderColorDoji` included.
+const COLOR_KEYS = /color/i;
 const SYMBOL_SAFE = /^(path:\/\/[\d\s.,MmLlHhVvCcSsQqTtAaZzEe+-]*|[a-zA-Z]+)$/;
 const SYMBOL_KEYS = new Set(["symbol", "icon", "legendIcon"]);
 // Keys whose value is a link, an image or raw CSS: never kept. `dataView` writes its title through innerHTML.
@@ -120,7 +122,8 @@ interface WalkState {
 }
 
 function sanitizeString(key: string, value: string, inTooltip: boolean, state: WalkState): string | undefined {
-	if (value.startsWith("$")) {
+	// Anywhere else a leading "$" is money ("$100", "${value}"): plain text that passes every check below.
+	if (value.startsWith("$") && (STYLE_KEYS.test(key) || COLOR_KEYS.test(key))) {
 		const color = resolveToken(value, state.palette);
 		if (color === undefined) state.dropped++;
 		return color;

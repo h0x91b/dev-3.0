@@ -258,6 +258,8 @@ const dashboard = {
 	"rateLimits.defaultSwitched": "{label} is now the default for new launches",
 	"rateLimits.makeDefault": "Make {label} the default account",
 	"rateLimits.used": "used",
+	"rateLimits.expired": "unknown · reset {time} ago",
+	"rateLimits.expiredHint": "The window has reset since its last reading, and nothing has measured it yet. The next reply on this subscription will.",
 	"rateLimits.percentUsed": "{percent}% used",
 	"rateLimits.resetsIn": "resets in {time}",
 	"rateLimits.credits": "credits: {balance}",

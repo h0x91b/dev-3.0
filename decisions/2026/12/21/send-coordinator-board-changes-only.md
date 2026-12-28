@@ -12,6 +12,8 @@ A recipient is a terminal task or addressed pane, or a dev3 conversation key. Th
 
 The live push keeps whole boards out of its 8,000-character clip (`clipBoardsWhole`, `src/shared/clip-boards-whole.ts`); only the text around them is clipped. A board is bounded by its own row cap.
 
+How to read a board is said on the whole one only (2026-12-28), as that is what every recipient gets first and again after a compaction dev3 sees; the coordinator prompt alone would not do, since a user can replace it. A `since` board carries one line that stands alone: changed rows only, all others unchanged, and where to get the board if the earlier one is gone. How to address a variant is said only on a board that shows one.
+
 ## Risks
 
 A context lost in a way dev3 cannot see (Codex or another harness compacting with no hook) sees deltas against a board it no longer has until the hourly full refresh; the instruction tells it to page the board meanwhile. Each queued conversation message still carries its own delta, so a burst there costs a few small deltas, not one. A native-terminal held message folds its trailer in at queue time, so its baseline advances before the text lands.
