@@ -119,7 +119,7 @@ function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord
 			if (!found?.coordinator) continue;
 			const { projectId, seq } = found.coordinator;
 			const entry = writable(found);
-			entry.passed = { why: record.why, projectId, seq };
+			entry.passed = { why: record.why, projectId, seq, ...(record.earlier ? { earlier: record.earlier } : {}) };
 			delete entry.coordinator;
 		} else if (record.type === "question-notice") {
 			const entry = entries.get(record.id);

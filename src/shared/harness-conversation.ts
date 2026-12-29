@@ -704,7 +704,17 @@ export interface HarnessQuestion {
 	/** The task's coordinator has it first, until then; `asked`: it put it to the user in its own chat. The user may answer here all the same. */
 	coordinator?: { projectId: string; taskId: string; seq: number; title: string; until: string; asked?: string };
 	/** The coordinator had it, and now the user is asked: it said nothing in time, is not there, or gave it back. */
-	passed?: { why: "late" | "gone" | "returned"; projectId: string; seq: number };
+	passed?: { why: "late" | "gone" | "returned"; projectId: string; seq: number; earlier?: HarnessEarlierAnswer };
+}
+
+/** What the user already answered in the coordinator's chat, never brought to the task. They send it on or answer anew. */
+export interface HarnessEarlierAnswer {
+	answer: string;
+	/** The coordinator's own wording of the question, where it is not the task's. */
+	asked?: string;
+	/** What they typed beside it, before and after the answer: it may be about something else. */
+	before?: string[];
+	after?: string[];
 }
 
 /** The conversation's questions: the open ones in the order to answer them (`questionOrder`), and the settled ones. */

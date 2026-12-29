@@ -7,11 +7,12 @@
 import { randomUUID } from "node:crypto";
 import { ASK_USER_WAIT_MS, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
 import type { HarnessAnswerBy } from "../../shared/harness-conversation";
+import type { HarnessEarlierAnswer } from "../../shared/harness-conversation";
 import type { PassReason, QuestionHolder, QuestionSource } from "./coordinated-questions";
 import { threadOf } from "./discussions";
 import { appendLedger, type LedgerRecord, readLedger } from "./ledger";
-import { type AnswerChoice, composeAnswer } from "./question-answer";
-import { besideAnswer } from "./passed-answer";
+import { type AnswerChoice, composeAnswer, type EarlierChoice } from "./question-answer";
+import { besideAnswer, confirmedAnswer } from "./passed-answer";
 import { type LoadedPicture, pictureChanged, samePictures, storePictures } from "./question-pictures";
 import { adoptLegacyQuestion, lostAnswers, MAX_ANSWER_CHARS, MAX_OPEN_QUESTIONS, newQuestionId, type QuestionNotice, type QuestionState, questionState, sessionHolds } from "./questions";
 import { clearQueuedAnswer, readQueuedAnswer } from "./queued-answer";
@@ -115,11 +116,13 @@ export class QuestionDesk {
 	}
 
 	/** The user's answer; the question's text when this one counts, null when the question no longer waits. `fromTask`: given on the task's own card, so that task has it. */
-	answer(chat: QuestionChat, id: string, choice: AnswerChoice, fromTask = false): string | null {
+	answer(chat: QuestionChat, id: string, choice: AnswerChoice | EarlierChoice, fromTask = false): string | null {
 		const records = this.read(chat);
 		const open = questionState(records).open.find((each) => each.id === id);
 		if (!open) return null;
-		const { text, ...picked } = composeAnswer(open, choice, (index) => pictureChanged(chat.dir, records, id, index));
+		const earlier = open.passed?.earlier;
+		if ("earlier" in choice && !earlier) throw new Error("There is no earlier answer to this question");
+		const { text, ...picked }: ReturnType<typeof composeAnswer> = "earlier" in choice ? { text: confirmedAnswer(earlier!, choice.text?.trim() ?? "") } : composeAnswer(open, choice, (index) => pictureChanged(chat.dir, records, id, index));
 		if (text.length > MAX_ANSWER_CHARS) throw new Error(`An answer is limited to ${MAX_ANSWER_CHARS} characters`);
 		const at = this.at();
 		const beside = fromTask ? {} : besideAnswer(records, { id, at, answer: text, topicId: open.topicId });
@@ -139,10 +142,10 @@ export class QuestionDesk {
 	}
 
 	/** The user is asked from here on; the question's text, or null when the coordinator did not have it. */
-	pass(chat: QuestionChat, id: string, why: PassReason): string | null {
+	pass(chat: QuestionChat, id: string, why: PassReason, earlier?: HarnessEarlierAnswer): string | null {
 		const open = questionState(this.read(chat)).open.find((each) => each.id === id);
 		if (!open?.coordinator) return null;
-		appendLedger(chat.dir, { type: "question-passed", at: this.at(), id, why });
+		appendLedger(chat.dir, { type: "question-passed", at: this.at(), id, why, ...(earlier ? { earlier } : {}) });
 		return open.question;
 	}
 

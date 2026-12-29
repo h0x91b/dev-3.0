@@ -7,7 +7,7 @@ import { sendingUnsent } from "../unsent-text";
 import { unsentBox } from "./unsent-box";
 
 /** What a question card sends: indexes into the host's record of the question, never the options' text. */
-export type HarnessAnswerChoice = { option: number; text?: string } | { text: string } | { picks: HarnessQuestionPick[] };
+export type HarnessAnswerChoice = { option: number; text?: string } | { text: string } | { picks: HarnessQuestionPick[] } | { earlier: true; text?: string };
 
 export const hasAnswer = (pick: HarnessQuestionPick): boolean => pick.options.length > 0 || !!pick.text?.trim();
 /** A sheet's answer: each item's picks, its words trimmed and left out when empty. */
@@ -78,6 +78,13 @@ export function usePickDrafts(taskId: string, questions: readonly HarnessQuestio
 	useSyncExternalStore(subscribe, () => version);
 	// A sheet has a pick per item, a picture question one.
 	return new Map(questions.map(({ id, items }) => [id, Array.from({ length: items?.length ?? 1 }, (_, at) => drafts.get(picksKey(taskId, id))?.picks[at] ?? NO_PICK)]));
+}
+
+/** What the user typed on this question's card so far, whichever kind it is. */
+export function useTypedWords(taskId: string, question: HarnessQuestion): string {
+	const own = useAnswerWords(answerKey(taskId, question.id));
+	const picks = usePickDrafts(taskId, [question]).get(question.id) ?? [];
+	return [own, ...picks.map(({ text }) => text ?? "")].map((words) => words.trim()).filter(Boolean).join("\n");
 }
 
 /** Sends or closes a question once: two clicks in one render count as one (review 2576 W1). `onDone` runs when it went. */

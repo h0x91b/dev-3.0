@@ -17,7 +17,7 @@ import type { HarnessProviderFailure } from "../../shared/harness-provider-failu
 import { appendFileSync, closeSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { traceBlocking } from "../stall-breadcrumbs";
-import { type HarnessAnswerBy, type HarnessApprovalDecision, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import { type HarnessAnswerBy, type HarnessApprovalDecision, type HarnessEarlierAnswer, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { PassReason, QuestionHolder, QuestionSource, ReceivedQuestion } from "./coordinated-questions";
 import type { HarnessStopCause, HarnessSubagentRole, HarnessTurnOutcome } from "./protocol";
 import type { CommandEndDetails } from "./command-state";
@@ -329,7 +329,7 @@ export type LedgerRecord =
 	/** The coordinator put question `id` to the user, as its own question `asked`. */
 	| { type: "question-fronted"; at: string; id: string; asked: string }
 	/** The coordinator has it no more: the user is asked. */
-	| { type: "question-passed"; at: string; id: string; why: PassReason }
+	| { type: "question-passed"; at: string; id: string; why: PassReason; earlier?: HarnessEarlierAnswer }
 	/** In a coordinator's ledger: a task under it asked this. */
 	| ({ type: "question-received"; at: string } & ReceivedQuestion)
 	/** Whose message is the newest in this chat, written when that changes: the user's or a coordinator's. */

@@ -1390,11 +1390,11 @@ export type AppRPCSchema = {
 			};
 			/**
 			 * Answers the open `ask_user` question `questionId`: its option `option`, taken from the host's record, or the
-			 * user's own `text` (both for a picture and a remark on it), or `picks`, one per item of a decision sheet. The agent reads it at once, at its next step, or in a turn it starts. False when that
+			 * user's own `text` (both for a picture and a remark on it), or `picks`, one per item of a decision sheet, or `earlier`: the one its coordinator never handed over, with `text` beside it. The agent reads it at once, at its next step, or in a turn it starts. False when that
 			 * question no longer waits: never a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[]; sendId?: string; draft?: UnsentSend };
+				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; earlier?: true; picks?: HarnessQuestionPick[]; sendId?: string; draft?: UnsentSend };
 				response: { answered: boolean };
 			};
 			/** Closes the open `ask_user` question `questionId` without answering it. False when it no longer waits. */

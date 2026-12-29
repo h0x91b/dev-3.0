@@ -5,6 +5,8 @@
 import { changedPictureNote, type HarnessQuestion, type HarnessQuestionPick } from "../../shared/harness-conversation";
 
 export type AnswerChoice = { option: number; text?: string } | { text: string } | { picks: HarnessQuestionPick[] };
+/** The answer the coordinator never handed over (`passed.earlier`), sent on as the host holds it. */
+export type EarlierChoice = { earlier: true; text?: string };
 
 const words = (text: unknown): string => (typeof text === "string" ? text.trim() : "");
 

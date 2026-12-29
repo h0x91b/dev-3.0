@@ -65,7 +65,7 @@ import type {
 	HarnessToolAbortOutcome,
 	HarnessToolResult,
 } from "../../shared/harness-conversation";
-import { type HarnessSettledQuestion, ABORTABLE_TOOLS } from "../../shared/harness-conversation";
+import { type HarnessEarlierAnswer, type HarnessSettledQuestion, ABORTABLE_TOOLS } from "../../shared/harness-conversation";
 import { splitDev3Envelopes, userOwnWords } from "../../shared/dev3-chat-envelopes";
 import { userTextWithoutMarks } from "../../shared/user-quotes";
 import { discussionNeedsRetry, type FinishedTopicsCursor, type HarnessDiscussion, MAX_DISCUSSION_MESSAGES, MAX_DISCUSSION_TEXT_CHARS, MAX_DISCUSSIONS, MAX_TOPIC_ACTION_CHARS, MAX_TOPIC_TITLE_CHARS } from "../../shared/harness-discussions";
@@ -98,12 +98,12 @@ import { commandNotice, commandPart, commandsStartedAfter, commandState, readCom
 import { ToolProgress } from "./tool-progress";
 import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
-import type { AnswerChoice } from "./question-answer";
+import type { AnswerChoice, EarlierChoice } from "./question-answer";
 import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
 import { ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, heldText, joinedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads } from "./coordinated-questions";
 import type { ReportedDecision } from "./decision-tool";
 import { formatTaskRefFor } from "../../shared/task-refs";
-import { askedAs, clearedAnswer, heldAnswer, heldAnswers, passedAnswer } from "./passed-answer";
+import { askedAs, clearedAnswer, earlierAnswer, heldAnswer, heldAnswers, owedSince, passedAnswer } from "./passed-answer";
 import type { TaskAnswer } from "./task-question-tool";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
 import type { OwnDecisionEvent, QuestionEvent } from "../../shared/attention-report";
@@ -3030,7 +3030,7 @@ export class HarnessConversations {
 	 * words. It is recorded before anything else and counts once. A call that waits gets it now, a running turn at its next
 	 * step; an idle conversation starts one turn with it. False when that question no longer waits.
 	 */
-	async answer(project: StorageProject & { id: string }, task: ConversationTask, id: string, choice: AnswerChoice): Promise<{ answered: boolean }> {
+	async answer(project: StorageProject & { id: string }, task: ConversationTask, id: string, choice: AnswerChoice | EarlierChoice): Promise<{ answered: boolean }> {
 		this.assertEnabled();
 		const question = this.desk.answer(this.questionChat(project, task), id, choice);
 		this.pushQuestions(project, task);
@@ -3105,8 +3105,8 @@ export class HarnessConversations {
 	}
 
 	/** The coordinator has it no more: from here on it is an ordinary question to the user. */
-	private passToUser(project: StorageProject & { id: string }, task: ConversationTask, id: string, why: PassReason): void {
-		const question = this.desk.pass(this.questionChat(project, task), id, why);
+	private passToUser(project: StorageProject & { id: string }, task: ConversationTask, id: string, why: PassReason, earlier?: HarnessEarlierAnswer): void {
+		const question = this.desk.pass(this.questionChat(project, task), id, why, earlier);
 		if (question === null) return;
 		this.countQuestion(project, task, id);
 		this.pushQuestions(project, task);
@@ -3124,10 +3124,13 @@ export class HarnessConversations {
 
 	/**
 	 * Looks at a question its coordinator has: the user is asked once that one is gone, asleep or late. One the coordinator
-	 * put to the user follows its copy, however long that waits. Never an answer by itself.
+	 * put to the user follows its copy, however long that waits; answered there and never handed over, it comes back with that answer. Never an answer by itself.
 	 */
 	private async checkHeld(project: StorageProject & { id: string }, task: ConversationTask, id: string): Promise<void> {
-		const heldNow = () => questionState(readLedger(this.dir(project, task.id))).open.find((each) => each.id === id)?.coordinator;
+		const heldNow = () => {
+			const question = questionState(readLedger(this.dir(project, task.id))).open.find((each) => each.id === id);
+			return question?.coordinator && { ...question.coordinator, question: question.question, priority: question.priority };
+		};
 		try {
 			const before = heldNow();
 			if (!before) return;
@@ -3137,7 +3140,16 @@ export class HarnessConversations {
 			if (!own && !(await this.deps.chatDeleted?.({ projectId: project.id, taskId: task.id }))) return this.checkLater(project, task, id, HELD_CHECK_MS);
 			if (!own || own.state === "gone") return void (await this.closeOtherSide(project, task, id, true));
 			const there = chat && (chat.state === "live" || (chat.state === "parked" && !!holder.asked));
-			if (!there) return this.passToUser(project, task, id, "gone");
+			const copies = chat && holder.asked ? readLedger(this.dir(chat.project, chat.task.id)) : [];
+			const kept = heldAnswer(copies, holder.asked);
+			const since = kept && owedSince(copies, kept);
+			// A coordinator that never hands the answer over would leave the task waiting: the user sends it on themselves.
+			const forgotten = !!since && this.clock.now() - Date.parse(since) >= (holdFor({ priority: holder.priority }) ?? 0);
+			if (!there || forgotten) {
+				this.passToUser(project, task, id, there ? "late" : "gone", kept && earlierAnswer(copies, kept, holder.question));
+				if (kept && chat) this.noteHandedOver(chat.project, chat.task, kept.id);
+				return;
+			}
 			if (holder.asked) {
 				if (this.takeFromCopy(project, task, id, this.dir(chat.project, chat.task.id), holder.asked)) return;
 				return this.checkLater(project, task, id, ASKED_CHECK_MS);
@@ -3164,7 +3176,7 @@ export class HarnessConversations {
 		if (copy && handOverOwed(copy)) return false;
 		// Held and owed no more, yet still asked: the task was over and is open again.
 		if (!copy || copy.outcome === "withdrawn" || copy.held) {
-			this.passToUser(project, task, id, "returned");
+			this.passToUser(project, task, id, "returned", copy?.held && earlierAnswer(copies, copy, mine.question));
 			return true;
 		}
 		const question = copy.outcome === "dismissed" ? this.desk.dismiss(chat, id)
