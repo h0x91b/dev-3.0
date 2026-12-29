@@ -300,6 +300,20 @@ describe("a restarted subagent", () => {
 		expect(await routing.prepare(routed, spawn("3", "worker", { replaces }))).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
 	});
 
+	it("asks to wait or pay again, and starts by itself, when the subscription the user keeps to is at its limit", async () => {
+		const { routing, routed, state } = setup({ shared: { worker: gpt } });
+		state.accounts.push(account("key", "openai", "api_key"));
+		state.models.key = [terraOption];
+		await routing.setAccount("openai", "gpt");
+		routing.failed(failed, { failure: refusal("usage-limit") });
+		const paidOnce: SubagentRoute = { ...failed, accountId: "key", accountLabel: "Account key", payment: "api", from: "attempt" };
+		const waiting = routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: paidOnce } }));
+		await settle();
+		expect(routing.setup("chat-a")).toMatchObject([{ key: "account:openai", account: { waits: true, options: [{ accountId: "key", payment: "api" }] } }]);
+		_resetUsageReadings();
+		expect(await waiting).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "subscription" } });
+	});
+
 	it("offers the other paid account when the one that paid was refused", async () => {
 		const { routing, routed, state } = setup({ shared: { worker: gpt } });
 		bedrock(state, "aws", "other");

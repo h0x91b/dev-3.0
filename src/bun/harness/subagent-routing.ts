@@ -545,17 +545,19 @@ export class SubagentRouting {
 		const { pinned: had } = wanted;
 		const own = had ? await this.on(had.accountId, wanted, had.payment) : null;
 		if (own && ("problem" in own || !wanted.paidBefore) && (!("problem" in own) || !ACCOUNT_PROBLEMS.has(own.problem.code))) return this.routed(own, wanted, had?.auto);
+		// It was paid by key before, so a key may be offered again.
+		const asked: Wanted = wanted.paidBefore ? { ...wanted, picked: true } : wanted;
 		const pin = this.pin(provider, wanted.choice);
 		if (pin) {
 			const found = own && had?.accountId === pin.accountId && had.payment === pin.payment ? own : await this.on(pin.accountId, wanted, pin.payment);
-			return "problem" in found && ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, wanted, found.problem, pin.payment) : this.routed(found, wanted);
+			return "problem" in found && ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, asked, found.problem, pin.payment) : this.routed(found, wanted);
 		}
 		const picked = await this.auto(chat, wanted, reserveAs);
-		if ("why" in picked) return this.question(provider, wanted.paidBefore ? { ...wanted, picked: true } : wanted, picked.why, null);
+		if ("why" in picked) return this.question(provider, asked, picked.why, null);
 		const found = await this.on(picked.accountId, wanted, "subscription");
 		if (!("problem" in found)) return this.routed(found, wanted, true);
 		if (reserveAs !== null) this.deps.limits.release(reserveAs);
-		return ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, wanted, found.problem, null) : found;
+		return ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, asked, found.problem, null) : found;
 	}
 
 	/** The subscription Auto takes, or why it takes none. With no usage ever measured, the chat's own does: it is at work on it now. */
