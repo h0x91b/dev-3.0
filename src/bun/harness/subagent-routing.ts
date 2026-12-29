@@ -107,6 +107,8 @@ export interface SubagentSpawn {
 	queued?: SubagentRoute;
 	/** The failed subagent this one replaces, once the user pressed Restart on it. */
 	replaces?: { id: string; route?: SubagentRoute };
+	/** It ended on this paid route, and goes on in its session with a message: a new run, so a key paid once asks again. */
+	goesOn?: SubagentRoute;
 }
 
 /** `startedAt`: when it began to work, epoch ms. */
@@ -156,9 +158,9 @@ interface Wanted {
 	pinned?: SubagentRoute;
 	/** The user picked it for this start. */
 	picked?: true;
-	/** The failed one it goes on for was paid by key: that answer was for its start, so another asks unless the user keeps to the account. */
+	/** The one it goes on for was paid by key: that answer was for its start, so another asks unless the user keeps to the account. */
 	paidBefore?: true;
-	/** It goes on for a failed one, whose subscription is never traded for a key; only a model the user picked for it may ask for one. */
+	/** It goes on for a failed or ended one, whose subscription is never traded for a key; only a model the user picked for it may ask for one. */
 	replaces?: true;
 }
 
@@ -261,7 +263,7 @@ export class SubagentRouting {
 					const next = await this.wanted(chat, spawn, signal, asks);
 					if (next === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(whoIs(spawn.role, spawn.own)) };
 					if (next === "stopped") return STOPPED;
-					wanted = { ...next, ...(spawn.replaces ? { replaces: true as const } : {}) };
+					wanted = { ...next, ...(spawn.replaces || spawn.goesOn ? { replaces: true as const } : {}) };
 				}
 				// One that comes back for another account gives up what it held on the last.
 				this.deps.limits.release(reserveAs);
@@ -291,7 +293,7 @@ export class SubagentRouting {
 		}
 	}
 
-	/** Whether the route of a finished subagent still works, before it goes on. Never asks the user. */
+	/** Whether the route of a finished subagent still works, before it goes on. Never asks the user: `prepare` does, for a paid one. */
 	async check(route: SubagentRoute, role: HarnessSubagentRole): Promise<{ ok: true } | { ok: false; error: string }> {
 		try {
 			const found = await this.on(route.accountId, { ...route, needsImages: role === "vision" }, route.payment);
@@ -503,11 +505,11 @@ export class SubagentRouting {
 
 	/** What the subagent is to run: the model its call names, the route it had, or its role's choice, which the user may have to make first. */
 	private async wanted(chat: RoutedChat, spawn: SubagentSpawn, signal?: AbortSignal, asks?: Asks): Promise<Wanted | "cancelled" | "stopped"> {
-		const { asked, own, role, replaces, queued } = spawn;
+		const { asked, own, role, replaces, queued, goesOn } = spawn;
 		const needsImages = role === "vision";
 		const settings = { shared: this.deps.shared(), chat: await chat.choices() };
 		const found = roleChoice(settings, role);
-		const pinned = queued ?? (asked?.model ? undefined : replaces?.route);
+		const pinned = queued ?? goesOn ?? (asked?.model ? undefined : replaces?.route);
 		if (pinned) {
 			const effort = queued ? undefined : asked?.thinkingLevel;
 			const also = [...new Set([...(pinned.asked ?? []), ...(effort ? ["effort" as const] : [])])];
