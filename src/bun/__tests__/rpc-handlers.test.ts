@@ -5992,37 +5992,39 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		vi.mocked(data.loadTasks).mockResolvedValue([task]);
 		// What the whole tmux server lists, asked when a recorded pane left the task's session.
 		const serverPanes = vi.spyOn(tmux, "listPanes").mockResolvedValue([]);
+		try {
+			vi.mocked(pty.listPaneIds).mockResolvedValue([]);
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([main, open, closed]);
 
-		vi.mocked(pty.listPaneIds).mockResolvedValue([]);
-		await routePaneKilled(taskSessionName(task.id));
-		expect(await saved()).toEqual([main, open, closed]);
+			// A pane the user moved to another tmux session is not closed.
+			serverPanes.mockResolvedValueOnce([{ paneId: "%3" }] as never);
+			vi.mocked(pty.listPaneIds).mockResolvedValue(["%1", "%2"]);
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([main, open, closed]);
 
-		// A pane the user moved to another tmux session is not closed.
-		serverPanes.mockResolvedValueOnce([{ paneId: "%3" }] as never);
-		vi.mocked(pty.listPaneIds).mockResolvedValue(["%1", "%2"]);
-		await routePaneKilled(taskSessionName(task.id));
-		expect(await saved()).toEqual([main, open, closed]);
+			vi.mocked(pty.listPaneIds).mockResolvedValue(["%1", "%2"]);
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([main, open]);
 
-		vi.mocked(pty.listPaneIds).mockResolvedValue(["%1", "%2"]);
-		await routePaneKilled(taskSessionName(task.id));
-		expect(await saved()).toEqual([main, open]);
+			// Only a user's shell is left: the main agent's conversation stays resumable, the reviewer's does not come back.
+			vi.mocked(pty.listPaneIds).mockResolvedValue(["%9"]);
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([{ ...main, paneId: null, parked: true }]);
 
-		// Only a user's shell is left: the main agent's conversation stays resumable, the reviewer's does not come back.
-		vi.mocked(pty.listPaneIds).mockResolvedValue(["%9"]);
-		await routePaneKilled(taskSessionName(task.id));
-		expect(await saved()).toEqual([{ ...main, paneId: null, parked: true }]);
+			// An extra still waiting for its pane is no agent left: the main is parked, that entry stays.
+			const launching = { ...closed, paneId: null, sessionId: "launching" };
+			await data.updateTask(project, task.id, { sessionState: { panes: [main, closed, launching] } });
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([{ ...main, paneId: null, parked: true }, launching]);
 
-		// An extra still waiting for its pane is no agent left: the main is parked, that entry stays.
-		const launching = { ...closed, paneId: null, sessionId: "launching" };
-		await data.updateTask(project, task.id, { sessionState: { panes: [main, closed, launching] } });
-		await routePaneKilled(taskSessionName(task.id));
-		expect(await saved()).toEqual([{ ...main, paneId: null, parked: true }, launching]);
-
-		// Two reviewers closed at once and no main entry: both are kept, so Resume still has something.
-		await data.updateTask(project, task.id, { sessionState: { panes: [open, closed] } });
-		await routePaneKilled(taskSessionName(task.id));
-		expect(await saved()).toEqual([{ ...open, paneId: null, parked: true }, { ...closed, paneId: null, parked: true }]);
-		serverPanes.mockRestore();
+			// Two reviewers closed at once and no main entry: both are kept, so Resume still has something.
+			await data.updateTask(project, task.id, { sessionState: { panes: [open, closed] } });
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([{ ...open, paneId: null, parked: true }, { ...closed, paneId: null, parked: true }]);
+		} finally {
+			serverPanes.mockRestore();
+		}
 	});
 
 	it("parks only the main when it exits beside a shell, not a reviewer closed earlier", async () => {

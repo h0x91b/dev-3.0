@@ -1539,6 +1539,8 @@ async function reconcileSavedAgents(taskId: string, exitedPaneId: string | null)
 			} catch (error) {
 				log.warn("Could not list every pane of the tmux server", { taskId: taskId.slice(0, 8), error: String(error) });
 				if (!exitedPaneId) return;
+				// Unknown is not closed, unless the whole session is gone: then every agent is parked below.
+				if (livePaneIds.size) for (const pane of seen) if (pane.paneId) elsewhere.add(pane.paneId);
 			}
 		}
 		for (const pane of seen) {

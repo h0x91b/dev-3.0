@@ -369,8 +369,8 @@ export async function exitedAgentPaneIds(task: Task, paneIds: readonly string[])
 	return exited;
 }
 
-/** What the keep-alive watchdog may conclude about a task's main agent. */
-export type MainAgentLiveness = "alive" | "exited" | "unknown";
+/** What the process table proves about the agent of one pane. */
+export type AgentLiveness = "alive" | "exited" | "unknown";
 
 /** A bare interactive shell: what the launch script `exec`s once its agent has ended. */
 function isHandedOverShell(table: ProcessTable, pid: number): boolean {
@@ -454,7 +454,7 @@ function relaunchedAgentPid(task: Task, paneId: string, table: ProcessTable, roo
  * script still running, Windows (no `ps`) — is `unknown`, because the watchdog
  * tears the terminal down on `exited`.
  */
-export async function agentPaneLiveness(task: Task, recordedPaneId: string | null | undefined, sharedTable?: ProcessTable): Promise<MainAgentLiveness> {
+export async function agentPaneLiveness(task: Task, recordedPaneId: string | null | undefined, sharedTable?: ProcessTable): Promise<AgentLiveness> {
 	if (process.platform === "win32") return "unknown";
 	const paneId = recordedPaneId?.trim();
 	if (!paneId) return "unknown";
@@ -470,7 +470,7 @@ export async function agentPaneLiveness(task: Task, recordedPaneId: string | nul
 }
 
 /** {@link agentPaneLiveness} of the task's MAIN agent. */
-export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTable): Promise<MainAgentLiveness> {
+export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTable): Promise<AgentLiveness> {
 	return agentPaneLiveness(task, task.sessionState?.panes?.[0]?.paneId, sharedTable);
 }
 

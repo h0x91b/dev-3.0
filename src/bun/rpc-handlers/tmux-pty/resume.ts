@@ -270,7 +270,9 @@ export async function resumeTask(params: { taskId: string; restart?: boolean; ac
 	if (params.restart && outcome.kind === "already-running") {
 		outcome = await resumeTaskSession(params.taskId, { restart: "always" });
 	}
-	if (params.restart && outcome.kind === "resumed" && outcome.result.panes.some((pane) => pane.status !== "resumed")) {
+	// An extra skipped for want of its conversation had no pane before either: its badge says so, the restart worked.
+	if (params.restart && outcome.kind === "resumed" && outcome.result.panes.some((pane) =>
+		pane.status === "failed" || (pane.status === "skipped" && (pane.mode === "exact" || pane.mode === "unverified")))) {
 		throw new Error("The terminal restarted, but some agent panes could not be restored. Their conversations remain saved.");
 	}
 	return outcome.kind === "resumed" ? outcome.url : ptyWsUrl(pty.getPtyPort(), params.taskId);
@@ -426,7 +428,7 @@ async function parkExtraPanes(project: Project, task: Task, panes: readonly Pane
 	}
 }
 
-/** Removes saved extras with no conversation to come back to: a parked entry without one would refuse every restart. */
+/** Removes saved extras with no conversation to come back to: a parked entry without one could never be started. */
 async function dropExtraPanes(project: Project, task: Task, panes: readonly PaneSessionEntry[], indices: readonly number[]): Promise<void> {
 	try {
 		await rewriteSavedPanes(project, task, indices.map((index) => ({ index, saved: panes[index], ids: [panes[index].sessionId], exactId: true, apply: () => null })));
@@ -874,7 +876,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 		// A user restart must restore everything it stops; the watchdog only revives an agent that already died.
 		if (opts.restart === "always" && backend === "native") {
 			const live = await nativeTaskPaneCommandsStrict(task.id);
-			if ((task.sessionState?.panes.length ?? 0) > 1 || (live.kind === "read" && live.panes.some((pane) => pane.paneId !== NATIVE_FIRST_PANE_ID))) {
+			if ((task.sessionState?.panes.filter((pane) => !pane.parked).length ?? 0) > 1 || (live.kind === "read" && live.panes.some((pane) => pane.paneId !== NATIVE_FIRST_PANE_ID))) {
 				throw new Error("Cannot restart a native terminal with extra panes: only its main agent can be restored. Close the extra panes first. Nothing was stopped.");
 			}
 		}
@@ -892,6 +894,11 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	if (replacesTerminal || pty.hasSession(task.id)) {
 		await forgetClosedAgentPanes(task.id);
 		task.sessionState = (await data.getTask(project, task.id)).sessionState;
+		// What is left with a pane outside the session was moved to another one: it would outlive the teardown and run twice.
+		const ownPanes = new Set(await pty.listPaneIds(task.id, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET));
+		if (ownPanes.size && task.sessionState?.panes.some((pane) => pane.paneId && !pane.parked && !pane.columnAgent && !ownPanes.has(pane.paneId))) {
+			throw new Error("Cannot replace the terminal: an agent of this task runs in another tmux session. Move its pane back or close it first. Nothing was stopped.");
+		}
 	}
 	const woke = task.hibernated === true;
 	const resolvedProject = await resolveLaunchProject(project, task, task.worktreePath);
@@ -929,9 +936,10 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 		log.warn("Main agent never started — relaunching fresh instead of resuming", { taskId: task.id.slice(0, 8), sessionId: task.launchFailure?.sessionId });
 		targets[0] = { sessionId: null, mode: "fresh-session" };
 	}
-	// Never started: every extra on native (main pane only). On tmux, one with no saved id ("latest" may be another
-	// pane's, and a CLI that cannot resume would only start over) or whose saved conversation was not found.
-	const skippedExtras = targets.flatMap((target, i) => (i > 0 && (backend !== "tmux" || !panes[i].sessionId || target.mode === "agent-latest") ? [i] : []));
+	// Never started: every extra on native (main pane only). On tmux, one with no saved id ("latest" may be another pane's,
+	// and a CLI that cannot resume would only start over), one whose saved conversation was not found, and a parked one that
+	// could only start over: it is kept for its own conversation.
+	const skippedExtras = targets.flatMap((target, i) => (i > 0 && (backend !== "tmux" || !panes[i].sessionId || target.mode === "agent-latest" || (panes[i].parked && (target.mode === "fresh-session" || target.mode === "fresh"))) ? [i] : []));
 	const accountOverride = opts.accountId;
 	// Re-picking the account a pane already runs on is not a switch.
 	const switchesAccount = (pane: PaneSessionEntry, i: number) =>
@@ -992,14 +1000,16 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 			typeof accountOverride === "string" && agents.claudeLaunchKeepsProjectFolder(accountOverride, { ...launch, sessionId: sessionId ?? undefined });
 		await assertAccountReachesPanes(accountOverride, panes, targets, reports, backend !== "tmux", switchesAccount, keepsProjectFolder);
 	}
-	// Keep-alive judged the main agent only: an extra that is not started again must not die with the old terminal.
+	// Keep-alive judged the main agent only: a live extra that would not come back on its own conversation must not die with the old terminal.
 	if (opts.restart === "if-exited" && backend === "tmux") {
-		for (const i of skippedExtras) {
-			const liveness = panes[i].paneId ? await agentPaneLiveness(task, panes[i].paneId) : "exited";
+		for (const [i, pane] of panes.entries()) {
+			const comesBack = (targets[i].mode === "exact" || targets[i].mode === "unverified") && (!pane.agentId || allAgents.some((agent) => agent.id === pane.agentId));
+			if (i === 0 || pane.parked || comesBack) continue;
+			const liveness = await agentPaneLiveness(task, pane.paneId);
 			// Not proved either way: left alone, and keep-alive tries again later.
 			if (liveness === "unknown") return { kind: "already-running", backend };
 			if (liveness === "alive") {
-				throw new ResumeUnavailableError("session-id-unknown", "An extra agent without a resumable conversation is still running, so the terminal was not replaced.", reports);
+				throw new ResumeUnavailableError("session-id-unknown", "An extra agent that could not be started again on its conversation is still running, so the terminal was not replaced.", reports);
 			}
 		}
 	}
@@ -1058,7 +1068,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 			log.warn("Extra agent not resumed: it has no conversation to resume", { taskId: task.id.slice(0, 8), paneIndex: i });
 			reports[i].detail = dropped.includes(i)
 				? "It has no conversation to resume, so it was not started and is no longer saved."
-				: "Its saved conversation was not found, so it was not started. It stays saved.";
+				: "Its saved conversation could not be reopened, so it was not started. It stays saved.";
 		}
 		await notifyFewerExtras(project, task, { total: panes.length - 1, restored, dropped: dropped.length, stuck: null });
 	}
