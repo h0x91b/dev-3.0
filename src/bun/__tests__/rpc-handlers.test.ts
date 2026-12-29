@@ -315,6 +315,7 @@ vi.mock("../agents", () => ({
 	resolveCommandForAgent: vi.fn(() => ({ command: "claude", extraEnv: {} })),
 	resolveCommandForProject: vi.fn(() => ({ command: "claude", extraEnv: {} })),
 	getAllAgents: mockedGetAllAgents,
+	getAllAgentsWithStoreState: vi.fn(async () => ({ agents: await mockedGetAllAgents(), storeUnreadable: false })),
 	findConfig: vi.fn(() => undefined),
 	saveAllAgents: vi.fn(),
 }));
