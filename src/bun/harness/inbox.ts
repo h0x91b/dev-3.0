@@ -53,6 +53,10 @@ export interface InboxMessage {
 	sent?: true;
 	/** The user sent it (Enter, a review), not queued it with Tab: a running turn takes it as soon as it takes steers. */
 	now?: true;
+	/** A notice of dev3's that no running turn needs: it goes with the next turn, never into this one. */
+	afterTurn?: true;
+	/** What such a notice reports on, e.g. one PR: a newer one replaces it while it waits. */
+	about?: string;
 }
 
 /**
@@ -223,7 +227,7 @@ let lastStamp = 0;
 export function enqueueInbox(
 	dir: string,
 	text: string,
-	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessAgentMessagePart; read?: ReadonlySet<string>; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[]; composed?: true; sent?: boolean; now?: boolean } } = {},
+	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessAgentMessagePart; read?: ReadonlySet<string>; afterTurn?: { about?: string }; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[]; composed?: true; sent?: boolean; now?: boolean } } = {},
 ): InboxMessage {
 	const now = options.now ?? new Date();
 	const files = inboxFiles(dir);
@@ -249,6 +253,7 @@ export function enqueueInbox(
 		at: now.toISOString(),
 		text,
 		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}), ...(options.user?.composed ? { composed: true as const } : {}), ...(options.user?.sent ? { sent: true as const } : {}), ...(options.user?.now ? { now: true as const } : {}) } : {}),
+		...(options.afterTurn ? { afterTurn: true as const, ...(options.afterTurn.about ? { about: options.afterTurn.about } : {}) } : {}),
 	};
 	mkdirSync(inboxPath(dir), { recursive: true });
 	// Recorded before the message exists: a message with no record would show as plain text, never the reverse.

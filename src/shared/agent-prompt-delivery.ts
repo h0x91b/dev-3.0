@@ -91,9 +91,12 @@ export const AGENT_PROMPT_CLAUDE_MOD = "claude-mod";
 /** The `reason` of a `held` verdict for that session: Claude has it and gets it into its conversation after the current tool call, or when its turn ends. */
 export const AGENT_PROMPT_QUEUED_IN_CLAUDE = "claude-queue";
 
+/** The `reason` of a `held` verdict for a notice that waits on disk for the end of the agent's turn (`turn-end-notices.ts`). */
+export const AGENT_PROMPT_AFTER_TURN = "after-turn";
+
 /** A `held` message that no longer needs this app process: it is on disk, or in the agent's own queue. */
 export function heldOutsideDev3(delivery: { reason?: string }): boolean {
-	return delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS || delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE;
+	return delivery.reason === AGENT_PROMPT_AFTER_TURN || delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS || delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE;
 }
 
 /**

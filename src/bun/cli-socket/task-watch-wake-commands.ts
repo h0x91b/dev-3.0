@@ -51,7 +51,7 @@ async function statusOf(taskId: string, seq: number, parent: WakeParentState): P
 export const taskWatchWakeHandlers: Record<string, Handler> = {
 	"taskWatch.notify.get": async (params) => {
 		const { project, task } = await resolveTaskFromParams(params);
-		return statusOf(task.id, task.seq, wakeParentLiveState(project, task));
+		return statusOf(task.id, task.seq, await wakeParentLiveState(project, task));
 	},
 	"taskWatch.notify.set": async (params) => {
 		if (typeof params.enabled !== "boolean") throw new Error("enabled must be true or false");
@@ -61,6 +61,6 @@ export const taskWatchWakeHandlers: Record<string, Handler> = {
 		}
 		await setWakeOptIn(task.id, project.id, params.enabled, new Date());
 		taskWatchWakeEngine()?.noteChange();
-		return statusOf(task.id, task.seq, wakeParentLiveState(project, task));
+		return statusOf(task.id, task.seq, await wakeParentLiveState(project, task));
 	},
 };

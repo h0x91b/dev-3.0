@@ -474,7 +474,7 @@ export async function enqueueHarnessPrompt(
 	task: Task,
 	text: string,
 	/** `userLeads`: the text is the user's own words, so its questions go to them and not to its coordinator. */
-	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string; composed?: true; userLeads?: true } = {},
+	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string; composed?: true; userLeads?: true; afterTurn?: { about?: string } } = {},
 ): Promise<{ id: string }> {
 	const { chatId, origin, composed, userLeads, ...delivery } = options;
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });
@@ -483,7 +483,7 @@ export async function enqueueHarnessPrompt(
 	const preparing = chatId && chatOf(fresh, chatId).handoff?.state === "preparing";
 	const waits = hold || !!preparing;
 	if (userLeads) conversations.userLeads(project, fresh);
-	if (origin === "user") return conversations.enqueueUser(project, fresh, text, { id: delivery.id, hold: waits, composed });
+	if (origin === "user") return conversations.enqueueUser(project, fresh, text, { id: delivery.id, hold: waits, composed, ...(delivery.afterTurn ? { later: true as const } : {}) });
 	return conversations.enqueue(project, fresh, text, { ...delivery, origin, hold: waits });
 }
 

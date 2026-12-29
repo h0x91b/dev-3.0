@@ -124,8 +124,8 @@ export interface AgentMessageLogRow {
 	deliveredAt?: string;
 }
 
-/** `hook`: the agent's own tool hook took it. `mod`: dev3's mod in a Claude session handed it over. */
-export type AgentMessageReceiptRoute = "hook" | "mod";
+/** `hook`: the agent's own tool hook took it. `mod`: dev3's mod in a Claude session handed it over. `turn-end`: it waited for the agent's turn to end. */
+export type AgentMessageReceiptRoute = "hook" | "mod" | "turn-end";
 
 const RECEIPT_STATUSES: readonly string[] = ["delivered", "unconfirmed", "not-delivered"];
 
@@ -205,7 +205,7 @@ export function parseAgentMessageLogReceipt(line: string): AgentMessageLogReceip
 		return null;
 	}
 	if (!parsed || typeof parsed !== "object" || typeof parsed.receiptFor !== "string" || typeof parsed.at !== "string") return null;
-	const known = parsed.deliveredVia === "hook" ? parsed.status === "delivered" : parsed.deliveredVia === "mod" && RECEIPT_STATUSES.includes(parsed.status ?? "");
+	const known = parsed.deliveredVia === "hook" ? parsed.status === "delivered" : (parsed.deliveredVia === "mod" || parsed.deliveredVia === "turn-end") && RECEIPT_STATUSES.includes(parsed.status ?? "");
 	return known ? parsed as AgentMessageLogReceipt : null;
 }
 

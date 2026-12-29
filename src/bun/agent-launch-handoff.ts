@@ -332,10 +332,10 @@ async function notifyLauncher(project: Project, task: Task, source: AgentMessage
 		const ref = formatTaskRefFor(task.seq, project.id, launcher.project.id);
 		// A variant shares its seq with its siblings, so the seq alone would not say which task failed.
 		const named = task.variantIndex != null && (await isSeqSharedOnBoard(project, task)) ? `${ref} (variant ${task.variantIndex})` : ref;
-		// Held like any message to a busy agent: the user may be typing into the launcher.
 		await sendMessageImmediately(launcher.task, launcherText(named, reason), null, null, {
 			subject: `Launch of ${named} failed`,
 			origin: "dev3",
+			afterTurn: {},
 		});
 	} catch (err) {
 		log.warn("Could not tell the launcher its launch failed", { taskId: task.id.slice(0, 8), error: String(err) });

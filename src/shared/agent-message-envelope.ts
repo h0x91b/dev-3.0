@@ -263,6 +263,12 @@ export function prStatusSubject(prNumber: number, notices: readonly PrStatusNoti
 	return `${formatPrRef(prNumber)}: ${first ? PR_NOTICE_SUBJECT[first.kind] : "status"}`;
 }
 
+/** What waited for the agent's turn to end, as the one message it gets then. */
+export function waitedNoticesText(texts: readonly string[]): string {
+	if (texts.length === 1) return texts[0]!;
+	return [`${texts.length} dev3 messages waited for your turn to end, oldest first.`, ...texts].join(AGENT_MESSAGE_BURST_SEPARATOR);
+}
+
 /** Which watch to start next, so the agent neither polls CI by hand nor re-watches a finished PR. */
 function prNextStepSentence(notices: readonly PrStatusNotice[], remaining: readonly PrWatchRequest[], flag: string): string | null {
 	const has = (kind: PrStatusNotice["kind"]) => notices.some((notice) => notice.kind === kind);
