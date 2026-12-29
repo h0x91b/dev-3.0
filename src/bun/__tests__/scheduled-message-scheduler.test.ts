@@ -60,6 +60,7 @@ import { sendPromptToNativeAgentPane, sendPromptToNativePane } from "../agent-pr
 import { resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
 import { startScheduledMessageScheduler, stopScheduledMessageScheduler, fireScheduledMessage, scheduleMessage, cancelScheduledMessageByRef, sendScheduledMessageNow, sendMessageImmediately, saveMessageDraft, sendMessageDraft, fireArmedMessageDraft, runScheduledMessageTick } from "../scheduled-message-scheduler";
 import { agentPromptLedger } from "../agent-prompt-ledger";
+import { rememberTurn, resetExtraAgentExitStateForTests } from "../extra-agent-exit-state";
 
 const project = { id: "proj-1", name: "Proj" } as unknown as import("../../shared/types").Project;
 
@@ -133,6 +134,7 @@ beforeEach(() => {
 afterEach(() => {
 	stopScheduledMessageScheduler();
 	agentPromptLedger.reset();
+	resetExtraAgentExitStateForTests();
 	vi.clearAllMocks();
 	vi.useRealTimers();
 });
@@ -146,10 +148,26 @@ describe("scheduled-message scheduler — tick", () => {
 		startScheduledMessageScheduler();
 		await flush();
 		expect(holdMessageForPane).toHaveBeenCalledTimes(1);
-		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: "task-12345678" }), "%1", "check CI and continue", expect.any(Function), undefined, undefined);
+		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: "task-12345678" }), "%1", "check CI and continue", expect.any(Function), undefined, undefined, { afterTurn: true });
 		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
 		// removed via updateTaskWith
 		expect(data.updateTaskWith).toHaveBeenCalledWith(project, task.id, expect.any(Function));
+	});
+
+	it("leaves a due message in the queue while the agent's turn runs, sends the user's click at once, and the rest after the turn", async () => {
+		const task = makeTask();
+		mockUpdateTaskWith(task);
+		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
+		vi.mocked(data.getTask).mockResolvedValue(task as never);
+		rememberTurn("task-12345678:%1", "UserPromptSubmit");
+		await runScheduledMessageTick();
+		expect(holdMessageForPane).not.toHaveBeenCalled();
+		expect(data.updateTaskWith).not.toHaveBeenCalled();
+		await sendScheduledMessageNow(project, task.id, "msg-1");
+		expect(sendPromptToAgentPane).toHaveBeenCalledTimes(1);
+		rememberTurn("task-12345678:%1", "Stop");
+		await runScheduledMessageTick();
+		expect(holdMessageForPane).toHaveBeenCalledTimes(1);
 	});
 
 	it("routes a pane-target message to the concrete pane", async () => {
@@ -158,7 +176,7 @@ describe("scheduled-message scheduler — tick", () => {
 		vi.mocked(data.loadTasks).mockResolvedValue([task] as never);
 		startScheduledMessageScheduler();
 		await flush();
-		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: "task-12345678" }), "%3", "check CI and continue", expect.any(Function), undefined, undefined);
+		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: "task-12345678" }), "%3", "check CI and continue", expect.any(Function), undefined, undefined, { afterTurn: true });
 	});
 
 	it("does not deliver a message scheduled in the future", async () => {

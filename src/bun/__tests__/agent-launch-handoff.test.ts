@@ -226,7 +226,7 @@ describe("deliverLaunchHandoff — a launch without start receipts (Codex style)
 		expect(text).toContain("code 2");
 		expect(text).toContain("<seq:12>");
 		expect([target, from]).toEqual([null, null]);
-		expect(opts).toEqual({ subject: "Launch of <seq:12> failed", origin: "dev3" });
+		expect(opts).toEqual({ subject: "Launch of <seq:12> failed", origin: "dev3", afterTurn: {} });
 		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: expect.stringContaining("exited") }));
 	});
 

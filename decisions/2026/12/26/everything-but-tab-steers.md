@@ -1,5 +1,7 @@
 # Everything but the Tab queue steers a running dev3 Agent turn
 
+Superseded in part on 2026-12-29 by `decisions/2026/12/29/notices-wait-for-the-turn-end.md`: dev3's own notices (PR statuses, reminders, Task Watch digests, launch and crash notes, scheduled messages) wait for the end of the turn again. Everything else here stands.
+
 ## Context
 
 After `decisions/2026/12/26/user-reviews-steer-a-running-turn.md` only messages with a recorded sender steered. PR watch notices,

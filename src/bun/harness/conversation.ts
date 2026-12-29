@@ -734,6 +734,8 @@ export interface ConversationDeps {
 	reconcile: (ids: TaskIds) => Promise<void>;
 	/** The task as it is now when it takes queued messages; null when it does not (To Do, finished, hibernated, torn down). */
 	liveTask: (ids: TaskIds) => Promise<ConversationTask | null>;
+	/** The texts of these notices as they should go now, in the same order (`waited-pr-statuses.ts`). */
+	currentNotices?: (ids: TaskIds, waited: readonly InboxMessage[]) => Promise<string[]>;
 	/** Refresh the chat's policy after taking its run lock, including when the send started from a stale snapshot. */
 	reloadTask?: (ids: TaskIds) => Promise<ConversationTask>;
 	/** A reply ended whole: its text, and what it answered in a discussion. Never called for one cut short. */
@@ -1750,7 +1752,7 @@ export class HarnessConversations {
 
 	/**
 	 * The one way from the inbox into the running turn: everything that waits goes at its next step, in arrival order,
-	 * whoever wrote it. Only what the user queued with Tab stays for after. One that cannot go holds back the later ones of
+	 * whoever wrote it. Only what the user queued with Tab and dev3's own notices (`afterTurn`) stay for after. One that cannot go holds back the later ones of
 	 * its own kind; other senders' go as one turn's traffic at a time, the rest once pi took those. Whether any went.
 	 */
 	private steerWaiting(project: StorageProject & { id: string }, task: ConversationTask): boolean {
@@ -1762,7 +1764,7 @@ export class HarnessConversations {
 		let handed = false;
 		for (const message of this.ordered(project, task)) {
 			const kind = message.from === "user" ? "own" : "traffic";
-			if (held[kind] || (kind === "own" && !message.now)) continue;
+			if (held[kind] || message.afterTurn || (kind === "own" && !message.now)) continue;
 			const sent = message.text.trim();
 			// Past the model's window: it waits, and the drain after the run says why it cannot go.
 			const fits = !(entry.window && overContextWindow(sent.length, entry.window.contextWindow));
@@ -1782,11 +1784,11 @@ export class HarnessConversations {
 	/**
 	 * The user's own words from outside the message field, such as a review: delivered as their Enter would be. Into the
 	 * running turn, or as the next one when idle, beside an open question and ahead of a queue a Stop holds. Filed before
-	 * anything else, so it outlives a crash; `id` and `hold` as in `enqueue`.
+	 * anything else, so it outlives a crash; `id` and `hold` as in `enqueue`. `later`: their "Send later", which waits like Tab.
 	 */
-	enqueueUser(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { hold?: boolean; id?: string; composed?: true } = {}): { id: string } {
+	enqueueUser(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { hold?: boolean; id?: string; composed?: true; later?: true } = {}): { id: string } {
 		this.assertEnabled();
-		const { id, hold } = options;
+		const { id, hold, later } = options;
 		const dir = this.dir(project, task.id);
 		if (id && (inboxFileIds(dir).includes(id) || inboxLedgerState(readLedger(dir)).taken.has(id))) return { id };
 		const message = userMessage(text, undefined, undefined, options.composed);
@@ -1794,7 +1796,7 @@ export class HarnessConversations {
 		if (entry?.window && overContextWindow(message.prompt.length, entry.window.contextWindow)) {
 			throw new HarnessWindowRefusalError(messageTokens(message.prompt.length), entry.window.contextWindow, entry.window.name);
 		}
-		const filed = this.file(project, task, message, { id, hold, quiet: true, sent: !hold && !entry });
+		const filed = this.file(project, task, message, { id, hold, later, quiet: true, sent: !hold && !entry });
 		if (!hold && entry) this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		if (!hold && !entry) void this.sendFiled(project, task, filed).catch((error) => log.warn("A user's message waits in the queue", { taskId: task.id.slice(0, 8), error: String(error) }));
@@ -1998,12 +2000,13 @@ export class HarnessConversations {
 	 * `first` puts it ahead of what already waits: a task's description is its first message.
 	 * `hold` only files it: a hibernated task answers it when it wakes.
 	 * `id` is the sender's own: a delivery repeated after a crash, or by another dev3, files nothing twice.
+	 * `afterTurn` keeps it out of a running turn; it replaces what still waits about the same thing.
 	 */
 	enqueue(
 		project: StorageProject & { id: string },
 		task: ConversationTask,
 		text: string,
-		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean; id?: string } = {},
+		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean; id?: string; afterTurn?: { about?: string } } = {},
 	): { id: string } {
 		this.assertEnabled();
 		if (!options.hold && this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
@@ -2015,7 +2018,9 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		if (options.origin?.from.kind === "task" && options.origin.from.role === "coordinator") this.noteLead(project, task, "coordinator");
 		const known = options.id !== undefined && (inboxFileIds(dir).includes(options.id) || inboxLedgerState(readLedger(dir)).taken.has(options.id));
-		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin, read: this.readSteers(task.id) }).id;
+		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin, read: this.readSteers(task.id), afterTurn: options.afterTurn }).id;
+		const about = options.afterTurn?.about;
+		if (about) removeInboxMessages(dir, this.ordered(project, task).filter((other) => other.about === about && other.id !== id).map((other) => other.id));
 		const steered = !options.hold && this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		if (!options.hold && !steered) void this.drain(project, task);
@@ -2086,6 +2091,7 @@ export class HarnessConversations {
 			}
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
 			if ((options.quiet || options.respectHold) && held && !this.sentWaits(project, task, ledger)) return;
+			if (this.ordered(project, task).some((message) => message.about)) await this.refreshNotices(project, task);
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
 			const live = await this.deps.liveTask(ids).catch(() => null);
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
@@ -2149,6 +2155,18 @@ export class HarnessConversations {
 			}
 		}
 		if (round >= DRAIN_ROUNDS) log.warn("A harness inbox drain stopped at its round cap; what waits goes out on the next enqueue, turn end or boot", { taskId: task.id.slice(0, 8) });
+	}
+
+	/** What dev3 filed for after the turn is brought up to date just before it goes. As it was filed, when that fails. */
+	private async refreshNotices(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		const notices = this.ordered(project, task).filter((message) => message.about);
+		const texts = notices.length ? await this.deps.currentNotices?.({ projectId: project.id, taskId: task.id }, notices).catch(() => null) : null;
+		if (!texts) return;
+		const waiting = new Set(this.ordered(project, task).map((message) => message.id));
+		notices.forEach((message, index) => {
+			const text = texts[index];
+			if (text && text !== message.text && waiting.has(message.id)) rewriteInboxMessage(this.dir(project, task.id), { ...message, text });
+		});
 	}
 
 	/** A queued message past the model's window even alone: dropped so the queue behind it moves, and the card says why. */

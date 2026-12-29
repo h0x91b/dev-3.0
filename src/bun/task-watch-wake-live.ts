@@ -6,19 +6,18 @@
  * Delivery is `dev3 message`'s own path with `origin: "dev3"` and `hold: true`:
  *  - a terminal coordinator gets it through the pane hold, which types nothing into a
  *    permission menu, question picker or the user's half-written line (#1495, #2342);
- *  - a dev3 conversation gets it in its on-disk inbox: it joins the running turn at its next
- *    step, or starts one, and never goes past a parked approval batch (`HarnessConversations.drain`). An open `ask_user` question holds nothing.
+ *  - a dev3 conversation gets it in its on-disk inbox: it goes when the running turn ends,
+ *    or starts one, and never goes past a parked approval batch (`HarnessConversations.drain`). An open `ask_user` question holds nothing.
  */
 
 import { randomUUID } from "node:crypto";
 import type { Project, Task } from "../shared/types";
 import { harnessConversationKey } from "../shared/harness-chats";
 import { harnessTaskDataDir } from "../shared/project-storage";
-import { mainPaneEntry } from "../shared/main-pane-entry";
 import { DEV3_HOME } from "./paths";
 import { runLockLive } from "./harness/lock";
 import { lastRunHeld, pendingApproval, readLedger } from "./harness/ledger";
-import { paneTurnReport } from "./extra-agent-exit-state";
+import { recipientTurnRunning } from "./agent-turn-running";
 import { isCoordinatorTask } from "../shared/types";
 import { isDev3Variant } from "../shared/dev3-agent";
 import { heldOutsideDev3 } from "../shared/agent-prompt-delivery";
@@ -64,8 +63,8 @@ async function loadParent(ref: WakeParentRef): Promise<{ project: Project; task:
 
 /**
  * A dev3 conversation takes a wake while its turn runs, in any dev3 process, or while it is idle and nothing waits: no
- * parked approval batch, no queue the user stopped. So a wake never sits in the inbox where a later opt-out could not
- * reach it. The agent's open questions do not count: it goes on beside them. All of it is read from disk.
+ * parked approval batch, no queue the user stopped. During a turn it waits in the inbox with the other notices, so an
+ * opt-out made in that turn comes too late for it. The agent's open questions do not count: it goes on beside them. All of it is read from disk.
  */
 export function harnessWakeState(project: Project, task: Task): "receivable" | "waiting-on-user" | "unknown" {
 	try {
@@ -80,19 +79,17 @@ export function harnessWakeState(project: Project, task: Task): "receivable" | "
 }
 
 /** The parent's state with its turn taken into account: a terminal agent's running turn is never interrupted. */
-export function wakeParentLiveState(project: Project, task: Task): WakeParentState {
+export async function wakeParentLiveState(project: Project, task: Task): Promise<WakeParentState> {
 	const state = wakeParentStateOf(task);
 	if (state !== "receivable") return state;
 	if (isDev3Variant(task) || primaryChat(task)) return harnessWakeState(project, task);
-	// A terminal agent's last turn hook, where this process saw one; without one the pane hold's quiet window decides.
-	const main = mainPaneEntry(task.sessionState?.panes ?? [])?.paneId;
-	return main && paneTurnReport(task.id, main)?.event === "UserPromptSubmit" ? "busy" : "receivable";
+	return (await recipientTurnRunning(task, { kind: "agent" })) ? "busy" : "receivable";
 }
 
 async function parentView(ref: WakeParentRef): Promise<WakeParentView> {
 	const loaded = await loadParent(ref);
 	if (!loaded) return { state: "unknown", watchedPrs: new Set() };
-	return { state: wakeParentLiveState(loaded.project, loaded.task), watchedPrs: parentWatchedPrs(loaded.task) };
+	return { state: await wakeParentLiveState(loaded.project, loaded.task), watchedPrs: parentWatchedPrs(loaded.task) };
 }
 
 /**
@@ -104,7 +101,7 @@ export async function wakeReleaseRefusal(ref: WakeParentRef): Promise<string | n
 	const read = await readWakeFile(ref.parentTaskId);
 	if (read.kind !== "ok" || !read.file.optIn?.enabled) return "Task Watch notices were turned off";
 	const loaded = await loadParent(ref);
-	const state = loaded ? wakeParentLiveState(loaded.project, loaded.task) : "unknown";
+	const state = loaded ? await wakeParentLiveState(loaded.project, loaded.task) : "unknown";
 	return state === "receivable" ? null : `the coordinator can no longer take it (${state})`;
 }
 
@@ -123,7 +120,7 @@ export async function deliverWake(
 	// Loaded on demand: the scheduler pulls in the whole prompt-delivery stack.
 	const { sendMessageImmediately } = await import("./scheduled-message-scheduler");
 	const delivery = await sendMessageImmediately(task, text, null, null, {
-		subject, origin: "dev3", hold: true,
+		subject, origin: "dev3", hold: true, afterTurn: {},
 		releaseCheck: { verify: () => wakeReleaseRefusal(ref), onRefused: attempt.onDropped },
 	});
 	const status = delivery.status === "not-delivered" ? "unconfirmed" : delivery.status;

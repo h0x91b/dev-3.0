@@ -36,6 +36,12 @@ function readState(path: string): ClaudeSessionState | null {
 	} catch { return null; }
 }
 
+/** The session a registry file names, while its process lives. */
+export function readLiveClaudeSession(path: string): ClaudeSessionState | null {
+	const state = readState(path);
+	return state && processAlive(state.pid) ? state : null;
+}
+
 function samePath(a: string, b: string): boolean {
 	try { return realpathSync(a) === realpathSync(b); } catch { return false; }
 }

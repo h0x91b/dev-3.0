@@ -88,7 +88,7 @@ describe("runPrWatches", () => {
 		expect(text).toContain("<dev3-pr-status>");
 		expect(text).toContain("<pr:7>: CI finished on 2222222: all 1 checks GitHub listed passed.");
 		expect([target, source]).toEqual([{ kind: "pane", paneId: "pane-2" }, null]);
-		expect(opts).toEqual({ subject: "<pr:7>: CI passed", origin: "dev3" });
+		expect(opts).toEqual({ subject: "<pr:7>: CI passed", origin: "dev3", afterTurn: { about: `pr:${URL}`, notDuringQuestion: true } });
 		expect(lastStoredWatches()).toBeNull();
 	});
 

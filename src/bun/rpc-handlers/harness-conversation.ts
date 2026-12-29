@@ -2,6 +2,7 @@
  * The conversation view's RPC (H2b): a harness task's transcript, composer and turns. Every
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
+import { currentPrStatuses } from "../waited-pr-statuses";
 import type { UnsentSend } from "../../shared/unsent-text";
 import { takingUnsentText } from "../unsent-text-service";
 import { withdrawCompletionRequest } from "../agent-requests";
@@ -320,6 +321,10 @@ const defaultDeps: ConversationDeps = {
 		if (id && chatOf(task, id).handoff?.state === "preparing") return null;
 		return harnessTaskTakesMessages(task) ? task : null;
 	},
+	currentNotices: async (ids, waited) => {
+		const { task } = await loadHarnessTask(ids);
+		return currentPrStatuses(task, { chatId: harnessChatId(task.id) }, waited);
+	},
 	replied: (ids, text) => keepFinishedReply(ids, text, tellTask),
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
@@ -474,7 +479,7 @@ export async function enqueueHarnessPrompt(
 	task: Task,
 	text: string,
 	/** `userLeads`: the text is the user's own words, so its questions go to them and not to its coordinator. */
-	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string; composed?: true; userLeads?: true } = {},
+	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string; composed?: true; userLeads?: true; afterTurn?: { about?: string } } = {},
 ): Promise<{ id: string }> {
 	const { chatId, origin, composed, userLeads, ...delivery } = options;
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });
@@ -483,7 +488,7 @@ export async function enqueueHarnessPrompt(
 	const preparing = chatId && chatOf(fresh, chatId).handoff?.state === "preparing";
 	const waits = hold || !!preparing;
 	if (userLeads) conversations.userLeads(project, fresh);
-	if (origin === "user") return conversations.enqueueUser(project, fresh, text, { id: delivery.id, hold: waits, composed });
+	if (origin === "user") return conversations.enqueueUser(project, fresh, text, { id: delivery.id, hold: waits, composed, ...(delivery.afterTurn ? { later: true as const } : {}) });
 	return conversations.enqueue(project, fresh, text, { ...delivery, origin, hold: waits });
 }
 

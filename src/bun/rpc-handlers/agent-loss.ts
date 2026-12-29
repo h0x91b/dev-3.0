@@ -41,7 +41,7 @@ export async function deliverContinueNote(target: Pick<RestoreTarget, "taskId" |
 			if (verdict.kind === "send") {
 				const { sendMessageImmediately } = await import("../scheduled-message-scheduler");
 				const task = await data.getTask(await data.getProject(target.projectId), target.taskId);
-				await sendMessageImmediately(task, CONTINUE_NOTE, verdict.target, null, { subject: CONTINUE_NOTE_SUBJECT, origin: "dev3" });
+				await sendMessageImmediately(task, CONTINUE_NOTE, verdict.target, null, { subject: CONTINUE_NOTE_SUBJECT, origin: "dev3", afterTurn: {} });
 				return true;
 			}
 			await sleep(NOTE_POLL_MS);

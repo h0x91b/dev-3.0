@@ -10,6 +10,7 @@ import { agentPromptLedger } from "../agent-prompt-ledger";
 import { permissionRegistry } from "../permission-requests/registry";
 import { capturePaneSession, taskCodexHomes } from "./pane-sessions";
 import { isInteractiveCodexConversation } from "../codex-resume-home";
+import { noteAgentTurnEnded } from "../turn-end-feed";
 import { forgetTerminalBoardBaselines } from "../coordinator-board-baselines";
 import { agentSessionRecord, isLatestAgentLaunch, noteAgentExited, noteAgentSessionActive, noteAgentSessionStarted } from "../agent-session-receipts";
 import { forgetApprovalResumeStatus, getApprovalResumeStatus, rememberResumeStatus } from "../approval-resume-status";
@@ -52,6 +53,7 @@ async function handoffSourceOf(task: Task, handle: string): Promise<{ paneId: st
 }
 
 async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
+	noteAgentTurnEnded();
 	await agentPromptLedger.run(event.taskId, async () => {
 		const { task: stored } = await resolveTaskFromParams({ projectId: event.projectId, taskId: event.taskId });
 		const task = onItsWay(stored);
@@ -510,6 +512,7 @@ export const agentHandlers: Record<string, Handler> = {
 				codexTurnWatches.observe({ projectId: project.id, taskId: task.id, sessionId, transcriptPath: params.transcriptPath }, codexTurnFailed, {
 					// Codex allows its Interrupt hook 3 s, which a loaded machine can miss.
 					onEnd: async ({ kind }) => {
+						noteAgentTurnEnded();
 						if (kind === "interrupted") await agentPromptLedger.run(task.id, () => codexTurnInterrupted({ projectId: project.id, taskId: task.id, sessionId }));
 					},
 				});
