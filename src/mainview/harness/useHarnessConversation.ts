@@ -27,7 +27,7 @@ import { useTaskApprovals } from "./task-approvals";
 import { useWaitingCards } from "./waiting-cards";
 import { subscribeReads } from "./discussion-store";
 import { coordinatorQuestionsNow, useCoordinatorQuestions } from "./topic-store";
-import { waitingTopicCount } from "./topics";
+import { unreadAnswers, waitingTopicCount } from "./topics";
 
 /** A streamed block: a tool's output and result live in the tools overlay, keyed by its call id. */
 export type HarnessLiveBlock = Exclude<HarnessBlock, { kind: "tool" }> | Omit<Extract<HarnessBlock, { kind: "tool" }>, "result">;
@@ -561,7 +561,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	useEffect(() => {
 		if (state.status !== "ready") return;
 		const { conversation } = state;
-		const publish = () => publishDecisionCount(taskId, pendingDecisions(conversation) + waitingCards, forUser(conversation.questions.open).length, waitingTopicCount(taskId, conversation));
+		const publish = () => publishDecisionCount(taskId, pendingDecisions(conversation) + waitingCards, forUser(conversation.questions.open).length, waitingTopicCount(conversation), unreadAnswers(taskId, conversation));
 		publish();
 		return subscribeReads(publish);
 	}, [state, taskId, waitingCards, questionsShow]);

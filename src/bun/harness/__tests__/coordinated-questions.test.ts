@@ -6,9 +6,9 @@ import { harnessTaskDataDir } from "../../../shared/project-storage";
 import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import type { HarnessTurnChange } from "../board";
-import { type ConversationDeps, HarnessConversations } from "../conversation";
+import { type ConversationDeps, HarnessConversations, turnQuestions } from "../conversation";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
-import { readLedger } from "../ledger";
+import { appendLedger, readLedger } from "../ledger";
 import { markDev3HostThread } from "../lock";
 import type { HarnessTurnRequest } from "../protocol";
 import type { TaskAnswer } from "../task-question-tool";
@@ -34,6 +34,7 @@ let turns: Record<string, Turn[]>;
 let told: Record<string, string[]>;
 let cards: { taskId: string; change: HarnessTurnChange }[];
 let bossState: "live" | "parked" | "gone";
+let childFound: "yes" | "unreadable" | "deleted";
 let clock: ReturnType<typeof handClock>;
 
 const taskOf = (request: HarnessTurnRequest) => (request.cwd === boss.worktreePath ? "boss" : "child");
@@ -74,7 +75,8 @@ const service = (over: Partial<ConversationDeps> = {}) => new HarnessConversatio
 	hasTopics: (task) => task.id === boss.id,
 	autonomy: () => ({ kinds: ["details", "course"], board: false }),
 	coordinatorFor: async () => (bossState === "live" ? { coordinator: { projectId: project.id, taskId: boss.id, seq: 12, title: "Sale" }, task: { seq: 24, title: "Banner" } } : null),
-	chatNow: async ({ taskId }) => ({ project, task: taskId === boss.id ? boss : child, state: taskId === boss.id ? bossState : "live" }),
+	chatNow: async ({ taskId }) => (taskId === boss.id ? { project, task: boss, state: bossState } : childFound === "yes" ? { project, task: child, state: "live" } : null),
+	chatDeleted: async () => childFound === "deleted",
 	questionClock: clock.clock,
 	...over,
 });
@@ -113,6 +115,7 @@ beforeEach(() => {
 	told = { child: [], boss: [] };
 	cards = [];
 	bossState = "live";
+	childFound = "yes";
 	// Behind the chat's own times: what the user wrote before a question stays before it.
 	clock = handClock(new Date(Date.now() + MINUTE).toISOString());
 	setOwnHarnessEnabled(true);
@@ -183,9 +186,9 @@ describe("a child's question goes to its coordinator", () => {
 		const first = await held(conversations);
 		const copy = await put(first, "Banner: one file or two?");
 		expect(await own(first)).toMatchObject({ ok: false });
-		await conversations.answer(project, boss, copy, { option: 1 });
+		await conversations.answer(project, boss, copy, { option: 1, text: "Only on staging, or why not?" });
 		await vi.waitFor(() => expect(now(told.child)).toContain("The user answered this in the chat of your coordinator"));
-		expect(now(told.child)).toContain("Two");
+		expect(now(told.child)).toContain("Two · “Only on staging, or why not?”");
 
 		const second = await childAsks({ question: "Keep the old one?" });
 		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(2));
@@ -195,6 +198,69 @@ describe("a child's question goes to its coordinator", () => {
 		expect(now(told.boss)).toContain("Keep the old banner?");
 		expect(askedCards()).toEqual([]);
 		expect(records(child, "question-answered")).toHaveLength(2);
+	});
+
+	it.each(["clear", "another task's question waits there", "the coordinator replied to them", "the coordinator is lost", "the task is deleted"])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer while they are unclear: %s", async (how) => {
+		const conversations = await working({ questionClock: { ...clock.clock, now: Date.now } });
+		const id = await held(conversations);
+		const items = [{ question: "Merge?", options: ["Yes", "No"] }, { question: "Tag?", options: ["Yes", "No"] }];
+		const blocking = how === "another task's question waits there";
+		const asking = now(turns.boss).ask({ action: "ask", toolCallId: "b1", question: "Banner?", options: [], items, wait: blocking, context: "The banner task asks.", task: 24, taskQuestionId: id });
+		await vi.waitFor(async () => expect(await open(conversations, boss)).toHaveLength(1));
+		const [{ topicId, id: copy }] = await open(conversations, boss);
+		if (how !== "clear" && how !== "the coordinator replied to them") appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "question-asked", at: new Date().toISOString(), id: "q-other", toolCallId: "b2", question: "Tag it?", options: ["Yes"], topicId, from: { projectId: project.id, taskId: "another-task", questionId: "q-theirs", seq: 25, title: "Prices" } });
+		await conversations.discussionMessage(project, boss, { discussionId: topicId!, text: "Only on staging", messageId: crypto.randomUUID() });
+		if (how === "the coordinator replied to them") appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "topic-post", at: new Date().toISOString(), id: topicId!, runId: "r", toolCallId: "b3", text: "Staging is ready" });
+		await conversations.answer(project, boss, copy, { picks: [{ options: [0] }, { options: [1] }] });
+		const picks = "1. Merge?\n   → Yes\n2. Tag?\n   → No";
+		if (how !== "clear") {
+			// Said wherever the coordinator reads the answer: in the call that waits for it, or in the message that brings it.
+			if (blocking) expect(await asking).toMatchObject({ status: "answered", heldFor: id });
+			else await vi.waitFor(() => expect(told.boss.join("\n")).toContain(`has NOT got this answer to its question ${id}`));
+			// Held for as long as it takes: no time that passes lets the bare answer out.
+			clock.advance(600 * MINUTE);
+			// Nor does another dev3 that looks at it anew.
+			service().resumeHeldQuestions(project, child);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(told.child.join("\n")).not.toContain("Merge?");
+			expect(await open(conversations, child)).toMatchObject([{ id }]);
+			if (how === "the coordinator is lost") {
+				bossState = "gone";
+				service().resumeHeldQuestions(project, child);
+				await vi.waitFor(() => expect(records(child, "question-passed")).toMatchObject([{ id, why: "gone" }]));
+				return expect(told.child.join("\n")).not.toContain("Merge?");
+			}
+			// A later run is told while the answer is owed. The waiting call's result counts as told only once pi stored it.
+			const noted = () => turnQuestions(readLedger(harnessTaskDataDir(dev3Home, project, boss.id)), {}).note?.held;
+			if (!blocking) expect(noted()).toEqual([{ id, question: "Banner?", topicId }]);
+			if (how === "the task is deleted") {
+				childFound = "unreadable";
+				service().resumeHeldQuestions(project, child);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				for (childFound of ["unreadable", "deleted"] as const) {
+					expect(noted()).toHaveLength(1);
+					expect(await answer({ questionId: id, by: "user_answer", conditions: [] })).toMatchObject({ ok: false });
+				}
+				expect(noted()).toBeUndefined();
+				// Open again after all, it is the user's to answer on its own card, never by the bare answer.
+				childFound = "yes";
+				service().resumeHeldQuestions(project, child);
+				await vi.waitFor(() => expect(records(child, "question-passed")).toMatchObject([{ id, why: "returned" }]));
+				return expect(told.child.join("\n")).not.toContain("Merge?");
+			}
+			expect(await answer({ questionId: id, by: "user_answer", conditions: ["Only in production"] })).toMatchObject({ ok: false });
+			const later = how === "the coordinator replied to them" ? ["Not before Friday"] : [];
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			for (const text of later) await conversations.discussionMessage(project, boss, { discussionId: topicId!, text, messageId: crypto.randomUUID() });
+			expect(await answer({ questionId: id, by: "user_answer", conditions: ["only on staging", ...later] })).toMatchObject({ ok: true });
+			expect(noted()).toBeUndefined();
+			await vi.waitFor(() => expect(now(told.child)).toContain(picks));
+			// A change of mind is not one more condition of the old answer.
+			for (const text of later) expect(now(told.child)).toMatch(new RegExp(`AFTER the answer below[^]*“${text}”[^]*Their earlier answer:\\n1\\. Merge`));
+		}
+		await vi.waitFor(() => expect(now(told.child)).toContain(picks));
+		expect(now(told.child)).toContain("“Only on staging”");
+		expect(now(told.child)).toContain('asked as: "Banner?"');
 	});
 
 	it("goes to the user at once when it is reserved, urgent, about pictures, or they lead the task themselves", async () => {

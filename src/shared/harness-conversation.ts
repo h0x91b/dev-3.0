@@ -638,6 +638,14 @@ export interface HarnessSettledQuestion {
 	pictures?: number;
 	/** What was picked: one entry per item, or one for a picture question. */
 	picks?: HarnessQuestionPick[];
+	/** The option picked with words beside it; `answer` holds both. */
+	option?: number;
+	/** A coordinator's answer dev3 held back from the task that asked: what else the user wrote there was unclear. */
+	held?: true;
+	/** Of a held answer: no hand-over is owed any more. */
+	handedOver?: true;
+	/** What the user typed in its topic beside the answer, which goes to that task too. */
+	beside?: string[];
 	/** The topic it belongs to, with what its card needs once the transcript is out of reach. */
 	topicId?: string;
 	question?: string;

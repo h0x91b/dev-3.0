@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { HarnessQuestionPick } from "../../shared/harness-conversation";
+import type { HarnessQuestion, HarnessQuestionPick } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { DeliveryUnknownError } from "./send-delivery";
 import { type UnsentSend, unsentKey } from "../../shared/unsent-text";
@@ -10,19 +10,26 @@ import { unsentBox } from "./unsent-box";
 export type HarnessAnswerChoice = { option: number; text?: string } | { text: string } | { picks: HarnessQuestionPick[] };
 
 export const hasAnswer = (pick: HarnessQuestionPick): boolean => pick.options.length > 0 || !!pick.text?.trim();
+/** A sheet's answer: each item's picks, its words trimmed and left out when empty. */
+export const sheetChoice = (picks: readonly HarnessQuestionPick[]): HarnessAnswerChoice => ({ picks: picks.map(({ options, text }) => ({ options, ...(text?.trim() ? { text: text.trim() } : {}) })) });
 
 const listeners = new Set<() => void>();
+let version = 0;
 const changed = () => {
+	version++;
 	for (const listener of listeners) listener();
 };
 const subscribe = (listener: () => void) => {
 	listeners.add(listener);
 	return () => listeners.delete(listener);
 };
+
 /** What the user picked and typed so far, per question: it waits through task switches, turns and restarts. */
 const drafts = unsentBox<{ picks: readonly HarnessQuestionPick[] }>("picks", ({ picks }) => picks.map((pick) => pick.text?.trim()).filter(Boolean).join("\n"), changed, ({ picks }) => picks.some(hasAnswer));
 /** The user's own words on a plain question. */
-export const answerWords = unsentBox<{ text: string }>("answer", ({ text }) => text);
+export const answerWords = unsentBox<{ text: string }>("answer", ({ text }) => text, changed);
+/** Those words as they are now, whichever copy of the question changed them. */
+export const useAnswerWords = (key: ReturnType<typeof answerKey>): string => useSyncExternalStore(subscribe, () => answerWords.get(key)?.text ?? "");
 export const picksKey = (taskId: string, questionId: string) => unsentKey(taskId, "picks", questionId);
 export const answerKey = (taskId: string, questionId: string) => unsentKey(taskId, "answer", questionId);
 
@@ -56,13 +63,21 @@ export function usePickDraft(taskId: string, questionId: string, count: number):
 	const picks = useSyncExternalStore(subscribe, () => drafts.get(key))?.picks ?? empty;
 	const change = (index: number, patch: Partial<HarnessQuestionPick>) => {
 		drafts.set(key, { picks: (drafts.get(key)?.picks ?? empty).map((pick, at) => (at === index ? { ...pick, ...patch } : pick)) });
-		changed();
 	};
-	const forget = () => {
-		drafts.delete(key);
-		changed();
-	};
+	const forget = () => forgetPicks(taskId, questionId);
 	return [picks, change, forget];
+}
+
+/** A sheet's or picture question's answer went: every copy of it drops the draft. */
+export function forgetPicks(taskId: string, questionId: string): void {
+	drafts.delete(picksKey(taskId, questionId));
+}
+
+/** The drafts of these sheets and picture questions, for the reply that sends them; it redraws the caller as any answer draft changes. */
+export function usePickDrafts(taskId: string, questions: readonly HarnessQuestion[]): ReadonlyMap<string, readonly HarnessQuestionPick[]> {
+	useSyncExternalStore(subscribe, () => version);
+	// A sheet has a pick per item, a picture question one.
+	return new Map(questions.map(({ id, items }) => [id, Array.from({ length: items?.length ?? 1 }, (_, at) => drafts.get(picksKey(taskId, id))?.picks[at] ?? NO_PICK)]));
 }
 
 /** Sends or closes a question once: two clicks in one render count as one (review 2576 W1). `onDone` runs when it went. */

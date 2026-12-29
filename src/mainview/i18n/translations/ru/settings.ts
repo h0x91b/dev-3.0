@@ -527,7 +527,7 @@ const settings = {
 	"settings.harnessAutoCopySelection": "Копировать выделенный текст автоматически",
 	"settings.harnessAutoCopySelectionDesc": `Когда вы заканчиваете выделять текст в чате ${OWN_AGENT_NAME}, он попадает в буфер обмена как обычный текст. «Копировать» и «Копировать как Markdown» в меню текста работают в любом случае.`,
 	"settings.coordinatorQuestions": "Где показывать вопросы координатора",
-	"settings.coordinatorQuestionsDesc": `Для основного чата координатора в ${OWN_AGENT_NAME}. «Темы» — вкладка боковой панели, где собраны все вопросы и разговоры.`,
+	"settings.coordinatorQuestionsDesc": `Для основного чата координатора в ${OWN_AGENT_NAME}. «Темы» — вкладка боковой панели, где собраны все вопросы и незакрытые дела.`,
 	"settings.coordinatorQuestionsChat": "В чате",
 	"settings.coordinatorQuestionsChatDesc": "Карточки над полем ввода. Вкладки «Темы» нет.",
 	"settings.coordinatorQuestionsTopics": "В «Темах»",

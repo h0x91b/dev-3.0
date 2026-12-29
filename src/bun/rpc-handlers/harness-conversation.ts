@@ -39,6 +39,7 @@ import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type
 import type { ChatOfferContext } from "../harness/offer-context";
 import { primaryChat, provenDev3Agent, sendingChatId, speaksForTask } from "../harness-sender";
 import { taskWatchAllowed, topicsAllowed } from "../harness-task-watch";
+import { harnessTopicEvents } from "../harness-topic-events";
 import { autonomyOn } from "../../shared/coordinator-autonomy";
 import { readAutonomy } from "../harness/autonomy-store";
 import { chunkPiVersion } from "../harness/account-worker";
@@ -66,7 +67,6 @@ import { ptyHttpUrl } from "../pty-server-access";
 import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harness-usage";
 import { previewHarnessAutoAccount } from "../harness/auto-account";
 import { usageSink } from "../harness/usage-readings";
-import { loadSettingsSync } from "../settings";
 import { settingsInMemory } from "../settings-memory";
 import { DEV3_HOME } from "../paths";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
@@ -306,7 +306,7 @@ const defaultDeps: ConversationDeps = {
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
 	// A chat's task keeps its owner's fields but the agent, so a chat speaks for it only as the primary one.
-	hasTopics: (task) => topicsAllowed(task as Task, isPrimaryChat(task as Task), loadSettingsSync),
+	hasTopics: (task) => topicsAllowed(task as Task, isPrimaryChat(task as Task), settingsInMemory),
 	coordinatorChat: (task) => taskWatchAllowed(task as Task, isPrimaryChat(task as Task)),
 	autonomy: (projectId) => autonomyOn(readAutonomy(), projectId),
 	describeTask: async (ids, details) => (await import("../harness-own-task")).describeOwnTask(ids, details),
@@ -318,6 +318,8 @@ const defaultDeps: ConversationDeps = {
 	},
 	coordinatorFor: async (ids) => (await import("../question-coordinator")).coordinatorFor(ids),
 	chatNow: async (ids) => (await import("../question-coordinator")).chatNow(ids),
+	chatDeleted: async (ids) => (await import("../question-coordinator")).chatDeleted(ids),
+	topicEvents: harnessTopicEvents,
 	reloadTask: async (ids) => (await harnessTask(ids)).task,
 	liveTask: async (ids) => {
 		const { task } = await loadHarnessTask(ids);

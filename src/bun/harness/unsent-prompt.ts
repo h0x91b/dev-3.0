@@ -24,9 +24,10 @@ export function requeuePrompt(dir: string, { text, images, pastes, composed }: R
 	return enqueueInbox(dir, prompt, { first: true, user: { images, pieces, composed, now: true } });
 }
 
-/** The topics run `runId` opened wait for the turn that takes its words again. */
+/** The words run `runId` took wait for the turn that takes them again. */
 export function noteRequeued(dir: string, runId: string): void {
-	if (runStartOf(readLedger(dir), runId)?.topics) appendLedger(dir, { type: "input-requeued", at: new Date().toISOString(), runId });
+	const start = runStartOf(readLedger(dir), runId);
+	if (start?.said || start?.topics) appendLedger(dir, { type: "input-requeued", at: new Date().toISOString(), runId });
 }
 
 /**
@@ -38,7 +39,7 @@ export async function requeueUnsentInput(dir: string, taskId: string, next?: Ret
 	const { messages, broken } = await readHarnessTranscript(dir, harnessSessionId(taskId, records));
 	const target = broken ? null : recoveryFor(dir, records, messages);
 	if (!target?.unsentInput) return null;
-	// The same words again are not filed twice, and the new send opens their topic.
+	// The same words again are not filed twice, and the new send records them.
 	if (next && JSON.stringify(next) === JSON.stringify(target.unsentInput)) {
 		noteRequeued(dir, target.plan.runId);
 		return null;

@@ -4,9 +4,10 @@
  * validates the call, asks the host and writes what the model reads.
  * decisions/2026/12/22/ask-user-async-by-default.md
  */
+import { keepActive } from "./active-tools";
 import type { HarnessAnswerBy, HarnessQuestionItem } from "../../shared/harness-conversation";
 import { ALL_PRIORITIES, DEFAULT_PRIORITY, normalizePriority, priorityRank, type TaskPriority } from "../../shared/types/task-priority";
-import { answeredBy } from "./coordinated-questions";
+import { answeredBy, heldText } from "./coordinated-questions";
 import type { ExtensionFactory } from "./turn";
 
 export const ASK_USER_TOOL = "ask_user";
@@ -46,7 +47,7 @@ export type HarnessAskCall =
 export type HarnessAskReply =
 	/** `repeated`: the same question was already open, so nothing new was asked and nothing waits. */
 	| { ok: true; status: "pending"; questionId: string; repeated?: true; /** The coordinator that has it before the user. */ coordinator?: number }
-	| { ok: true; status: "answered"; questionId: string; notice: string; answer: string; by?: HarnessAnswerBy }
+	| { ok: true; status: "answered"; questionId: string; notice: string; answer: string; by?: HarnessAnswerBy; /** The task's question it answers, while that task has not got it. */ heldFor?: string }
 	| { ok: true; status: "dismissed"; questionId: string; notice: string }
 	| { ok: true; status: "timeout"; questionId: string; notice: string; idleSeconds?: number }
 	| { ok: true; status: "withdrawn"; questionId: string }
@@ -206,9 +207,13 @@ const TASK_QUESTION_PARAMETER = { taskQuestionId: { type: "string", minLength: 1
 export function askUserExtension(host: (call: HarnessAskCall) => Promise<HarnessAskReply>, { topics = false, coordinator = false }: { topics?: boolean; coordinator?: boolean } = {}): ExtensionFactory {
 	const result = (reply: HarnessAskReply) => {
 		if (!reply.ok) throw new Error(reply.error);
-		return { content: [{ type: "text" as const, text: replyText(reply, topics) }], details: { questionId: reply.questionId, status: reply.status, ...("notice" in reply ? { notice: reply.notice } : {}) } };
+		return { content: [replyText(reply, topics), ...(reply.status === "answered" && reply.heldFor ? [heldText(reply.heldFor).trim()] : [])].map((text) => ({ type: "text" as const, text })), details: { questionId: reply.questionId, status: reply.status, ...("notice" in reply ? { notice: reply.notice } : {}) } };
 	};
 	return (pi) => {
+		pi.on("before_agent_start", async () => {
+			keepActive(pi, ASK_USER_TOOL);
+			return undefined;
+		});
 		pi.registerTool({
 			name: ASK_USER_TOOL,
 			label: "Ask the user",
@@ -272,7 +277,7 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 			label: "Withdraw your question",
 			exposure: "model-only",
 			description:
-				"Withdraw one of your own open questions when it no longer needs an answer: resolved by this conversation, or obsolete. The user sees it closed with your reason. It is not an answer and grants nothing: never use it to answer yourself or to assume the user's consent.",
+				"Withdraw one of your own open questions when it no longer needs an answer: resolved by this conversation, or obsolete. The user sees it closed with your reason. It is not an answer and grants nothing: never use it to answer yourself or to assume the user's consent. A matter the user answered elsewhere, such as in the task itself, needs no answer here even if only another agent's message says so: give that as the reason.",
 			promptSnippet: "Withdraw an open question that is no longer needed",
 			parameters: {
 				type: "object",

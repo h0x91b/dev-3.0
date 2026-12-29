@@ -17,7 +17,7 @@
 
 ## Risks
 
-A new record type that changes the meaning of an older run's records must be named in `reachesBack`, or the lists go wrong until the next restart. `ledger-cursor.test.ts` compares every step of random ledgers with a full replay; add the new type to its generator. An array derived from the ledger with changed earlier records (`withoutSteerTopics`) must be marked with `requireFullFold`, or it silently reuses the kept state.
+A new record type that changes the meaning of an older run's records must be named in `reachesBack`, or the lists go wrong until the next restart. `ledger-cursor.test.ts` compares every step of random ledgers with a full replay; add the new type to its generator. An array derived from the ledger with changed earlier records (`withoutUnheardWords`) must be marked with `requireFullFold`, or it silently reuses the kept state.
 
 Some work still grows with the chat: the first read, light passes over runs, and one pass over all topics for a view.
 

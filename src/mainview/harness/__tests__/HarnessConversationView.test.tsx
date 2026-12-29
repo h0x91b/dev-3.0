@@ -926,9 +926,12 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(screen.queryByTestId("harness-tool-card")).toBeNull();
 		expect(input().placeholder).toBe("Message the agent — its question stays open");
 
+		// Words typed before the press go with the option.
+		fireEvent.click(options[2]);
+		fireEvent.change(screen.getByRole("textbox", { name: "Your answer" }), { target: { value: " Only on staging " } });
 		fireEvent.click(options[1]);
 		// The host takes the option's text from its own record, by index, for this very question (review 2576 W2).
-		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "ask-2", option: 1, draft: expect.anything() }));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, questionId: "ask-2", option: 1, text: "Only on staging", draft: expect.anything() }));
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		pushQuestions(settles({ id: "ask-2", toolCallId: "ask-2", outcome: "answered", at: "", answer: "SQLite" }).questions);
 		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "" });
@@ -967,7 +970,6 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		const card = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
 		expect(card.getByRole("button", { name: "Postgres" })).toBeEnabled();
 		expect(card.getByRole("button", { name: "Dismiss" })).toBeEnabled();
-		expect(screen.getByTestId("harness-question-wait")).toHaveTextContent("The agent is still working. It reads your answer at its next step.");
 	});
 
 	it("keeps the options and says why when the answer is not sent, until the question is no longer waiting", async () => {
@@ -1057,12 +1059,8 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(["Postgres", "SQLite", "Other…", "Dismiss"]);
 		expect(card.getByRole("button", { name: "Postgres" })).toBeEnabled();
 		expect(card.getByRole("button", { name: "Dismiss" })).toBeEnabled();
-		expect(screen.getByTestId("harness-question-wait")).toHaveTextContent("The agent is still working.");
-		expect(card.getByRole("button", { name: "Postgres" })).toHaveAttribute("aria-describedby", screen.getByTestId("harness-question-wait").id);
 		// The message shows as the user's own bubble, not folded into the question as its answer.
 		expect(screen.getAllByTestId("harness-question").filter((q) => q.hasAttribute("data-outcome"))).toHaveLength(1);
-		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
-		await waitFor(() => expect(screen.queryByTestId("harness-question-wait")).toBeNull());
 	});
 
 	it("keeps an unsent answer through a task switch and a turn beside the question, and forgets it once sent", async () => {
@@ -1078,12 +1076,10 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		push({ runId: "run-1", kind: "turn-started", prompt: "unrelated", at: "" });
 		card = within(group() as HTMLElement);
 		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("half an ans");
-		// Still editable while the turn runs, and the hint says when an answer goes.
+		// Still editable while the turn runs.
 		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "half an answe" } });
 		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("half an answe");
-		expect(card.getByRole("textbox", { name: "Your answer" })).toHaveAttribute("aria-describedby", screen.getByTestId("harness-question-wait").id);
 		push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
-		await waitFor(() => expect(screen.queryByTestId("harness-question-wait")).toBeNull());
 		card = within(group() as HTMLElement);
 		fireEvent.change(card.getByRole("textbox", { name: "Your answer" }), { target: { value: "half an answer" } });
 		await waitFor(() => expect(card.getByRole("button", { name: "Send answer" })).toBeEnabled());

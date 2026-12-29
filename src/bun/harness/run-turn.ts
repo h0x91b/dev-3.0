@@ -26,7 +26,7 @@ import { inboxLedgerState, removeInboxMessages } from "./inbox";
 import { knownAnswerTopics, type ProfileTopic } from "../../shared/user-profile";
 import { levelNote } from "./level-notes";
 import { approvedCallId } from "./approvals";
-import { LEDGER_FILE, type LedgerTopic, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
+import { LEDGER_FILE, type LedgerWords, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessSpend, HarnessSystemPart, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
@@ -145,12 +145,12 @@ export interface HarnessTaskTurn {
 	 * What the turn's opening note says about the agent's questions, decided under the lock from the ledger as it is
 	 * then: the notices it tells, and the questions an edit leaves behind. A throw starts nothing.
 	 */
-	question?: (records: readonly LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; droppedCommands?: string[]; spend?: HarnessSpend[]; topics?: LedgerTopic[] };
+	question?: (records: readonly LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; droppedCommands?: string[]; spend?: HarnessSpend[]; said?: LedgerWords[] };
 	/** The host's answer to the turn's `ask_user` and `withdraw_question` calls. */
 	onAskUser?: (runId: string, call: HarnessAskCall) => Promise<HarnessAskReply>;
 	/** Stores what the turn's `reply_in_discussion` says. */
 	onDiscussion?: (runId: string, call: HarnessDiscussionCall) => Promise<HarnessDiscussionReply>;
-	/** A coordinator's primary conversation: its user messages open topics, and the turn gets the topic tools. */
+	/** A coordinator's primary conversation: its user messages are kept for topics, and the turn gets the topic tools. */
 	topics?: true;
 	/** The turn gets `describe_task`. */
 	ownTask?: true;
@@ -350,8 +350,9 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(question.droppedDiscussions?.length ? { droppedDiscussions: question.droppedDiscussions } : {}),
 			...(question.droppedSubagents?.length ? { droppedSubagents: question.droppedSubagents } : {}),
 			...(question.droppedCommands?.length ? { droppedCommands: question.droppedCommands } : {}),
-			...(question.topics?.length ? { topics: question.topics } : {}),
+			...(question.said?.length ? { said: question.said } : {}),
 			...(turn.topics ? { showsTopics: true as const } : {}),
+			...(turn.topics && !turn.task.foreignCode && !turn.compact ? { matters: true as const } : {}),
 			...(decision ? { decided: { ...decision, at: untold?.at ?? at, ...(clicked ? { clicked: true as const } : {}) } } : {}),
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),

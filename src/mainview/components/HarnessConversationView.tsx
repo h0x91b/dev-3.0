@@ -104,8 +104,7 @@ import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
 import { useSettingsReturn } from "../harness/settings-return";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
-import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
-import { useAdoptions } from "../unsent-text";
+import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useAnswerWords, useQuestionActions } from "../harness/question-answer";
 import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import { JobCard, useCoordinatorJobs } from "../harness/JobCard";
 import { WorkQuestion } from "../harness/WorkQuestion";
@@ -477,10 +476,9 @@ export const _resetAnswerDrafts = () => answerWords.clear();
 
 /** An open `ask_user` question (H4b-1), by its kind. Only its card answers it, while the agent works too; the composer's messages never do. */
 export function QuestionCard(props: QuestionCardProps) {
-	const adopted = useAdoptions(answerKey(props.taskId, props.question.id));
 	if (props.question.items) return <DecisionSheetCard {...props} />;
 	if (props.question.pictures) return <PictureQuestionCard {...props} />;
-	return <PlainQuestionCard key={adopted} {...props} />;
+	return <PlainQuestionCard {...props} />;
 }
 
 /** One question: an option, its text taken from the host's record, or the user's own words typed here. */
@@ -488,15 +486,17 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 	const t = useT();
 	const id = useId();
 	const draftKey = answerKey(taskId, question.id);
-	const [draft, setDraft] = useState(() => answerWords.get(draftKey)?.text ?? "");
+	const draft = useAnswerWords(draftKey);
 	const free = question.options.length === 0;
-	const [writing, setWriting] = useState(() => free || draft !== "");
+	const [asked, setAsked] = useState(() => free || draft !== "");
+	// Its topic may show and change the same words.
+	const writing = asked || draft !== "";
 	const field = useRef<HTMLTextAreaElement | null>(null);
 	const other = useRef<HTMLButtonElement>(null);
 	const hint = useQuestionHint(question, running);
 	const describedBy = hint ? questionHintId(id) : undefined;
 	const updateDraft = (value: string) => {
-		setDraft(value);
+		setAsked(true);
 		if (value) answerWords.set(draftKey, { text: value });
 		else answerWords.delete(draftKey);
 	};
@@ -507,7 +507,7 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 		if (text) void send({ text });
 	};
 	const startWriting = () => {
-		setWriting(true);
+		setAsked(true);
 		requestAnimationFrame(() => field.current?.focus());
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -517,7 +517,7 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 			sendText();
 		} else if (e.key === "Escape" && !free && !draft) {
 			e.preventDefault();
-			setWriting(false);
+			setAsked(false);
 			requestAnimationFrame(() => other.current?.focus());
 		}
 	};
@@ -528,7 +528,7 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 		const consequence = consequences?.[index];
 		const advised = index === recommended;
 		return (
-			<OptionButton key={index} text={option} detail={consequence} note={advised ? t("topics.advised") : undefined} disabled={sending} aria-describedby={describedBy} onClick={() => void send({ option: index })} contentClass={`flex max-w-full items-center px-3 py-2 text-left ${ANSWER_CONTROL}${listed ? " w-full" : ""}`} data-testid="harness-question-option">
+			<OptionButton key={index} text={option} detail={consequence} note={advised ? t("topics.advised") : undefined} disabled={sending} aria-describedby={describedBy} onClick={() => void send({ option: index, ...(draft.trim() ? { text: draft.trim() } : {}) })} contentClass={`flex max-w-full items-center px-3 py-2 text-left ${ANSWER_CONTROL}${listed ? " w-full" : ""}`} data-testid="harness-question-option">
 				{consequence || advised
 					? (words) => (
 						<>
@@ -577,14 +577,14 @@ const OPTION_CHIP = "inline-flex max-w-full items-center gap-1.5 rounded-full px
  * the question and when it was answered, its options as chips (the chosen one marked, the rest struck through) or the
  * user's own words under them. A question nobody answered keeps its options plain.
  */
-export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks" | "fromChat" | "by" | "sourceTopicId"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
+export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "option" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks" | "fromChat" | "by" | "sourceTopicId"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const headingId = `harness-question-${question.toolCallId}`;
 	const pictures = settled?.pictures ?? 0;
 	// The picks say it all, in their place; the composed text is the agent's.
 	const answer = settled?.outcome === "answered" && !settled.picks ? (settled.answer ?? "") : null;
-	const chosen = answer === null ? -1 : question.options.findIndex((option) => option === answer.trim());
+	const chosen = settled?.option ?? (answer === null ? -1 : question.options.findIndex((option) => option === answer.trim()));
 	const when = settled ? clockMinute(settled.at, locale) : null;
 	const whenKey = settled ? QUESTION_WHEN[settled.outcome] : null;
 	return (
@@ -637,7 +637,7 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg-2"><TaskRefText text={settled.reason} pathLinks={false} /></span>
 				</div>
 			)}
-			{answer !== null && chosen < 0 && (
+			{answer !== null && (chosen < 0 || settled?.option !== undefined) && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-accent bg-accent/[0.08] px-2.5 py-1.5" data-testid="harness-question-answer">
 					{!settled?.fromChat && !settled?.by && <span className="shrink-0 whitespace-nowrap text-micro font-bold text-accent-emphasis">{t("harness.questionYourAnswer")}</span>}
 					<UserText text={answer} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />
@@ -1919,7 +1919,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				<div className={`${HARNESS_COLUMN} pointer-events-none absolute inset-x-0 bottom-0 z-[5]`}>{completion}</div>
 			</div>
 			{replyComments.dock}
-			{!docksQuestions && !readOnly && <TopicsWaiting taskId={taskId} />}
+			{topics && !readOnly && <TopicsWaiting taskId={taskId} asks={!docksQuestions} />}
 			<DecisionDock
 				taskId={taskId}
 				decisions={decisions}

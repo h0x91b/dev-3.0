@@ -93,6 +93,7 @@ import { taskQuestionExtension } from "./task-question-tool";
 import { ownTaskExtension } from "./own-task-tool";
 import { startJobExtension } from "./start-job-tool";
 import { type HarnessTopicHost, topicExtension } from "./topic-tool";
+import { sideQuestions } from "./side-question";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
 import { contextPoints, type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
@@ -541,6 +542,8 @@ export function startHarnessTurn(
 		return child && `${child.handle} ("${child.label}")`;
 	};
 	const commands = request.compact ? undefined : runCommand;
+	/** Ends the question dev3 has open beside the turn: the user wrote. */
+	let cutAside: (() => void) | undefined;
 	/** Set while a subagent's turn waits for its commands: the parent's message is read then too. */
 	let readNow: ((steer: HarnessSteer) => void) | undefined;
 	const aborts = new ToolCallAborts();
@@ -786,6 +789,8 @@ export function startHarnessTurn(
 		if (request.subscriptionOnly || (request.keepSubscription && !request.model)) holdToSubscription(modelRuntime as never, whose);
 		// A key picked on purpose pays its own provider; what a subscription pays for as the turn starts stays with it.
 		else if (!request.subagent && subscriptions.size > 0) holdToSubscription(modelRuntime as never, whose, new Set(subscriptions));
+		// A coordinator may be asked, beside the turn, which topic its last reply belongs in.
+		const askAside = request.topics ? sideQuestions(modelRuntime, () => session?.sessionId) : undefined;
 		if (request.summarizeHandoff) {
 			// Never open a session for the retelling. No tool, project code, extension or transcript sees it.
 			if (cancel.signal.aborted) return;
@@ -1083,7 +1088,16 @@ export function startHarnessTurn(
 					? [{ name: TASK_WATCH_EXTENSION, factory: taskWatchExtension({ call: callTaskWatch, turn: request.compact ? {} : request.taskWatch }) }]
 					: []),
 				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion, { topics: request.topics }) }] : []),
-				...(request.topics && callTopic && !request.subagent && !request.compact ? [{ name: TOPIC_EXTENSION, factory: topicExtension(callTopic) }] : []),
+				...(request.topics && callTopic && !request.subagent && !request.compact ? [{ name: TOPIC_EXTENSION, factory: topicExtension(callTopic, askAside && (async (reply, question) => {
+					const asking = new AbortController();
+					cutAside = () => asking.abort();
+					// A steer already on its way counts too.
+					await steering;
+					if (userSteersWait()) return undefined;
+					return askAside(reply, question, AbortSignal.any([cancel.signal, asking.signal]), (response) => {
+						sessionManager.appendUsage("dev3-matter", response.provider, response.responseModel ?? response.model, response.usage);
+					});
+				})) }] : []),
 				...(request.ownTask && callTopic && !request.subagent && !request.compact ? [{ name: OWN_TASK_EXTENSION, factory: ownTaskExtension(callTopic) }] : []),
 				...(request.startsJobs && callTopic && !request.subagent && !request.compact ? [{ name: START_JOB_EXTENSION, factory: startJobExtension(callTopic) }] : []),
 				...(request.taskWatch && callTopic && !request.subagent && !request.compact ? [{ name: DECISION_EXTENSION, factory: ((extension) => { decisionExtension(callTopic)(extension); taskQuestionExtension(callTopic)(extension); }) satisfies ExtensionFactory }] : []),
@@ -1746,7 +1760,7 @@ export function startHarnessTurn(
 			if (steer.from === "agent") {
 				if (waitsForUser) return false;
 				agentSteers.add(steer.id);
-			}
+			} else cutAside?.();
 			if (readNow) readNow(steer);
 			else if (!promptSent || !session) early.push(steer);
 			else queueSteer(session, steer);

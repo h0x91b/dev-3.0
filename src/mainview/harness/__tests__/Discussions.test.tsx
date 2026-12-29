@@ -10,10 +10,11 @@ import HarnessConversationView from "../../components/HarnessConversationView";
 import { ConfirmHost } from "../../confirm";
 import { I18nProvider } from "../../i18n";
 import { TopicsPanel } from "../../task-panels/topics-panel";
+import { resetDecisionCounts, topicCount, unreadAnswerTopics } from "../decision-count";
 import { _resetDiscussionStore, keepReplyDraft } from "../discussion-store";
 import { _resetPickDrafts } from "../question-answer";
 import { forgetReplyCommentDrafts } from "../ReplyComments";
-import { _resetTopicStore, setCoordinatorQuestions } from "../topic-store";
+import { _resetTopicStore, setCoordinatorQuestions, wantedTopic } from "../topic-store";
 import { HARNESS_EVENT } from "../useHarnessConversation";
 
 const request = vi.hoisted(() => new Proxy({} as Record<string, ReturnType<typeof vi.fn>>, { get: (made, name: string) => (made[name] ??= vi.fn(async () => undefined)) }));
@@ -90,6 +91,7 @@ beforeEach(() => {
 	localStorage.clear();
 	_resetDiscussionStore();
 	_resetTopicStore();
+	resetDecisionCounts();
 	setCoordinatorQuestions("both");
 	_resetPickDrafts();
 	forgetReplyCommentDrafts();
@@ -392,12 +394,45 @@ describe("a coordinator's chat", () => {
 		showTopics();
 		const card = await screen.findByTestId("topic-card");
 		const dock = screen.getByTestId("harness-dock-scroll");
-		fireEvent.click(within(card).getAllByTestId("harness-sheet-option")[1]);
+		fireEvent.click(within(card).getAllByTestId("topic-option")[1]);
 		expect(within(dock).getAllByTestId("harness-sheet-option")[1]).toBeChecked();
 		// Separate radio groups: the copy it was picked in still shows it.
-		expect(within(card).getAllByTestId("harness-sheet-option")[1]).toBeChecked();
+		expect(within(card).getAllByTestId("topic-option")[1]).toBeChecked();
 		fireEvent.click(within(dock).getByTestId("harness-sheet-send"));
 		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", picks: [{ options: [1] }], draft: expect.anything() }));
+	});
+
+	it("sends the words as edited in Topics from the question's card above the composer that was open all along", async () => {
+		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
+		await show({ questions }, { topics: true });
+		showTopics();
+		const card = await screen.findByTestId("topic-card");
+		const dock = within(screen.getByTestId("harness-dock-scroll"));
+		const typed = (value: string) => ({ target: { value } });
+		fireEvent.click(dock.getByTestId("harness-question-other"));
+		fireEvent.change(dock.getByRole("textbox"), typed("Now"));
+		fireEvent.change(within(card).getByTestId("topic-question-words"), typed("After the release"));
+		expect(dock.getByRole("textbox")).toHaveValue("After the release");
+		fireEvent.click(dock.getByTestId("harness-question-send"));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", text: "After the release", draft: expect.anything() }));
+	});
+
+	it("announces a late answer apart from what waits, opens the newest, and drops it once read or with topics off", async () => {
+		const late = (id: string, minute: number): HarnessDiscussion => {
+			const said = `2026-12-27T10:0${minute}:00.000Z`;
+			return { id, at: said, turn: "none", startedBy: "chat", messages: [{ id: `${id}-m`, at: said, from: "agent", text: "Merged" }] };
+		};
+		const [older, newer] = [late("d-2", 1), late("d-3", 2)];
+		await show({ discussions: [older, newer] }, { topics: true });
+		const line = await screen.findByTestId("topics-news");
+		expect([topicCount("t1"), unreadAnswerTopics("t1")]).toEqual([0, ["d-3", "d-2"]]);
+		fireEvent.click(within(line).getByTestId("topics-open-answer"));
+		expect(wantedTopic("t1")).toBe("d-3");
+		// Read in another window.
+		push({ kind: "discussions", discussions: [older, { ...newer, readTo: newer.at }] });
+		expect(unreadAnswerTopics("t1")).toEqual(["d-2"]);
+		act(() => setCoordinatorQuestions("chat"));
+		expect(screen.queryByTestId("topics-news")).toBeNull();
 	});
 
 	it("asks above the composer and in Topics when set to both, and one answer closes both", async () => {

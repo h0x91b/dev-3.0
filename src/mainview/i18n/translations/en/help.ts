@@ -227,7 +227,7 @@ const help = {
 		"An interactive HTML report an agent built with `dev3 show-artifact`, sandboxed and opened as a popup over the task — the same way images open. Go fullscreen, step through past artifacts, or download it as HTML (or a ZIP when it bundles images). Escape closes it.",
 	"help.workspace.topics.title": "Topics",
 	"help.workspace.topics.body":
-		"Your questions to the coordinator and its questions to you, one card per subject. For you holds what waits on you, In progress what the coordinator still owes you, Archive what is over. A picked option answers a question; plain words only discuss it. A click on a card's title opens the task it is about.",
+		"What is still open between you and the coordinator, one card per matter. For you holds what waits on you, In progress what the coordinator still owes you, Archive what is over. A picked option answers a question; plain words only discuss it. A click on the task in a card's header opens it.",
 
 	// ── Terminal ──
 	"help.terminal.quickShell.title": "Project shell",

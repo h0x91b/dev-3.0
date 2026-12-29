@@ -8,7 +8,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import type { HarnessAnswerBy, HarnessQuestion, HarnessQuestionPick, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { timeoutText } from "./ask-user";
-import { answeredBy } from "./coordinated-questions";
+import { answeredBy, heldText } from "./coordinated-questions";
 import { topicResolver } from "./discussions";
 import { inboxLedgerState } from "./inbox";
 import { appendLedger, currentConversation, latestRun, type LedgerRecord, legacyQuestion, legacySettledQuestions, readLedger } from "./ledger";
@@ -19,6 +19,9 @@ export const MAX_OPEN_QUESTIONS = 8;
 /** Room for the notice's own words inside the inbox's traffic limit. */
 export const MAX_ANSWER_CHARS = 90_000;
 const QUOTED_QUESTION_CHARS = 300;
+
+/** The task that asked still has to get this held answer. */
+export const handOverOwed = ({ held, handedOver }: Pick<HarnessSettledQuestion, "held" | "handedOver">): boolean => !!held && !handedOver;
 
 export type QuestionNoticeKind = "answered" | "timeout" | "dismissed";
 
@@ -31,6 +34,8 @@ export interface QuestionNotice {
 	question: string;
 	answer?: string;
 	by?: HarnessAnswerBy;
+	/** The task's question whose answer this is, which that task has not got yet. */
+	heldFor?: string;
 	/** The question held a turn: its call's stored result may have carried this already. */
 	waited: boolean;
 }
@@ -52,9 +57,11 @@ export interface QuestionState {
 interface Entry extends OpenQuestion {
 	/** From a `question-asked` record; a second one for the same id changes nothing. */
 	recorded?: true;
+	/** Of a coordinator's question: the task's question it is about. */
+	askedFor?: string;
 	waited: boolean;
 	timeout?: { notice: string };
-	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; fromChat?: true; by?: HarnessAnswerBy };
+	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; option?: number; beside?: string[]; held?: true; handedOver?: true; fromChat?: true; by?: HarnessAnswerBy };
 }
 
 /** What the records say, before it is shown. */
@@ -103,7 +110,7 @@ function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord
 			for (const id of record.droppedQuestions ?? []) dropped.add(id);
 		} else if (record.type === "question-asked") {
 			if (entries.get(record.id)?.recorded) continue;
-			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}), ...(record.priority ? { priority: record.priority } : {}), ...(record.waits ? { waits: record.waits } : {}), ...(record.coordinator ? { coordinator: record.coordinator } : {}) });
+			entries.set(record.id, { recorded: true, ...(record.from ? { askedFor: record.from.questionId } : {}), id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}), ...(record.topicId ? { topicId: record.topicId } : {}), ...(record.context ? { context: record.context } : {}), ...(record.consequences ? { consequences: record.consequences } : {}), ...(record.recommended !== undefined ? { recommended: record.recommended } : {}), ...(record.priority ? { priority: record.priority } : {}), ...(record.waits ? { waits: record.waits } : {}), ...(record.coordinator ? { coordinator: record.coordinator } : {}) });
 		} else if (record.type === "question-fronted") {
 			const entry = entries.get(record.id);
 			if (entry?.coordinator) writable(entry).coordinator = { ...entry.coordinator, asked: record.asked };
@@ -117,6 +124,10 @@ function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord
 		} else if (record.type === "question-notice") {
 			const entry = entries.get(record.id);
 			if (entry?.settled?.notice) writable(entry).settled = { ...entry.settled, notice: record.notice };
+		} else if (record.type === "answer-handed-over") {
+			const entry = entries.get(record.id);
+			// `held` stays: the bare answer is never passed on by itself.
+			if (entry?.settled?.held) writable(entry).settled = { ...entry.settled, handedOver: true };
 		} else if (record.type === "question-answered" || record.type === "question-timeout" || record.type === "question-closed" || record.type === "question-wait-over") {
 			const found = entries.get(record.id);
 			if (!found || found.settled || (record.type === "question-timeout" && !found.deadline)) continue;
@@ -124,7 +135,7 @@ function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord
 			if (record.type === "question-timeout") {
 				entry.timeout = { notice: record.notice };
 				entry.timedOut = true;
-			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.fromChat ? { fromChat: true as const } : {}), ...(record.by ? { by: record.by } : {}) };
+			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.option === undefined ? {} : { option: record.option }), ...(record.beside ? { beside: record.beside } : {}), ...(record.held ? { held: true as const } : {}), ...(record.fromChat ? { fromChat: true as const } : {}), ...(record.by ? { by: record.by } : {}) };
 			else if (record.type === "question-closed") entry.settled = { outcome: record.by === "user" ? "dismissed" : "withdrawn", at: record.at, reason: record.reason, notice: record.notice };
 			delete entry.deadline;
 		}
@@ -139,7 +150,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 	for (const entry of entries.values()) {
 		if (dropped.has(entry.id)) continue;
 		const topicId = entry.topicId && topicOf(entry.topicId);
-		const { recorded: _recorded, waited, timeout, settled, ...question } = entry;
+		const { recorded: _recorded, askedFor, waited, timeout, settled, ...question } = entry;
 		const about = { id: entry.id, toolCallId: entry.toolCallId, question: entry.question, waited };
 		if (!settled) {
 			state.open.push(topicId ? { ...question, topicId } : question);
@@ -154,12 +165,16 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			...(entry.items ? { items: entry.items } : {}),
 			...(entry.pictures ? { pictures: entry.pictures, options: entry.options } : {}),
 			...(settled.picks ? { picks: settled.picks } : {}),
+			...(settled.option === undefined ? {} : { option: settled.option }),
+			...(settled.beside ? { beside: settled.beside } : {}),
+			...(settled.held ? { held: true as const } : {}),
+			...(settled.handedOver ? { handedOver: true as const } : {}),
 			...(topicId ? { topicId, question: entry.question } : {}),
 			...(settled.fromChat ? { fromChat: true as const } : {}),
 			...(settled.by ? { by: settled.by } : {}),
 			...(untold && settled.outcome === "answered" ? { undelivered: true as const } : {}),
 		});
-		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}), ...(settled.by ? { by: settled.by } : {}) });
+		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}), ...(settled.by ? { by: settled.by } : {}), ...(handOverOwed(settled) ? { heldFor: askedFor } : {}) });
 	}
 	return state;
 }
@@ -229,7 +244,7 @@ export function quotedQuestion(question: string): string {
 /** The message that brings a notice to the agent when no call waits for it. */
 export function noticeText(notice: QuestionNotice, idleSeconds?: number | null): string {
 	const about = `question ${notice.id} ${quotedQuestion(notice.question)}`;
-	if (notice.kind === "answered") return `${answerOpening(notice.id, notice.by)}${quotedQuestion(notice.question)}:\n\n${notice.by ? answeredBy(notice.by, notice.answer ?? "") : notice.answer ?? ""}`.trim();
+	if (notice.kind === "answered") return `${answerOpening(notice.id, notice.by)}${quotedQuestion(notice.question)}:\n\n${notice.by ? answeredBy(notice.by, notice.answer ?? "") : notice.answer ?? ""}`.trim() + (notice.heldFor ? heldText(notice.heldFor) : "");
 	if (notice.kind === "dismissed") return `[dev3] The user dismissed your ${about} without answering it. No answer is coming: do not treat it as answered or as their consent. Ask again only if you still cannot go on without it.`;
 	return `[dev3] About your ${about}: ${timeoutText(notice.id, idleSeconds)}`;
 }

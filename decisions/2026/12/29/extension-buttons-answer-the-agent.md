@@ -15,7 +15,7 @@ Extensions draw blocks, tool cards and panels in a dev3 chat, but a click in the
 | Approvals (`decide`) | Bound to the card's own call. An open batch holds the message back |
 | `ask_user`, sheets, payment, secrets | Answered by their cards only; the message says it answers none |
 | `start_job` and what the user "said" (`heardWords`) | Not heard: a coordinator cannot quote it as an order |
-| Topics (`userTopicMessages`) | Opens none |
+| Topics (`userMessages`, `handSteer`) | Not the user's words: no topic can quote them |
 | Who leads the task (`noteLead`), so who gets its questions | Unchanged |
 | The task's last word (`noteLastWord`) | Set to the user. It only takes from the agent: it may not close the task before the user saw the result |
 | Withdrawing a waiting completion request; subagent accounts the user declined | Not touched |

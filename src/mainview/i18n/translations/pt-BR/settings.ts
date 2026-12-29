@@ -505,7 +505,7 @@ const settings = {
 	"settings.harnessAutoCopySelection": "Copiar o texto selecionado automaticamente",
 	"settings.harnessAutoCopySelectionDesc": `Ao terminar de selecionar texto em um chat do ${OWN_AGENT_NAME}, ele vai para a área de transferência como texto simples. Copiar e Copiar como Markdown no menu do texto funcionam de qualquer forma.`,
 	"settings.coordinatorQuestions": "Onde aparecem as perguntas de um coordenador",
-	"settings.coordinatorQuestionsDesc": `Para o chat principal do ${OWN_AGENT_NAME} de um coordenador. Tópicos é uma aba do painel lateral que reúne todas as perguntas e conversas em um só lugar.`,
+	"settings.coordinatorQuestionsDesc": `Para o chat principal do ${OWN_AGENT_NAME} de um coordenador. Tópicos é uma aba do painel lateral que reúne todas as perguntas e assuntos em aberto em um só lugar.`,
 	"settings.coordinatorQuestionsChat": "No chat",
 	"settings.coordinatorQuestionsChatDesc": "Cartões acima do campo de mensagem. Sem a aba Tópicos.",
 	"settings.coordinatorQuestionsTopics": "Em Tópicos",

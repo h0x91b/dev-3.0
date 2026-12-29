@@ -27,7 +27,6 @@ export const newDiscussionOf = (taskId: string): NewDiscussion | null => opening
 export function keepNewDiscussion(taskId: string, draft: NewDiscussion | null): void {
 	if (draft) opening.set(openingKey(taskId), draft);
 	else opening.delete(openingKey(taskId));
-	draftsChanged();
 }
 /** Other words are another message: under the id of a send that may have arrived, the host would drop them. */
 const messageIdFor = (before: { text: string; messageId: string } | undefined, text: string): string => (before && before.text.trim() === text.trim() ? before.messageId : crypto.randomUUID());
@@ -72,7 +71,6 @@ export function keepReplyDraft(taskId: string, discussionId: string, text: strin
 	const before = replies.get(key);
 	if (text) replies.set(key, { text, messageId: messageIdFor(before, text) });
 	else replies.delete(key);
-	draftsChanged();
 }
 
 interface Kept {
@@ -202,9 +200,10 @@ function readMark(taskId: string, discussion: HarnessDiscussion): string | undef
 /** Whether the agent wrote in the thread since the user last saw it. */
 export function discussionUnread(taskId: string, discussion: HarnessDiscussion): boolean {
 	const to = readMark(taskId, discussion);
-	if (to !== undefined) return discussion.messages.some((message) => message.from === "agent" && message.at > to);
+	const news = (message: HarnessDiscussion["messages"][number]) => message.from === "agent" && !message.quiet;
+	if (to !== undefined) return discussion.messages.some((message) => news(message) && message.at > to);
 	// Read before the host kept marks: the count saved here then.
-	return discussion.messages.slice(all().get(replyKey(taskId, discussion.id))?.seen ?? 0).some((message) => message.from === "agent");
+	return discussion.messages.slice(all().get(replyKey(taskId, discussion.id))?.seen ?? 0).some(news);
 }
 
 const readers = new Set<() => void>();

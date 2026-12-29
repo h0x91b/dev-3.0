@@ -71,6 +71,7 @@ describe("what a read of the ledger keeps in memory", () => {
 	const asked = (id: string, topicId: string) => record("question-asked", { id, toolCallId: `c-${id}`, question: `${id}?`, options: [], topicId });
 	const answered = (id: string) => record("question-answered", { id, text: "Yes", notice: `n-${id}` });
 	const words = (id: string, more: object = {}) => ({ id, text: `About ${id}`, ...more });
+	const heard = (id: string, message: string) => record("topic-heard", { id, runId: "r1", toolCallId: `h-${message}`, message, text: `About ${message}` });
 	const mark = (type: string, runId: string) => record(type, { runId, state: "partial", point: { entryId: "e", leaf: "l", file: "f", worktree: "w", steers: [] } });
 
 	it("drops the marks of runs that are over, keeps the newest run's", () => {
@@ -108,7 +109,7 @@ describe("what a read of the ledger keeps in memory", () => {
 
 	const scripts: [string, LedgerRecord[]][] = [
 		["an edit", [
-			run("r1", { topics: [words("d-1")] }), mark("run-pulse", "r1"), mark("continuation-point", "r1"), opened("d-2", { text: "News" }), asked("q-1", "d-2"), over("r1"),
+			run("r1", { topics: [words("d-1")], said: [words("w-1")] }), mark("run-pulse", "r1"), mark("continuation-point", "r1"), opened("d-2", { text: "News" }), heard("d-2", "w-1"), asked("q-1", "d-2"), over("r1"),
 			run("r2", { droppedQuestions: ["q-1"], droppedDiscussions: ["d-2"] }), mark("run-pulse", "r2"), over("r2"),
 		]],
 		["a refused run and a requeued prompt", [
@@ -119,7 +120,7 @@ describe("what a read of the ledger keeps in memory", () => {
 		]],
 		["a merge and an undelivered steer", [
 			run("r1", { topics: [words("d-1")] }), opened("d-2", { text: "News" }), asked("q-1", "d-1"),
-			record("steer", { runId: "r1", inbox: "s-1", topic: words("d-3") }), record("topic-merged", { id: "d-1", into: "d-2" }), answered("q-1"),
+			record("steer", { runId: "r1", inbox: "s-1", topic: words("d-3") }), mark("run-pulse", "r1"), record("steer", { runId: "r1", inbox: "s-2", said: words("w-2") }), heard("d-2", "w-2"), record("topic-merged", { id: "d-1", into: "d-2" }), answered("q-1"),
 			over("r1", { steersUndelivered: ["s-1"] }),
 		]],
 		["a restart", [

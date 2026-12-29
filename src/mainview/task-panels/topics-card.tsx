@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { answerWithoutNote, type HarnessQuestion, type HarnessQuestionPick, type HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { discussionWaits, type HarnessDiscussion, type HarnessDiscussionMessage, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
@@ -7,20 +7,18 @@ import { sendingUnsent } from "../unsent-text";
 import { plainRefs } from "../../shared/task-refs";
 import { getTaskTitle, type Task } from "../../shared/types";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
-import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
+import { hasTextRefs, TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
-import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
+import { useChatTextScale } from "../harness/chat-text-size";
+import { SheetRecord } from "../harness/DecisionSheet";
 import { DiscussionMessageState } from "../harness/DiscussionCard";
 import { absorbReplyDrafts, isThread, keepReplyDraft, markDiscussionSeen, mergedBusy, replyBoxKey, replyDraftOf, cardFailure, cardBusy, setCardFailure, setCardBusy, subscribeDrafts, topicDraftKey } from "../harness/discussion-store";
 import { useDiscussionPreviews } from "../harness/discussion-preview-store";
 import { HarnessIcon } from "../harness/HarnessIcon";
-import { OptionLabel } from "../harness/OptionText";
-import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
-import { useQuestionHint } from "../harness/QuestionFrame";
-import PriorityBadge from "../components/PriorityBadge";
-import { QuestionWaits } from "../harness/QuestionWaits";
+import { PictureRecord } from "../harness/PictureQuestion";
+import { ANSWER_FIELD_TYPE } from "../harness/QuestionFrame";
 import { RecordedAnswerNote } from "../harness/RecordedAnswerNote";
-import { answering, type HarnessAnswerChoice } from "../harness/question-answer";
+import { answering, answerKey, answerWords, forgetPicks, type HarnessAnswerChoice, hasAnswer, sheetChoice, usePickDrafts } from "../harness/question-answer";
 import { DeliveryUnknownError, sendOnce } from "../harness/send-delivery";
 import { clockDated } from "../harness/StreamRow";
 import { TOUCH_TARGET } from "../harness/touch-target";
@@ -32,30 +30,33 @@ import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { openTaskBySeq } from "../task-ref-open";
 import { toast } from "../toast";
+import { pressedByTouch } from "../utils/last-press";
+import { isTouchPrimary } from "../utils/platform";
 import { isTaskDockDrawer, setTaskDockDrawerOpen } from "./dock-store";
 import { showConversation } from "./session-panel";
+import { OpenQuestion, QUOTE } from "./topic-question";
 
-/** How many messages and settled questions a card shows before the older ones fold. */
-export const TOPIC_SHOWN_MESSAGES = 6;
-const ANSWER_IN_TOAST_CHARS = 80;
+/** A card shows everything from its third-last agent item on: an agent message or a settled question. */
+const TOPIC_SHOWN_AGENT_ITEMS = 3;
+const TOAST_LINE_CHARS = 80;
+
+const inToast = (line: string) => (line.length > TOAST_LINE_CHARS ? `${line.slice(0, TOAST_LINE_CHARS - 1)}…` : line);
 
 /** What the user answered, in one short line: the picked options' own words, then theirs. */
 function answerLine(question: HarnessQuestion, choice: HarnessAnswerChoice): string {
 	const picks: HarnessQuestionPick[] = "picks" in choice ? choice.picks : [{ options: "option" in choice ? [choice.option] : [], text: choice.text }];
 	const line = plainRefs(picks.flatMap((pick, at) => [...pick.options.map((option) => (question.items?.[at]?.options ?? question.options)[option]), pick.text]).filter(Boolean).join(". ")).replace(/\s+/g, " ");
-	return line.length > ANSWER_IN_TOAST_CHARS ? `${line.slice(0, ANSWER_IN_TOAST_CHARS - 1)}…` : line;
+	return inToast(line);
 }
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
 const ICON_BUTTON = `relative grid size-7 shrink-0 place-items-center rounded-lg text-fg-3 transition-colors hover:bg-raised-hover hover:text-fg after:absolute after:-inset-1 after:content-[''] [@media(pointer:coarse)]:after:-inset-2 ${FOCUS}`;
-const TEXT_BUTTON = `inline-flex min-h-8 items-center rounded-lg px-2 text-xs font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-emphasis disabled:text-fg-muted ${TOUCH_TARGET} ${FOCUS}`;
-const BUBBLE = "max-w-[88%] self-end whitespace-pre-wrap rounded-[10px] bg-accent/[0.16] px-3 py-1 [overflow-wrap:anywhere]";
-const QUOTE = "whitespace-pre-wrap border-s-[3px] border-role-agent py-1 ps-3 font-semibold [overflow-wrap:anywhere]";
+const TEXT_BUTTON = `inline-flex min-h-8 items-center rounded-lg px-2 text-sm-plus font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-emphasis disabled:text-fg-muted ${TOUCH_TARGET} ${FOCUS}`;
+const BUBBLE = "max-w-[88%] self-end whitespace-pre-wrap rounded-[10px] bg-accent/[0.16] px-3 py-1 font-mono text-chat [overflow-wrap:anywhere]";
 
 export interface TopicCardProps {
 	topic: Topic;
 	place: TopicPlace;
-	current: boolean;
 	projectId: string;
 	taskId: string;
 	/** The project's tasks, to name the one a topic is about. */
@@ -75,34 +76,6 @@ export interface TopicCardProps {
 	/** The user wrote, picked or closed, and it succeeded. `retried`: the failed message he sent again. */
 	onActed: (to: TopicMove | null, retried?: string) => void;
 	reload: () => Promise<void>;
-}
-
-/** A long text shows its first eight lines until the user asks for the rest. */
-function Clamp({ open, onOpen, children }: { open: boolean; onOpen: () => void; children: ReactNode }) {
-	const t = useT();
-	const box = useRef<HTMLDivElement>(null);
-	const [clipped, setClipped] = useState(false);
-	useLayoutEffect(() => {
-		const node = box.current;
-		if (!node || open) return;
-		const measure = () => setClipped(node.scrollHeight > node.clientHeight + 1);
-		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(node.firstElementChild ?? node);
-		return () => observer.disconnect();
-	}, [open]);
-	return (
-		<div>
-			<div ref={box} className={open ? "" : "max-h-40 overflow-hidden"}>
-				<div>{children}</div>
-			</div>
-			{clipped && !open && (
-				<button type="button" onClick={onOpen} className={`${TEXT_BUTTON} -ms-2`} data-testid="topic-show-all">
-					{t("topics.showAll")}
-				</button>
-			)}
-		</div>
-	);
 }
 
 function SettledQuestion({ question, discussion, projectId, taskId }: { question: HarnessSettledQuestion; /** The card's own thread. */ discussion?: HarnessDiscussion; projectId: string; taskId: string }) {
@@ -135,60 +108,35 @@ function SettledQuestion({ question, discussion, projectId, taskId }: { question
 	);
 }
 
-function OpenQuestion({ question, picked, onPick, writable, running, projectId, taskId, onAnswer }: { question: HarnessQuestion; picked: number | undefined; onPick: (option: number | undefined) => void; writable: boolean; running: boolean; projectId: string; taskId: string; onAnswer: (questionId: string, choice: HarnessAnswerChoice) => Promise<boolean> }) {
+/** What only the user can do: shown whole, never folded. */
+function UserAction({ action }: { action: NonNullable<HarnessDiscussion["action"]> }) {
 	const t = useT();
-	const hint = useQuestionHint(question, running);
-	if (question.items || question.pictures) {
-		const Card = question.items ? DecisionSheetCard : PictureQuestionCard;
-		return <Card question={question} onAnswer={onAnswer} running={running} projectId={projectId} taskId={taskId} readOnly={!writable} />;
-	}
+	const rows = [
+		[t("topics.actionReason"), action.reason],
+		[t("topics.actionWhere"), action.where],
+		[t("topics.actionTodo"), action.todo],
+	];
 	return (
-		<>
-			<div className="flex items-start gap-2">
-				<span className="flex h-7 items-center"><PriorityBadge priority={question.priority} /></span>
-				<p className={`min-w-0 flex-1 ${QUOTE}`}><TaskRefText text={question.question} pathLinks={false} /></p>
-			</div>
-			<QuestionWaits question={question} />
-			{question.options.length > 0 && (
-				<fieldset disabled={!writable} className="m-0 min-w-0 divide-y divide-edge overflow-hidden rounded-[10px] border border-edge p-0">
-					<legend className="sr-only">{question.question}</legend>
-					{question.options.map((option, at) => {
-						const advised = at === question.recommended;
-						return (
-							<OptionLabel
-								key={at}
-								text={option}
-								detail={question.consequences?.[at]}
-								note={advised ? t("topics.advised") : undefined}
-								noteClassName="ms-auto text-role-agent"
-								className={`flex min-h-9 cursor-pointer items-center gap-2.5 px-3 py-1.5 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-accent ${picked === at ? "bg-accent/10" : advised ? "bg-role-agent/[0.08]" : "hover:bg-raised-hover"} ${TOUCH_TARGET}`}
-								input={{
-									type: "radio",
-									name: `topic-${question.id}`,
-									checked: picked === at,
-									onChange: () => onPick(at),
-									// A radio cannot be let go by itself: a second click takes the pick back.
-									onClick: () => picked === at && onPick(undefined),
-									// Drawn here: with no color-scheme set, a native radio is a white disc in the dark theme.
-									className: "size-4 shrink-0 appearance-none rounded-full border border-fg-3 bg-transparent transition-colors checked:border-[5px] checked:border-accent",
-									"data-testid": "topic-option",
-								}}
-							/>
-						);
-					})}
-				</fieldset>
-			)}
-			{hint && <p className="text-fg-3" data-testid="topic-wait">{hint}</p>}
-		</>
+		<div className={`flex flex-col gap-1.5 rounded-lg px-3 py-2.5 font-mono text-chat [overflow-wrap:anywhere] ${action.over ? "bg-base" : "bg-warning/10"}`} data-testid="topic-action">
+			{rows.map(([label, text], index) => (
+				<div key={label}>
+					<div className="font-sans text-sm-plus text-fg-3">{label}</div>
+					<div className={index === 2 && !action.over ? "font-semibold" : undefined}>
+						<TaskRefText text={text} pathLinks={false} />
+					</div>
+				</div>
+			))}
+		</div>
 	);
 }
 
 /** One topic: what it is about, what was said, what waits, and one row to reply. */
-export function TopicCard({ topic, place, current, projectId, taskId, tasks, writable, running, view, folds, cardRef, redraw, onCurrent, onMoving, onActed, reload }: TopicCardProps) {
+export function TopicCard({ topic, place, projectId, taskId, tasks, writable, running, view, folds, cardRef, redraw, onCurrent, onMoving, onActed, reload }: TopicCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
 	const { key, discussion, open, settled } = topic;
 	const owner = harnessOwnerTaskId(taskId);
+	const cardId = useId();
 	const draftKey = topicDraftKey(key, discussion);
 	const text = useSyncExternalStore(subscribeDrafts, () => replyDraftOf(taskId, draftKey)?.text ?? "");
 	const sending = useSyncExternalStore(subscribeDrafts, () => cardBusy(taskId, draftKey));
@@ -198,17 +146,21 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	/** The newest message of the agent, when it is drawn. */
 	const latest = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
+	const textScale = useChatTextScale();
 
 	const task = discussion?.taskSeq === undefined ? undefined : tasks.find((each) => each.projectId === projectId && each.seq === discussion.taskSeq);
 	const name = task ? getTaskTitle(task) : topicName(topic, t("topics.picture"));
 	const seq = discussion?.taskSeq;
 	const openLabel = seq === undefined ? "" : `${t("topics.openTask", { seq: String(seq) })}: ${name}`;
+	// One task holds several matters: the topic's own title tells them apart.
+	const ownTitle = task && discussion?.title && discussion.title !== name ? plainRefs(discussion.title) : undefined;
+	const label = ownTitle ?? name;
 	const messages = discussion?.messages ?? [];
 	const written = useDiscussionPreviews(projectId, taskId, discussion);
-	// A topic the user started without a task is headed by their own words: short ones are not repeated below.
+	// A topic the user started without a task is headed by their own words: short ones are not repeated below, unless they hold a link.
 	const first = messages[0];
 	const short = name.length <= 80 && !/[\r\n]/.test(first?.text.trim() ?? "");
-	const headed = !task && short && first?.from === "user" && first.text.replace(/\s+/g, " ").trim() === name ? first : undefined;
+	const headed = seq === undefined && short && first?.from === "user" && !hasTextRefs(first.text) && first.text.replace(/\s+/g, " ").trim() === name ? first : undefined;
 	// What the user must know about an open question stands where it was asked, so later words follow it.
 	const entries: { at: string; message?: HarnessDiscussionMessage; question?: HarnessSettledQuestion; context?: { id: string; text: string } }[] = [
 		...open.flatMap((question) => (question.context ? [{ at: question.at ?? "", context: { id: question.id, text: question.context } }] : [])),
@@ -219,13 +171,17 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 	const entryId = (entry: (typeof entries)[number]) => entry.message?.id ?? entry.question?.id ?? "";
 	// An open question's context never folds.
 	const foldable = entries.filter((entry) => !entry.context);
-	// Decided once a visit: what was in sight stays in sight, new messages only add.
-	const fold = folds.get(key) ?? new Set(foldable.slice(0, Math.max(0, foldable.length - TOPIC_SHOWN_MESSAGES)).map(entryId));
+	const agentAt = foldable.flatMap((entry, at) => (entry.question || entry.message?.from === "agent" ? [at] : []));
+	// The newest words of the agent's stay in sight, however many questions were settled after them.
+	const lastWords = foldable.map((entry) => entry.message?.from).lastIndexOf("agent");
+	const shownFrom = Math.min(agentAt[agentAt.length - TOPIC_SHOWN_AGENT_ITEMS] ?? 0, lastWords < 0 ? Infinity : lastWords);
+	// Decided once a visit: what was in sight stays in sight, new messages only add. One entry is not worth a press.
+	const fold = folds.get(key) ?? new Set(foldable.slice(0, shownFrom > 1 ? shownFrom : 0).map(entryId));
 	folds.set(key, fold);
 	const folded = new Set(view.expanded.has(olderKey) ? [] : foldable.filter((entry) => fold.has(entryId(entry))));
 	const older = folded.size;
-	const unfold = (id: string) => {
-		view.expanded.add(id);
+	const unfold = () => {
+		view.expanded.add(olderKey);
 		redraw();
 	};
 
@@ -243,9 +199,10 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		const input = field.current;
 		if (!input) return;
 		input.style.height = "auto";
-		if (input.scrollHeight) input.style.height = `${Math.min(input.scrollHeight + input.offsetHeight - input.clientHeight, 160)}px`;
-	}, [text]);
+		if (input.scrollHeight) input.style.height = `${Math.min(input.scrollHeight + input.offsetHeight - input.clientHeight, 200)}px`;
+	}, [text, textScale]);
 
+	const failureLine = (cause: unknown, failed: "harness.sendFailed" | "harness.discussionActionFailed") => t(cause instanceof DeliveryUnknownError ? "harness.sendUnknown" : failed, { error: String((cause as Error)?.message ?? cause) });
 	const run = async (action: () => Promise<void>, failed: "harness.sendFailed" | "harness.discussionActionFailed" = "harness.discussionActionFailed") => {
 		if (cardBusy(taskId, draftKey)) return;
 		setCardBusy(taskId, draftKey, true);
@@ -253,7 +210,7 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		try {
 			await action();
 		} catch (cause) {
-			setError(t(cause instanceof DeliveryUnknownError ? "harness.sendUnknown" : failed, { error: String((cause as Error)?.message ?? cause) }));
+			setError(failureLine(cause, failed));
 		} finally {
 			setCardBusy(taskId, draftKey, false);
 		}
@@ -273,57 +230,106 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			throw cause;
 		}
 	};
-	const answer = async (questionId: string, choice: HarnessAnswerChoice, words?: string) => {
-		// With another question still open the topic stays with the user.
-		const to = open.every((each) => each.id === questionId) ? "agent" : null;
-		const { answered } = await moving(to, () => {
-			const request = (draft: UnsentSend) => sendOnce({ projectId, taskId }, (sendId) => api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice, sendId, draft }));
-			return words === undefined ? answering(taskId, questionId, request) : sendingUnsent(replyBoxKey(taskId, draftKey), words, request);
-		});
-		if (answered) {
-			// The card may leave the list with the answer: the toast says it went.
-			const question = open.find((each) => each.id === questionId);
-			if (question) toast.success(t("topics.answerSent", { answer: answerLine(question, choice) }), { taskId: owner });
-			acted(to);
-		}
-		// Closed elsewhere: this view was behind, so it reads the conversation again.
-		else {
-			onMoving(null);
-			await reload();
-		}
+	// As the host's turn goes: a watched request keeps the topic with the user, and any open action does after answers alone.
+	const action = discussion?.action?.over ? undefined : discussion?.action;
+	const moveOnMessage: TopicMove | null = action?.linked ? null : "agent";
+	const moveOnAnswer: TopicMove | null = action ? null : "agent";
+	/** One answer to the host; false: it was closed elsewhere. `words`: what it takes out of the reply box. */
+	const deliver = async (questionId: string, choice: HarnessAnswerChoice, words?: string) => {
+		const request = (draft: UnsentSend) => sendOnce({ projectId, taskId }, (sendId) => api.request.answerHarnessQuestion({ projectId, taskId, questionId, ...choice, sendId, draft }));
+		const { answered } = await (words === undefined ? answering(taskId, questionId, request) : sendingUnsent(replyBoxKey(taskId, draftKey), words, request));
 		return answered;
 	};
+	/** One toast for all that went: the card may leave the list with them. */
+	const toastSent = (sent: readonly { question: HarnessQuestion; choice: HarnessAnswerChoice }[]) => {
+		if (!sent.length) return;
+		toast.success(sent.length === 1 ? t("topics.answerSent", { answer: answerLine(sent[0].question, sent[0].choice) }) : t.plural("topics.answersSent", sent.length), { taskId: owner });
+	};
 	const write = (value: string) => keepReplyDraft(taskId, draftKey, value);
+	/** Newer words stay: another window may have written them while these went. */
+	const clearSent = () => {
+		if (replyDraftOf(taskId, draftKey)?.text.trim() === own) write("");
+	};
 
-	// The reply row answers the question with a pick, or one that offers none; else it writes in the thread.
-	const plain = open.filter((question) => !question.items && !question.pictures);
-	const target = plain.find((question) => view.picks.has(question.id)) ?? plain.find((question) => question.options.length === 0) ?? (discussion ? undefined : plain[0]);
-	const option = target ? view.picks.get(target.id) : undefined;
+	// Words go with a topic's only open question; beside several they belong to none and go as a message.
+	const takesWords = open.filter((question) => !question.items);
+	const drafted = usePickDrafts(taskId, open.filter((question) => question.items || question.pictures));
+	// Words typed on the card above the composer wait in drafts shared with it, as a picture question's pick does.
+	const optionOf = (question: HarnessQuestion) => (question.pictures ? drafted.get(question.id)![0].options[0] : view.picks.get(question.id));
+	const waitingWordsOf = (question: HarnessQuestion) => (question.pictures ? drafted.get(question.id)![0].text : answerWords.get(answerKey(taskId, question.id))?.text)?.trim() ?? "";
+	const alone = open.length === 1 ? takesWords[0] : undefined;
 	const own = text.trim();
-	const replies = writable && (!!target || !!discussion);
-	// Words alone never answer a question that offers options: without a thread for them, it waits for a pick.
-	const ready = replies && !sending && (option !== undefined || (!!own && !target?.options.length));
-	const send = () => {
-		if (!ready) return;
-		void run(async () => {
-			if (target) {
-				const choice = option === undefined ? { text: own } : { option, ...(own ? { text: own } : {}) };
-				if (!(await answer(target.id, choice, text))) return setError(t("topics.gone"));
-				view.picks.delete(target.id);
-			} else if (discussion) {
+	// Words left there go with a pick. By themselves they answer a question without options, or a lone one when nothing else is typed.
+	const hasOwnAnswer = (question: HarnessQuestion) => optionOf(question) !== undefined || (!!waitingWordsOf(question) && (!question.options.length || (question === alone && !own)));
+	/** The question the words answer: with no thread to take them, a lone one does even where it offers options. */
+	const spoken = alone && (hasOwnAnswer(alone) || (own && (!discussion || !alone.options.length))) ? alone : undefined;
+	/** What this reply answers, in the order shown; an unfinished sheet waits. */
+	const answers = open.filter((question) => (question.items ? drafted.get(question.id)!.every(hasAnswer) : question === spoken || hasOwnAnswer(question)));
+	const replies = writable && (!!discussion || open.length > 0);
+	/** Words never answer a sheet, so without a thread there is nowhere for them. */
+	const hasWordsField = !!discussion || takesWords.length > 0;
+	const countId = (question: HarnessQuestion) => `${cardId}-${question.id}`;
+	const unfinished = open.filter((question) => question.items && !drafted.get(question.id)!.every(hasAnswer));
+	const ready = replies && !sending && (answers.length > 0 || (!!own && !!discussion));
+	/** The words that answer no question, then the answers in the order shown. */
+	const reply = async () => {
+		const batch = answers.map((question) => {
+			const option = optionOf(question);
+			// Without words from the reply field an answer takes its own draft off the disk.
+			const words = question === spoken && own ? text : undefined;
+			const note = [waitingWordsOf(question), words?.trim()].filter(Boolean).join("\n\n");
+			const choice: HarnessAnswerChoice = question.items
+				? sheetChoice(drafted.get(question.id)!)
+				: option === undefined ? { text: note } : { option, ...(note ? { text: note } : {}) };
+			return { question, words, choice };
+		});
+		const message = own && !spoken ? discussion : undefined;
+		const to = message ? moveOnMessage : open.every((each) => answers.includes(each)) ? moveOnAnswer : null;
+		const sent: typeof batch = [];
+		await moving(to, async () => {
+			// First, so the agent never acts on an answer before its comment, and a refused comment sends none.
+			if (message) {
 				const messageId = replyDraftOf(taskId, draftKey)?.messageId ?? crypto.randomUUID();
-				await moving("agent", () => sendingUnsent(replyBoxKey(taskId, draftKey), text, (draft) => sendOnce({ projectId, taskId }, (sendId) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, text: own, messageId, sendId, draft }))));
-				acted("agent");
+				await sendingUnsent(replyBoxKey(taskId, draftKey), text, (draft) => sendOnce({ projectId, taskId }, (sendId) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId: message.id, text: own, messageId, sendId, draft })));
+				// Cleared now, so a retry of a failed answer cannot carry it.
+				clearSent();
 			}
-			write("");
-		}, "harness.sendFailed");
+			try {
+				for (const each of batch) {
+					if (await deliver(each.question.id, each.choice, each.words)) {
+						sent.push(each);
+						if (each.question.items || each.question.pictures) forgetPicks(taskId, each.question.id);
+						else answerWords.delete(answerKey(taskId, each.question.id));
+					}
+					view.picks.delete(each.question.id);
+				}
+			} catch (cause) {
+				// The comment moved the card away, where the line on it goes unseen.
+				if (message && moveOnMessage) toast.error(failureLine(cause, "harness.sendFailed"), { taskId: owner });
+				throw cause;
+			} finally {
+				toastSent(sent);
+			}
+		});
+		if (sent.length || message) acted(to);
+		else onMoving(null);
+		// The words stay where the question they were to answer is gone.
+		if (!message && (!spoken || sent.length)) clearSent();
+		if (sent.length < batch.length) {
+			// Where something went, the card may have left the list: a line on it would only stick.
+			if (!sent.length && !message) setError(t("topics.gone"));
+			await reload();
+		}
+	};
+	const send = () => {
+		if (ready) void run(reply, "harness.sendFailed");
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.nativeEvent.isComposing || event.key !== "Enter") return;
-		const touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-		if (!(event.metaKey || event.ctrlKey) && (touch || event.shiftKey || event.altKey)) return;
+		if (!(event.metaKey || event.ctrlKey) && (isTouchPrimary() || event.shiftKey || event.altKey)) return;
 		event.preventDefault();
-		send();
+		// Held down, it would go on to the next card, whose field takes the focus.
+		if (!event.repeat) send();
 	};
 
 	const resolve = (resolved: boolean) => api.request.resolveHarnessDiscussion({ projectId, taskId, discussionId: discussion!.id, resolved });
@@ -339,26 +345,28 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 		// Where nothing may be written, a finished card only folds.
 		if (!writable) return putAway(null);
 		if (open.length > 0) return setConfirming(true);
-		if (!discussion || discussion.resolvedAt || discussion.turn === "none") return putAway();
+		if (!discussion || discussion.turn === "none") return putAway();
 		void run(async () => {
 			await moving("none", () => resolve(true));
 			putAway();
-			toast.success(t("topics.closed"), { taskId: owner, actions: [{ label: t("topics.undo"), onClick: undo }] });
+			toast.success(t("topics.closed", { topic: inToast(label) }), { taskId: owner, actions: [{ label: t("topics.undo"), onClick: undo }] });
 		});
 	};
 	const dismiss = () =>
 		void run(async () => {
 			await moving("none", async () => {
 				for (const question of open) await api.request.dismissHarnessQuestion({ projectId, taskId, questionId: question.id });
-				if (discussion && !discussion.resolvedAt) await resolve(true);
+				if (discussion) await resolve(true);
 			});
 			setConfirming(false);
 			putAway();
 		});
 	const retry = (message: HarnessDiscussionMessage) =>
 		void run(async () => {
-			await moving("agent", () => api.request.retryHarnessDiscussion({ projectId, taskId, discussionId: discussion!.id, messageId: message.id }));
-			acted("agent", message.id);
+			// A question asked since that message still waits for the user.
+			const to = open.some((each) => (each.at ?? "") >= message.at) ? null : moveOnMessage;
+			await moving(to, () => api.request.retryHarnessDiscussion({ projectId, taskId, discussionId: discussion!.id, messageId: message.id }));
+			acted(to, message.id);
 		});
 	const locate = () =>
 		void run(async () => {
@@ -369,8 +377,6 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			else if (isTaskDockDrawer(taskId)) setTaskDockDrawerOpen(taskId, false);
 		});
 
-	// For you with no turn of the user's is news: the agent wrote, and nothing is owed.
-	const state = place === "user" ? (discussion && discussion.turn !== "user" ? "new" : "waits") : place === "agent" ? "agent" : "finished";
 	const time = clockDated(topic.at, locale);
 	const closeLabel = t(open.length > 0 ? "topics.closeQuestion" : "topics.close");
 	// One row says the user's words still wait, in the box the reply's first line will take.
@@ -383,34 +389,35 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 			<section
 				ref={cardRef}
 				tabIndex={-1}
-				aria-label={name}
+				aria-label={label}
 				onClick={onCurrent}
 				onFocus={onCurrent}
-				className={`flex shrink-0 scroll-my-3 flex-col rounded-xl border bg-elevated text-xs leading-5 text-fg outline-none ${current ? "border-accent" : "border-edge"}`}
+				className="flex shrink-0 scroll-my-3 flex-col rounded-xl border border-edge bg-elevated text-sm text-fg outline-none focus-visible:border-accent has-[:focus]:border-accent"
 				data-testid="topic-card"
 				data-topic={key}
 				data-place={place}
-				data-current={current || undefined}
 			>
 				<header className="flex items-start gap-3 rounded-t-[11px] border-b border-edge bg-raised px-4 py-2.5">
 					<div className="min-w-0 flex-1">
 						{seq === undefined ? (
-							<h3 className="line-clamp-2 text-sm-plus font-semibold [overflow-wrap:anywhere]" data-testid="topic-head">{name}</h3>
+							// As the only copy of their words it shows whole.
+							<h3 className={`${headed ? "" : "line-clamp-2"} text-chat font-semibold [overflow-wrap:anywhere]`} data-testid="topic-head">{name}</h3>
 						) : (
-							<button type="button" onClick={() => void openTaskBySeq({ seq, projectId, taskId: task?.id }, { t, taskId: owner })} title={openLabel} aria-label={openLabel} className={`group block min-h-6 max-w-full rounded text-start text-sm-plus font-semibold text-fg [overflow-wrap:anywhere] ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-open-task">
-								<span className="line-clamp-2" data-testid="topic-head">
+							<button type="button" onClick={() => void openTaskBySeq({ seq, projectId, taskId: task?.id }, { t, taskId: owner })} title={openLabel} aria-label={openLabel} className={`group block min-h-6 max-w-full rounded text-start [overflow-wrap:anywhere] ${ownTitle ? "text-sm-plus font-medium text-fg-2" : "text-chat font-semibold text-fg"} ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-open-task">
+								<span className="line-clamp-2" data-testid={ownTitle ? undefined : "topic-head"}>
 									<span className="tabular-nums text-accent">#{seq}</span> <span className="group-hover:underline">{name}</span>
 								</span>
 							</button>
 						)}
+						{ownTitle && <h3 className="line-clamp-2 text-chat font-semibold [overflow-wrap:anywhere]" data-testid="topic-head">{ownTitle}</h3>}
 						<div className="flex flex-wrap items-center gap-x-3">
-							<p className={`flex items-center gap-1.5 ${state === "waits" ? "text-warning-strong" : state === "new" ? "text-accent-emphasis" : "text-fg-3"}`} data-testid="topic-state">
+							<p className={`flex items-center gap-1.5 text-sm-plus ${place === "user" ? "text-warning-strong" : "text-fg-3"}`} data-testid="topic-state">
 								<span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
-								{t(state === "waits" ? "topics.waits" : state === "new" ? "topics.newAnswer" : state === "agent" ? "topics.waitsAgent" : "topics.finished")}
+								{t(place === "user" ? "topics.waits" : place === "agent" ? "topics.waitsAgent" : "topics.finished")}
 								{time && <time dateTime={time.iso} title={time.full} className="tabular-nums">{time.label}</time>}
 							</p>
 							{discussion && (
-								<button type="button" onClick={locate} className={`relative rounded text-xs font-medium text-accent transition-colors after:absolute after:-inset-1 after:content-[''] hover:text-accent-emphasis hover:underline ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-locate">
+								<button type="button" onClick={locate} className={`relative rounded text-sm-plus font-medium text-accent transition-colors after:absolute after:-inset-1 after:content-[''] hover:text-accent-emphasis hover:underline ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-locate">
 									{t("topics.showInChat")}
 								</button>
 							)}
@@ -436,27 +443,37 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 							</button>
 						</div>
 					)}
+					{discussion?.anchor && (
+						<blockquote className="whitespace-pre-wrap border-s-[3px] border-edge ps-3 font-mono text-chat text-fg-2 [overflow-wrap:anywhere]" data-testid="topic-quote">
+							<span className="sr-only">{t("topics.selectedText")}</span>
+							{discussion.anchor.quote}
+						</blockquote>
+					)}
+					{discussion?.action && <UserAction action={discussion.action} />}
 					{headed && stateMessage(headed)}
 					{headed && waitingRow(headed)}
 					{older > 0 && (
-						<button type="button" onClick={() => unfold(olderKey)} className={`${TEXT_BUTTON} -ms-2 self-start`} data-testid="topic-earlier">
-							{t.plural("topics.earlier", older)}
-						</button>
+						<div className="flex items-center gap-3">
+							<span aria-hidden className="h-px flex-1 bg-edge" />
+							<button type="button" onClick={unfold} className={`inline-flex min-h-8 items-center rounded-full border border-edge bg-raised px-3.5 text-sm-plus font-medium text-accent transition-colors hover:bg-raised-hover hover:text-accent-emphasis ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-earlier">
+								{t.plural("topics.showHidden", older)}
+							</button>
+							<span aria-hidden className="h-px flex-1 bg-edge" />
+						</div>
 					)}
 					{[...entries.filter((entry) => !folded.has(entry)), ...written.map(({ id, text }) => ({ message: { id, text, at: "", from: "agent" as const }, question: undefined, context: undefined, writing: true }))].map(({ message, question, context, ...entry }) => {
 						const writing = "writing" in entry;
-						if (context) return <p key={`context:${context.id}`} className="whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="topic-context"><TaskRefText text={context.text} pathLinks={false} /></p>;
+						if (context) return <p key={`context:${context.id}`} className="whitespace-pre-wrap font-mono text-chat [overflow-wrap:anywhere]" data-testid="topic-context"><TaskRefText text={context.text} pathLinks={false} /></p>;
 						if (!message) return question && <SettledQuestion key={question.id} question={question} discussion={discussion} projectId={projectId} taskId={taskId} />;
-						const textKey = `${key}\u0000${message.id}`;
 						return (
 							<Fragment key={message.id}>
 								<div ref={message.id === newest ? latest : undefined} className="flex min-w-0 flex-col" aria-busy={writing || undefined} data-testid={writing ? "topic-writing" : "topic-message"} data-from={message.from}>
 									{message.from === "user" ? (
 										<UserText text={message.text.trim() || t("topics.picture")} className={BUBBLE} />
 									) : (
-										<Clamp open={view.expanded.has(textKey)} onOpen={() => unfold(textKey)}>
-											<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} streaming={writing} compact="answer" />
-										</Clamp>
+										<div className="text-chat">
+											<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} streaming={writing} />
+										</div>
 									)}
 									{stateMessage(message)}
 								</div>
@@ -468,23 +485,24 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 						<OpenQuestion
 							key={question.id}
 							question={question}
+							countId={countId(question)}
 							picked={view.picks.get(question.id)}
 							onPick={(at) => {
-								// One pick at a time: the reply row answers one question.
-								for (const each of open) view.picks.delete(each.id);
-								if (at !== undefined) view.picks.set(question.id, at);
+								if (at === undefined) view.picks.delete(question.id);
+								else view.picks.set(question.id, at);
 								redraw();
 							}}
+							onSubmit={send}
 							writable={writable}
+							sending={sending}
 							running={running}
 							projectId={projectId}
 							taskId={taskId}
-							onAnswer={answer}
 						/>
 					))}
 					{replies && (
-						<div className="flex items-end gap-2" data-topic-reply="">
-							<textarea
+						<div className="flex items-end justify-end gap-2" data-topic-reply="">
+							{hasWordsField && <textarea
 								ref={field}
 								rows={1}
 								value={text}
@@ -492,23 +510,24 @@ export function TopicCard({ topic, place, current, projectId, taskId, tasks, wri
 								readOnly={sending}
 								onChange={(event) => write(event.target.value)}
 								onKeyDown={onKeyDown}
-								aria-label={t("topics.replyLabel", { name })}
-								placeholder={t(plain.some((question) => question.options.length > 0) ? "topics.ownWords" : "topics.replyPlaceholder")}
-								className={`min-h-[34px] min-w-0 flex-1 resize-none rounded-lg border-0 bg-base px-2.5 py-[7px] text-xs leading-5 text-fg !outline-none ring-1 ring-edge placeholder:text-fg-3 focus:ring-2 focus:ring-accent max-sm:text-base [@media(pointer:coarse)]:text-base ${TOUCH_TARGET}`}
+								aria-label={t("topics.replyLabel", { name: label })}
+								placeholder={t(open.some((question) => question.options.length > 0 || question.items?.some((item) => item.options.length > 0)) ? "topics.ownWords" : "topics.replyPlaceholder")}
+								className={`min-h-[38px] min-w-0 flex-1 resize-none rounded-lg border-0 bg-base px-2.5 py-[7px] ${ANSWER_FIELD_TYPE} text-fg !outline-none ring-1 ring-edge placeholder:text-fg-3 focus:ring-2 focus:ring-accent ${TOUCH_TARGET}`}
 								data-own-size=""
 								data-testid="topic-field"
-							/>
+							/>}
 							<button
 								type="button"
 								// Focus stays in the field: the list holds that in place while the reply arrives.
 								onMouseDown={(event) => event.preventDefault()}
 								onClick={() => {
-									field.current?.focus({ preventScroll: true });
+									if (!pressedByTouch()) field.current?.focus({ preventScroll: true });
 									send();
 								}}
 								disabled={!ready}
 								aria-busy={sending}
-								className={`min-h-[34px] shrink-0 rounded-lg border px-3 text-xs font-semibold transition-colors ${ready ? "border-transparent bg-accent-fill text-white hover:bg-accent-fill-hover" : "border-edge text-fg-muted"} ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-send">
+								aria-describedby={unfinished.map(countId).join(" ") || undefined}
+								className={`min-h-[38px] shrink-0 rounded-lg border px-3 text-sm-plus font-semibold transition-colors ${ready ? "border-transparent bg-accent-fill text-white hover:bg-accent-fill-hover" : "border-edge text-fg-muted"} ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-send">
 								{t("topics.reply")}
 							</button>
 						</div>

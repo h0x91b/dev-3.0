@@ -4,9 +4,9 @@
  * that was only about discussions ends with it, so there is no message left to repeat the answer in.
  * decisions/2026/12/22/margin-discussions.md
  */
-import { DISCUSSION_TOOL, MAX_DISCUSSION_TEXT_CHARS, type TopicTurn } from "../../shared/harness-discussions";
+import { DISCUSSION_TOOL, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
 import { DISCUSSION_EXTENSION } from "./approvals";
-import { NEXT_GUIDELINE, NEXT_PARAMETER } from "./topic-tool";
+import { NEXT_GUIDELINE, NEXT_PARAMETER, type TopicNext } from "./topic-tool";
 import type { ExtensionFactory } from "./turn";
 
 export { DISCUSSION_EXTENSION };
@@ -18,7 +18,7 @@ export interface HarnessDiscussionCall {
 	text: string;
 	moreWork?: boolean;
 	/** Whose turn it is after the answer; asked in a coordinator's chat only. */
-	next?: TopicTurn;
+	next?: TopicNext;
 	/** The threads the same message answers after this one: pi ends the turn only when every call of a message says so. */
 	rest?: string[];
 }

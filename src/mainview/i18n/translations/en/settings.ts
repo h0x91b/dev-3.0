@@ -505,7 +505,7 @@ const settings = {
 	"settings.harnessAutoCopySelection": "Copy selected text automatically",
 	"settings.harnessAutoCopySelectionDesc": `When you finish selecting text in a ${OWN_AGENT_NAME} chat, it goes on the clipboard as plain text. Copy and Copy as Markdown in the text menu work either way.`,
 	"settings.coordinatorQuestions": "Where a coordinator's questions show",
-	"settings.coordinatorQuestionsDesc": `For the main ${OWN_AGENT_NAME} chat of a coordinator. Topics is a side panel tab that keeps every question and conversation in one place.`,
+	"settings.coordinatorQuestionsDesc": `For the main ${OWN_AGENT_NAME} chat of a coordinator. Topics is a side panel tab that keeps every question and open matter in one place.`,
 	"settings.coordinatorQuestionsChat": "In the chat",
 	"settings.coordinatorQuestionsChatDesc": "Cards above the message field. No Topics tab.",
 	"settings.coordinatorQuestionsTopics": "In Topics",

@@ -17,8 +17,13 @@ function checkedPick(options: readonly string[], multiple: boolean, pick: unknow
 	return indexes.length || own ? { options: indexes as number[], ...(own ? { text: own } : {}) } : null;
 }
 
+/** An option with the user's words beside it, quoted as in a sheet so the two never run together. */
+const optionWith = (option: string, own: string) => `${option} · “${own}”`;
+/** Those words again. */
+export const besideOption = (option: string, answer: string): string => answer.slice(optionWith(option, "").length - 1, -1);
+
 /** `changed` names a picture's file and where dev3 keeps what the user saw, when the file is no longer that picture. */
-export function composeAnswer(question: HarnessQuestion, choice: AnswerChoice, picture: (index: number) => { path: string; changed?: string } | null): { text: string; picks?: HarnessQuestionPick[] } {
+export function composeAnswer(question: HarnessQuestion, choice: AnswerChoice, picture: (index: number) => { path: string; changed?: string } | null): { text: string; picks?: HarnessQuestionPick[]; option?: number } {
 	if ("picks" in choice) {
 		const items = question.items ?? [];
 		if (!items.length || choice.picks.length !== items.length) throw new Error("The answer does not fit the question's items");
@@ -41,9 +46,9 @@ export function composeAnswer(question: HarnessQuestion, choice: AnswerChoice, p
 	}
 	const option = question.options[choice.option];
 	if (option === undefined) throw new Error(`The question has no option ${choice.option}`);
-	const shown = question.pictures ? picture(choice.option) : null;
-	if (!shown) return { text: option };
 	const own = words(choice.text);
+	const shown = question.pictures ? picture(choice.option) : null;
+	if (!shown) return own ? { text: optionWith(option, own), option: choice.option } : { text: option };
 	return {
 		text: [`${option} (${shown.path})`, own, shown.changed ? changedPictureNote(shown.path, shown.changed) : ""].filter(Boolean).join("\n\n"),
 		picks: [{ options: [choice.option], ...(own ? { text: own } : {}) }],
