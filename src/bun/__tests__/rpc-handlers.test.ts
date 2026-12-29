@@ -6246,7 +6246,13 @@ describe("wakeTaskShell parks the saved panes", () => {
 
 	it("opens a shell with no agent, writes no trust, and keeps both conversations through a split's exit", async () => {
 		const { project, task } = arrange();
+		const listed = vi.spyOn(tmux, "listPanes");
+		// An agent moved to another tmux session still runs: the shell must not make the task forget its pane.
+		listed.mockResolvedValueOnce([{ paneId: "%9002", sessionName: "mine", startCommand: `bash "${dev3TaskTempPath(task.id, "spawn-1.sh")}"` }] as never);
+		await expect(handlers.wakeTaskShell({ taskId: task.id })).rejects.toThrow(/another tmux session/);
+		listed.mockResolvedValueOnce([]);
 		await handlers.wakeTaskShell({ taskId: task.id });
+		listed.mockRestore();
 		expect(agents.resolveCommandForAgent).not.toHaveBeenCalled();
 		expect(agents.ensureClaudeTrust).not.toHaveBeenCalled();
 		const parked = (await data.getTask(project, task.id)).sessionState?.panes;

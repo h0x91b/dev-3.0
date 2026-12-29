@@ -65,7 +65,8 @@ vi.mock("../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => ({})) })
 vi.mock("../ops-worktree", () => ({ resolveLaunchProject: vi.fn(async (p: Project) => p), rootProjectFor: vi.fn((p: Project) => p) }));
 vi.mock("../tmux", () => ({
 	DEFAULT_TMUX_SOCKET: "dev3",
-	isTmuxError: (err: unknown) => (err as Error).name === "TmuxError",
+	isNoTmuxServerError: () => false,
+	PANE_SESSION_COMMAND_FORMAT: "session-command-format",
 	PANE_START_COMMAND_FORMAT: "start-command-format",
 	taskSessionName: (id: string) => `dev3-${id}`,
 	tmux: { listPanes: vi.fn(async () => []), killPane: vi.fn(async () => undefined), killSession: vi.fn(async () => undefined) },
@@ -305,18 +306,19 @@ it("refuses to open a conversation twice while its pane runs in another tmux ses
 	saved = panes;
 	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
 	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
-	// The task's own session is gone, as after a hibernate.
-	vi.mocked(pty.listPaneIds).mockResolvedValue([]);
+	const pane2 = (sessionName: string, startCommand: string) => vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%2", sessionName, startCommand }] as never);
 
-	vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%2", startCommand: "bash /tmp/dev3-t1-spawn-1.sh" }] as never);
+	pane2("mine", "bash /tmp/spawn-1.sh");
 	await expect(resumeTaskSession("t1")).rejects.toThrow(/another tmux session/);
 	vi.mocked(tmux.listPanes).mockRejectedValueOnce(new Error("timed out"));
-	await expect(resumeTaskSession("t1")).rejects.toThrow(/did not answer/);
+	await expect(resumeTaskSession("t1")).rejects.toThrow(/did not list its panes/);
 	expect(launchTaskPty).not.toHaveBeenCalled();
 
-	// After a tmux server restart the same id belongs to somebody else.
-	vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%2", startCommand: "bash /tmp/dev3-other-spawn-1.sh" }] as never);
-	await expect(resumeTaskSession("t1")).resolves.toMatchObject({ kind: "resumed" });
+	// In its own session it was never moved; after a tmux server restart the id may be another task's agent or this task's dev server.
+	for (const [session, command] of [["dev3-t1", "bash /tmp/spawn-1.sh"], ["dev3-other", "bash /tmp/dev3-other-spawn-1.sh"], ["dev3-dev-t1", "bash /tmp/dev.sh"]]) {
+		pane2(session, command);
+		await expect(resumeTaskSession("t1"), session).resolves.toMatchObject({ kind: "resumed" });
+	}
 });
 
 it("a restart is not refused over a parked extra it cannot resume: there is no pane to stop", async () => {

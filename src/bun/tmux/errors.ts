@@ -28,6 +28,14 @@ export function isTmuxError(err: unknown): err is TmuxError {
 }
 
 /**
+ * True only when tmux said that no server runs on the socket. "error connecting (Permission denied)" or a protocol
+ * mismatch is a refusal, not an absent server: it proves nothing about the panes.
+ */
+export function isNoTmuxServerError(err: unknown): boolean {
+	return isTmuxError(err) && /no server running|No such file or directory/i.test(err.stderr);
+}
+
+/**
  * Raised when tmux cannot even be *launched* — i.e. `Bun.spawn` itself throws
  * (ENOENT/EACCES) before the process starts, as opposed to tmux running and
  * exiting non-zero. Bun.spawn throws SYNCHRONOUSLY when the resolved binary

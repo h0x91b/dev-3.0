@@ -32,7 +32,7 @@ export {
 export type { SocketFileFacts, SocketLiveness, SweepDecision } from "./socket-files";
 export { sweepDeadTmuxSockets, probeSocketLiveness } from "./socket-sweep";
 export type { SweepResult } from "./socket-sweep";
-export { TmuxError, isTmuxError, TmuxSpawnError, isTmuxSpawnError, TmuxTimeoutError, isTmuxTimeoutError } from "./errors";
+export { TmuxError, isTmuxError, isNoTmuxServerError, TmuxSpawnError, isTmuxSpawnError, TmuxTimeoutError, isTmuxTimeoutError } from "./errors";
 export {
 	tmuxFormat,
 	TMUX_FORMAT_SEPARATOR,
@@ -40,6 +40,7 @@ export {
 	PANE_ID_PID_FORMAT,
 	PANE_PID_FORMAT,
 	ALL_PANE_PIDS_FORMAT,
+	PANE_SESSION_COMMAND_FORMAT,
 	PANE_START_COMMAND_FORMAT,
 	SERVER_IDENTITY_FORMAT,
 	PANE_SPLIT_LAYOUT_FORMAT,
