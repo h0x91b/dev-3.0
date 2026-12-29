@@ -17,6 +17,7 @@ import { installImmediateIntersectionObserver } from "../../test-utils/immediate
 import TaskWorkspacePane from "../TaskWorkspacePane";
 import { subscribeTaskTerminalFocus } from "../../terminal-focus-request";
 import { _resetTerminalWidthForTests } from "../../terminal-width";
+import { notifyTmuxWindowsChanged } from "../../terminal-window-nav";
 import { applyBuiltinPlugins } from "../../plugins/runtime";
 import { BUILTIN_TERMINAL_TAB_DECORATIONS_PLUGIN } from "../../terminal-tab-decorations/builtins";
 import { BUILTIN_TERMINAL_WINDOW_MENU_PLUGIN } from "../../terminal-window-menu/builtins";
@@ -47,7 +48,7 @@ const request = vi.hoisted(() => ({
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock("../../confirm", () => ({ confirm }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
-const terminal = vi.hoisted(() => ({ props: null as null | { taskId: string; background?: boolean; secondary?: boolean; reopened?: boolean; workspaceTabs?: boolean; toolbarSlot?: HTMLElement | null; activeWindowId?: string | null; onEnded?: () => void }, mounts: 0 }));
+const terminal = vi.hoisted(() => ({ props: null as null | { taskId: string; background?: boolean; secondary?: boolean; workspaceTabs?: boolean; toolbarSlot?: HTMLElement | null; activeWindowId?: string | null; onEnded?: () => void }, mounts: 0 }));
 vi.mock("../TaskTerminal", async () => {
 	const { useEffect } = await import("react");
 	const { subscribeTerminalPaste } = await import("../../terminal-paste-request");
@@ -351,6 +352,25 @@ describe("one row for chats and tmux windows", () => {
 		await user.click(screen.getByRole("menuitem", { name: "Close window" }));
 		expect(request.tmuxCloseWindow).toHaveBeenCalledWith({ taskId: task.id, windowId: "@1" });
 	});
+});
+
+it("drops the row for a chat left alone and brings it back for a new terminal, keeping the text and focus in the message box", async () => {
+	_resetHarnessChatSelectionForTests();
+	sessionStorage.clear();
+	mount({ ...task, harnessChats: task.harnessChats!.slice(0, 1), primaryChatId: "first" });
+	const box = await composer();
+	expect(screen.queryByRole("tablist", { name: "Agents and terminals" })).toBeNull();
+	await userEvent.setup().type(box, "half a thought");
+	const reread = () => act(async () => { notifyTmuxWindowsChanged(task.id); });
+	windowsAre([win(1, "zsh", { active: true })]);
+	await reread();
+	expect(await screen.findByRole("tab", { name: "zsh" })).toBeInTheDocument();
+	windowsAre([]);
+	await reread();
+	await waitFor(() => expect(screen.queryByRole("tab", { name: "zsh" })).toBeNull());
+	expect(await composer()).toBe(box);
+	expect(box).toHaveFocus();
+	expect(box).toHaveValue("half a thought");
 });
 
 describe("a dev3 task's terminal tabs", () => {

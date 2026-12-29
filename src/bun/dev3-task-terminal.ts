@@ -1,4 +1,5 @@
 import { isDev3Variant } from "../shared/dev3-agent";
+import { terminalIsSecondary } from "./harness-sender";
 import type { Task } from "../shared/types";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { OWN_AGENT_FULL_NAME } from "../shared/own-agent-name";
@@ -22,9 +23,9 @@ export function assertCanAddTerminalAgent(task: Task, platform: NodeJS.Platform 
 	}
 }
 
-/** Only a dev3 task has no terminal of its own. */
+/** Only a task a dev3 chat leads has no terminal of its own. */
 export function assertCanOpenUserTerminal(task: Task): void {
-	if (!isDev3Variant(task)) throw new Error(`Task ${task.id.slice(0, 8)} already runs in a terminal: open a new window in it instead.`);
+	if (!terminalIsSecondary(task)) throw new Error(`Task ${task.id.slice(0, 8)} already runs in a terminal: open a new window in it instead.`);
 }
 
 export const NO_EXTRA_AGENT_WITHOUT_TMUX = "a terminal agent can join it only through tmux, and this task uses the native terminal backend. Reach its agent with `dev3 message` instead.";

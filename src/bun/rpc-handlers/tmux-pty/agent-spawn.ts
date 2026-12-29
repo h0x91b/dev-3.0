@@ -24,7 +24,7 @@ import { type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery"
 import { handoffPrompt, prepareTaskHandoff, previewTaskHandoff } from "../../conversation-handoff";
 import type { HandoffSourceOption, SpawnAgentResult, TaskHandoffOptions } from "../../../shared/conversation-handoff-model";
 import { mainPaneEntry, withMainPane, withSoleAgentAsMain } from "../../../shared/main-pane-entry";
-import type { AgentFamily, Project, Task } from "../../../shared/types";
+import type { AgentFamily, Task } from "../../../shared/types";
 import { canBeMainAgent, liveTmuxPaneIds } from "../../main-agent";
 import { clearedPromotions } from "../../../shared/harness-chats";
 import { agentLabelFrom } from "../../extra-agent-exit";
@@ -42,18 +42,8 @@ import { prepareOpenCodeLaunch, startOpenCodePrompt, writeOpenCodeLaunchScript }
 import { assertCanAddTerminalAgent, DEV3_JOIN_TAKEOVER_REFUSAL } from "../../dev3-task-terminal";
 import { tmux } from "../../tmux";
 import { isDev3Variant } from "../../../shared/dev3-agent";
-import { dev3TerminalAlive, openAgentTerminalSession, withDev3TerminalLock } from "./dev3-terminal";
+import { dev3TerminalAlive, openAgentTerminalSession, parkEndedPanes, withDev3TerminalLock } from "./dev3-terminal";
 import { markTerminalAttached } from "./task-state";
-
-/** The ended terminal's agents keep their conversations for Resume, never their pane ids: a new terminal hands those out again. */
-async function parkEndedPanes(project: Project, taskId: string): Promise<void> {
-	await data.updateTaskWith(project, taskId, (current) => ({
-		updates: current.sessionState?.panes.length
-			? { sessionState: { panes: current.sessionState.panes.filter((pane) => !pane.hunter && !pane.columnAgent).map((pane) => ({ ...pane, paneId: null, parked: true })) } }
-			: {},
-		result: null,
-	}));
-}
 
 type SpawnAgentParams = Parameters<typeof spawnAgentInTaskOnce>[0];
 
@@ -308,8 +298,9 @@ async function spawnAgentInTaskOnce(params: {
 			const registered = dev3 ? stored : withSoleAgentAsMain(stored);
 			// A dev3 task's terminal has no main agent: the first agent that joined anchors the layout.
 			const main = dev3 ? registered.find((pane) => !!pane.paneId && !pane.parked) : mainPaneEntry(registered);
-			if (dev3 && !main) {
-				// Only the user's own shell is there: the agent opens beside it, never inside its window.
+			const onlyUserShell = dev3 ? !main : terminalIsSecondary(task) && !native && registered.length > 0 && registered.every((pane) => pane.parked);
+			if (onlyUserShell) {
+				// The agent opens beside the user's own shell, never inside its window.
 				handle = await openTaskPaneWindow({
 					task,
 					placement: "right",

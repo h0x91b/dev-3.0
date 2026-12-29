@@ -26,7 +26,7 @@ import {
 import { normalizeWindowName } from "../../shared/window-name";
 import { openTerminalBackend } from "../task-terminal-backend";
 import { terminalIsSecondary } from "../harness-sender";
-import { isDev3Variant } from "../../shared/dev3-agent";
+import { hasUserTerminal, isDev3Variant } from "../../shared/dev3-agent";
 import { terminalCommands } from "../dev3-terminal-commands";
 import { userShellEnv } from "../harness-task-env";
 import { forgetEndedDev3Terminal, openUserTerminal } from "./tmux-pty/dev3-terminal";
@@ -599,8 +599,8 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 
 async function tmuxNewWindow(params: { taskId: string }): Promise<void> {
 	const { task } = await findTaskAcrossProjects(params.taskId);
-	// Beside dev3 Agent a new window is the user's own terminal, recorded so it outlives any agent there.
-	if (task && isDev3Variant(task)) {
+	// Beside a dev3 chat that leads, a new window is the user's own terminal, recorded so it outlives any agent there.
+	if (task && terminalIsSecondary(task)) {
 		await openUserTerminal({ projectId: task.projectId, taskId: task.id }, PANE_CWD_FORMAT);
 		return;
 	}
@@ -638,7 +638,7 @@ async function closeNativeUserTerminal(task: Task, force: boolean): Promise<Tmux
 async function tmuxCloseWindow(params: { taskId: string; windowId?: string; force?: boolean }): Promise<TmuxCloseWindowResult> {
 	const notFound: TmuxCloseWindowResult = { closed: false, reason: "notFound" };
 	const { task } = await findTaskAcrossProjects(params.taskId);
-	if (task && openTerminalBackend(task) === "native") return isDev3Variant(task) ? closeNativeUserTerminal(task, params.force === true) : notFound;
+	if (task && openTerminalBackend(task) === "native") return isDev3Variant(task) || hasUserTerminal(task) ? closeNativeUserTerminal(task, params.force === true) : notFound;
 	if (params.windowId !== undefined && !/^@\d+$/.test(params.windowId)) return notFound;
 
 	const socket = pty.getSessionSocket(params.taskId);
@@ -658,7 +658,7 @@ async function tmuxCloseWindow(params: { taskId: string; windowId?: string; forc
 	// The record too: a wrapper-launched pane carries no agent tag until its first message.
 	const recorded = new Set(task?.sessionState?.panes.flatMap((pane) => (pane.paneId && !pane.parked ? [pane.paneId] : [])));
 	if (!params.force && panes.some((row) => row.agent || recorded.has(row.paneId))) return { closed: false, reason: "agentWindow", windowId: target };
-	if (!params.force && task && isDev3Variant(task)) {
+	if (!params.force && task && terminalIsSecondary(task)) {
 		const commands = await terminalCommands(task, target);
 		if (commands === null || commands?.length) return { closed: false, reason: "busy", windowId: target, commands };
 	}

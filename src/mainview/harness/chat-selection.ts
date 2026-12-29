@@ -6,9 +6,8 @@ import { useAgents } from "../hooks/useAgents";
 
 /** A chat id, null for the terminal; a task with no entry follows its primary. */
 const selection = new Map<string, string | null>();
-/** The terminal tabs once a chat took over, recorded against that primary so another one starts fresh. */
-type TerminalView = { state: "ended" | "reopened"; primary: string };
-const terminalViews = new Map<string, TerminalView>();
+/** Tasks whose terminal ended after a chat took over, by that primary, so another one starts fresh. */
+const endedTerminals = new Map<string, string>();
 /** A dev3 task's terminal the view saw end, by what held it: a later agent or shell opens a new one. */
 const endedDev3Terminals = new Map<string, string>();
 const pendingInstructions = new Map<string, string>();
@@ -21,11 +20,6 @@ function selected(taskId: string): string | null | undefined {
 		const stored = sessionStorage.getItem(key(taskId));
 		return stored === null ? undefined : stored || null;
 	} catch { return undefined; }
-}
-
-function terminalView(taskId: string, primary: string): TerminalView["state"] | undefined {
-	const view = terminalViews.get(taskId);
-	return view?.primary === primary ? view.state : undefined;
 }
 
 function notify() {
@@ -50,26 +44,16 @@ function forgetChoice(taskId: string) {
 	try { sessionStorage.removeItem(key(taskId)); } catch { /* Keep the choice in this window. */ }
 }
 
-function setTerminalView(taskId: string, view: TerminalView) {
-	terminalViews.set(taskId, view);
-	notify();
-}
-
 /** Forgets an explicit terminal choice: a reload or a session that comes back must not jump to the terminal. */
 export function markTaskTerminalEnded(taskId: string, primary: string): void {
 	if (selected(taskId) === null) forgetChoice(taskId);
-	setTerminalView(taskId, { state: "ended", primary });
+	endedTerminals.set(taskId, primary);
+	notify();
 }
 
-/** The user asked for the terminal back: it may restore or offer to resume its session again. */
-export function reopenTaskTerminal(taskId: string, primary: string): void {
-	setTerminalView(taskId, { state: "reopened", primary });
-	focusHarnessChat(taskId, null);
-}
-
-/** An ended terminal's session is back on its own: offer it again. The chat on screen stays. */
+/** The task has a terminal again: offer it. The chat on screen stays. */
 export function clearTaskTerminalEnded(taskId: string): void {
-	terminalViews.delete(taskId);
+	endedTerminals.delete(taskId);
 	notify();
 }
 
@@ -83,7 +67,7 @@ export function takeHandoffInstruction(conversationKey: string): string | undefi
 /** @internal Tests only. */
 export function _resetHarnessChatSelectionForTests(): void {
 	selection.clear();
-	terminalViews.clear();
+	endedTerminals.clear();
 	endedDev3Terminals.clear();
 	pendingInstructions.clear();
 }
@@ -94,9 +78,7 @@ export interface WorkspaceChats {
 	chat: NonNullable<Task["harnessChats"]>[number] | undefined;
 	/** The chat that took over from the terminal, while the harness is on. */
 	primary: NonNullable<Task["harnessChats"]>[number] | undefined;
-	/** "shown" once a chat is primary may still be the user's explicit reopen: see `reopened`. */
 	terminal: "shown" | "ended";
-	reopened: boolean;
 }
 
 export function useWorkspaceChats(task: Task | undefined): WorkspaceChats {
@@ -105,11 +87,11 @@ export function useWorkspaceChats(task: Task | undefined): WorkspaceChats {
 	const chats = available && agents.some((agent) => agent.id === DEV3_AGENT_ID) ? task.harnessChats : undefined;
 	const choice = useSyncExternalStore(subscribe, () => task && selected(task.id));
 	const primary = chats?.find((chat) => chat.id === task?.primaryChatId);
-	const view = useSyncExternalStore(subscribe, () => task && primary ? terminalView(task.id, primary.id) : undefined);
-	const terminal = view === "ended" ? view : "shown";
+	const ended = useSyncExternalStore(subscribe, () => !!task && !!primary && endedTerminals.get(task.id) === primary.id);
+	const terminal = ended ? "ended" : "shown";
 	const chosen = choice ? chats?.find((chat) => chat.id === choice) : undefined;
 	const chat = chosen ?? (choice === null && terminal === "shown" ? undefined : primary);
-	return { chats, chat, primary, terminal, reopened: view === "reopened" };
+	return { chats, chat, primary, terminal };
 }
 
 /** Who holds a dev3 task's terminal (its agent panes, the user's opening of it), as one comparable value. */
