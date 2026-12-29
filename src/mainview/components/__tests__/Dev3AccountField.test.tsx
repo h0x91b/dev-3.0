@@ -127,6 +127,13 @@ describe("Dev3AccountField", () => {
 		// Still held down when the question opens, Enter must not answer it.
 		await user.keyboard("gpt{Enter>4/}");
 		expect(await screen.findByRole("dialog", { name: /Choose an account for GPT-6\.2/ })).toBeInTheDocument();
+		// Nor reach the dialog behind it, whose Enter launches.
+		const launches = vi.fn();
+		const onKey = (event: KeyboardEvent) => void (event.key === "Enter" && !event.defaultPrevented && launches());
+		document.addEventListener("keydown", onKey);
+		await user.keyboard("{Enter}");
+		document.removeEventListener("keydown", onKey);
+		expect(launches).not.toHaveBeenCalled();
 		await user.keyboard("{Escape}");
 		expect(variant).toEqual(start({ accountId: "claude", harnessThinkingLevel: null }));
 		await browseAll();

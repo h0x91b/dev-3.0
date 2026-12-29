@@ -276,8 +276,10 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 			onClick={(e) => e.stopPropagation()}
 		>
 			<div className="shrink-0 border-b border-edge px-3 pb-2 pt-2.5">
-				{/* An Enter still held down from the model row must not answer the question. */}
-				<h3 id={titleId} tabIndex={asked ? -1 : undefined} data-overlay-autofocus={asked ? "" : undefined} className="text-sm font-semibold text-fg outline-none">{asked ? t("harness.routeChoose", { model: asked.label }) : t(forDefault ? "launch.accountActiveTitle" : "launch.accountForLaunchTitle")}</h3>
+				{/* An Enter still held down from the model row must neither answer the question nor launch from the dialog behind it. */}
+				<h3 id={titleId} onKeyDown={(e) => {
+					if (e.key === "Enter") e.preventDefault();
+				}} tabIndex={asked ? -1 : undefined} data-overlay-autofocus={asked ? "" : undefined} className="text-sm font-semibold text-fg outline-none">{asked ? t("harness.routeChoose", { model: asked.label }) : t(forDefault ? "launch.accountActiveTitle" : "launch.accountForLaunchTitle")}</h3>
 				<p className="mt-0.5 text-xs leading-snug text-fg-3 text-pretty">{t(forDefault ? "launch.dev3AccountDefaultSubtitle" : "launch.dev3AccountForLaunchSubtitle")}</p>
 			</div>
 			<div className="min-h-0 max-h-[min(28rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
