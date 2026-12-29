@@ -131,6 +131,12 @@ describe("signing in to AWS for chats whose session ended", () => {
 		await host.sessionEnded(live, "bedrock", true);
 		later.mockRestore();
 		expect(state()).toBeNull();
+		// A subagent that went on after a sign-in and failed at once is no late failure either.
+		await host.start(live, "bedrock", true);
+		started[3].end(0);
+		await vi.waitFor(() => expect(state()).toEqual({ phase: "signed-in" }));
+		await host.sessionEnded(live, "bedrock", true);
+		expect(state()).toBeNull();
 	});
 
 	it("opens no window by itself for a chat that failed again, for nobody at the computer, or where dev3 has no browser", async () => {
