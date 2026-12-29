@@ -31,7 +31,7 @@ interface DockColumnProps {
 	/** One panel holds the tabs of both sides. */
 	merged: boolean;
 	/** The other side has tabs too, so Hide and Show act on this one alone. */
-	oneSide: boolean;
+	hasOtherSide: boolean;
 	showStrip: boolean;
 	width: number;
 	/** The widest the user can drag it in a pane `paneWidth` px wide. */
@@ -47,7 +47,7 @@ interface DockColumnProps {
  * One side of the task dock: a drag/keyboard-resizable column (moved with CSS `order`, so nothing
  * remounts) with a tab strip over one body element, or that side's Show rail while it is hidden.
  */
-export function DockColumn({ dev3, scope, shown, drawer, merged, oneSide, showStrip, width, maxWidth, onResize, acrossWidth, onBody }: DockColumnProps) {
+export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, showStrip, width, maxWidth, onResize, acrossWidth, onBody }: DockColumnProps) {
 	const t = useT();
 	const { taskId, side, row, front, entries } = scope;
 	const left = side === "left";
@@ -179,10 +179,10 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, oneSide, showSt
 		};
 	}, [drawer, shown, taskId]);
 
-	if (!shown) return <DockRail dev3={dev3} taskId={taskId} side={side} merged={merged} oneSide={oneSide} drawer={drawer} panels={row.map((tab) => tab.def)} />;
+	if (!shown) return <DockRail dev3={dev3} taskId={taskId} side={side} merged={merged} hasOtherSide={hasOtherSide} drawer={drawer} panels={row.map((tab) => tab.def)} />;
 
 	const tabPanelId = `task-dock-panel-${taskId}-${side}`;
-	const strip = showStrip && <DockTabs dev3={dev3} scope={scope} merged={merged} oneSide={oneSide} tabPanelId={tabPanelId} dragProps={dragProps} draggedId={drag?.tabId ?? null} />;
+	const strip = showStrip && <DockTabs dev3={dev3} scope={scope} merged={merged} hasOtherSide={hasOtherSide} tabPanelId={tabPanelId} dragProps={dragProps} draggedId={drag?.tabId ?? null} />;
 	const zone = drag?.target && drag.target.kind !== "reorder" ? drag.target : null;
 	const zoneWidth = zone?.kind === "across" && drag?.tabId ? acrossWidth(drag.tabId) : columnRef.current?.offsetWidth || width;
 	const draggedTab = drag?.tabId ? row.find((tab) => tab.def.id === drag.tabId) : undefined;
@@ -269,7 +269,7 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, oneSide, showSt
 				{...regionProps}
 				tabIndex={0}
 				aria-orientation="vertical"
-				aria-label={t("taskDock.resize")}
+				aria-label={t(!hasOtherSide ? "taskDock.resize" : left ? "taskDock.resizeLeft" : "taskDock.resizeRight")}
 				aria-valuemin={MIN_WIDTH}
 				aria-valuemax={Math.round(maxWidth(columnRef.current?.parentElement?.clientWidth || window.innerWidth))}
 				aria-valuenow={Math.round(width)}

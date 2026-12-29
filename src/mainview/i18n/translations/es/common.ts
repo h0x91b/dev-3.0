@@ -1069,6 +1069,8 @@ const common = {
 	"artifactViewer.loadFailed": "Artefacto no disponible",
 	"artifactViewer.loading": "Cargando artefacto…",
 	"taskDock.resize": "Cambiar el ancho del panel lateral",
+	"taskDock.resizeLeft": "Cambiar el ancho del panel lateral izquierdo",
+	"taskDock.resizeRight": "Cambiar el ancho del panel lateral derecho",
 	"taskDock.tabs": "Paneles laterales",
 	"taskDock.closeTab": "Cerrar {title}",
 	"taskDock.panelCrashed": "Este panel dejó de funcionar.",

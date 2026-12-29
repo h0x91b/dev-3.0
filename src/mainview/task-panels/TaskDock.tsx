@@ -4,7 +4,7 @@ import type { Task } from "../../shared/types";
 import type { SlotEntry } from "../plugins/slot-registry";
 import { isTabShown, orderDockTabs, otherSide, SIDES, taskPanelSide, useTaskDockSide, type TaskDockSide } from "./dock-layout";
 import { dockedPanelIds, getTaskDockSeatsVersion, isTaskDockDrawerOpen, isTaskDockHidden, setTaskDockDrawerOpen, setTaskDockSeat, subscribeTaskDocks, useTaskDock, type TaskDockBodies } from "./dock-store";
-import { DEV3_DRAWER_BELOW, DEV3_DRAWER_BELOW_FREE, dockPairRoom, fitDockPair, fitDockWidth, maxDockWidth, MIN_WIDTH, setTaskDockWidth, SPLIT_MIN_WIDTH, useTaskDockWidth } from "./dock-widths";
+import { DEV3_DRAWER_BELOW, DEV3_DRAWER_BELOW_FREE, dockPairRoom, fitDockPair, fitDockWidth, maxDockWidth, MIN_WIDTH, setTaskDockWidths, SPLIT_MIN_WIDTH, useTaskDockWidth } from "./dock-widths";
 import { DockColumn } from "./DockColumn";
 import { restorableTabs } from "./dock-menu";
 import { DockRail } from "./DockTabs";
@@ -99,7 +99,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 		// Every tab is hidden: one rail stays, to bring one back.
 		if (restorable.length === 0) return null;
 		const rail = { ...scope, row: [], front: null, side: defaultSide, canCross: false, canMoveSide: false };
-		return <DockRail dev3={dev3} taskId={taskId} side={defaultSide} merged oneSide={false} drawer={drawer} panels={[]} menu={rail} />;
+		return <DockRail dev3={dev3} taskId={taskId} side={defaultSide} merged hasOtherSide={false} drawer={drawer} panels={[]} menu={rail} />;
 	}
 	const offersTabs = restorable.length > 0 || entries.some((entry) => !dock.open.includes(entry.def.id) && panelOpenable(entry.def, task, taskId));
 
@@ -110,9 +110,9 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				const other = open.length === 2 && index !== -1 ? 1 - index : null;
 				const beside = other === null ? null : widths[other];
 				const resize = (width: number | null) => {
-					setTaskDockWidth(taskId, column.side, width);
 					// A squeezed neighbour keeps what it shows, or the pair shrinks again and misses the handle.
-					if (width !== null && other !== null && widths[other] < wanted[other]) setTaskDockWidth(taskId, open[other].side, widths[other]);
+					const squeezed = width !== null && other !== null && widths[other] < wanted[other];
+					setTaskDockWidths(taskId, { [column.side]: width, ...(squeezed && { [open[other].side]: widths[other] }) });
 				};
 				const maxWidth = (total: number) => {
 					const max = maxDockWidth(total - taken, dev3);
@@ -135,7 +135,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 						shown={column.shown}
 						drawer={drawer}
 						merged={merged}
-						oneSide={columns.length === 2}
+						hasOtherSide={columns.length === 2}
 						showStrip={showStrip}
 						width={widths[index] ?? 0}
 						maxWidth={maxWidth}

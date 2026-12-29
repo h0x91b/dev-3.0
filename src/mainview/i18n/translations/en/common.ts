@@ -1047,6 +1047,8 @@ const common = {
 	"artifactViewer.loadFailed": "Artifact unavailable",
 	"artifactViewer.loading": "Loading artifact…",
 	"taskDock.resize": "Resize side panel",
+	"taskDock.resizeLeft": "Resize the left side panel",
+	"taskDock.resizeRight": "Resize the right side panel",
 	"taskDock.tabs": "Side panels",
 	"taskDock.closeTab": "Close {title}",
 	"taskDock.panelCrashed": "This panel stopped working.",

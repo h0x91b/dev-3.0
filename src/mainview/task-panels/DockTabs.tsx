@@ -45,13 +45,13 @@ interface OpenMenu {
 	returnFocus: HTMLElement | null;
 }
 
-export function DockTabs({ dev3, scope, merged, oneSide, tabPanelId, dragProps, draggedId }: {
+export function DockTabs({ dev3, scope, merged, hasOtherSide, tabPanelId, dragProps, draggedId }: {
 	dev3: boolean;
 	scope: DockMenuScope;
 	/** One panel holds the tabs of both sides. */
 	merged: boolean;
 	/** The other side has tabs too. */
-	oneSide: boolean;
+	hasOtherSide: boolean;
 	tabPanelId: string;
 	dragProps: ReturnType<typeof useDockDrag>["strip"];
 	draggedId: string | null;
@@ -105,7 +105,7 @@ export function DockTabs({ dev3, scope, merged, oneSide, tabPanelId, dragProps, 
 				data-dock-strip={side}
 				className="flex h-[37px] flex-shrink-0 select-none items-center gap-0.5 border-b border-edge px-1.5"
 			>
-				<div ref={stripRef} role="tablist" aria-label={t(!oneSide ? "taskDock.tabs" : side === "left" ? "taskDock.tabsLeft" : "taskDock.tabsRight")} onKeyDown={onKeyDown} className="flex min-w-0 flex-1 items-center gap-0.5">
+				<div ref={stripRef} role="tablist" aria-label={t(!hasOtherSide ? "taskDock.tabs" : side === "left" ? "taskDock.tabsLeft" : "taskDock.tabsRight")} onKeyDown={onKeyDown} className="flex min-w-0 flex-1 items-center gap-0.5">
 					{visible.map((tab) => {
 						const selected = tab.def.id === active;
 						const title = panelTitle(tab.def, t);
@@ -148,7 +148,7 @@ export function DockTabs({ dev3, scope, merged, oneSide, tabPanelId, dragProps, 
 					})}
 				</div>
 				{more.length > 0 && <MoreTabs dev3={dev3} taskId={taskId} tabs={more} />}
-				<HideDockButton dev3={dev3} taskId={taskId} side={side} merged={merged} oneSide={oneSide} />
+				<HideDockButton dev3={dev3} taskId={taskId} side={side} merged={merged} hasOtherSide={hasOtherSide} />
 			</div>
 			{menu && (
 				<ControlMenu
@@ -264,14 +264,14 @@ function withKeys(label: string, keys: string): string {
 	return keys ? `${label} (${keys})` : label;
 }
 
-function HideDockButton({ dev3, taskId, side, merged, oneSide }: { dev3: boolean; taskId: string; side: TaskDockSide; merged: boolean; oneSide: boolean }) {
+function HideDockButton({ dev3, taskId, side, merged, hasOtherSide }: { dev3: boolean; taskId: string; side: TaskDockSide; merged: boolean; hasOtherSide: boolean }) {
 	const t = useT();
 	const left = side === "left";
 	const keys = useToggleKeys();
 	// ⌘\ hides both sides, so a button for one side does not name it.
-	const label = t(oneSide ? "taskDock.hideSide" : "taskDock.hide");
+	const label = t(hasOtherSide ? "taskDock.hideSide" : "taskDock.hide");
 	return (
-		<button type="button" onClick={() => setTaskDockShown(taskId, false, { side: merged ? undefined : side, moveFocus: true })} aria-label={label} title={oneSide ? label : withKeys(label, keys)} data-testid="task-dock-hide" data-dock-nodrag="" className={PANEL_TOGGLE_BUTTON}>
+		<button type="button" onClick={() => setTaskDockShown(taskId, false, { side: merged ? undefined : side, moveFocus: true })} aria-label={label} title={hasOtherSide ? label : withKeys(label, keys)} data-testid="task-dock-hide" data-dock-nodrag="" className={PANEL_TOGGLE_BUTTON}>
 			{dev3 ? <HarnessIcon name={left ? "panel-left-close" : "panel-right-close"} className="size-3.5" /> : <PanelRightIcon open className={`h-3.5 w-3.5 ${left ? "-scale-x-100" : ""}`} />}
 		</button>
 	);
@@ -282,14 +282,14 @@ function HideDockButton({ dev3, taskId, side, merged, oneSide }: { dev3: boolean
  * chat's Copy buttons and tool rows, which run to the pane's edge. It shows its side again, or, with every
  * tab hidden in all tasks (`menu`), opens the menu that brings one back.
  */
-export function DockRail({ dev3, taskId, side, merged, oneSide, drawer, panels, menu }: {
+export function DockRail({ dev3, taskId, side, merged, hasOtherSide, drawer, panels, menu }: {
 	dev3: boolean;
 	taskId: string;
 	side: TaskDockSide;
 	/** The rail stands for both sides. */
 	merged: boolean;
 	/** The other side has tabs too. */
-	oneSide: boolean;
+	hasOtherSide: boolean;
 	drawer: boolean;
 	panels: readonly TaskPanelDef[];
 	menu?: DockMenuScope;
@@ -309,7 +309,7 @@ export function DockRail({ dev3, taskId, side, merged, oneSide, drawer, panels, 
 		clearTaskDockFocus();
 		buttonRef.current?.focus();
 	});
-	const show = t(oneSide ? "taskDock.showSide" : "taskDock.show");
+	const show = t(hasOtherSide ? "taskDock.showSide" : "taskDock.show");
 	const name = menu
 		? t("taskDock.hiddenTabs")
 		: [unseen ? t("taskDock.showUnseen") : show, ...stateful.map((def) => def.status!.label(t, def.status!.get(taskId)!)), waiting > 0 && t.plural("taskDock.showWaiting", waiting), news].filter(Boolean).join(", ");
@@ -329,7 +329,7 @@ export function DockRail({ dev3, taskId, side, merged, oneSide, drawer, panels, 
 				aria-label={name}
 				aria-haspopup={menu ? "menu" : undefined}
 				aria-expanded={menu ? !!menuAt : drawer ? false : undefined}
-				title={menu ? name : oneSide ? show : withKeys(show, keys)}
+				title={menu ? name : hasOtherSide ? show : withKeys(show, keys)}
 				data-testid="task-dock-show"
 				{...{ [DOCK_REGION_ATTR]: merged ? "" : side }}
 				className={`${PANEL_TOGGLE_BUTTON} mt-1`}

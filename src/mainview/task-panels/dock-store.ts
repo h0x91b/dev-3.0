@@ -265,25 +265,11 @@ export function dockedPanelIds(dock: TaskDockState): readonly string[] {
 	return dock.floating.length === 0 ? dock.open : dock.open.filter((id) => !dock.floating.includes(id));
 }
 
-/** Closing a front tab fronts the last pick of its panel, else the newest open one. */
+/** The tab that was in front before a closed one comes back. */
 export function closeTaskPanel(taskId: string, panelId: string): void {
 	const dock = getTaskDock(taskId);
 	if (!dock.open.includes(panelId)) return;
-	const open = without(dock.open, panelId);
-	const floating = without(dock.floating, panelId);
-	let recent = without(dock.recent, panelId);
-	if (isFrontTab(taskId, panelId)) {
-		const shares = samePanel(taskId, panelId);
-		const candidates = open.filter((id) => !floating.includes(id) && shares(id));
-		const last = lastPick(taskId, shares);
-		const next = last && candidates.includes(last) ? last : candidates[candidates.length - 1];
-		if (next) {
-			const at = dock.recent.indexOf(panelId);
-			const rest = without(recent, next);
-			recent = [...rest.slice(0, at), next, ...rest.slice(at)];
-		}
-	}
-	setDock(taskId, { open, recent, floating });
+	setDock(taskId, { open: without(dock.open, panelId), recent: without(dock.recent, panelId), floating: without(dock.floating, panelId) });
 }
 
 /** Swaps one open panel for another in place: same position, same front and floating state. */

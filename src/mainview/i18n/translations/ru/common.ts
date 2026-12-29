@@ -1184,6 +1184,8 @@ const common = {
 	"artifactViewer.loadFailed": "Артефакт недоступен",
 	"artifactViewer.loading": "Загрузка артефакта…",
 	"taskDock.resize": "Изменить ширину боковой панели",
+	"taskDock.resizeLeft": "Изменить ширину левой боковой панели",
+	"taskDock.resizeRight": "Изменить ширину правой боковой панели",
 	"taskDock.tabs": "Боковые панели",
 	"taskDock.closeTab": "Закрыть «{title}»",
 	"taskDock.panelCrashed": "Эта панель перестала работать.",

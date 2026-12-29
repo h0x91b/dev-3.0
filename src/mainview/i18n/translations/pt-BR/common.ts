@@ -1067,6 +1067,8 @@ const common = {
 	"artifactViewer.loadFailed": "Artefato indisponível",
 	"artifactViewer.loading": "Carregando artefato…",
 	"taskDock.resize": "Redimensionar painel lateral",
+	"taskDock.resizeLeft": "Redimensionar o painel lateral esquerdo",
+	"taskDock.resizeRight": "Redimensionar o painel lateral direito",
 	"taskDock.tabs": "Painéis laterais",
 	"taskDock.closeTab": "Fechar {title}",
 	"taskDock.panelCrashed": "Este painel parou de funcionar.",

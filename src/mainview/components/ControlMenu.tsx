@@ -99,6 +99,7 @@ export default function ControlMenu({
 				role="menu"
 				aria-label={submenu?.label ?? label}
 				onKeyDown={onKeyDown}
+				onContextMenu={(e) => e.preventDefault()}
 				className="fixed z-[10001] min-w-[10rem] max-w-[18rem] max-h-[70vh] overflow-y-auto rounded-lg border border-edge glass-float py-1 shadow-2xl"
 				style={{ top: position.top, left: position.left, visibility: visible ? "visible" : "hidden" }}
 			>

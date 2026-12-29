@@ -16,8 +16,8 @@ import "./registry";
 
 export const TASK_PANELS_BUILTIN_ID = "builtin:task-panels";
 
-/** A dev3 Agent task, or a Bobr chat added to a terminal agent's task. */
-const hasBobrChat = (task: Task | undefined, conversationKey: string) => isDev3Variant(task) || harnessChatId(conversationKey) !== undefined;
+/** A task the built-in agent leads, or its chat added to a terminal agent's task. */
+const hasOwnAgentChat = (task: Task | undefined, conversationKey: string) => isDev3Variant(task) || harnessChatId(conversationKey) !== undefined;
 
 export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 	id: TASK_PANELS_BUILTIN_ID,
@@ -34,7 +34,7 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					title: (t) => t("sessionPanel.title"),
 					component: SessionPanel,
 					closable: false,
-					openable: hasBobrChat,
+					openable: hasOwnAgentChat,
 					arrangeable: true,
 					badge: { count: decisionCount, subscribe: subscribeDecisionCounts, label: (t, count) => t.plural("sessionPanel.waitingBadge", count) },
 				});
@@ -45,7 +45,7 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					title: (t) => t("contextPanel.title"),
 					component: ContextPanel,
 					closable: false,
-					openable: hasBobrChat,
+					openable: hasOwnAgentChat,
 					arrangeable: true,
 				});
 				// A coordinator's threads with the user, right after Context.

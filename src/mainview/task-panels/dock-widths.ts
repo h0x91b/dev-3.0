@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import type { TaskDockSide } from "./dock-layout";
+import { SIDES, type TaskDockSide } from "./dock-layout";
 
 export const MIN_WIDTH = 360;
 /** A terminal task's dock until the user sizes it. */
@@ -80,14 +80,17 @@ function getTaskDockWidth(taskId: string, side: TaskDockSide): number | null {
 	return typeof width === "number" && Number.isFinite(width) && width > 0 ? width : null;
 }
 
-/** Only a resize by the user calls this; `null` gives the side its standard width back. */
-export function setTaskDockWidth(taskId: string, side: TaskDockSide, width: number | null): void {
+/** Only a resize by the user calls this; `null` gives a side its standard width back. */
+export function setTaskDockWidths(taskId: string, chosen: Partial<Record<TaskDockSide, number | null>>): void {
 	const owner = harnessOwnerTaskId(taskId);
 	// Re-read, so this write keeps another window's choices for other tasks.
 	const all = readAll(widths);
 	const next: TaskWidths = { ...all[owner] };
-	if (width === null) delete next[side];
-	else next[side] = Math.round(width);
+	for (const side of SIDES) {
+		const width = chosen[side];
+		if (width === null) delete next[side];
+		else if (width !== undefined) next[side] = Math.round(width);
+	}
 	delete all[owner];
 	if (Object.keys(next).length > 0) all[owner] = next;
 	for (const stale of Object.keys(all).slice(0, -MAX_TASKS)) delete all[stale];
