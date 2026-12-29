@@ -116,7 +116,8 @@ function getTemplateDir(): string {
 function repointOrigin(local: string, originPath: string): void {
 	const configPath = join(local, ".git", "config");
 	const config = readFileSync(configPath, "utf-8");
-	const repointed = config.replace(/^(\s*url\s*=\s*).*$/m, `$1${originPath}`);
+	// Forward slashes: git reads a backslash in its config as an escape.
+	const repointed = config.replace(/^(\s*url\s*=\s*).*$/m, `$1${originPath.replaceAll("\\", "/")}`);
 	if (repointed === config) {
 		throw new Error(`no remote url line to repoint in ${configPath}:\n${config}`);
 	}

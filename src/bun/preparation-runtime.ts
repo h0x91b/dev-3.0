@@ -188,6 +188,12 @@ export function isTaskPreparationActive(taskId: string, runId: string): boolean 
 	return !!entry && entry.runId === runId && !entry.cancelled;
 }
 
+/** False outside a preparation: nothing there can be cancelled. */
+export function currentPreparationCancelled(): boolean {
+	const ctx = preparationContext.getStore();
+	return !!ctx && !isTaskPreparationActive(ctx.taskId, ctx.runId);
+}
+
 export function assertTaskPreparationActive(taskId: string, runId: string): void {
 	if (!isTaskPreparationActive(taskId, runId)) {
 		throw new TaskPreparationCancelledError(taskId);
