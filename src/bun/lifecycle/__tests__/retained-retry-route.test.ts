@@ -76,7 +76,7 @@ const SETUP_SENTINEL = "touch SETUP_RAN_SENTINEL";
 const sparse = vi.hoisted(() => ({ paths: ["src"] }));
 vi.mock("../../rpc-handlers/settings-config", () => ({
 	resolveOperationalProjectConfig: vi.fn(async (p: Project) => ({
-		...p, setupScript: "touch SETUP_RAN_SENTINEL", clonePaths: [".env"], sparseCheckoutEnabled: true, sparseCheckoutPaths: [...sparse.paths], devScript: "", portCount: 0, cleanupScript: "",
+		...p, setupScript: "touch SETUP_RAN_SENTINEL", clonePaths: [".env"], devScript: "", portCount: 0, cleanupScript: "",
 	})),
 }));
 const pushMessage = vi.hoisted(() => vi.fn());
@@ -118,7 +118,7 @@ const EDITED = 27;
 let repo: TestRepo;
 
 function project(): Project {
-	return { id: "p", name: "P", path: repo.local, setupScript: SETUP_SENTINEL, devScript: "", cleanupScript: "", defaultBaseBranch: "main", clonePaths: [".env"], createdAt: "" } as Project;
+	return { id: "p", name: "P", path: repo.local, setupScript: SETUP_SENTINEL, devScript: "", cleanupScript: "", defaultBaseBranch: "main", clonePaths: [".env"], sparseCheckoutEnabled: true, sparseCheckoutPaths: [...sparse.paths], createdAt: "" } as Project;
 }
 function boardTask(): Task {
 	return { ...(board.get(TASK_ID) as Task) };

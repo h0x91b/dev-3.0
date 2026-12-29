@@ -102,7 +102,6 @@ vi.mock("../git", () => ({
 	// A fresh fixture folder: the failure judge clears it.
 	assertWorkspaceReclaimable: vi.fn(async () => undefined),
 	createWorktree: vi.fn(),
-	applySparseCheckout: vi.fn(),
 	isGitRepo: vi.fn(),
 	getDefaultBranch: vi.fn(),
 	fetchOrigin: vi.fn().mockResolvedValue(true),
