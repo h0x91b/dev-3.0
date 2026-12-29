@@ -1812,13 +1812,13 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			</p>
 			<div className="harness-chat-view relative min-h-0 flex-1">
 				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onKeyDown={onKeyDown} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+					<ReplyChatContext.Provider value={replyChat}>
 					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
 					<StepChoicesContext.Provider value={stepChoicesValue}>
 					<StoryPlaceContext.Provider value={storyPlace}>
 					<AnswerActionsContext.Provider value={answerActions}>
-					<ReplyChatContext.Provider value={replyChat}>
 					<OpenableTopics.Provider value={(topics && state.status === "ready" && state.conversation.discussions) || NO_DISCUSSIONS}>
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
@@ -1905,7 +1905,6 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 						</>
 					)}
 					</OpenableTopics.Provider>
-					</ReplyChatContext.Provider>
 					</AnswerActionsContext.Provider>
 					</StoryPlaceContext.Provider>
 					</StepChoicesContext.Provider>
@@ -1914,6 +1913,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 					</RestartedSubagentsContext.Provider>
 					<div ref={floorRef} aria-hidden className="pointer-events-none invisible absolute start-0 top-0 w-px" data-testid="harness-scroll-floor" />
 					{discussions.layer}
+					</ReplyChatContext.Provider>
 					{replyComments.menu}
 				</div>
 				<ChatSearch projectId={projectId} taskId={taskId} viewRef={viewRef} clickedInside={clickedInside} scrollRef={scrollRef} revision={stored?.[stored.length - 1]?.id ?? ""} nav={paging.nav} openRef={openSearch} />
