@@ -101,7 +101,7 @@ export function matterAsk(records: readonly LedgerRecord[], text: string, cutSho
 }
 
 /** The last line in the model's answer to dev3's question, whatever it wrote around it. */
-const askedLine = (answer = "") => answer.match(/<!--[ \t]*dev3-matter[ \t]*:[^\n]*?-->/gi)?.at(-1) ?? "";
+const askedLine = (answer = "") => answer.match(/<!--[ \t]*dev3-matter[ \t]*:[^\n]*?-->/gi)?.pop() ?? "";
 
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : text);
 const firstLine = (text: string) => cut((text.split("\n").find((line) => /[\p{L}\p{N}]/u.test(line)) ?? text).replace(/^[\s#>*-]+|[*`]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "").trim(), 80);
