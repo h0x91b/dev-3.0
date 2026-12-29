@@ -460,13 +460,17 @@ export async function agentPaneLiveness(task: Task, recordedPaneId: string | nul
 	if (!paneId) return "unknown";
 	const root = await paneRoot(task, paneId);
 	if (!root) return "unknown";
-	const table = sharedTable ?? await processTable();
-	if (!table.cmdlines.has(root.rootPid)) return "unknown"; // `ps` failed, timed out, or raced the pane
-	if (isHandedOverShell(table, root.rootPid)) {
-		const relaunched = relaunchedAgentPid(task, paneId, table, root.rootPid);
+	return agentLivenessUnder(task, paneId, root.rootPid, sharedTable ?? await processTable());
+}
+
+/** {@link agentPaneLiveness} for a pane whose root process is known, whatever tmux session it sits in. */
+export function agentLivenessUnder(task: Task, paneId: string, rootPid: number, table: ProcessTable): AgentLiveness {
+	if (!table.cmdlines.has(rootPid)) return "unknown"; // `ps` failed, timed out, or raced the pane
+	if (isHandedOverShell(table, rootPid)) {
+		const relaunched = relaunchedAgentPid(task, paneId, table, rootPid);
 		return relaunched === null ? "exited" : relaunched === "starting" ? "unknown" : "alive";
 	}
-	return launchedAgentPid(task, paneId, table, root.rootPid, "include-relaunched") ? "alive" : "unknown";
+	return launchedAgentPid(task, paneId, table, rootPid, "include-relaunched") ? "alive" : "unknown";
 }
 
 /** {@link agentPaneLiveness} of the task's MAIN agent. */
@@ -495,11 +499,6 @@ export async function taskLeftWithIdleShells(task: Task): Promise<boolean> {
 	}
 	const table = await processTable();
 	return roots.length > 0 && roots.every((pid) => isIdleShell(table, pid));
-}
-
-/** Whether the pane with this root process is an idle shell. A failed process listing says no. */
-export async function isIdleShellPane(rootPid: number): Promise<boolean> {
-	return isIdleShell(await processTable(), rootPid);
 }
 
 /** A bare shell running nothing but what a prompt keeps in the background: its own workers and gitstatusd. */

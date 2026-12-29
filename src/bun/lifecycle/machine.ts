@@ -565,8 +565,8 @@ function goOnTransition(state: LifecycleState, pending: PendingStart): Transitio
 		next: { ...state, runtime },
 		effects: [
 			effect({ type: "claimCutOffStart", runtime, pending }, "abort"),
-			// After the claim, so a refusal ends this run like any failed start.
-			...(TERMINAL_STATUSES.has(pending.origin.status) ? [effect({ type: "refuseMovedAgent" }, "abort", failed)] : []),
+			// After the claim, so a refusal ends this run as a failed start. Folder and terminal stay: cleaning up would stop the moved agent.
+			...(TERMINAL_STATUSES.has(pending.origin.status) ? [effect({ type: "refuseMovedAgent" }, "abort", { ...failed, preserveWorkspace: true, preserveTerminal: true })] : []),
 			effect({ type: "push", message: "taskUpdated", view: "current" }),
 			effect({ type: "releasePorts" }),
 			effect({

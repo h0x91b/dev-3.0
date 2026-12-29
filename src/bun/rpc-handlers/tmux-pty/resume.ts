@@ -23,7 +23,7 @@ import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { openTaskPaneInNamedWindow } from "../../task-aux-panes";
 import { nativeTaskPaneCommandsStrict, nativeTaskPanesAlive, stopNativeTaskPanes } from "../../native-task-panes";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
-import { agentPaneLiveness, isIdleShellPane, taskLeftWithIdleShells, taskMainAgentLiveness } from "../../scheduled-message-author";
+import { agentLivenessUnder, agentPaneLiveness, processTable, taskLeftWithIdleShells, taskMainAgentLiveness } from "../../scheduled-message-author";
 import { NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
 import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
@@ -878,10 +878,11 @@ export async function assertNoMovedAgentPane(task: Task): Promise<void> {
 	}
 	const own = new Set(rows.flatMap((row) => (row.sessionName === taskSessionName(task.id) ? [row.paneId] : [])));
 	const agentScripts = ["run.", "cmd.", "spawn-", "resume-pane-", "bughunt-"].map((kind) => dev3TaskTempPath(task.id, kind));
-	for (const row of rows) {
-		if (!recorded.has(row.paneId) || own.has(row.paneId) || !agentScripts.some((script) => row.startCommand.includes(script))) continue;
-		// The agent ended and left its shell: nothing runs twice.
-		if (await isIdleShellPane(row.panePid)) continue;
+	const moved = rows.filter((row) => recorded.has(row.paneId) && !own.has(row.paneId) && agentScripts.some((script) => row.startCommand.includes(script)));
+	if (!moved.length) return;
+	const processes = await processTable();
+	// An agent that provably ended left only its shell behind: nothing runs twice, whatever the user does in it.
+	if (moved.some((row) => agentLivenessUnder(task, row.paneId, row.panePid, processes) !== "exited")) {
 		throw new Error("Cannot start this task's agents: one of them still runs in another tmux session. Close its pane or move it back first. Nothing was stopped.");
 	}
 }

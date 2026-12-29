@@ -74,6 +74,7 @@ import { createWorktree, _resetFetchState } from "../../git";
 import { assertNoMovedAgentPane, launchTaskPty } from "../../rpc-handlers/tmux-pty";
 import { judgeCutOffStart, recordStart, START_CHANGED_REASON, START_TRIES_REASON } from "../cut-off-start";
 import { executeLifecycleEffect } from "../executor";
+import { errorEvent } from "../service";
 import { transition } from "../machine";
 import { cleanup, createTestRepo, g, type TestRepo } from "../../__tests__/git-test-helpers";
 
@@ -217,6 +218,12 @@ describe("a start cut off by the end of dev3 goes on", () => {
 	it("not a reopen whose agent still runs in another tmux session", async () => {
 		stored = cutOff({ status: "completed", customColumnId: null });
 		vi.mocked(assertNoMovedAgentPane).mockRejectedValueOnce(new Error("still runs in another tmux session"));
+		const goOn = transition(preparing(), { type: "bootObserved", reality: { worktreeExists: true, terminalAlive: false, cutOffStart: judgeCutOffStart(stored) } });
+		const refused = errorEvent(goOn.effects.find((effect) => effect.type === "refuseMovedAgent")!, new Error("still runs in another tmux session"))!;
+		// Cleaning up the folder or the terminal would stop the very agent the refusal is about.
+		const after = transition(goOn.next, refused);
+		expect(after.next).toMatchObject({ column: { status: "todo" }, runtime: { phase: "idle" } });
+		expect(after.effects.map((effect) => effect.type).filter((type) => ["gracefulAgentExit", "destroyTaskPty", "runCleanupScript", "reapWorktreeProcesses", "removeWorktree"].includes(type))).toEqual([]);
 		await expect(boot(stored)).rejects.toThrow(/another tmux session/);
 		expect(launchTaskPty).not.toHaveBeenCalled();
 	});
