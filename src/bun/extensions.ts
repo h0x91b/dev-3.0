@@ -12,6 +12,7 @@ import {
 	EXTENSION_MAIN_FILE,
 	EXTENSION_MANIFEST_FILE,
 	EXTENSION_MAX_BUNDLE_BYTES,
+	EXTENSION_MAX_MANIFEST_BYTES,
 	TOGGLEABLE_BUILTIN_VIEWS,
 	extensionTrustVerdict,
 	extensionsEnvLock,
@@ -28,6 +29,7 @@ import {
 	type ExtensionsStateFile,
 	type InstalledExtension,
 } from "../shared/extensions";
+import type { FolderExtension } from "../shared/types";
 
 // All three are NEW siblings under ~/.dev3.0 (AGENTS.md on-disk rules 2 and 5): nothing
 // here renames or migrates anything. Older versions read and rewrite the state file but
@@ -164,14 +166,15 @@ interface ExtensionFolder {
 
 type ReadResult = ({ ok: true } & ExtensionFolder) | { ok: false; error: string };
 
-/** One code file the manifest names, size-checked before it is read. */
-async function readCodeFile(dir: string, name: string): Promise<{ ok: true; bytes: Buffer } | { ok: false; error: string }> {
+/** One file of an extension, size-checked before it is read. */
+async function readNamedFile(dir: string, name: string, maxBytes = EXTENSION_MAX_BUNDLE_BYTES): Promise<{ ok: true; bytes: Buffer } | { ok: false; error: string }> {
+	const tooBig = { ok: false as const, error: `${name} is larger than ${maxBytes / 1024 / 1024} MB` };
 	try {
 		const info = await stat(join(dir, name));
 		if (!info.isFile()) return { ok: false, error: `${name} is not a file` };
-		if (info.size > EXTENSION_MAX_BUNDLE_BYTES) return { ok: false, error: `${name} is larger than 5 MB` };
+		if (info.size > maxBytes) return tooBig;
 		const bytes = await readFile(join(dir, name));
-		if (bytes.length > EXTENSION_MAX_BUNDLE_BYTES) return { ok: false, error: `${name} is larger than 5 MB` };
+		if (bytes.length > maxBytes) return tooBig;
 		return { ok: true, bytes };
 	} catch (error) {
 		return { ok: false, error: (error as NodeJS.ErrnoException)?.code === "ENOENT" ? `${name} is missing` : `${name} cannot be read` };
@@ -180,12 +183,9 @@ async function readCodeFile(dir: string, name: string): Promise<{ ok: true; byte
 
 /** Reads, validates and hashes a folder's files — never imports or evaluates the code (D11). */
 async function readExtensionFolder(dir: string, folderName?: string): Promise<ReadResult> {
-	let manifestBytes: Buffer;
-	try {
-		manifestBytes = await readFile(join(dir, EXTENSION_MANIFEST_FILE));
-	} catch {
-		return { ok: false, error: `${EXTENSION_MANIFEST_FILE} is missing` };
-	}
+	const read = await readNamedFile(dir, EXTENSION_MANIFEST_FILE, EXTENSION_MAX_MANIFEST_BYTES);
+	if (!read.ok) return read;
+	const manifestBytes = read.bytes;
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(manifestBytes.toString("utf8"));
@@ -195,9 +195,9 @@ async function readExtensionFolder(dir: string, folderName?: string): Promise<Re
 	const validation = validateExtensionManifest(parsed, folderName);
 	if (!validation.ok) return validation;
 	const { manifest } = validation;
-	const main = manifest.main ? await readCodeFile(dir, EXTENSION_MAIN_FILE) : null;
+	const main = manifest.main ? await readNamedFile(dir, EXTENSION_MAIN_FILE) : null;
 	if (main && !main.ok) return main;
-	const agent = manifest.agent ? await readCodeFile(dir, EXTENSION_AGENT_FILE) : null;
+	const agent = manifest.agent ? await readNamedFile(dir, EXTENSION_AGENT_FILE) : null;
 	if (agent && !agent.ok) return agent;
 	const hashes: ExtensionCodeHashes = {
 		manifestSha256: sha256(manifestBytes),
@@ -205,6 +205,22 @@ async function readExtensionFolder(dir: string, folderName?: string): Promise<Re
 		...(agent ? { agentSha256: sha256(agent.bytes) } : {}),
 	};
 	return { ok: true, manifest, manifestBytes, ...(main ? { mainBytes: main.bytes } : {}), ...(agent ? { agentBytes: agent.bytes } : {}), hashes };
+}
+
+/**
+ * What the folder picker says about a folder before it is picked: the reading an install does, so its answer cannot
+ * differ. Null for a folder without a manifest.
+ */
+export async function peekExtension(dir: string): Promise<FolderExtension | null> {
+	if (!(await stat(join(dir, EXTENSION_MANIFEST_FILE)).catch(() => null))) return null;
+	const folder = await readExtensionFolder(dir);
+	if (!folder.ok) return { problem: folder.error };
+	const copy = await readExtensionFolder(join(extensionsDir(), folder.manifest.id), folder.manifest.id);
+	return {
+		manifest: folder.manifest,
+		compatible: isApiCompatible(folder.manifest.engines.dev3),
+		...(copy.ok ? { installed: { version: copy.manifest.version, sameCode: codeHash(copy.hashes) === codeHash(folder.hashes) } } : {}),
+	};
 }
 
 function incompatibility(manifest: ExtensionManifest): string | undefined {

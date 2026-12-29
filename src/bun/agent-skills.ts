@@ -634,6 +634,7 @@ name that differs from the id is rejected.
   "name": "My view",
   "version": "1.0.0",
   "publisher": "Your name",
+  "description": "The tasks that wait for you, in one short list.",
   "engines": { "dev3": "^1.0.0" },
   "contributes": { "boardViews": [{ "id": "main", "label": "My view" }] },
   "main": "index.js"
@@ -644,6 +645,7 @@ name that differs from the id is rejected.
 |---|---|
 | \`id\` | 2–64 chars of \`a-z\`, \`0-9\`, \`-\`, starting with a letter or digit. \`builtin\`, \`dev3\`, \`third-party\`, \`third_party\` are reserved |
 | \`name\`, \`publisher\` | Required, max 80 chars. Shown in Settings and the consent dialog. Trust is bound to \`id\` + \`publisher\`: change the publisher and the user must consent again |
+| \`description\` | Optional, always write one: what it does for the user, in one or two plain sentences (cut at 280 chars). The folder picker shows it before the consent |
 | \`version\` | Semver, e.g. \`1.2.0\` |
 | \`engines.dev3\` | Semver range over the **extension API version** (\`1.4.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\` for views only; once you add commands it must admit nothing older than \`1.2.0\` (\`^1.2.0\`), with a \`harness*\` kind nothing older than \`1.3.0\` (\`^1.3.0\`), and with an \`agent\` part nothing older than \`1.4.0\` (\`^1.4.0\`), or install refuses it. A range the app does not satisfy leaves it installed but **Incompatible** and off |
 | \`contributes.boardViews\` | 0–16 views, each \`{ id, label }\`; view id \`a-z0-9-\`, label max 40 chars. The id you register at runtime is \`<extension id>:<view id>\` |
@@ -994,7 +996,7 @@ every right dev3 has.
   dev3 draws a card with the extension's name, the full path and **Review and install…**, which opens the consent dialog without the folder
   picker. The card also says when this code is installed already, when it is an update, and what is wrong with a bad folder. dev3 offers no
   install on someone else's code. Do not add your own description of what the button does.
-- **In a terminal**, or when the card cannot be used: Settings → Extensions → **Install from folder…** → pick the folder.
+- **In a terminal**, or when the card cannot be used: Settings → Extensions → **Install from folder…** → open the folder → **Review and install…**.
 
 Then they read the consent dialog and press **Trust and install**. dev3 validates the manifest, copies it and every file it names (\`index.js\`, \`agent.js\`) into
 \`~/.dev3.0/extensions/<id>/\`, and records trust in \`~/.dev3.0/extensions-state.json\` plus the SHA-256 of each of those files in

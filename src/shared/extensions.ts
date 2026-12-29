@@ -20,6 +20,10 @@ export const EXTENSION_AGENT_FILE = "agent.js";
 export const EXTENSION_AGENT_SINCE = "1.4.0";
 /** A prebuilt bundle bigger than this is refused before it is ever read into the renderer. */
 export const EXTENSION_MAX_BUNDLE_BYTES = 5 * 1024 * 1024;
+export const EXTENSION_MAX_MANIFEST_BYTES = 1024 * 1024;
+
+/** A longer description is cut, not refused. */
+export const EXTENSION_MAX_DESCRIPTION_CHARS = 280;
 
 /** Built-in board views a user may switch off. Kanban is not one of them: it is the fallback (D16). */
 export const TOGGLEABLE_BUILTIN_VIEWS = ["builtin:table", "builtin:tree", "builtin:attention"] as const;
@@ -71,6 +75,8 @@ export interface ExtensionManifest {
 	name: string;
 	version: string;
 	publisher: string;
+	/** What the author says it does, in one or two sentences. Optional, and never a reason to refuse a manifest. */
+	description?: string;
 	/** A semver range over `EXTENSION_API_VERSION`. */
 	engines: { dev3: string };
 	/** At least one contribution in total; a kind the manifest leaves out is empty. `commands` since API 1.2.0, the harness kinds since 1.3.0. */
@@ -313,6 +319,7 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 			name: (m.name as string).trim(),
 			version: m.version,
 			publisher: (m.publisher as string).trim(),
+			...(typeof m.description === "string" && m.description.trim() ? { description: m.description.trim().slice(0, EXTENSION_MAX_DESCRIPTION_CHARS) } : {}),
 			engines: { dev3: (engines.dev3 as string).trim() },
 			contributes: { boardViews: views.list, commands: commands.list, ...harness },
 			...(main ? { main: EXTENSION_MAIN_FILE } : {}),

@@ -70,6 +70,67 @@ describe("FolderPickerHost", () => {
 		await expect(picked).resolves.toBe("/Users/test/projects");
 	});
 
+	it("selects the folder a typed path opens, never answers with the one before it, and never confirms on Enter", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.listDirectory.mockImplementation(async ({ path } = {}) => mockListing(path ?? "/Users/test", []));
+
+		renderHost();
+		const done = vi.fn();
+		const picked = openFolderPicker();
+		void picked.then(done);
+		const field = await screen.findByLabelText("Paste or type a path");
+		await waitFor(() => expect(field).toHaveValue("/Users/test"));
+		await user.click(screen.getByTestId("folder-picker-current-row"));
+		expect(screen.getByText("Select")).not.toBeDisabled();
+
+		await user.clear(field);
+		await user.type(field, "/Users/test/ext");
+		expect(screen.getByText("Select")).toBeDisabled();
+
+		await user.keyboard("{Enter}{Enter}");
+		await waitFor(() => expect(screen.getByText("Select")).not.toBeDisabled());
+		expect(done).not.toHaveBeenCalled();
+		await user.click(screen.getByText("Select"));
+		await expect(picked).resolves.toBe("/Users/test/ext");
+	});
+
+	it("opened for an extension, answers only through the review button of one it can install", async () => {
+		const user = userEvent.setup();
+		const manifest = { id: "good", name: "Good", version: "1.0.0", publisher: "Someone", engines: { dev3: "^1.4.0" }, contributes: { boardViews: [] }, agent: "agent.js" as const };
+		const good = { manifest, compatible: true };
+		const bad = { problem: "index.js is missing" };
+		mockedApi.request.listDirectory.mockImplementation(async ({ path } = {}) => {
+			const listing = mockListing(path ?? "/Users/test", path === "/x" ? [{ name: "bad", isDir: true }, { name: "good", isDir: true }] : []);
+			return {
+				...listing,
+				entries: listing.entries.map((entry) => ({ ...entry, extension: entry.name === "good" ? good : bad })),
+				...(path === "/x/good" ? { extension: good } : path === "/x/bad" ? { extension: bad } : {}),
+			};
+		});
+
+		renderHost();
+		const done = vi.fn();
+		const picked = openFolderPicker({ find: "extension" });
+		void picked.then(done);
+		const field = await screen.findByLabelText("Paste or type a path");
+		await waitFor(() => expect(field).toHaveValue("/Users/test"));
+		expect(screen.queryByTestId("extension-card-review")).toBeNull();
+
+		await user.clear(field);
+		await user.type(field, "/x/bad{Enter}");
+		expect(await screen.findByText(/index.js is missing/)).toBeInTheDocument();
+		expect(screen.queryByTestId("extension-card-review")).toBeNull();
+
+		await user.clear(field);
+		await user.type(field, "/x{Enter}");
+		await user.click(await screen.findByRole("button", { name: /Good/ }));
+		await screen.findByTestId("extension-card-review");
+		await user.keyboard("{Enter}");
+		expect(done).not.toHaveBeenCalled();
+		await user.click(screen.getByTestId("extension-card-review"));
+		await expect(picked).resolves.toBe("/x/good");
+	});
+
 	it("resolves with null when the user cancels", async () => {
 		const user = userEvent.setup();
 		mockedApi.request.listDirectory.mockResolvedValue(
@@ -187,11 +248,11 @@ describe("FolderPickerHost confined to a project root", () => {
 		// root then arrives, and "/etc" gets typed onto the END of it — which IS inside
 		// the root, so no refusal ever appears. That was the ubuntu CI flake.
 		await waitFor(() =>
-			expect(screen.getByLabelText("Folder path")).toHaveValue("/Users/test/repo"),
+			expect(screen.getByLabelText("Paste or type a path")).toHaveValue("/Users/test/repo"),
 		);
 
-		await user.clear(screen.getByLabelText("Folder path"));
-		await user.type(screen.getByLabelText("Folder path"), "/etc{Enter}");
+		await user.clear(screen.getByLabelText("Paste or type a path"));
+		await user.type(screen.getByLabelText("Paste or type a path"), "/etc{Enter}");
 
 		expect(await screen.findByText(/outside the project/)).toBeInTheDocument();
 		// And it stayed put rather than showing /etc's contents.
