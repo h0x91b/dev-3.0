@@ -14,6 +14,7 @@ import { wakeTargetsFromSnapshot, watchMemoryChangeFeed } from "./task-watch-wak
 import { onAgentTurnEnded } from "./turn-end-feed";
 import { startTurnEndNotices, stopTurnEndNotices } from "./turn-end-notices";
 import { createLogger } from "./logger";
+import { meshService } from "./mesh-service";
 
 const log = createLogger("background-schedulers");
 
@@ -111,6 +112,8 @@ export function startBackgroundSchedulers(options: BackgroundSchedulerOptions = 
 	startFocusTracker();
 	// Notices that wait for an agent's turn to end. Each process releases its own, so it never yields either.
 	startTurnEndNotices();
+	// Starts nothing unless the person switched the mesh on; its own lock keeps it to one process.
+	void meshService.startIfWanted();
 	if (!options.yieldToPeers) {
 		startClockJobs();
 		return;
@@ -127,8 +130,9 @@ export function stopBackgroundSchedulers(): Promise<void> {
 	ownershipTimer = null;
 	stopTurnEndNotices();
 	stopClockJobs();
+	const meshStopped = meshService.stop();
 	try {
-		return stopFocusTracker();
+		return Promise.all([stopFocusTracker(), meshStopped]).then(() => {});
 	} catch (err) {
 		log.warn("stopFocusTracker failed", { error: String(err) });
 		return Promise.resolve();

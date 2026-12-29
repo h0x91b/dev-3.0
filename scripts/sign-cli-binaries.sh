@@ -69,3 +69,10 @@ sign_one dist/tmux/tmux
 # Same for the model-catalog proxy sidecar (staged by scripts/stage-bifrost.ts):
 # an unsigned nested executable fails Gatekeeper on the packaged app.
 sign_one dist/bifrost/bifrost-http
+# The P2P mesh sidecar is V8 with its native addons in files of their own: it needs the JIT entitlements, and under
+# the hardened runtime it loads only addons of its own team. An ad-hoc signature has no team, so a local build keeps
+# the vendor's signatures, which run without the hardened runtime.
+if [ -n "${ELECTROBUN_DEVELOPER_ID:-}" ] && [ -f dist/mesh/bare ]; then
+  while IFS= read -r addon; do sign_one "$addon"; done < <(find dist/mesh -name '*.bare' -type f)
+  sign_one dist/mesh/bare scripts/cli-entitlements.plist
+fi

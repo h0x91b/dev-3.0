@@ -3,7 +3,7 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import PriorityBadge from "../components/PriorityBadge";
-import { OwnDecisionHistory } from "../harness/OwnDecisions";
+import { AwayHistory } from "../harness/AwayList";
 import { useSteadyOrder } from "../harness/useSteadyOrder";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
 import type { HarnessComposerAccount, HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
@@ -99,7 +99,8 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 	const waitsOnUser = !!conversation && pendingDecisions(conversation) + cards.length + asked.length + failed.length > 0;
 	useCoordinatorQuestions();
 	const topics = coordinatorTopics(task, taskId);
-	const since = conversation && <SinceSection projectId={task.projectId} taskId={taskId} conversation={conversation} files={files} />;
+	// A coordinator's chat has "While you were away" for it.
+	const since = conversation && !conversation.composer.coordinator && <SinceSection projectId={task.projectId} taskId={taskId} conversation={conversation} files={files} />;
 
 	return (
 		<div className="harness-session h-full min-h-0 overflow-y-auto p-4" data-testid="session-panel">
@@ -111,7 +112,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} cards={cards} asked={asked} failed={failed} topics={topics} />
 				)}
 				{waitsOnUser && since}
-				{conversation?.questions.decided && <OwnDecisionHistory decided={conversation.questions.decided} projectId={task.projectId} taskId={taskId} />}
+				{conversation?.away && <AwayHistory away={conversation.away} projectId={task.projectId} taskId={taskId} topics={topics} />}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
 				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} accounts={conversation.composer.accounts} />}
 			</div>

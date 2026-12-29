@@ -775,7 +775,13 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
  */
 export function shownDiscussions(records: readonly LedgerRecord[], live: DiscussionLive, topics: boolean): { discussions: HarnessDiscussion[]; finishedTopics?: number } {
 	const { threads, view, finished, coordinator } = foldViews(records, live, topics);
-	const old = new Set(finished.slice(FINISHED_TOPICS_PAGE).map((topic) => topic.id));
+	const byId = new Map(threads.map((thread) => [thread.id, thread]));
+	// An unread answer that came after its topic was finished is news, however old the topic is.
+	const lateUnread = ({ id, at }: { id: string; at: string }) => {
+		const thread = byId.get(id);
+		return !!thread?.messages.some((message) => message.from === "agent" && !message.quiet && message.at > at && message.at > (thread.readTo ?? ""));
+	};
+	const old = new Set(finished.slice(FINISHED_TOPICS_PAGE).filter((topic) => !lateUnread(topic)).map((topic) => topic.id));
 	return { discussions: threads.filter((thread) => thread.anchor || (topics && !old.has(thread.id))).map(view), ...(coordinator ? { finishedTopics: finished.length } : {}) };
 }
 

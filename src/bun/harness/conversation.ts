@@ -17,6 +17,7 @@ import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInp
 import { mkdirSync } from "node:fs";
 import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills, dateNewTools } from "../../shared/harness-context";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
+import { AWAY_NEWS_KINDS, type HarnessAwayEntry, type HarnessAwayFacts, MAX_NEWS_CHARS, MAX_UNSEEN_NEWS } from "../../shared/harness-away";
 import { questionOrder } from "../../shared/question-order";
 import type { HarnessContextChange, HarnessContextChoices, HarnessContextChoicesState } from "../../shared/harness-context-choices";
 import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
@@ -58,7 +59,6 @@ import type {
 	HarnessCommands,
 	HarnessSubagentTranscript,
 	HarnessQuestionPart,
-	HarnessOwnDecision,
 	HarnessQuestions,
 	HarnessTranscriptMessage,
 	HarnessSteerInterruptOutcome,
@@ -113,7 +113,8 @@ import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
-import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
+import { awayEntries, awayView, lastUserWords } from "./away";
+import { askedBefore, ownDecisions } from "./own-decisions";
 import type { OwnTaskDetails } from "./own-task-tool";
 import type { JobOrder } from "./start-job-tool";
 import { type LinkedTopic, TopicActionCloser, type TopicEvents } from "./topic-actions";
@@ -804,6 +805,8 @@ export interface ConversationDeps {
 	/** Starts a job below the coordinator and says what became of it. */
 	startJob?: (ids: TaskIds, order: JobOrder) => Promise<HarnessTopicReply>;
 	/** Task `seq` of the board, whatever its status. */
+	/** How many of the coordinator's own tasks finished since then, and pull requests merged in them. */
+	awayFacts?: (ids: { projectId: string; taskId: string }, since: string) => Promise<Omit<HarnessAwayFacts, "since">>;
 	boardTask?: (about: { projectId: string; seq: number }) => Promise<{ seq: number; title: string } | null>;
 	/** The coordinator a question of this chat goes to first, and the chat's own task; null: the user is asked. */
 	coordinatorFor?: (ids: TaskIds) => Promise<{ coordinator: Omit<QuestionHolder, "until" | "asked">; task: { seq: number; title: string } } | null>;
@@ -1215,7 +1218,7 @@ export class HarnessConversations {
 			}
 			const since = now?.runId ? runStartOf(ledger, now.runId)?.at : undefined;
 			const runningPrompt = now?.shown && !(since && transcript.messages.some((message) => message.role === "user" && message.at >= since)) ? now.shown : undefined;
-			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(project.id, task.id, dir, ledger), ...this.shownDiscussions(task, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFaults: await this.shownExtensionFaults(task, ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), ...(runningDiscussionPreviews?.length ? { runningDiscussionPreviews } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(project.id, task.id, dir, ledger), ...this.discussionsAndAway(task, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFaults: await this.shownExtensionFaults(task, ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), ...(runningDiscussionPreviews?.length ? { runningDiscussionPreviews } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -2905,7 +2908,6 @@ export class HarnessConversations {
 		return {
 			open: questionOrder(state.open).map(({ deadline, ...question }) => ({ ...question, ...aboutTask(question), ...(deadline && running ? { waitUntil: deadline } : {}) })),
 			settled: this.settledView(taskId, heard, state.settled.slice(-MAX_SETTLED_QUESTIONS)),
-			...decisionsView(records),
 		};
 	}
 
@@ -3379,7 +3381,22 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		const records = readLedger(dir);
 		if (!records.some((record) => record.type === "discussion-opened" || record.type === "topic-opened" || (record.type === "run-start" && record.topics) || (record.type === "steer" && record.topic))) return;
-		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "discussions", ...this.shownDiscussions(task, dir, records) });
+		const { away, ...shown } = this.discussionsAndAway(task, dir, records);
+		const ids = { projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "" };
+		this.deps.push({ ...ids, kind: "discussions", ...shown });
+		// Also when nothing is left: the last entry may have gone with this change.
+		this.deps.push({ ...ids, kind: "away", away });
+	}
+
+	private discussionsAndAway(task: ConversationTask, dir: string, records: readonly LedgerRecord[]) {
+		const shown = this.shownDiscussions(task, dir, records);
+		return { ...shown, ...awayView(records, shown.discussions) };
+	}
+
+	private pushAway(project: StorageProject & { id: string }, task: ConversationTask): void {
+		const dir = this.dir(project, task.id);
+		const { away } = this.discussionsAndAway(task, dir, readLedger(dir));
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "away", away });
 	}
 
 	/** Whether run `runId` owes the chat nothing: it began with only the user's messages in threads they see. */
@@ -3522,6 +3539,7 @@ export class HarnessConversations {
 		if (call.action === "start-job") return this.startJob(project, task, entry, call.order);
 		if (call.action === "answer-task") return entry.coordinator ? this.answerTask(project, task, entry, runId, call.toolCallId, call.answer) : { ok: false, error: "not available in this conversation" };
 		if (call.action === "decided") return entry.coordinator ? this.recordDecision(project, task, entry, runId, call) : { ok: false, error: "not available in this conversation" };
+		if (call.action === "news") return entry.coordinator ? this.reportNews(project, task, entry, runId, call) : { ok: false, error: "not available in this conversation" };
 		if (!entry.topics) return { ok: false, error: "not available in this conversation" };
 		if (call.action === "reply-end") return { ok: true, text: (entry.unlined && matterAsk(readLedger(this.dir(project, task.id)), entry.unlined.text, entry.unlined.cut)) || "" };
 		if (call.action === "reply-line") {
@@ -3571,22 +3589,68 @@ export class HarnessConversations {
 		const { kinds: on, board } = this.deps.autonomy?.(project.id) ?? { kinds: [], board: false };
 		appendLedger(this.dir(project, task.id), { type: "decision-made", runId, at: new Date().toISOString(), id: `own-${randomUUID().slice(0, 8)}`, toolCallId, ...decision, setting: { on: [...on], ...(board ? { board: true as const } : {}) }, ...(about ? { task: about } : {}) });
 		this.deps.countOwnDecision?.("decided_for_you");
-		this.pushQuestions(project, task);
+		this.pushAway(project, task);
 	}
 
-	/** Every decision the coordinator made itself, newest first, whatever became of the conversation or the task. */
-	ownDecisions(project: StorageProject & { id: string }, task: ConversationTask): HarnessOwnDecision[] {
-		this.assertEnabled();
-		return [...ownDecisions(readLedger(this.dir(project, task.id)))].reverse();
+	/** One line the user must know. It raises no badge; a limit keeps the list to the few that matter. */
+	private async reportNews(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, { toolCallId, news }: Extract<HarnessTopicCall, { action: "news" }>): Promise<HarnessTopicReply> {
+		const refuse = (error: string): HarnessTopicReply => ({ ok: false, error: `Not listed: ${error}` });
+		const text = typeof news.text === "string" ? news.text.replace(/\s+/g, " ").trim() : "";
+		if (!AWAY_NEWS_KINDS.includes(news.kind)) return refuse(`kind is ${AWAY_NEWS_KINDS.join(", ")}`);
+		if (!text || text.length > MAX_NEWS_CHARS) return refuse(`text is one sentence of at most ${MAX_NEWS_CHARS} characters`);
+		if (news.task && !(await this.deps.boardTask?.({ projectId: project.id, seq: news.task }))) return refuse(`there is no task ${news.task} on this board`);
+		// Finding the task took time: the turn may have ended meanwhile.
+		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
+		const dir = this.dir(project, task.id);
+		const records = readLedger(dir);
+		if (records.some((record) => record.type === "news-reported" && record.runId === runId && record.toolCallId === toolCallId)) return { ok: true, text: "Already listed" };
+		if (news.topicId && !threadOf(this.heard(task.id, records), news.topicId)) return refuse(`there is no topic ${news.topicId}`);
+		const listed = awayEntries(records, []).entries.flatMap((each) => (each.kind === "decided" || each.kind === "answer" || each.seen ? [] : [each]));
+		const same = listed.find((each) => each.id !== news.replaces && each.text.toLowerCase() === text.toLowerCase());
+		if (same) return refuse(`the user already has this as ${same.id}`);
+		const replaced = news.replaces ? listed.find((each) => each.id === news.replaces) : undefined;
+		if (news.replaces && !replaced) return refuse(`${news.replaces} is not waiting for the user: they have seen it, or it never was. Leave replaces out`);
+		if (!replaced && listed.length >= MAX_UNSEEN_NEWS) return refuse(`${MAX_UNSEEN_NEWS} entries wait for the user, and more would not be read. If this matters more than one of them, call again with replaces:\n${listed.map((each) => `${each.id} (${each.kind}): ${each.text}`).join("\n")}`);
+		const at = new Date().toISOString();
+		const id = `news-${randomUUID().slice(0, 8)}`;
+		appendLedger(dir, { type: "news-reported", runId, at, id, toolCallId, kind: news.kind, text, ...(news.task ? { task: news.task } : {}), ...(news.pr ? { pr: news.pr } : {}), ...(news.topicId ? { topicId: news.topicId } : {}) });
+		// The one it replaces is not lost: it stands under Earlier.
+		if (replaced) appendLedger(dir, { type: "away-seen", at, ids: [replaced.id] });
+		this.pushAway(project, task);
+		return { ok: true, text: `Listed as ${id} for the user's return. It tells them, and is no answer or approval of theirs.` };
 	}
 
-	/** The user has read the list as far as `through`; what came after stays. */
-	seeDecisions(project: StorageProject & { id: string }, task: ConversationTask, through: string): void {
+	private awayNow(project: StorageProject & { id: string }, task: ConversationTask) {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
-		const decision = ownDecisions(readLedger(dir)).find((each) => each.id === through);
-		if (decision && !decision.seen) appendLedger(dir, { type: "decisions-seen", at: new Date().toISOString(), through });
-		this.pushQuestions(project, task);
+		const records = readLedger(dir);
+		return { dir, records, ...awayEntries(records, this.shownDiscussions(task, dir, records).discussions) };
+	}
+
+	/** The whole list, newest first, whatever became of the conversation or the tasks. */
+	async awayList(project: StorageProject & { id: string }, task: ConversationTask): Promise<{ entries: HarnessAwayEntry[]; facts?: HarnessAwayFacts }> {
+		const { entries, records } = this.awayNow(project, task);
+		const since = lastUserWords(records);
+		const counted = since ? await this.deps.awayFacts?.({ projectId: project.id, taskId: task.id }, since) : undefined;
+		return { entries, ...(since && counted?.finished ? { facts: { since, ...counted } } : {}) };
+	}
+
+	/** The user saw these entries; what came since stays. An answer such news told of is seen with it. */
+	seeAway(project: StorageProject & { id: string }, task: ConversationTask, ids: readonly string[]): void {
+		const { dir, entries, covered } = this.awayNow(project, task);
+		const fresh = entries.filter((entry) => !entry.seen && ids.includes(entry.id)).flatMap((entry) => [entry.id, ...(covered.get(entry.id) ?? [])]);
+		if (fresh.length) appendLedger(dir, { type: "away-seen", at: new Date().toISOString(), ids: fresh });
+		this.pushAway(project, task);
+	}
+
+	/** Where the agent reported the entry; an answer leads to where its topic began. */
+	async locateAway(project: StorageProject & { id: string }, task: ConversationTask, id: string): Promise<{ entryId: string | null }> {
+		const { dir, records, entries } = this.awayNow(project, task);
+		const entry = entries.find((each) => each.id === id);
+		if (entry?.kind === "answer") return this.locateDiscussion(project, task, entry.topicId);
+		const record = records.find((each) => (each.type === "news-reported" || each.type === "decision-made") && each.id === id) as Extract<LedgerRecord, { type: "news-reported" | "decision-made" }> | undefined;
+		const file = record ? findHarnessSessionFile(dir, harnessSessionId(task.id, records)) : null;
+		return { entryId: record && file ? await storedOrigin(file, record) : null };
 	}
 
 	/**
@@ -3607,7 +3671,7 @@ export class HarnessConversations {
 		} finally {
 			this.undoing.delete(key);
 		}
-		this.pushQuestions(project, task);
+		this.pushAway(project, task);
 		return { asked: true };
 	}
 

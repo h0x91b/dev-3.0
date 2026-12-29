@@ -12,6 +12,8 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-29 — "While you were away": one tab of the question bar for news, late topic answers and a coordinator's own decisions. Rejected: a line of its own, three open lines, a number on the card. Record `while-you-were-away`.
+
 2026-12-29 — What an extension's button sends stands on the user's side of the chat under "Sent with ‹name›": the user acted, the words are not theirs. Rejected: a plain user row (hides whose words), a peer card (hides that the user pressed). Record `extension-buttons-answer-the-agent`.
 
 2026-12-29 — Session, Context and Topics each stand on either side of the chat, reorder and hide, one layout for all tasks, width per task. The tab row shows only Hide; the rest is its right-click menu. Rejected: `+` and Move buttons (the row changed height), a layout per task. `side-panel-tabs-on-both-sides`.
@@ -19,6 +21,8 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 2026-12-28 — Hiding the task dock hides it in that task only, shared by its chats and terminal; a task with no choice shows it. Record `task-dock-visibility-per-task`.
 
 2026-12-28 — A dev server's log comes to the front of the dock by itself in a dev3 Agent task, never opening a shut dock; Hide is per task and yields only to a failure; a dot on Output says a server runs or failed. Rejected: a strip under the chat, a pane beside it, a menu action alone. `dev-server-log-comes-forward-by-itself`.
+
+2026-12-28 — The QR window has two tabs once the mesh beta is open, "My machines" and "Browser"; not in Settings, not one page. A browser session opens it from "More". Record `mesh-window-and-command`.
 
 2026-12-25 — A subagent waiting for an account reads "Waiting for an account, not started", in amber, never as working. Record `subagents-say-when-they-wait-for-an-account`.
 
@@ -767,3 +771,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-29 — `<extension path>` in an agent's reply is a card with one secondary button to the ordinary consent dialog; dev3 writes all of it, the path stands in full. No button for the same code, someone else's code or a browser. Rejected: a tool that opens the dialog. `extension-card-in-agent-replies`.
 2026-12-29 — Folder picker: going to a folder (typed, pasted, crumb, place) selects it, and Enter in the path field never confirms; text typed but not opened turns Select off. Opened for an extension, its main area shows the extension as a card, a folder of several as a grid of cards with ordinary folders below, and the one button is `Review and install…`, before the unchanged consent. Nothing there looks like trust. Rejected: Enter confirms the open folder (a double Enter would choose), a badge in the file list, list with details, store rows with a button each.
 2026-12-29 — Built-in agent = Bobr; "Bobr, dev3's built-in agent" wherever the name stands alone, a second line in the agent picker. Its name is accent-coloured there and its Settings card accent-tinted, so it stands out a little from the terminal agents. Rejected: a badge. Record `built-in-agent-is-called-bobr`.
+2026-12-29 — One conversation has no tab row; a chat that took over from a terminal agent gets the header's New terminal, like a task born on Bobr. Rejected: a lone tab kept for resuming the old terminal. `no-tab-row-for-one-chat`.

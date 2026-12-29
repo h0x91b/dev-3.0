@@ -11,10 +11,12 @@ name: Release build (Windows)
 # can download beats a signed one that does not exist.
 # See decisions/2026/08/14/windows-zip-on-the-release-page.md.
 #
-# TWO FILES ARE PUBLISHED, and they are not interchangeable:
+# THREE FILES ARE PUBLISHED, and they are not interchangeable:
 #   `<channel>-win-<arch>-<app>.tar.zst`  the in-app updater's download. Windows tar.exe cannot
 #                                        read zstd, so a human cannot open it.
-#   `<channel>-win-<arch>-<app>.zip`      the first install. The tree the launch proof below
+#   `dev3-setup.exe`, `dev3-canary-setup.exe`  the first install for most people, from the same tree
+#                                        as the zip: decisions/2026/12/29/windows-one-file-installer.md.
+#   `<channel>-win-<arch>-<app>.zip`      the same app without an installation. The tree the launch proof below
 #                                        actually spawned, zipped, so Explorer extracts it with
 #                                        nothing installed.
 #
@@ -58,8 +60,8 @@ jobs:
     # compressing a ~400 MB tree down to a 121 MB zip and uploading that. Both numbers are
     # measured on windows-latest (run 31799430704: `Staged stable-win-x64-dev-3.0.zip (121.0 MB)`,
     # 15s of zipping) — do not quote 400 MB for anything downloaded, only for the tree on disk.
-    # Same 35 as the proof job it mirrors.
-    timeout-minutes: 35
+    # The installer adds packing and its own proof, about 10 minutes.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
         with:
@@ -138,6 +140,11 @@ jobs:
           echo "=== ./artifacts/ ==="
           ls -lhR ./artifacts/ 2>/dev/null || echo "(empty)"
 
+      # The sidecar as it ships, on a private DHT of this runner.
+      - name: Prove the mesh sidecar
+        if: inputs.channel == 'canary'
+        run: bun scripts/smoke-mesh.ts
+
       # THE STEP THAT MAKES THIS PUBLISHABLE AT ALL, and it has no `continue-on-error`.
       # It extracts the very archive published below, launches the desktop executable, waits for
       # the ready marker and proves the whole process tree dies. A Windows build that never
@@ -198,6 +205,22 @@ jobs:
         shell: bash
         timeout-minutes: 15
         run: bun scripts/verify-packaged-harness.ts artifacts-win-${{ inputs.arch }}
+
+      # The very file that is published. Last, because it installs and removes half a gigabyte several times in the
+      # real user profile, and the proof above should run on a quiet machine.
+      - name: Install, start, replace and uninstall the installer
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          SETUP=$(ls ./artifacts-win-${{ inputs.arch }}/*-setup.exe)
+          bun scripts/verify-windows-installer.ts "$SETUP" "$(dirname "$(dirname "$(ls ./windows-app-unpacked/*/bin/launcher.exe)")")" ${{ inputs.channel }}
+
+      - name: Upload pictures of the installer
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-installer-proof-${{ inputs.channel }}-${{ inputs.arch }}
+          path: artifacts/windows-installer/
 
       - name: Upload artifacts for release job
         uses: actions/upload-artifact@v5

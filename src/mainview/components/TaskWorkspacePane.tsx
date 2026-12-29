@@ -114,7 +114,7 @@ function TaskWorkspacePane({
 	// remount because that would mutate user-owned tmux state.
 	// A dev3 task has no terminal: its agent runs inside dev3.
 	const standalone = isDev3Variant(task);
-	const { chats, chat, primary: chatPrimary, terminal, reopened } = useWorkspaceChats(task);
+	const { chats, chat, primary: chatPrimary, terminal } = useWorkspaceChats(task);
 	// Asleep, a task dev3 leads shows its chat, which wakes it; one a terminal agent leads shows the terminal's wake screen.
 	const asleep = task?.hibernated === true;
 	const tabbed = !!chats?.length && !!task && (!asleep || !!chatPrimary) && !task.preparing && !task.shuttingDown && ACTIVE_STATUSES.includes(task.status);
@@ -128,6 +128,7 @@ function TaskWorkspacePane({
 	const explorer = useFileExplorerPrefs();
 	const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
 	const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
+	const [tabsShown, setTabsShown] = useState(false);
 	const explorerEnabled = !immersive && !isNarrow && !!task?.worktreePath;
 	// A dev3 task draws it beside its conversation only, not beside the preparing view or a joined terminal.
 	const explorerPinned = explorerEnabled && explorer.mode === "pinned" && (!standalone || (!joined.selected && !task?.preparing));
@@ -182,7 +183,7 @@ function TaskWorkspacePane({
 	}, [inlineDiffRequest, harness]);
 
 	const panel = (id?: string) => {
-		if (!tabbed && !joined.shown) return {};
+		if ((!tabbed && !joined.shown) || !tabsShown) return {};
 		const tab = agentTabId(taskId, id);
 		return { role: "tabpanel", id: `${tab}-panel`, "aria-labelledby": tab };
 	};
@@ -205,7 +206,7 @@ function TaskWorkspacePane({
 						chatId={standalone ? (joined.selected ? null : DEV3_CONVERSATION_TAB) : (selected?.id ?? null)}
 						primary={secondary}
 						ended={!!secondary && terminal === "ended"}
-						reopened={!!secondary && reopened}
+						onShown={setTabsShown}
 						dispatch={dispatch}
 						onToolbarSlot={setToolbarSlot}
 						onActiveWindow={setActiveWindowId}
@@ -311,7 +312,6 @@ function TaskWorkspacePane({
 									hideInfoPanel
 									background={!!selected}
 									secondary={!!secondary}
-									reopened={reopened}
 									workspaceTabs={tabbed}
 									toolbarSlot={toolbarSlot}
 									activeWindowId={activeWindowId}

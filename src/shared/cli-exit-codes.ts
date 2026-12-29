@@ -66,6 +66,8 @@ export const CLI_EXIT_CODE_GLOBAL_SETTING_FORBIDDEN = 62;
 export const CLI_EXIT_CODE_COMPLETION_TOO_EARLY = 63;
 export const CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED = 64;
 export const CLI_EXIT_CODE_GITHUB_NO_ACCESS = 65;
+export const CLI_EXIT_CODE_MESH_USER_ONLY = 66;
+export const CLI_EXIT_CODE_MESH_UNAVAILABLE = 67;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -458,5 +460,17 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_GITHUB_NO_ACCESS,
 		description:
 			"A GitHub account lacks access to the repository. `dev3 pr watch`: no account the app may read with can see it, so NOTHING was subscribed. `dev3 pr create` and `dev3 pr auto-merge`: the account `gh` acts as cannot see the repository or may not write to it; for `create` the branch is already pushed, but no pull request was opened. The message names the account by login. dev3 tries the other signed-in accounts for reading only. Distinct from exit 38 (no such pull request) because retrying cannot help: sign in or choose another account.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_MESH_USER_ONLY",
+		code: CLI_EXIT_CODE_MESH_USER_ONLY,
+		description:
+			"A `dev3 mesh` command that changes the group, shows its secret or sends a text ran inside a task or without a terminal. Only the user may do that, so **nothing** changed. Ask them to run it in a terminal outside any task, or to use the window behind the QR icon. Distinct from exit 1 so an agent stops instead of retrying.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_MESH_UNAVAILABLE",
+		code: CLI_EXIT_CODE_MESH_UNAVAILABLE,
+		description:
+			"`dev3 mesh` cannot work in this dev3: the closed beta is not unlocked, or this build does not contain it. **Nothing** was started or changed. Distinct from exit 1 because retrying cannot help.",
 	},
 ] as const;

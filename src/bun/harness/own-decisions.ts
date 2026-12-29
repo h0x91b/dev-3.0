@@ -3,11 +3,8 @@
  * and the task they were about, so nothing here looks at the current conversation alone.
  * decisions/2026/12/27/human-attention-is-the-scarcest-resource.md
  */
-import type { HarnessOwnDecision, HarnessOwnDecisions } from "../../shared/harness-conversation";
+import type { HarnessOwnDecision } from "../../shared/harness-conversation";
 import type { LedgerRecord } from "./ledger";
-
-/** Sent with every view; the rest of a longer list is in the history. */
-const MAX_PUSHED = 30;
 
 const states = new WeakMap<readonly LedgerRecord[], readonly HarnessOwnDecision[]>();
 
@@ -30,14 +27,6 @@ export function ownDecisions(records: readonly LedgerRecord[]): readonly Harness
 	}
 	states.set(records, list);
 	return list;
-}
-
-/** For every view; nothing at all for a chat that never settled anything. */
-export function decisionsView(records: readonly LedgerRecord[]): { decided?: HarnessOwnDecisions } {
-	const all = ownDecisions(records);
-	if (!all.length) return {};
-	const unseen = all.filter((each) => !each.seen);
-	return { decided: { unseen: unseen.slice(-MAX_PUSHED).reverse(), unseenCount: unseen.length, total: all.length, undoAsked: all.filter((each) => each.undoAskedAt).length } };
 }
 
 const flat = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();

@@ -425,6 +425,12 @@ zip -r my-extension.zip my-extension -x '*/node_modules/*' '*/.git/*'
 
 - Settings → Extensions → **Third-party extensions** off turns every extension off immediately.
 - The crash screen and the "board failed to load" screen offer **Restart with extensions off**.
+- View → **Reload with Extensions Off** works when the window is frozen or blank: it turns every extension off and opens a
+  fresh window in place of the old one. In a browser, open dev3 with `?extensions=off` in the address: they stay off in that tab.
+- An extension that froze the window (an endless loop while it loads, starts, draws or runs a command) is left off in the
+  next window or launch, and its row in Settings → Extensions says so. Switch it off and on to try it again; changed code gets
+  a new chance by itself. A loop in your own event handler or timer is not recognised: there, use the menu item.
+- An extension whose `index.js` or `apply()` does not finish within 30 s is given up, and the others load.
 - Launching dev3 with `DEV3_EXTENSIONS=off` in the environment keeps them off for that launch.
 - A view that throws while rendering falls back to Kanban on its own; your view choice is kept.
 - A view whose extension failed to load also falls back to Kanban, with a notice naming the extension; the reason
@@ -432,7 +438,7 @@ zip -r my-extension.zip my-extension -x '*/node_modules/*' '*/.git/*'
 - A plugin whose `apply()` throws after the extension has loaded (with `inject: ["board", …]` it starts only once
   a board opens) marks the extension **Failed to load** too, logs `[extensions] <id> failed to start: …` and
   shows the same notice.
-- A conversation renderer that throws or crashes falls back to dev3's own code block or tool card; a crashed panel
+- A conversation renderer that throws, crashes or returns a promise falls back to dev3's own code block or tool card; a crashed panel
   closes its tab.
 - Every failure of an extension — load, start, a view's render crash, a callback that throws (a command's `when` or
   `run`, a conversation renderer's `render` included), an id dev3 refuses

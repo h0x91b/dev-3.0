@@ -8,6 +8,7 @@
 import { CANARY_PLATFORMS } from "./canary-publish";
 import { coreVersion, type UpdateChannel } from "./update-channel";
 import { isNewerVersion } from "./version";
+import { windowsInstallerName } from "./windows-names";
 
 export const APP_NAME = "dev-3.0";
 
@@ -50,7 +51,7 @@ export function releaseFiles(channel: UpdateChannel): PlatformFiles[] {
 					? [`${prefix}-${APP_NAME}.dmg`, cli]
 					: os === "linux"
 						? [`${prefix}-${app}Setup.tar.gz`, cli]
-						: [`${prefix}-${app}.zip`],
+						: [windowsInstallerName(channel), `${prefix}-${app}.zip`],
 		};
 	});
 }

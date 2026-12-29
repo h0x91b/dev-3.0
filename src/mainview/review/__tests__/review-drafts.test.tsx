@@ -26,7 +26,11 @@ beforeEach(() => {
 	HTMLElement.prototype.setPointerCapture = () => {};
 	disk = new UnsentTextStore(mkdtempSync(join(tmpdir(), "review-drafts-")));
 	request.listUnsentText.mockImplementation(async () => ({ entries: disk.list() }));
-	request.saveUnsentText.mockImplementation(async (params: Parameters<UnsentTextStore["save"]>[0]) => disk.save(params));
+	request.saveUnsentText.mockImplementation(async (params: Parameters<UnsentTextStore["save"]>[0]) => {
+		const saved = disk.save(params);
+		await disk.written(params.key);
+		return saved;
+	});
 	request.addReviewComment.mockReset();
 });
 

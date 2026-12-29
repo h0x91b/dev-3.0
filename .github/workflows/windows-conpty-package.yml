@@ -547,6 +547,27 @@ jobs:
           DEV3_WINDOWS_ARTIFACT_RETENTION_DAYS: "30"
         run: bun scripts/windows-download-summary.ts
 
+      # The installer people download, packed from the tree launched above. The build jobs of a release and of
+      # a Canary prove the very file they publish, so those two callers skip it here.
+      - name: Build the one-file installer
+        if: github.workflow != 'Release' && github.workflow != 'Canary publish'
+        run: bun scripts/windows-installer/build.ts windows-app-unpacked/dev-3.0-canary canary installer
+
+      - name: Install, start, replace and uninstall it
+        if: github.workflow != 'Release' && github.workflow != 'Canary publish'
+        timeout-minutes: 15
+        run: bun scripts/verify-windows-installer.ts installer/dev3-canary-setup.exe windows-app-unpacked/dev-3.0-canary canary
+
+      - name: Upload the installer and pictures of its windows
+        if: always() && github.workflow != 'Release' && github.workflow != 'Canary publish'
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-installer
+          path: |
+            installer/
+            artifacts/windows-installer/
+          retention-days: 30
+
   # The REAL dev3 macOS and Linux packages. Synthesized bundle trees in vitest
   # cannot prove a package ships a launchable host, so this builds the actual
   # package, lets postBuild assemble + stage + drive the detached host with no

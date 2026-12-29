@@ -43,6 +43,9 @@ describe("sign-cli-binaries.sh", () => {
 		mkdirSync(binDir, { recursive: true });
 
 		writeFileSync(join(distDir, "dev3"), "fake");
+		mkdirSync(join(distDir, "mesh/addons"), { recursive: true });
+		writeFileSync(join(distDir, "mesh/bare"), "fake");
+		writeFileSync(join(distDir, "mesh/addons/udx-native.bare"), "fake");
 
 		writeExecutable(join(binDir, "uname"), "#!/bin/bash\necho Darwin\n");
 		writeExecutable(
@@ -70,6 +73,9 @@ exit 0
 		expect(log).toContain(
 			'--force --verbose --timestamp --sign Developer ID Application: Example Corp (TEAMID) --options runtime --entitlements scripts/cli-entitlements.plist dist/dev3',
 		);
+		// The mesh sidecar loads only addons of its own team, and is V8: unsigned addons or no JIT kill it at its start.
+		expect(log).toContain("--options runtime dist/mesh/addons/udx-native.bare");
+		expect(log).toContain("--options runtime --entitlements scripts/cli-entitlements.plist dist/mesh/bare");
 		// Ad-hoc fallback must NOT be used when a Developer ID is present.
 		expect(log).not.toContain("--sign - dist/dev3");
 	});

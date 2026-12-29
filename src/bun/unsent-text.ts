@@ -1,10 +1,12 @@
 /**
  * The files behind `shared/unsent-text.ts`: `~/.dev3.0/unsent-text/<task id>/<hash of the key>.json`, readable by the
- * user only. Nothing here logs a value. Writes are synchronous, so an answered save is on disk whatever kills dev3 next.
+ * user only. Nothing here logs a value. A change counts at once and is written off the main thread: answer a save only
+ * once it is `written`, so that whatever kills dev3 next, an answered save is on disk.
  */
-import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
 import { join } from "node:path";
+import { UnsentTextWriter } from "./unsent-text-writer";
 import { parseUnsentKey, type StoredAttachments, type UnsentEntry, type UnsentKey, type UnsentSave, type UnsentSaved, type UnsentSend } from "../shared/unsent-text";
 
 /** Far above any message; a page may not fill the disk through one box. */
@@ -23,6 +25,7 @@ interface Slot { version: 1; key: UnsentKey; rev: number; at: number; by: string
 type Message = { text?: unknown; copies?: unknown } & Partial<StoredAttachments>;
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+const fileOf = (key: UnsentKey) => `${sha(key)}.json`;
 const isBlobId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{64}$/.test(id);
 
 function blobsIn(value: unknown, found = new Set<string>()): Set<string> {
@@ -69,6 +72,7 @@ function cut(value: unknown, sent: Sent, words?: string): unknown {
 
 export class UnsentTextStore {
 	private readonly gone = new Map<string, number>();
+	private readonly files = new UnsentTextWriter();
 
 	constructor(private readonly root: string, private readonly now: () => number = Date.now) {}
 
@@ -79,21 +83,19 @@ export class UnsentTextStore {
 		return join(this.root, owner);
 	}
 
-	private write(dir: string, name: string, content: string): void {
-		mkdirSync(dir, { recursive: true, mode: 0o700 });
-		const temp = join(dir, `${name}.${randomUUID()}.tmp`);
-		try {
-			writeFileSync(temp, content, { mode: 0o600 });
-			renameSync(temp, join(dir, name));
-		} catch (error) {
-			rmSync(temp, { force: true });
-			throw error;
-		}
+	/** Resolves once this box, or the attachment `blobId` of it, is on disk as this process knows it; rejects when it could not be written. */
+	written(key: UnsentKey, blobId?: string): Promise<void> {
+		return this.files.landed(this.dir(key), blobId === undefined ? fileOf(key) : `${blobId}.blob`);
 	}
 
-	private readFile(path: string): Slot | null {
+	/** dev3 ends now: what is not on disk yet is written on the spot. */
+	flushSync(): void {
+		this.files.flushSync();
+	}
+
+	private readSlot(dir: string, name: string): Slot | null {
 		try {
-			const slot = JSON.parse(readFileSync(path, "utf8")) as Slot;
+			const slot = JSON.parse(this.files.read(dir, name) ?? "null") as Slot | null;
 			return slot?.version === 1 && typeof slot.key === "string" ? { ...slot, sent: Array.isArray(slot.sent) ? slot.sent : [] } : null;
 		} catch {
 			return null;
@@ -101,33 +103,24 @@ export class UnsentTextStore {
 	}
 
 	private read(key: UnsentKey): Slot {
-		return this.readFile(join(this.dir(key), `${sha(key)}.json`)) ?? { version: 1, key, rev: 0, at: 0, by: "", value: null, sent: [] };
+		return this.readSlot(this.dir(key), fileOf(key)) ?? { version: 1, key, rev: 0, at: 0, by: "", value: null, sent: [] };
 	}
 
 	/** Writes the slot, or removes the file of one with nothing to remember, then the attachments nothing names any more. */
 	private put(before: Slot, next: Omit<Slot, "rev">): number {
 		const dir = this.dir(next.key);
 		const rev = Math.max(this.now(), before.rev + 1);
-		if (next.value === null && next.sent.length === 0) rmSync(join(dir, `${sha(next.key)}.json`), { force: true });
-		else this.write(dir, `${sha(next.key)}.json`, JSON.stringify({ ...next, rev }));
+		this.files.put(dir, fileOf(next.key), next.value === null && next.sent.length === 0 ? null : JSON.stringify({ ...next, rev }));
 		const dropped = [...blobsIn(before.value)];
 		if (dropped.length) {
 			const used = new Set(this.slotsOf(dir).flatMap((slot) => [...blobsIn(slot.value)]));
-			for (const id of dropped) if (!used.has(id)) rmSync(join(dir, `${id}.blob`), { force: true });
+			for (const id of dropped) if (!used.has(id)) this.files.put(dir, `${id}.blob`, null);
 		}
 		return rev;
 	}
 
-	private names(dir: string): string[] {
-		try {
-			return readdirSync(dir);
-		} catch {
-			return [];
-		}
-	}
-
 	private slotsOf(dir: string): Slot[] {
-		return this.names(dir).filter((name) => name.endsWith(".json")).flatMap((name) => this.readFile(join(dir, name)) ?? []);
+		return this.files.names(dir).filter((name) => name.endsWith(".json")).flatMap((name) => this.readSlot(dir, name) ?? []);
 	}
 
 	/** Every box with text in it. `isOpen`: whether the page that wrote it is alive. */
@@ -175,7 +168,7 @@ export class UnsentTextStore {
 		// Another window wrote this since the sender last saw the box, and it is more than a copy of what was sent: it stays
 		// whole. No push: under the sender's id it would hand over the revision without the text.
 		if (theirs && value !== null) {
-			this.write(this.dir(send.key), `${sha(send.key)}.json`, JSON.stringify({ ...before, sent: sends }));
+			this.files.put(this.dir(send.key), fileOf(send.key), JSON.stringify({ ...before, sent: sends }));
 			return null;
 		}
 		const rev = this.put(before, { version: 1, key: send.key, at: before.at, by: before.by, value, sent: sends });
@@ -186,21 +179,16 @@ export class UnsentTextStore {
 		if (data.length > MAX_BLOB_CHARS) throw new Error("This attachment is too big to keep");
 		const id = sha(data);
 		const dir = this.dir(key);
-		if (!this.isGone(parseUnsentKey(key).owner) && !this.has(dir, id)) this.write(dir, `${id}.blob`, data);
+		if (!this.isGone(parseUnsentKey(key).owner) && !this.has(dir, id)) this.files.put(dir, `${id}.blob`, data);
 		return id;
 	}
 
 	readBlob(key: UnsentKey, id: string): string | null {
-		if (!isBlobId(id)) return null;
-		try {
-			return readFileSync(join(this.dir(key), `${id}.blob`), "utf8");
-		} catch {
-			return null;
-		}
+		return isBlobId(id) ? this.files.read(this.dir(key), `${id}.blob`) : null;
 	}
 
 	private has(dir: string, id: string): boolean {
-		return !!statSync(join(dir, `${id}.blob`), { throwIfNoEntry: false });
+		return this.files.has(dir, `${id}.blob`);
 	}
 
 	/** The task closed or was deleted: everything typed in it goes. False when there was nothing. */
@@ -208,8 +196,8 @@ export class UnsentTextStore {
 		if (!/^[A-Za-z0-9-]{1,80}$/.test(owner)) return false;
 		this.gone.set(owner, this.now());
 		const dir = join(this.root, owner);
-		if (!statSync(dir, { throwIfNoEntry: false })) return false;
-		rmSync(dir, { recursive: true, force: true });
+		if (!this.owners().includes(owner)) return false;
+		this.files.wipe(dir);
 		return true;
 	}
 
@@ -223,7 +211,7 @@ export class UnsentTextStore {
 
 	/** The tasks with something kept, and the New Task form. */
 	owners(): string[] {
-		return this.names(this.root).filter((name) => /^[A-Za-z0-9-]{1,80}$/.test(name));
+		return this.files.foldersIn(this.root, (name) => /^[A-Za-z0-9-]{1,80}$/.test(name));
 	}
 
 	/** At a start: what a crash left half done, and slots that only remember a send. */
@@ -231,14 +219,14 @@ export class UnsentTextStore {
 		for (const owner of this.owners()) {
 			const dir = join(this.root, owner);
 			const used = new Set(this.slotsOf(dir).flatMap((slot) => [...blobsIn(slot.value)]));
-			for (const name of this.names(dir)) {
+			for (const name of this.files.names(dir)) {
 				const path = join(dir, name);
 				const stat = statSync(path, { throwIfNoEntry: false });
 				if (!stat || this.now() - stat.mtimeMs < SWEEP_AGE_MS) continue;
-				const idle = name.endsWith(".tmp") || (name.endsWith(".blob") && !used.has(name.slice(0, -5))) || (name.endsWith(".json") && this.readFile(path)?.value === null);
-				if (idle) rmSync(path, { force: true });
+				const idle = name.endsWith(".tmp") || (name.endsWith(".blob") && !used.has(name.slice(0, -5))) || (name.endsWith(".json") && this.readSlot(dir, name)?.value === null);
+				if (idle) this.files.put(dir, name, null);
 			}
-			if (this.names(dir).length === 0) rmSync(dir, { recursive: true, force: true });
+			if (this.files.names(dir).length === 0) this.files.wipe(dir);
 		}
 	}
 }

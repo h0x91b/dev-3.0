@@ -92,6 +92,14 @@ export function saveWindowStates(states: WindowState[], path: string = STATE_PAT
 	}
 }
 
+/**
+ * Whether a person could use a window of this size. Windows reports a minimised
+ * window as about 160x28 at -32000, and one opened that small has no room for a page.
+ */
+export function isUsableFrame(frame: Rect): boolean {
+	return frame.width >= 320 && frame.height >= 200;
+}
+
 /** Find the display whose bounds contain the frame's center point, or null. */
 export function displayContaining(frame: Rect, displays: DisplayLike[]): DisplayLike | null {
 	const cx = frame.x + frame.width / 2;
@@ -220,11 +228,14 @@ export function globalFrameToNative(target: Rect, currentNativeFrame: Rect, disp
  * Resolve a restorable frame for the saved state against the *current* displays.
  * Returns null when the saved screen is gone (e.g. laptop undocked) so the caller
  * can fall back to the default centered placement instead of pushing the window
- * off-screen.
+ * off-screen. On Windows also null for a size no window can live in: older
+ * versions saved the frame of a minimised window
+ * (decisions/2026/12/29/windows-minimised-frame-is-not-a-size.md).
  */
 export function resolveRestoreFrame(
 	state: WindowState,
 	displays: DisplayLike[],
+	platform: NodeJS.Platform = process.platform,
 ): { frame: Rect; fullscreen: boolean } | null {
 	const disp =
 		displays.find((d) => d.id === state.displayId) ??
@@ -233,5 +244,7 @@ export function resolveRestoreFrame(
 
 	// Clamp the saved frame inside the display so it stays fully visible even if
 	// the display resolution changed since the state was written.
-	return { frame: clampFrameToDisplay(state.frame, disp.bounds), fullscreen: state.fullscreen };
+	const frame = clampFrameToDisplay(state.frame, disp.bounds);
+	if (platform === "win32" && !isUsableFrame(frame)) return null;
+	return { frame, fullscreen: state.fullscreen };
 }

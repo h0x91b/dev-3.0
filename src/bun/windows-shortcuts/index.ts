@@ -8,7 +8,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
-import { planShortcuts, shortcutFileName, type ShortcutSite, type ShortcutSlot, type ShortcutState } from "./shortcut-plan";
+import { formerWindowsDisplayName, windowsDisplayName } from "../../shared/windows-names";
+import { planShortcuts, type ShortcutSite, type ShortcutSlot, type ShortcutState } from "./shortcut-plan";
 import { powershellShortcutSurface, type WindowsShortcutSurface } from "./powershell-surface";
 
 const log = createLogger("windows-shortcuts");
@@ -58,7 +59,6 @@ function programsFallback(): string | null {
 }
 
 export interface EnsureShortcutsOptions {
-	appName: string;
 	identifier: string;
 	channel: string;
 	surface?: WindowsShortcutSurface;
@@ -75,7 +75,6 @@ export function ensureWindowsShortcuts(options: EnsureShortcutsOptions): void {
 			return;
 		}
 
-		const fileName = shortcutFileName(options.appName, options.channel);
 		const directories: Record<ShortcutSlot, string | null> = {
 			desktop: surface.knownFolder("DesktopDirectory") ?? desktopFallback(),
 			startMenu: surface.knownFolder("Programs") ?? programsFallback(),
@@ -88,8 +87,14 @@ export function ensureWindowsShortcuts(options: EnsureShortcutsOptions): void {
 				log.warn("Could not resolve a Windows folder for the shortcut", { slot });
 				continue;
 			}
-			const path = join(dir, fileName);
-			sites.push({ slot, path, existingTarget: surface.readShortcutTarget(path) });
+			const path = join(dir, `${windowsDisplayName(options.channel)}.lnk`);
+			const formerPath = join(dir, `${formerWindowsDisplayName(options.channel)}.lnk`);
+			sites.push({
+				slot,
+				path,
+				existingTarget: surface.readShortcutTarget(path),
+				former: { path: formerPath, target: surface.readShortcutTarget(formerPath) },
+			});
 		}
 
 		const state = readState();
@@ -101,7 +106,7 @@ export function ensureWindowsShortcuts(options: EnsureShortcutsOptions): void {
 				log.info("Leaving a shortcut alone", { slot: action.slot, path: action.path, reason: action.reason });
 				continue;
 			}
-			const written = surface.writeShortcut({
+			const written = action.kind === "adopt" || surface.writeShortcut({
 				lnkPath: action.path,
 				target: launcherPath,
 				workingDir: dirname(launcherPath),
@@ -111,7 +116,9 @@ export function ensureWindowsShortcuts(options: EnsureShortcutsOptions): void {
 				log.warn("Could not write the shortcut", { slot: action.slot, path: action.path, kind: action.kind });
 				continue;
 			}
-			log.info("Wrote a Windows shortcut", { slot: action.slot, path: action.path, kind: action.kind, reason: action.reason });
+			const former = join(dirname(action.path), `${formerWindowsDisplayName(options.channel)}.lnk`);
+			if (action.kind === "rename" && !surface.removeShortcut(former)) log.warn("Could not remove the former shortcut", { path: former });
+			log.info("Recorded a Windows shortcut", { slot: action.slot, path: action.path, kind: action.kind, reason: action.reason });
 			state[action.slot] = { path: action.path, target: launcherPath };
 			changed = true;
 		}

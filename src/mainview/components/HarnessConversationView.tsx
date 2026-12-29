@@ -29,7 +29,7 @@ import { registerCardReveal, useSeenCards, useWaitingCards } from "../harness/wa
 import { useWaitingCardReveal } from "../harness/useWaitingCardReveal";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, taskApprovalDecision, DECIDED_TAB, HELD_TAB, type DockedAside, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, taskApprovalDecision, AWAY_TAB, HELD_TAB, type DockedAside, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { useRestartWait } from "../hooks/useRestartWait";
@@ -77,10 +77,11 @@ import { DiscussionTrace, flat, ThreadLine, useDiscussions } from "../harness/Di
 import { openTopic, registerTopicReveal, useCoordinatorQuestions } from "../harness/topic-store";
 import { OpenableTopics, RecordedAnswerNote } from "../harness/RecordedAnswerNote";
 import { forUser } from "../harness/decision-count";
-import { DecidedCard } from "../harness/OwnDecisions";
+import { useAwayTab } from "../harness/away";
+import { AwayCard, awayLine } from "../harness/AwayList";
 import { AnsweredBy } from "../harness/QuestionHolder";
 import { questionTopicKey } from "../harness/topics";
-import { TopicsWaiting } from "../harness/TopicsWaiting";
+import { TopicsWaiting, useTopicsWaiting } from "../harness/TopicsWaiting";
 import { CHAT_STRIP_CLEARANCE } from "./task-info-panel/TaskCompletionStrip";
 import { useTaskStripOffer } from "../completion-offers";
 import { rowsOf } from "../harness/chat-window-view";
@@ -1161,16 +1162,16 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		if (!chatSession) return;
 		await paging.nav.reveal({ sessionId: chatSession, entryId: anchor.entryId }, { target: () => { const stream = view.current?.stream(); return (stream && anchorRanges(anchor, stream)[0]) ?? null; } });
 	}, [chatSession, paging.nav]);
-	// The Topics tab scrolls this chat to where a topic began, and marks the message for a moment.
+	// The Topics tab and "While you were away" scroll this chat to where a matter began, and mark the message for a moment.
 	useEffect(() => {
-		if (!topics || !chatSession) return;
+		if (!chatSession) return;
 		return registerTopicReveal(taskId, async (entryId) => {
 			if ((await paging.nav.reveal({ sessionId: chatSession, entryId })) !== "shown") return false;
 			const stream = view.current?.stream();
 			for (const row of stream ? rowsOf(stream, entryId) : []) markJumped(row);
 			return true;
 		});
-	}, [topics, taskId, chatSession, paging.nav]);
+	}, [taskId, chatSession, paging.nav]);
 	const settleView = useCallback(() => rest(false), [rest]);
 	const discussions = useDiscussions({
 		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, offer: offered, hold, reload, composerInput,
@@ -1179,6 +1180,8 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		loaded: state.status === "ready",
 		settle: settleView, reveal: revealAnchor, announce: setAnnouncement,
 	});
+	const awayTab = useAwayTab({ projectId, taskId, away: state.status === "ready" ? state.conversation.away : undefined, ready: state.status === "ready", onScreen: shown !== false });
+	const waitingTopics = useTopicsWaiting(taskId);
 	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput, onDiscuss: discussions.start, discussSending: discussions.sending });
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
 	const earlierPrompts = state.status === "ready" ? state.conversation.earlierPrompts : undefined;
@@ -1627,8 +1630,16 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		})),
 	];
 	const heldQuestions = docksQuestions ? openQuestions.filter((question) => question.coordinator) : [];
-	const aside: DockedAside | null = !readOnly && listed?.decided?.unseen.length
-		? { key: DECIDED_TAB, label: t("harness.decidedCount", { count: String(listed.decided.unseenCount) }), card: <DecidedCard decided={listed.decided} projectId={projectId} taskId={taskId} /> }
+	const topicsWait = topics && !readOnly && !docksQuestions ? waitingTopics : 0;
+	const aside: DockedAside | null = !readOnly && (awayTab.count > 0 || awayTab.opened)
+		? {
+			key: AWAY_TAB,
+			label: awayTab.count > 0 ? t("away.count", { count: String(awayTab.count) }) : t("away.title"),
+			count: awayTab.count,
+			...(awayTab.unseen[0] ? { beside: visibleApprovalText(awayLine(awayTab.unseen[0])) } : {}),
+			onOpen: awayTab.onOpen,
+			card: <AwayCard opened={awayTab.opened ?? { fresh: awayTab.unseen, all: null }} projectId={projectId} taskId={taskId} topics={topics} />,
+		}
 		: heldQuestions.length
 			? {
 				key: HELD_TAB,
@@ -1812,13 +1823,13 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			</p>
 			<div className="harness-chat-view relative min-h-0 flex-1">
 				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onKeyDown={onKeyDown} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+					<ReplyChatContext.Provider value={replyChat}>
 					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
 					<StepChoicesContext.Provider value={stepChoicesValue}>
 					<StoryPlaceContext.Provider value={storyPlace}>
 					<AnswerActionsContext.Provider value={answerActions}>
-					<ReplyChatContext.Provider value={replyChat}>
 					<OpenableTopics.Provider value={(topics && state.status === "ready" && state.conversation.discussions) || NO_DISCUSSIONS}>
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
@@ -1905,7 +1916,6 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 						</>
 					)}
 					</OpenableTopics.Provider>
-					</ReplyChatContext.Provider>
 					</AnswerActionsContext.Provider>
 					</StoryPlaceContext.Provider>
 					</StepChoicesContext.Provider>
@@ -1914,6 +1924,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 					</RestartedSubagentsContext.Provider>
 					<div ref={floorRef} aria-hidden className="pointer-events-none invisible absolute start-0 top-0 w-px" data-testid="harness-scroll-floor" />
 					{discussions.layer}
+					</ReplyChatContext.Provider>
 					{replyComments.menu}
 				</div>
 				<ChatSearch projectId={projectId} taskId={taskId} viewRef={viewRef} clickedInside={clickedInside} scrollRef={scrollRef} revision={stored?.[stored.length - 1]?.id ?? ""} nav={paging.nav} openRef={openSearch} />
@@ -1921,12 +1932,12 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				<div className={`${HARNESS_COLUMN} pointer-events-none absolute inset-x-0 bottom-0 z-[5]`}>{completion}</div>
 			</div>
 			{replyComments.dock}
-			{topics && !readOnly && <TopicsWaiting taskId={taskId} asks={!docksQuestions} />}
 			<DecisionDock
 				taskId={taskId}
 				decisions={decisions}
 				away={awayCards.length > 0 ? { count: awayCards.length, urgent: awayCards[0].kind === "permission", line: <WaitingLine key="away" cards={awayCards} newest={newestCard} projectId={projectId} taskId={taskId} onShow={showWaitingCard} onGone={focusComposer} /> } : null}
 				aside={aside}
+				lead={topicsWait > 0 && <TopicsWaiting taskId={taskId} count={topicsWait} />}
 				onEmpty={focusComposer}
 			/>
 			{/* Between what waits for the user and what merely runs. */}

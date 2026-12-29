@@ -14,7 +14,7 @@ import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import type { SlotEntry } from "../plugins/slot-registry";
 import { frozenCopy, NEVER_RENDERED_TOOLS, type HarnessActions, type HarnessToolCall, type HarnessToolRendererDef } from "./public";
-import { getHarnessToolRenderersRegistry, reportItemThrow } from "./registry";
+import { drawItem, getHarnessToolRenderersRegistry } from "./registry";
 import { useChatActions } from "./reply";
 
 const SLOT = "harnessToolRenderers";
@@ -55,18 +55,12 @@ function ChainStep({ entry, ...props }: ChainProps & { entry: SlotEntry<HarnessT
 	const { from, call } = props;
 	const { actions, pressed } = useChatActions(entry.def.id);
 	const next = () => <ToolChain {...props} from={from + 1} />;
-	let drawn: unknown;
-	try {
-		drawn = entry.def.render(Object.freeze({ ...call, ...actions }), next);
-	} catch (err) {
-		reportItemThrow(SLOT, entry.def, "render() threw", err);
-		return next();
-	}
-	if (drawn === null || drawn === undefined || drawn === false) return next();
+	const drawn = drawItem(SLOT, entry.def, () => entry.def.render(Object.freeze({ ...call, ...actions }), next));
+	if (drawn === null) return next();
 	return (
-		<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${call.state}`} fallback={next}>
+		<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${call.state}`} fallback={next} pending={next}>
 			<CordisContext.Provider value={entry.ctx}>
-				<div data-harness-tool-renderer={entry.def.id} className="min-w-0" {...pressed}>{drawn as never}</div>
+				<div data-harness-tool-renderer={entry.def.id} className="min-w-0" {...pressed}>{drawn}</div>
 			</CordisContext.Provider>
 		</SlotErrorBoundary>
 	);

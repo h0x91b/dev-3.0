@@ -12,6 +12,8 @@ import { TOUCH_TARGET } from "../harness/touch-target";
 import { useT } from "../i18n";
 
 export const QUOTE = "whitespace-pre-wrap border-s-[3px] border-role-agent py-1 ps-3 font-mono text-chat [overflow-wrap:anywhere]";
+/** A row of the kit around an answer field, the same for a question and the reply: one line is never lower than Send with its margins, at any zoom or text size. */
+export const ANSWER_ROW = "dev3-ui flex [&_textarea]:placeholder:text-fg-3 [&_textarea]:!min-h-[max(2.5rem,44px)] sm:[@media(pointer:fine)]:[&_textarea]:!min-h-10 sm:[@media(pointer:fine)]:[&_textarea]:!py-[0.4375rem]";
 // Drawn here: with no color-scheme set, a native control is a white box in the dark theme.
 const CONTROL = "size-4 shrink-0 appearance-none border border-fg-3 bg-transparent transition-colors";
 const RADIO = `${CONTROL} rounded-full checked:border-[5px] checked:border-accent`;
@@ -67,7 +69,7 @@ function SheetItem({ item, index, pick, name, disabled, onChange, onSubmit }: { 
 				<OptionList label={item.question} options={item.options} advised={item.recommended === undefined ? undefined : item.options.indexOf(item.recommended)} picked={pick.options} multiple={item.multiple} name={name} disabled={disabled} onPick={(options) => onChange({ options })} />
 			)}
 			{/* The kit's button and field, as on the card above the composer. */}
-			<div className="dev3-ui flex">
+			<div className={ANSWER_ROW}>
 				<ItemWords item={item} text={pick.text} testId="topic-sheet" disabled={disabled} fieldDisabled={disabled} onChange={(words) => onChange({ text: words })} onKeyDown={submitOn(onSubmit)} />
 			</div>
 		</div>
@@ -95,7 +97,7 @@ function Sheet({ question, taskId, countId, disabled, onSubmit }: { question: Ha
 /** Words typed for a question on the card above the composer and not sent yet, editable here: nothing goes unseen. */
 function DraftField({ value, label, placeholder, testId, disabled, onChange, onSubmit }: { value: string; label: string; placeholder: string; testId: string; disabled: boolean; onChange: (value: string) => void; onSubmit: () => void }) {
 	return (
-		<div className="dev3-ui flex">
+		<div className={ANSWER_ROW}>
 			<AnswerField value={value} onChange={onChange} onKeyDown={submitOn(onSubmit)} label={label} placeholder={placeholder} testId={testId} disabled={disabled} />
 		</div>
 	);

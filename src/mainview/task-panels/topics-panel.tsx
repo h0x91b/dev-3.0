@@ -1,8 +1,9 @@
-import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { answerWithoutNote, type HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { discussionWaits, type FinishedTopicsCursor, type HarnessDiscussion, type TopicTurn } from "../../shared/harness-discussions";
 import { plainRefs } from "../../shared/task-refs";
 import { comparePriority, getTaskTitle, type Task } from "../../shared/types";
+import { replyBlocked, type ReplyChat, ReplyChatContext } from "../harness-slots/reply";
 import { isThread, replyDraftOf, subscribeDrafts, topicDraftKey } from "../harness/discussion-store";
 import { TaskMediaContext, useTaskMedia } from "../harness/reply-media";
 import { clockDated } from "../harness/StreamRow";
@@ -146,6 +147,9 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 
 	const conversation = state.status === "ready" ? state.conversation : null;
 	const running = !!conversation && runningRunIdOf(conversation, live) !== null;
+	const blocked = replyBlocked(conversation, task, !!task.hibernated);
+	/** An extension's block in a card answers this chat, as it does in the transcript. */
+	const replyChat = useMemo<ReplyChat>(() => ({ projectId: task.projectId, taskId, blocked }), [task.projectId, taskId, blocked]);
 	const listed: Listed[] = (conversation ? deriveTopics(conversation.discussions, conversation.questions) : []).map((topic) => {
 		const act = acts.current.get(topic.key);
 		if (act) {
@@ -358,7 +362,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		const card = target.closest<HTMLElement>("[data-topic]");
 		// No click count: the keyboard's, and arrows and Tab stay on the radios. A portal's content is not in the list.
 		if (event.detail === 0 || pressedByTouch() || !card || !event.currentTarget.contains(card) || window.getSelection()?.toString()) return;
-		if (target.closest("button, a, summary, audio, video, textarea, input:not([type=radio]):not([type=checkbox])")) return;
+		if (target.closest("button, a, summary, audio, video, textarea, input:not([type=radio]):not([type=checkbox]), [data-harness-block]")) return;
 		const option = target.closest("label")?.control ?? target;
 		// With more to answer in the card, the next pick comes first: Enter in the field would send this one alone.
 		const { open = [] } = byKey.get(card.dataset.topic ?? "")?.topic ?? {};
@@ -459,28 +463,31 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 
 	return (
 		<div className="flex h-full min-h-0 flex-col [container-type:inline-size]" data-help-id="workspace.topics" data-testid="topics-panel">
-			<div role="group" aria-label={t("topics.filterLabel")} className="mx-3 mt-3 flex max-w-[calc(100%-1.5rem)] shrink-0 self-start overflow-hidden rounded-lg border border-edge">
-				{FILTERS.map(([value, label]) => {
-					const unread = value === "finished" && unreadFinished;
-					return (
-						<button
-							key={value}
-							type="button"
-							aria-pressed={filter === value}
-							onClick={() => pick(value)}
-							title={unread ? `${t(label)}, ${t("topics.unreadAnswers")}` : t(label)}
-							// Narrow or wordy (es, ru, pt-BR): the words give way, never the counts, and the row never wraps.
-							className={`flex min-h-[30px] min-w-0 items-center gap-1.5 border-s border-edge px-2.5 pb-0.5 [@container(max-width:26rem)]:px-2 text-xs transition-colors first:border-s-0 ${filter === value ? "bg-accent-fill text-white" : "text-fg-2 hover:bg-raised-hover hover:text-fg"} ${TOUCH_TARGET} ${FOCUS}`}
-							data-testid={`topic-filter-${value}`}
-						>
-							<span className="truncate">{t(label)}</span>
-							{unread && <span aria-hidden className={`size-1.5 shrink-0 rounded-full bg-current ${filter === value ? "" : "text-accent"}`} data-testid="topic-unread-dot" />}
-							<span className="shrink-0 tabular-nums opacity-80">{value === "finished" ? finishedCount : count(value)}</span>
-							{unread && <span className="sr-only">{t("topics.unreadAnswers")}</span>}
-						</button>
-					);
-				})}
+			<div className="shrink-0 border-b border-edge p-3">
+				<div role="group" aria-label={t("topics.filterLabel")} className="flex w-fit max-w-full overflow-hidden rounded-lg border border-edge">
+					{FILTERS.map(([value, label]) => {
+						const unread = value === "finished" && unreadFinished;
+						return (
+							<button
+								key={value}
+								type="button"
+								aria-pressed={filter === value}
+								onClick={() => pick(value)}
+								title={unread ? `${t(label)}, ${t("topics.unreadAnswers")}` : t(label)}
+								// Narrow or wordy (es, ru, pt-BR): the words give way, never the counts, and the row never wraps.
+								className={`flex min-h-[30px] min-w-0 items-center gap-1.5 border-s border-edge px-2.5 pb-0.5 [@container(max-width:26rem)]:px-2 text-xs transition-colors first:border-s-0 ${filter === value ? "bg-accent-fill text-white" : "text-fg-2 hover:bg-raised-hover hover:text-fg"} ${TOUCH_TARGET} ${FOCUS}`}
+								data-testid={`topic-filter-${value}`}
+							>
+								<span className="truncate">{t(label)}</span>
+								{unread && <span aria-hidden className={`size-1.5 shrink-0 rounded-full bg-current ${filter === value ? "" : "text-accent"}`} data-testid="topic-unread-dot" />}
+								<span className="shrink-0 tabular-nums opacity-80">{value === "finished" ? finishedCount : count(value)}</span>
+								{unread && <span className="sr-only">{t("topics.unreadAnswers")}</span>}
+							</button>
+						);
+					})}
+				</div>
 			</div>
+			<ReplyChatContext.Provider value={replyChat}>
 			<OpenableTopics.Provider value={[...(conversation?.discussions ?? []), ...rows]}>
 			<div ref={list} onScroll={scrolled} onFocus={remember} onBlur={remember} onClick={clicked} className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [overflow-anchor:none]" style={chatTextScaleStyle(textScale)} data-testid="topic-list">
 				{state.status === "loading" && <p className="text-sm-plus text-fg-3">{t("sessionPanel.loading")}</p>}
@@ -517,6 +524,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 				)}
 			</div>
 			</OpenableTopics.Provider>
+			</ReplyChatContext.Provider>
 		</div>
 	);
 }

@@ -12,12 +12,13 @@
  * the Windows job, where the produced zip is the published artifact.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
+import { listTree, removeLaunchLeftovers } from "../../../scripts/verify-windows-app-launch";
 
 const SCRIPT_PATH = resolve(
 	dirname(fileURLToPath(import.meta.url)),
@@ -50,6 +51,21 @@ function run(proof: unknown | null, env: Record<string, string> = {}) {
 }
 
 describe("packaging the launched Windows tree", () => {
+	it("drops what the launched app wrote, the runner's paths included, and keeps the packaged files", () => {
+		const root = mkdtempSync(join(tmpdir(), "dev3-win-leftovers-"));
+		tempDirs.push(root);
+		mkdirSync(join(root, "bin"));
+		writeFileSync(join(root, "bin", "launcher.exe"), "packaged");
+		const packaged = listTree(root);
+		writeFileSync(join(root, "bin", "app.log"), String.raw`D:\a\dev-3.0`);
+		mkdirSync(join(root, "cache"));
+		writeFileSync(join(root, "cache", "state"), "x");
+
+		removeLaunchLeftovers(root, packaged);
+
+		expect(readdirSync(root, { recursive: true }).map(String).sort()).toEqual(["bin", join("bin", "launcher.exe")]);
+	});
+
 	it("refuses when the tree no longer holds the executable the proof launched", () => {
 		const tempDir = mkdtempSync(join(tmpdir(), "dev3-win-unpack-"));
 		tempDirs.push(tempDir);

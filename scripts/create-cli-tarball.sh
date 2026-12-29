@@ -26,6 +26,7 @@ set -euo pipefail
 #   ./bifrost/...         ← model proxy of the model catalog, with its license notice
 #   ./artifact-template/  ← canonical dev3 HTML artifact starter
 #   ./tmux/tmux           ← bundled self-contained tmux (macOS only)
+#   ./mesh/...            ← P2P mesh sidecar (not in stable builds for now)
 #   ./tmux/licenses/...   ← third-party license notices for the bundled tmux
 
 OS="${1:?Usage: $0 <os> <arch> (os: macos|linux, arch: arm64|x64)}"
@@ -103,6 +104,11 @@ if [ "$OS" = "macos" ]; then
   fi
   cp -r ./dist/tmux "$STAGE_DIR/tmux"
   chmod 0755 "$STAGE_DIR/tmux/tmux"
+fi
+
+# The P2P mesh sidecar, in the builds that have one (scripts/build-mesh-sidecar.ts).
+if [ -f ./dist/mesh/mesh.bundle ]; then
+  cp -r ./dist/mesh "$STAGE_DIR/mesh"
 fi
 
 # Pack contents (no leading ./dev3-cli/ wrapper — extracts straight into CWD).

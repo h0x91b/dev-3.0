@@ -10,6 +10,7 @@ import { getAppRoot, observeAppSlots, resetAppRootForTests } from "./root";
 import type { SlotEntry, SlotItem, SlotRegistry } from "./slot-registry";
 import { resetMenuRowFailuresForTests } from "./menu-rows";
 import { reloadPage } from "../tab-close-guard";
+import { collectFrozen, forgetFrozen, frozenExtensions, noteFinished, noteRunning, noteStarting } from "./tripwire";
 
 /**
  * The plugin runtime: which built-ins run, and the third-party extensions loaded
@@ -30,6 +31,10 @@ const FIBER_FAILED = 3;
 // Persisted key; its board-era name stays, renaming it would forget every user's toggles.
 const DISABLED_BUILTINS_KEY = "dev3-disabled-board-views";
 const SKIP_EXTENSIONS_ONCE_KEY = "dev3-extensions-skip-once";
+/** `?extensions=off`: the way out for a browser tab that shows no button. Read at import, before anything rewrites the URL. */
+const OFF_BY_URL = typeof location !== "undefined" && new URLSearchParams(location.search).get("extensions") === "off";
+/** A module or an `apply()` still pending after this is given up: loads are serialized, so it would hold up every other extension. */
+let loadTimeoutMs = 30_000;
 
 export type ExtensionLoadState = { state: "loaded" } | { state: "failed"; error: string };
 
@@ -47,6 +52,22 @@ let importModule: (url: string) => Promise<unknown> = (url) => import(/* @vite-i
 /** happy-dom cannot evaluate a blob: module, so loader tests hand in the module themselves. */
 export function setExtensionImporterForTests(importer: (url: string) => Promise<unknown>): void {
 	importModule = importer;
+}
+
+export function setLoadTimeoutForTests(ms: number): void {
+	loadTimeoutMs = ms;
+}
+
+async function inTime<T>(work: PromiseLike<T>, what: string): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error(`${what} did not finish within ${Math.round(loadTimeoutMs / 1000)} s`)), loadTimeoutMs);
+	});
+	try {
+		return await Promise.race([work, late]);
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 let builtinPlugins: readonly BuiltinPlugin[] = [];
@@ -269,6 +290,28 @@ function extensionOfItem(itemId: string): string | null {
 	return known ? id : null;
 }
 
+export function isExtensionItem(itemId: string): boolean {
+	return extensionOfItem(itemId) !== null;
+}
+
+/** Notes that an extension's item is about to run, for the tripwire. False for a built-in, which needs no `itemFinished`. */
+export function itemRunning(itemId: string): boolean {
+	const id = extensionOfItem(itemId);
+	if (!id) return false;
+	noteRunning(id, loadedCodeHashes.get(id) ?? "", itemId);
+	return true;
+}
+
+/** Runs one callback of an item under the tripwire. */
+export function runItem<T>(itemId: string, callback: () => T): T {
+	if (!itemRunning(itemId)) return callback();
+	try {
+		return callback();
+	} finally {
+		noteFinished();
+	}
+}
+
 /**
  * A slot host tells the runtime that one item failed: it threw while rendering, a callback threw,
  * or the host refused it. `what` prefixes the error's message ("when() threw"); a render crash needs none.
@@ -427,16 +470,18 @@ async function loadExtension(ext: InstalledExtension): Promise<void> {
 	try {
 		const source = await api.request.getExtensionSource({ id: ext.id });
 		url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
-		const mod = (await importModule(url)) as { default?: unknown };
+		noteStarting(ext.id, ext.codeHash ?? "", "loading");
+		const mod = (await inTime(importModule(url), "loading index.js")) as { default?: unknown };
 		if (!isPlugin(mod.default)) throw new Error("index.js must default-export a Cordis plugin");
 		loadingExtension = ext.id;
 		refusals.delete(ext.id);
 		unattributed = [];
+		noteRunning(ext.id, ext.codeHash ?? "", "starting");
 		const fiber = getAppRoot().plugin(mod.default as Parameters<Context["plugin"]>[0]);
 		trackExtensionFiber(ext.id, fiber, declared);
 		// `plugin()` hands back a thenable wrapper; the fiber a plugin's context points at is
 		// what it resolves to, so ownership checks can only start once it has.
-		const started = await fiber;
+		const started = await inTime(fiber, "apply()");
 		if (extensionFibers.has(ext.id)) trackExtensionFiber(ext.id, started, declared);
 		enforceUnattributed();
 		if (!extensionFibers.has(ext.id)) return; // unloaded by the guard while starting
@@ -452,18 +497,34 @@ async function loadExtension(ext: InstalledExtension): Promise<void> {
 		if (!refusal) reportExtensionFailure({ extensionId: ext.id, kind: "load", message, stack }, true);
 		unloadExtension(ext.id, { state: "failed", error: refusal ?? message });
 	} finally {
+		noteFinished();
 		loadingExtension = null;
 		unattributed = [];
 		if (url) URL.revokeObjectURL(url);
 	}
 }
 
+/** Leaves off an extension that froze a window, until its code changes or the user switches it off and on. */
+function leaveOffFrozen(ext: InstalledExtension): boolean {
+	const mark = frozenExtensions()[ext.id];
+	if (!mark) return false;
+	if (mark.codeHash !== (ext.codeHash ?? "")) {
+		forgetFrozen(ext.id);
+		return false;
+	}
+	const error = `the window stopped responding while it ran (${mark.doing}), so dev3 left it off. Switch it off and on to try again.`;
+	if (ext.codeHash) loadedCodeHashes.set(ext.id, ext.codeHash);
+	reportExtensionFailure({ extensionId: ext.id, kind: "guard", message: error }, true);
+	unloadExtension(ext.id, { state: "failed", error });
+	return true;
+}
+
 async function reconcile(overview: ExtensionsOverview): Promise<void> {
 	applyBuiltinPlugins(overview.disabledBuiltins);
 	cacheDisabledBuiltins(overview.disabledBuiltins);
-	let skipOnce = false;
+	let skipOnce = OFF_BY_URL;
 	try {
-		skipOnce = sessionStorage.getItem(SKIP_EXTENSIONS_ONCE_KEY) === "1";
+		skipOnce ||= sessionStorage.getItem(SKIP_EXTENSIONS_ONCE_KEY) === "1";
 		sessionStorage.removeItem(SKIP_EXTENSIONS_ONCE_KEY);
 	} catch {
 		/* no storage */
@@ -476,8 +537,11 @@ async function reconcile(overview: ExtensionsOverview): Promise<void> {
 	for (const id of [...extensionFibers.keys()]) if (!wantedIds.has(id)) unloadExtension(id);
 	for (const id of Object.keys(snapshot.loads)) if (!wantedIds.has(id) && !extensionFibers.has(id)) unloadExtension(id);
 	if (wanted.length > 0) exposeSharedModules();
+	collectFrozen();
+	for (const ext of overview.extensions) if (ext.disabled) forgetFrozen(ext.id);
 	for (const ext of wanted) {
-		if (!extensionFibers.has(ext.id) && snapshot.loads[ext.id]?.state !== "failed") await loadExtension(ext);
+		if (extensionFibers.has(ext.id) || snapshot.loads[ext.id]?.state === "failed" || leaveOffFrozen(ext)) continue;
+		await loadExtension(ext);
 	}
 }
 
@@ -540,6 +604,7 @@ export function failedExtensionForItem(state: Pick<RuntimeSnapshot, "overview" |
 /** Forget a failure so the next sync retries it (after the user reinstalls or re-enables it). */
 export function clearExtensionFailure(id: string): void {
 	sentFailures.delete(id);
+	forgetFrozen(id);
 	if (!snapshot.loads[id]) return;
 	const loads = { ...snapshot.loads };
 	delete loads[id];
@@ -601,6 +666,8 @@ export function resetPluginsForTests(): void {
 	guardInstalled = false;
 	loadingExtension = null;
 	refusals.clear();
+	noteFinished();
+	loadTimeoutMs = 30_000;
 	syncChain = Promise.resolve();
 	resetMenuRowFailuresForTests();
 }

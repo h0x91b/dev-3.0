@@ -2,6 +2,7 @@
  * The conversation view's RPC (H2b): a harness task's transcript, composer and turns. Every
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
+import { finishedSince } from "../../shared/harness-away";
 import { chatExtension } from "../chat-extension";
 import { currentPrStatuses } from "../waited-pr-statuses";
 import type { UnsentSend } from "../../shared/unsent-text";
@@ -315,6 +316,11 @@ const defaultDeps: ConversationDeps = {
 		// Variants of one task share its number, and its name is theirs.
 		const task = (await data.loadTasks(await data.getProject(projectId))).find((each) => each.seq === seq);
 		return task ? { seq, title: getTaskTitle(task) } : null;
+	},
+	awayFacts: async ({ projectId, taskId }, since) => {
+		const owner = harnessOwnerTaskId(taskId);
+		const own = (await data.loadTasks(await data.getProject(projectId))).filter((task) => task.origin?.kind === "task" && task.origin.taskId === owner);
+		return finishedSince(own, since);
 	},
 	coordinatorFor: async (ids) => (await import("../question-coordinator")).coordinatorFor(ids),
 	chatNow: async (ids) => (await import("../question-coordinator")).chatNow(ids),
@@ -884,16 +890,21 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.dismissQuestion(project, task, params.questionId);
 	},
-	async getHarnessDecisions(params: { projectId: string; taskId: string }) {
+	async getHarnessAway(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);
-		return { decisions: conversations.ownDecisions(project, task) };
+		return conversations.awayList(project, task);
 	},
-	async seeHarnessDecisions(params: { projectId: string; taskId: string; through: string }) {
+	async seeHarnessAway(params: { projectId: string; taskId: string; ids: string[] }) {
 		// Reading, not running: a hibernated task allows it.
 		const { project, task } = await harnessTask(params);
-		if (typeof params.through !== "string") throw new Error("Seen names the newest decision that was read");
-		conversations.seeDecisions(project, task, params.through);
+		if (!Array.isArray(params.ids) || !params.ids.every((id) => typeof id === "string")) throw new Error("Seen names the entries that were on screen");
+		conversations.seeAway(project, task, params.ids);
 		return { ok: true as const };
+	},
+	async locateHarnessAway(params: { projectId: string; taskId: string; id: string }) {
+		const { project, task } = await harnessTask(params);
+		if (typeof params.id !== "string") throw new Error("Locating names the entry");
+		return conversations.locateAway(project, task, params.id);
 	},
 	async undoHarnessDecision(params: { projectId: string; taskId: string; decisionId: string; text: string }) {
 		const { project, task } = await harnessTask(params);

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
-import { focusHarnessChat } from "../harness/chat-selection";
+import { clearTaskTerminalEnded, focusHarnessChat } from "../harness/chat-selection";
 import { requestComposerEntry } from "../harness/composer-entry-focus";
 import { harnessConversationKey } from "../../shared/harness-chats";
 import { DEV3_AGENT_ID, isDev3Variant, withoutDev3Agent } from "../../shared/dev3-agent";
@@ -427,6 +427,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			spawnedRef.current = true;
 			// The terminal holds this until the new pane is attachable, then types
 			// straight into it — the user's next keystroke is the agent's prompt.
+			clearTaskTerminalEnded(task.id);
 			focusHarnessChat(task.id, null);
 			notifyTmuxWindowsChanged(task.id);
 			requestTaskTerminalFocus(task.id);

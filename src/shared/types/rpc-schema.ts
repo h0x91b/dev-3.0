@@ -1,6 +1,8 @@
 import type { ChatExtension } from "../chat-extension";
+import type { HarnessAwayEntry, HarnessAwayFacts } from "../harness-away";
 import type { HarnessImageGenView } from "../image-gen";
 import type { AttentionWords } from "../attention-reasons";
+import type { MeshUserAction, MeshView } from "../mesh";
 import type { AnswerLevelEdit, KnowledgeLevel, UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AgentLossNotice } from "../agent-loss";
@@ -52,7 +54,7 @@ import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../
 import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessBackgroundWork,
-	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessOwnDecision, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSettledQuestion, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSettledQuestion, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { FinishedTopicsCursor, HarnessDiscussion, HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
 import type { FirstJobStart, FirstStart, PickedFolder } from "../first-start";
@@ -348,6 +350,19 @@ export type AppRPCSchema = {
 			setAnswerLevel: {
 				params: { projectId: string; taskId: string; edit: AnswerLevelEdit; written?: KnowledgeLevel };
 				response: UserProfile;
+			};
+			/** Null while the closed beta is locked. */
+			getMesh: {
+				params: Record<string, never>;
+				response: MeshView | null;
+			};
+			meshAct: {
+				params: { action: MeshUserAction; value?: string; deviceId?: string };
+				response: { result: string | null };
+			};
+			meshPing: {
+				params: { deviceId: string };
+				response: { latencyMs: number | null };
 			};
 			editUserProfile: {
 				params: { edit: UserProfileEdit };
@@ -1402,15 +1417,20 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; questionId: string };
 				response: { dismissed: boolean };
 			};
-			/** Every decision a coordinator made itself, newest first. */
-			getHarnessDecisions: {
+			/** All of "While you were away", newest first, and what dev3 counted; `facts` is absent when there is nothing to count. */
+			getHarnessAway: {
 				params: { taskId: string; projectId: string };
-				response: { decisions: HarnessOwnDecision[] };
+				response: { entries: HarnessAwayEntry[]; facts?: HarnessAwayFacts };
 			};
-			/** The user read "Decided for you" as far as `through`: the list clears, the history keeps everything. */
-			seeHarnessDecisions: {
-				params: { taskId: string; projectId: string; through: string };
+			/** The user saw these entries, on any device. An id dev3 does not know is skipped. */
+			seeHarnessAway: {
+				params: { taskId: string; projectId: string; ids: string[] };
 				response: { ok: true };
+			};
+			/** The stored message an entry came from, for the chat to scroll to; null when it left the conversation. */
+			locateHarnessAway: {
+				params: { taskId: string; projectId: string; id: string };
+				response: { entryId: string | null };
 			};
 			/** Sends `text` as the user's message, asking the agent to undo its decision. False when that was asked before. */
 			undoHarnessDecision: {
@@ -3274,6 +3294,7 @@ export type AppRPCSchema = {
 			reloadWindow: Record<string, never>;
 			epicsUpdated: { file: EpicsFile };
 			userProfileUpdated: { profile: UserProfile };
+			meshUpdated: { mesh: MeshView };
 			/** An agent changed a knowledge level: one notification per change. */
 			userProfileNotice: UserProfileNotice;
 			taskSound: { status: TaskSoundStatus; taskId: string };

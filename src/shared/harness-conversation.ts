@@ -3,6 +3,7 @@ import type { DecisionKind } from "./coordinator-autonomy";
 import type { TaskPriority } from "./types/task-priority";
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
 import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
+import type { HarnessAway } from "./harness-away";
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart, HarnessDiscussionPreview } from "./harness-discussions";
 import type { HarnessAnswerTopic } from "./harness-answer-topics";
@@ -728,8 +729,6 @@ export interface HarnessEarlierAnswer {
 export interface HarnessQuestions {
 	open: HarnessQuestion[];
 	settled: HarnessSettledQuestion[];
-	/** Absent in a chat whose agent never settled anything itself. */
-	decided?: HarnessOwnDecisions;
 }
 
 /** A decision a coordinator made itself, kept as the question it was. Never the user's word. */
@@ -751,15 +750,6 @@ export interface HarnessOwnDecision {
 	seen?: true;
 	/** The user asked the agent to undo it. Whether it did is said in the chat. */
 	undoAskedAt?: string;
-}
-
-/** What the user has not seen yet, newest first, and how much there is in all: the rest is read with `getHarnessDecisions`. */
-export interface HarnessOwnDecisions {
-	/** At most the newest thirty of `unseenCount`. */
-	unseen: HarnessOwnDecision[];
-	unseenCount: number;
-	total: number;
-	undoAsked: number;
 }
 
 /** What dev3 told the agent about one of its questions, delivered as a message. */
@@ -1149,6 +1139,8 @@ export interface HarnessConversation {
 	questions: HarnessQuestions;
 	/** The discussions beside its replies; absent from an older host. */
 	discussions?: HarnessDiscussion[];
+	/** "While you were away"; absent in a chat that never had an entry. */
+	away?: HarnessAway;
 	/** How many of a coordinator's topics are finished, all of them; `discussions` carries only the newest. */
 	finishedTopics?: number;
 	/** Absent from an older host. */
@@ -1246,6 +1238,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "questions"; questions: HarnessQuestions }
 		/** The discussions changed: this replaces what the view has. */
 		| { kind: "discussions"; discussions: HarnessDiscussion[]; finishedTopics?: number }
+		/** "While you were away" changed: this replaces what the view has. */
+		| { kind: "away"; away: HarnessAway | undefined }
 		/** An answer in a discussion as it is written: `text` continues what the view has at `from`. */
 		| ({ kind: "discussion-preview"; from: number } & HarnessDiscussionPreview)
 		/** These calls ended without an answer: what they showed goes. */

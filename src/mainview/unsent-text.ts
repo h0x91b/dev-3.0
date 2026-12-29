@@ -43,6 +43,8 @@ interface Slot {
 	sendId?: string;
 	/** Another window's text took the box during that send. */
 	held?: boolean;
+	/** The newest change of the box dev3 told of while a save was still on its way to the disk. `own`: this page's send cut it. */
+	missed?: { entry: UnsentEntry; own: boolean };
 }
 
 const slots = new Map<UnsentKey, Slot>();
@@ -145,6 +147,7 @@ function save(key: UnsentKey, slot: Slot): Promise<void> {
 		})
 		.finally(() => {
 			slot.saving = null;
+			catchUp(slot);
 			if (slot.dirty && !slot.timer) schedule(key, slot, slot.failed ? RETRY_MS : PAUSE_MS);
 			changed();
 		});
@@ -275,8 +278,22 @@ export function rememberBlob(held: object, id: string): void {
 
 // The page's start, and what other windows do.
 
+function cutHere(slot: Slot, { rev, value }: UnsentEntry): void {
+	if (rev > slot.rev) Object.assign(slot, { rev, disk: JSON.stringify(value) });
+}
+
+/** A save is over: what came meanwhile counts now, if it is newer than that save. */
+function catchUp(slot: Slot): void {
+	const { missed } = slot;
+	delete slot.missed;
+	if (!missed || missed.entry.rev <= slot.rev) return;
+	if (missed.own) cutHere(slot, missed.entry);
+	else take(missed.entry);
+}
+
 function take(entry: UnsentEntry): void {
 	const slot = slotOf(entry.key);
+	if (slot.saving) slot.missed = { entry, own: false };
 	// Typed here and not saved yet: that save meets the other text as a conflict.
 	if (slot.dirty || slot.saving) return;
 	const json = JSON.stringify(entry.value);
@@ -302,7 +319,8 @@ export function startUnsentText(): Promise<void> {
 		// This page's own change: the box already shows what it should.
 		if (by === pageId()) {
 			const slot = slotOf(entry.key);
-			if (entry.rev > slot.rev && !slot.saving) Object.assign(slot, { rev: entry.rev, disk: JSON.stringify(entry.value) });
+			if (slot.saving) slot.missed = { entry, own: true };
+			else cutHere(slot, entry);
 		} else take(entry);
 	});
 	window.addEventListener("rpc:unsentTextForgotten", (event) => {
