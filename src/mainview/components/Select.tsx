@@ -488,6 +488,11 @@ function Select({
 		openList();
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per signal
 	}, [openSignal]);
+	// Opened from another control, the value may still be on its way: Enter must take the new one, never the row that was there.
+	useEffect(() => {
+		if (open && !trimmed) setActiveIndex(selectedIndex);
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- only when the value moves under an open list
+	}, [value]);
 	const wasOpen = useRef(false);
 	useEffect(() => {
 		if (wasOpen.current && !open) onClose?.();

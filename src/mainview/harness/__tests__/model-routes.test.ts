@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HarnessSignIn } from "../../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
 import type { AccountModelList, HarnessListStatus } from "../model-lists";
-import { accountOrdinal, directRoute, modelEntries, modelsForSignIn, modelUnder, onePerRegionModel, otherModelRegions, quickEntries, regionEntries, unroutedAccounts } from "../model-routes";
+import { accountOrdinal, directRoute, modelEntries, modelsForSignIn, modelUnder, onlyOnApiKey, onePerRegionModel, otherModelRegions, quickEntries, regionEntries, unroutedAccounts } from "../model-routes";
 
 const option = (ref: string, name: string, extra: Partial<HarnessModelOption> = {}): HarnessModelOption => {
 	const slash = ref.indexOf("/");
@@ -67,6 +67,12 @@ describe("modelUnder", () => {
 		const bare = list("bare", [oauth("anthropic")], [{ ...opus, isDefault: undefined }]);
 		expect(modelUnder([bare], scope("bare", "anthropic"), onA.model)).toBeNull();
 	});
+});
+
+it("marks a model as API only while no subscription can run it", () => {
+	const paid = list("key", [key("anthropic")], C.models);
+	expect(onlyOnApiKey(modelEntries([paid], null)[0])).toBe(true);
+	expect(onlyOnApiKey(modelEntries([paid, C], null)[0])).toBe(false);
 });
 
 describe("directRoute", () => {

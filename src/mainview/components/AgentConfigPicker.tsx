@@ -18,7 +18,7 @@ import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn,
 import { useAutoPreviews } from "../harness/auto-previews";
 import { effortLabelKey } from "../harness/effort-labels";
 import { autoModel, autoOffered, launchPick, usableRoutes } from "../harness/launch-routes";
-import { modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, regionEntries } from "../harness/model-routes";
+import { modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, onlyOnApiKey, regionEntries, sameScope } from "../harness/model-routes";
 import { launchModelOf, useDev3Launch } from "../harness/use-dev3-launch";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
@@ -559,6 +559,11 @@ function AgentConfigPicker({
 		const entry = model && launch.entries.find((candidate) => candidate.key === modelKey(model));
 		return entry ? [[group.label, entry.section] as const] : [];
 	}) : []);
+	const apiKeyLabels = new Set(isDev3 && (browsingAll || !launch.scope) ? groups.flatMap((group) => {
+		const model = launchModelOf(group.configs[0]?.id);
+		const entry = model && launch.entries.find((candidate) => candidate.key === modelKey(model));
+		return entry && onlyOnApiKey(entry) ? [group.label] : [];
+	}) : []);
 	// What a Model row shows beside its name: a price or availability note wins over the provider.
 	const modelCaption = (label: string): string | null | undefined => {
 		const offered = lockedByLabel.get(label);
@@ -653,11 +658,19 @@ function AgentConfigPicker({
 	}
 	const dev3Preset = livePick?.presetId ?? configId ?? "";
 	const answerWith = ({ account, option }: ModelRoute, presetId = asking?.presetId ?? dev3Preset) => runOn(account.id, presetId, option);
-	const pickAccount = (scope: ModelScope) => runOn(scope.accountId, dev3Preset, modelUnder(launch.lists, scope, launch.model));
+	const openModels = () => setModelListOpens((count) => count + 1);
+	/** The account's models open at once, on the one the launch would now run: a changed model is never a surprise. */
+	function pickAccount(scope: ModelScope) {
+		// Its own account again changes nothing, unless the model does not run there as it stands.
+		const stands = sameScope(scope, launch.scope) && (!!launch.route || !launch.ownModels);
+		if (!stands) runOn(scope.accountId, dev3Preset, modelUnder(launch.lists, scope, launch.model));
+		openModels();
+	}
 	function pickAuto() {
 		const own = launch.entry && autoModel(launch.entry);
 		const start = launch.entries.find(autoOffered);
 		runOn(AUTO_ACCOUNT_ID, dev3Preset, own ?? (start ? autoModel(start) : null));
+		openModels();
 	}
 
 	function handleProviderChange(nextAgentId: string | null) {
@@ -854,7 +867,7 @@ function AgentConfigPicker({
 						browsingAll={browsingAll}
 						onBrowseAll={() => {
 							setBrowsingAll(true);
-							setModelListOpens((count) => count + 1);
+							openModels();
 						}}
 						asking={asking?.entry ?? null}
 						onAnswer={answerWith}
@@ -909,6 +922,7 @@ function AgentConfigPicker({
 								<span className="flex items-baseline gap-1.5 min-w-0">
 									<span className="truncate">{option.label}</span>
 									{caption ? <span className="text-fg-3 text-micro shrink-0">{caption}</span> : null}
+									{apiKeyLabels.has(option.value) && <span className="text-fg-3 text-micro px-1 py-px bg-raised rounded shrink-0">API</span>}
 								</span>
 							);
 						}}

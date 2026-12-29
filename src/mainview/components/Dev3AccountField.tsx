@@ -107,7 +107,7 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 	const faulty = !!problem && problem !== "checking" && problem !== "no-account";
 	const modelName = entry?.label ?? launch.model?.id ?? "";
 	const signIns = current.account?.signIns ?? [];
-	const wanted = route?.option.provider ?? launch.model?.provider;
+	const wanted = route?.option.provider ?? launch.model?.provider ?? launch.scope?.provider;
 	const serving = wanted ? signInOf(signIns, wanted) : null;
 	// With no sign-in for the model's provider, the account goes by the ones it has.
 	const provider = serving || signIns.length === 0 ? wanted : undefined;
@@ -135,7 +135,7 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 						<span className="min-w-0" data-testid="dev3-account-name"><HarnessAccountIdentity wrap="clipped" account={current.account} signIns={provider ? (serving ? [serving] : []) : signIns} provider={provider} ordinal={accountOrdinal(accounts, current.account, provider)} /></span>
 					) : <span className="text-fg-2">{t("launch.dev3AccountChoose")}</span>}
 					{!browsingAll && auto && !problem && <span className="block text-xs text-fg-3 text-pretty" data-testid="dev3-account-auto">{autoText(t, launch, preview)}</span>}
-					{!browsingAll && !auto && route && <HarnessAccountLimits compact report={report} accountId={route.account.id} signIn={route.signIn} />}
+					{!browsingAll && !auto && current.account && (route || !launch.model) && <HarnessAccountLimits compact report={report} accountId={current.account.id} signIn={route ? route.signIn : serving} />}
 				</span>
 				<svg aria-hidden className={`size-3 shrink-0 text-fg-3 transition-transform duration-150 ${anchor ? "rotate-180" : ""}`} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
 					<polyline points="2,4 6,8 10,4" />
@@ -263,8 +263,6 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 	const choices = asked ? [] : accountChoices(accounts).filter(({ account }) => known(account.id));
 	const routes = asked ? usableRoutes(asked).sort((a, b) => Number(b.billing === "subscription") - Number(a.billing === "subscription")) : [];
 	const checkedAt = choices.findIndex((choice) => sameScope(choice.scope, scope));
-	// The launch's own account again is a no-op, unless its model does not run on that sign-in as it stands.
-	const repairs = !launch.route && lists.some((list) => list.account.id === scope?.accountId && list.status === "ready");
 	const focusAt = auto || checkedAt < 0 ? 0 : checkedAt + (offersAuto ? 1 : 0);
 	return createPortal(
 		<div
@@ -294,7 +292,7 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 							checked={index === checkedAt}
 							focusable={focusAt === index + (offersAuto ? 1 : 0)}
 							identity={<HarnessAccountIdentity account={account} signIns={[signIn]} provider={signIn.provider} ordinal={accountOrdinal(accounts, account, signIn.provider)} />}
-							onPick={() => (index === checkedAt && !repairs ? onClose() : onPick(own))}
+							onPick={() => onPick(own)}
 						>
 							<HarnessAccountLimits report={report} accountId={account.id} signIn={signIn} />
 						</AccountRow>

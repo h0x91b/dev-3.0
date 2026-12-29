@@ -455,6 +455,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 							currentKey={showsCurrent && (choice?.model || !accountDefault) ? (currentEntry?.key ?? null) : null}
 							accountDefault={accountDefault}
 							asks={asks}
+							marksApiKey={!scope}
 							onPick={(entry) => choose(entry, "model") && backToMain("model")}
 							onTyped={showsCurrent && own && choice ? (model) => chooseTyped(lonelyEntry(own.account, { ...model, name: `${model.provider}/${model.id}` })) && backToMain("model") : undefined}
 							query={query}

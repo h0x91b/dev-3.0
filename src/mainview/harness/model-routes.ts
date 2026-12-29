@@ -85,6 +85,9 @@ function billingOf(provider: string, signIn: HarnessSignIn | null): string {
 	return isSubscriptionSignIn(provider, signIn.type) ? "subscription" : `api:${provider}`;
 }
 
+/** Only an API key can run it: a list across accounts says so before the pick. */
+export const onlyOnApiKey = (entry: ModelEntry): boolean => entry.routes.length > 0 && entry.routes.every(({ billing }) => billing.startsWith("api:"));
+
 export function routeOf(account: HarnessComposerAccount, option: HarnessModelOption): ModelRoute {
 	const signIn = account.signIns?.find((entry) => entry.provider === option.provider) ?? null;
 	return { key: `${account.id}\n${option.provider}/${option.id}`, account, option, signIn, billing: billingOf(option.provider, signIn) };

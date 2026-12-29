@@ -103,6 +103,16 @@ describe("Dev3AccountField", () => {
 		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
 	});
 
+	it("opens the picked account's models on the one it will run, so Enter keeps it", async () => {
+		const user = userEvent.setup();
+		render(<Launch start={start({ accountId: "claude" })} />);
+		await settled();
+		await user.click(within(await openPanel(user)).getByText("other@example.test", { exact: false }));
+		expect(await screen.findByRole("option", { selected: true })).toHaveTextContent("GPT-6.2");
+		await user.keyboard("{Enter}");
+		expect(variant).toMatchObject({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
+	});
+
 	it("under All accounts asks which account only when several can run the model, and changes nothing until then", async () => {
 		const user = userEvent.setup();
 		render(<Launch start={start({ accountId: "claude" })} />);

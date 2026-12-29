@@ -3,7 +3,7 @@ import type { HarnessModelRef } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { overlayKit } from "../ui-kit/usePopover";
 import { HarnessIcon } from "./HarnessIcon";
-import type { ModelEntry } from "./model-routes";
+import { type ModelEntry, onlyOnApiKey } from "./model-routes";
 
 function parseModel(value: string): HarnessModelRef | null {
 	const slash = value.indexOf("/");
@@ -21,6 +21,8 @@ interface Row {
 	checked: boolean;
 	/** Picking it asks for an account first. */
 	asks: boolean;
+	/** Only an API key runs it. */
+	apiKey?: boolean;
 	pick: () => void;
 }
 
@@ -32,6 +34,8 @@ interface HarnessModelListProps {
 	/** "Account default" of the chat's account; absent when it has none. */
 	accountDefault: { label: string; pick: () => void } | null;
 	asks: (entry: ModelEntry) => boolean;
+	/** Models of several accounts are listed: each that only an API key runs says so. */
+	marksApiKey: boolean;
 	onPick: (entry: ModelEntry) => void;
 	/** A typed provider/id no account lists; absent when the chat has no account to try it on. */
 	onTyped?: (model: HarnessModelRef) => void;
@@ -46,7 +50,7 @@ interface HarnessModelListProps {
 }
 
 /** The settings chip's model view: a filter over the listed accounts' models, which also takes a typed provider/id. */
-function HarnessModelList({ entries, currentKey, accountDefault, asks, onPick, onTyped, query, onQuery, onCancel, empty, children }: HarnessModelListProps) {
+function HarnessModelList({ entries, currentKey, accountDefault, asks, marksApiKey, onPick, onTyped, query, onQuery, onCancel, empty, children }: HarnessModelListProps) {
 	const t = useT();
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listId = useId();
@@ -64,6 +68,7 @@ function HarnessModelList({ entries, currentKey, accountDefault, asks, onPick, o
 			refs: entry.routes.map(({ option }) => `${option.provider}/${option.id}`),
 			checked: entry.key === currentKey,
 			asks: asks(entry),
+			apiKey: marksApiKey && onlyOnApiKey(entry),
 			pick: () => onPick(entry),
 		})),
 	];
@@ -105,6 +110,7 @@ function HarnessModelList({ entries, currentKey, accountDefault, asks, onPick, o
 			<span className="flex min-w-0 items-baseline gap-2">
 				<span className="shrink-0">{row.label}</span>
 				{row.detail && row.detail !== row.label && <span className="truncate text-xs text-fg-muted">{row.detail}</span>}
+				{row.apiKey && <span className="shrink-0 rounded bg-raised px-1 py-px text-micro text-fg-3">API</span>}
 			</span>
 			{row.checked ? <HarnessIcon name="check-check" className="ms-auto size-3 shrink-0" /> : row.asks && <span aria-hidden className="ms-auto w-3 shrink-0 text-center text-fg-2">›</span>}
 		</button>
