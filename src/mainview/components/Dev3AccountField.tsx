@@ -1,9 +1,8 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../../shared/agent-accounts";
+import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { signInOf } from "../../shared/harness-account-label";
-import type { HarnessSignIn } from "../../shared/harness-accounts";
-import type { HarnessComposerAccount, HarnessModelRef } from "../../shared/harness-conversation";
+import type { HarnessComposerAccount } from "../../shared/harness-conversation";
 import type { HarnessAutoPreview } from "../../shared/harness-usage";
 import { type AgentRateLimitsReport, formatResetDelta } from "../../shared/rate-limits";
 import { useT } from "../i18n";
@@ -11,8 +10,8 @@ import { HarnessAccountIdentity, HarnessAccountLimits } from "../harness/Harness
 import HarnessAccountName from "../harness/HarnessAccountName";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ACCOUNT_SLOT, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "../harness/HarnessRoutes";
-import { autoModel, autoOffered, type LaunchProblem } from "../harness/launch-routes";
-import { accountOrdinal, unroutedAccounts } from "../harness/model-routes";
+import { autoOffered, type LaunchProblem, usableRoutes } from "../harness/launch-routes";
+import { accountChoices, accountOrdinal, type ModelEntry, type ModelRoute, type ModelScope, sameScope, unroutedAccounts } from "../harness/model-routes";
 import { type Dev3Launch, dev3LaunchProblem } from "../harness/use-dev3-launch";
 import { useAgentRateLimitsReport } from "../hooks/useAgentRateLimitsReport";
 import { useDialogPanelPosition } from "../utils/useDialogPanelPosition";
@@ -66,15 +65,24 @@ export interface Dev3AccountFieldProps {
 	labelClass: string;
 	/** Its place in the fields' grid; a line of its own unless given. */
 	className?: string;
-	/** `model` is how the picked account keys the model; absent while none is picked. */
-	onPick: (accountId: string, model: HarnessModelRef | null) => void;
+	onPick: (scope: ModelScope) => void;
+	onAuto: () => void;
+	/** Shows the models of every account; nothing changes until one is picked. */
+	onBrowseAll: () => void;
+	/** Those models are on show now. */
+	browsingAll: boolean;
+	/** A model several accounts can run, picked under All accounts: the list opens to ask which one. */
+	asking: ModelEntry | null;
+	onAnswer: (route: ModelRoute) => void;
+	/** Closed without an answer: the launch stays as it was. */
+	onAskClosed: () => void;
 	onSignIn: (account: HarnessComposerAccount | null) => void;
 	/** A default saved for new launches, not one launch's own account. */
 	forDefault?: boolean;
 }
 
-/** The account a dev3 launch runs on, scoped to its model: which sign-in pays, how, and what is left on it. */
-export default function Dev3AccountField({ id, launch, preview, labelClass, className = "col-span-full min-w-0", onPick, onSignIn, forDefault = false }: Dev3AccountFieldProps) {
+/** The account a dev3 launch runs on, picked before its model: which sign-in pays, how, and what is left on it. */
+export default function Dev3AccountField({ id, launch, preview, labelClass, className = "col-span-full min-w-0", onPick, onAuto, onBrowseAll, browsingAll, asking, onAnswer, onAskClosed, onSignIn, forDefault = false }: Dev3AccountFieldProps) {
 	const t = useT();
 	const [anchor, setAnchor] = useState<DOMRect | null>(null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
@@ -82,8 +90,12 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 	const report = useAgentRateLimitsReport();
 	const close = useCallback(() => {
 		setAnchor(null);
+		onAskClosed();
 		buttonRef.current?.focus();
-	}, []);
+	}, [onAskClosed]);
+	useEffect(() => {
+		if (asking) setAnchor(buttonRef.current?.getBoundingClientRect() ?? null);
+	}, [asking]);
 	const { accounts, current, entry, route } = launch;
 	if (!accounts) return null;
 	const auto = isAutoAccountId(current.stored);
@@ -113,15 +125,17 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 				aria-labelledby={`${id}-label ${id}`}
 				aria-expanded={anchor !== null}
 				aria-describedby={problem ? problemId : undefined}
-				onClick={() => setAnchor(anchor ? null : (buttonRef.current?.getBoundingClientRect() ?? null))}
+				// Names another thing for a moment: the dialog under it must not jump.
+				style={browsingAll ? { minHeight: buttonRef.current?.offsetHeight } : undefined}
+				onClick={() => (anchor ? close() : setAnchor(buttonRef.current?.getBoundingClientRect() ?? null))}
 				className={`flex min-h-[34px] w-full items-center gap-2.5 rounded-lg border bg-elevated px-3 py-1.5 text-start text-sm outline-none transition-colors focus-visible:border-accent max-sm:min-h-[44px] ${anchor ? "border-accent" : faulty ? "border-danger/60 hover:border-danger" : "border-edge hover:border-edge-active"}`}
 			>
 				<span className="flex min-w-0 flex-1 flex-col gap-1">
-					{auto ? <AutoIdentity /> : current.account ? (
+					{browsingAll ? <span className="text-fg">{t("harness.allAccounts")}</span> : auto ? <AutoIdentity /> : current.account ? (
 						<span className="min-w-0" data-testid="dev3-account-name"><HarnessAccountIdentity wrap="clipped" account={current.account} signIns={provider ? (serving ? [serving] : []) : signIns} provider={provider} ordinal={accountOrdinal(accounts, current.account, provider)} /></span>
 					) : <span className="text-fg-2">{t("launch.dev3AccountChoose")}</span>}
-					{auto && !problem && <span className="block text-xs text-fg-3 text-pretty" data-testid="dev3-account-auto">{autoText(t, launch, preview)}</span>}
-					{!auto && route && <HarnessAccountLimits compact report={report} accountId={route.account.id} signIn={route.signIn} />}
+					{!browsingAll && auto && !problem && <span className="block text-xs text-fg-3 text-pretty" data-testid="dev3-account-auto">{autoText(t, launch, preview)}</span>}
+					{!browsingAll && !auto && route && <HarnessAccountLimits compact report={report} accountId={route.account.id} signIn={route.signIn} />}
 				</span>
 				<svg aria-hidden className={`size-3 shrink-0 text-fg-3 transition-transform duration-150 ${anchor ? "rotate-180" : ""}`} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
 					<polyline points="2,4 6,8 10,4" />
@@ -149,9 +163,23 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 					report={report}
 					forDefault={forDefault}
 					onClose={close}
-					onPick={(accountId, model) => {
+					// A favorite left the account open: only the ones that run its model can answer.
+					asked={asking ?? (current.stored === UNPICKED_ACCOUNT_ID && entry && usableRoutes(entry).length > 0 ? entry : null)}
+					onAnswer={(picked) => {
 						close();
-						onPick(accountId, model);
+						onAnswer(picked);
+					}}
+					onPick={(scope) => {
+						close();
+						onPick(scope);
+					}}
+					onAuto={() => {
+						close();
+						onAuto();
+					}}
+					onBrowseAll={() => {
+						close();
+						onBrowseAll();
 					}}
 					onSignIn={(account) => {
 						close();
@@ -200,19 +228,18 @@ function AccountRow({ checked, focusable, onPick, identity, children, testId }: 
 	);
 }
 
-interface AccountPanelProps {
+interface AccountPanelProps extends Pick<Dev3AccountFieldProps, "onPick" | "onAuto" | "onBrowseAll" | "onAnswer" | "onSignIn"> {
 	anchor: DOMRect;
 	triggerRef: React.RefObject<HTMLButtonElement | null>;
 	launch: Dev3Launch;
 	preview: HarnessAutoPreview | null;
 	report: AgentRateLimitsReport | null;
 	forDefault: boolean;
+	asked: ModelEntry | null;
 	onClose: () => void;
-	onPick: Dev3AccountFieldProps["onPick"];
-	onSignIn: Dev3AccountFieldProps["onSignIn"];
 }
 
-function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault, onClose, onPick, onSignIn }: AccountPanelProps) {
+function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault, asked, onClose, onPick, onAuto, onBrowseAll, onAnswer, onSignIn }: AccountPanelProps) {
 	const t = useT();
 	const panelRef = useRef<HTMLDivElement>(null);
 	const titleId = useId();
@@ -228,17 +255,17 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 	}, [onClose, triggerRef]);
 
 	const accounts = launch.accounts ?? [];
-	const { entry, current, model } = launch;
-	const auto = isAutoAccountId(current.stored);
-	const routes = (entry?.routes.filter((route) => !route.option.unlisted) ?? []).sort((a, b) => Number(b.billing === "subscription") - Number(a.billing === "subscription"));
-	const offersAuto = !!entry && (auto || autoOffered(entry));
-	// No model picked yet: any signed-in account can still take the launch, on its own default.
-	const plain = model ? [] : accounts.filter((account) => account.signedIn);
-	const unrouted = unroutedAccounts(launch.lists, entry, null);
-	const twins = unrouted.without.flatMap(({ account, twin }) => (twin ? [{ account, twin }] : []));
-	const checkedKey = auto ? AUTO_ACCOUNT_ID : (launch.route?.key ?? (model ? null : (current.account?.id ?? null)));
-	const keys = [...(offersAuto ? [AUTO_ACCOUNT_ID] : []), ...routes.map((route) => route.key), ...twins.map(({ account }) => account.id), ...plain.map((account) => account.id)];
-	const focusKey = checkedKey && keys.includes(checkedKey) ? checkedKey : keys[0];
+	const { entry, current, lists, scope } = launch;
+	const auto = !asked && isAutoAccountId(current.stored);
+	const offersAuto = !asked && (auto || launch.entries.some(autoOffered));
+	// An account whose models are not known is named below instead; the launch's own always has its row.
+	const known = (accountId: string) => accountId === scope?.accountId || lists.some((list) => list.account.id === accountId && list.status === "ready");
+	const choices = asked ? [] : accountChoices(accounts).filter(({ account }) => known(account.id));
+	const routes = asked ? usableRoutes(asked).sort((a, b) => Number(b.billing === "subscription") - Number(a.billing === "subscription")) : [];
+	const checkedAt = choices.findIndex((choice) => sameScope(choice.scope, scope));
+	// The launch's own account again is a no-op, unless its model does not run on that sign-in as it stands.
+	const repairs = !launch.route && lists.some((list) => list.account.id === scope?.accountId && list.status === "ready");
+	const focusAt = auto || checkedAt < 0 ? 0 : checkedAt + (offersAuto ? 1 : 0);
 	return createPortal(
 		<div
 			ref={panelRef}
@@ -250,44 +277,54 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 			onClick={(e) => e.stopPropagation()}
 		>
 			<div className="shrink-0 border-b border-edge px-3 pb-2 pt-2.5">
-				<h3 id={titleId} className="text-sm font-semibold text-fg">{entry ? t("harness.routeChoose", { model: entry.label }) : t(forDefault ? "launch.accountActiveTitle" : "launch.accountForLaunchTitle")}</h3>
+				<h3 id={titleId} className="text-sm font-semibold text-fg">{asked ? t("harness.routeChoose", { model: asked.label }) : t(forDefault ? "launch.accountActiveTitle" : "launch.accountForLaunchTitle")}</h3>
 				<p className="mt-0.5 text-xs leading-snug text-fg-3 text-pretty">{t(forDefault ? "launch.dev3AccountDefaultSubtitle" : "launch.dev3AccountForLaunchSubtitle")}</p>
 			</div>
 			<div className="min-h-0 max-h-[min(28rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
 				<div role="radiogroup" aria-labelledby={titleId} onKeyDownCapture={moveRadioFocus} className="space-y-1">
 					{offersAuto && (
-						<AccountRow testId="dev3-account-row-auto" checked={auto} focusable={focusKey === AUTO_ACCOUNT_ID} identity={<AutoIdentity />} onPick={() => onPick(AUTO_ACCOUNT_ID, autoModel(entry) ?? model)}>
-							<span className="block text-fg-3 text-pretty">{autoText(t, launch, preview)}</span>
+						<AccountRow testId="dev3-account-row-auto" checked={auto} focusable={focusAt === 0} identity={<AutoIdentity />} onPick={onAuto}>
+							{entry && autoOffered(entry) && <span className="block text-fg-3 text-pretty">{autoText(t, launch, preview)}</span>}
 						</AccountRow>
 					)}
-					{routes.map((route) => {
-						const { account, signIn, option } = route;
-						const shown: HarnessSignIn | null = signIn ?? signInOf(account.signIns, option.provider);
+					{choices.map(({ account, signIn, scope: own }, index) => (
+						<AccountRow
+							key={`${account.id}/${signIn.provider}/${signIn.type}`}
+							testId="dev3-account-row"
+							checked={index === checkedAt}
+							focusable={focusAt === index + (offersAuto ? 1 : 0)}
+							identity={<HarnessAccountIdentity account={account} signIns={[signIn]} provider={signIn.provider} ordinal={accountOrdinal(accounts, account, signIn.provider)} />}
+							onPick={() => (index === checkedAt && !repairs ? onClose() : onPick(own))}
+						>
+							<HarnessAccountLimits report={report} accountId={account.id} signIn={signIn} />
+						</AccountRow>
+					))}
+					{routes.map((route, index) => {
+						const { account, option } = route;
+						const signIn = route.signIn ?? signInOf(account.signIns, option.provider);
 						return (
 							<AccountRow
 								key={route.key}
 								testId="dev3-account-row"
-								checked={route.key === checkedKey}
-								focusable={route.key === focusKey}
-								identity={<HarnessAccountIdentity account={account} signIns={shown ? [shown] : []} provider={option.provider} ordinal={accountOrdinal(accounts, account, option.provider)} />}
-								onPick={() => onPick(account.id, { provider: option.provider, id: option.id })}
+								checked={false}
+								focusable={index === 0}
+								identity={<HarnessAccountIdentity account={account} signIns={signIn ? [signIn] : []} provider={option.provider} ordinal={accountOrdinal(accounts, account, option.provider)} />}
+								onPick={() => onAnswer(route)}
 							>
 								{(option.catalogOnly || option.unconfirmed) && <span className="block text-fg-2">{t("harness.routeCatalogOnly")}</span>}
 								<HarnessAccountLimits report={report} accountId={account.id} signIn={signIn} />
 							</AccountRow>
 						);
 					})}
-					{twins.map(({ account, twin }) => (
-						<AccountRow key={account.id} testId="dev3-account-row-bedrock" checked={false} focusable={account.id === focusKey} identity={<HarnessAccountIdentity account={account} signIns={account.signIns ?? []} ordinal={accountOrdinal(accounts, account)} />} onPick={() => onPick(account.id, { provider: twin.provider, id: twin.id })}>
-							<span className="block text-fg-2 text-pretty">{t("harness.accountOffersOnBedrock", { model: twin.name })}</span>
-						</AccountRow>
-					))}
-					{plain.map((account) => (
-						<AccountRow key={account.id} testId="dev3-account-row" checked={account.id === checkedKey} focusable={account.id === focusKey} identity={<HarnessAccountIdentity account={account} signIns={account.signIns ?? []} ordinal={accountOrdinal(accounts, account)} />} onPick={() => onPick(account.id, null)} />
-					))}
+					{choices.length > 1 && <AccountRow testId="dev3-account-row-all" checked={false} focusable={false} identity={<span className="font-medium text-fg-2">{t("harness.allAccounts")}</span>} onPick={onBrowseAll} />}
 				</div>
-				{keys.length === 0 && launch.settled && <p className="px-3 py-1.5 text-xs text-fg-2">{t("harness.routesNone")}</p>}
-				<HarnessUnroutedNotes unrouted={{ ...unrouted, without: unrouted.without.filter(({ twin }) => !twin) }} accounts={accounts} model={entry && { label: entry.label, provider: entry.option.provider }} onSignIn={onSignIn} />
+				{!asked && accounts.filter((account) => !account.signedIn).map((account) => (
+					<button key={account.id} type="button" onClick={() => onSignIn(account)} data-testid="dev3-account-sign-in" className={`${ACCOUNT_CARD_CLASS} mt-1 flex w-full items-center gap-2 py-1.5 text-start text-xs transition-colors hover:bg-overlay-hover focus-visible:bg-overlay-hover max-sm:min-h-[44px]`}>
+						<span className="min-w-0 flex-1"><HarnessAccountIdentity account={account} signIns={[]} ordinal={accountOrdinal(accounts, account)} /></span>
+						<span className="shrink-0 font-medium text-accent">{t("launch.dev3SignIn")}</span>
+					</button>
+				))}
+				<HarnessUnroutedNotes unrouted={unroutedAccounts(lists, asked)} accounts={accounts} />
 			</div>
 			<div className="shrink-0 border-t border-edge px-1.5 pt-1">
 				<button

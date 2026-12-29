@@ -1,0 +1,27 @@
+# dev3 Agent picks the account first, then one of its models
+
+Supersedes `decisions/2026/12/23/chat-model-first-picker.md` and the picker part of `decisions/2026/12/23/dev3-auto-account-by-usage.md` on the order of the two picks. Extends `decisions/2026/12/28/chat-model-sign-in-filter.md`.
+
+## Context
+
+The picker was model first because people had to guess which account had a model. That list mixed every account's models, and the accounts below it needed notes about why one of them could not run the pick. The chat then gained an account filter, so two orders existed side by side.
+
+## Decision
+
+- **Account, then model**, in the launch window and in the chat. The current account is already selected and its models are listed, so changing only the model takes no extra step.
+- **One row per sign-in**, not per account: each pays its own way, so a model picked under a row never changes who pays.
+- **All accounts** answers the guessing problem: one more entry in the account list, with every model. The pick is final when one account can run it; dev3 asks when several can, or while a list is still loading. In the launch window it opens the Model list and is never stored: closing the list changes nothing.
+- **Auto** stays an entry of the launch window's account list. It lists the models a subscription can run.
+- A newly picked account in the launch window keeps the model if it has it (a Bedrock account under its own name for it), else takes the account's default, in sight. With no default the user picks. In the chat nothing is saved until a model is picked.
+- Accounts that lack a model are not listed with a reason any more: under one account the question does not come up.
+
+## Risks
+
+- A saved favorite or default can still name a model its account no longer has. The launch window then says so and blocks Launch, as before.
+- Under All accounts a model that only an API key serves is taken at once. The Account field, or the chat's "Next messages go to", names the new account.
+- A listed model of a provider dev3 knows no sign-in for appears under every sign-in of its account.
+
+## Alternatives considered
+
+- **All accounts as a stored choice**: the field would then not say who runs the launch.
+- **One row for an account with several sign-ins**: a model pick could then move from a subscription to an API key unseen.

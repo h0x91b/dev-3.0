@@ -156,6 +156,7 @@ function LaunchVariantsModal({
 	}
 
 	const [variants, setVariants] = useState<VariantRow[]>(() => [makeDefaultVariant()]);
+	const labelsOnce = !variants.some((variant) => variant.agentId === DEV3_AGENT_ID);
 	const { keys: rowKeys, dropKey } = useRowKeys(variants.length);
 	// Once: a dev3 row picked by hand after the answer stays, and its Account field says what is missing.
 	const blockApplied = useRef(false);
@@ -525,8 +526,9 @@ function LaunchVariantsModal({
 					{/* Labels once for the whole list, not once per variant. The
 					    transparent border + px-3 match a row card's own box, so the
 					    columns align; the middle cell is the picker's width, so the
-					    header appears exactly when the fields sit in a row. */}
-					<div className="grid grid-cols-[1.75rem_minmax(0,1fr)_1.5rem] gap-3 px-3 border border-transparent">
+					    header appears exactly when the fields sit in a row. A dev3
+					    launch has its own rows, so then each picker names its fields. */}
+					{labelsOnce && <div className="grid grid-cols-[1.75rem_minmax(0,1fr)_1.5rem] gap-3 px-3 border border-transparent">
 						<span />
 						<div className={PICKER_HEADER_CONTAINER_CLASS}>
 							<div className={`${pickerLabelsHeaderClass(true)} text-xs text-fg-3 mb-1`}>
@@ -537,7 +539,7 @@ function LaunchVariantsModal({
 							</div>
 						</div>
 						<span />
-					</div>
+					</div>}
 
 					<div className="space-y-3">
 						{variants.map((variant, index) => (
@@ -550,7 +552,7 @@ function LaunchVariantsModal({
 								{/* Variant number. A control-height box, so the index reads as
 								    centred against the fields beside it instead of riding
 								    their top edge. */}
-								<span className="flex h-[34px] items-center text-accent font-bold text-sm">
+								<span className={`flex h-[34px] items-center text-accent font-bold text-sm ${labelsOnce ? "" : "mt-5"}`}>
 									#{index + 1}
 								</span>
 
@@ -573,7 +575,7 @@ function LaunchVariantsModal({
 									onThinkingLevelChange={(harnessThinkingLevel) => updateVariant(index, { harnessThinkingLevel })}
 									taskThinkingLevel={isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null}
 								onAddAccount={() => leaveLaunchForAccountSettings(onClose, t("launch.accountAddLeaving"))}
-									showLabels={false}
+									showLabels={!labelsOnce}
 									pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}
 									showFavorites
 									favorites={globalSettings.favorites ?? []}

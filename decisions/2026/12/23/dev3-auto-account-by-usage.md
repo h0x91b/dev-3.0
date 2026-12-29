@@ -1,5 +1,7 @@
 # dev3 Agent launches pick a model first, and Auto picks a subscription by its own measured usage
 
+> **Superseded in part on 2026-12-29** by [account-first-then-its-models](../29/account-first-then-its-models.md): the picker is account first. Auto itself is unchanged.
+
 > **Superseded in part on 2026-12-28** by [one-usage-figure-per-subscription](../28/one-usage-figure-per-subscription.md): a terminal agent's usage does count for
 > Auto where the subscription's own ids match. A matching label still proves nothing.
 

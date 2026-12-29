@@ -45,7 +45,34 @@ export type ModelScope = { accountId: string } & Pick<HarnessSignIn, "provider" 
 export function modelsForSignIn(lists: readonly AccountModelList[], scope: ModelScope): AccountModelList[] {
 	const list = lists.find(({ account }) => account.id === scope.accountId && account.signedIn);
 	if (!list?.account.signIns?.some(({ provider, type }) => provider === scope.provider && type === scope.type)) return [];
-	return [{ ...list, models: list.models?.filter((model) => model.provider === scope.provider) ?? null }];
+	// A model of a provider the account has no known sign-in for belongs to none of its rows, so every one lists it.
+	const known = new Set(list.account.signIns.map(({ provider }) => provider));
+	return [{ ...list, models: list.models?.filter((model) => model.provider === scope.provider || !known.has(model.provider)) ?? null }];
+}
+
+/** What an account list offers: one row per sign-in, as each pays its own way. */
+export function accountChoices(accounts: readonly HarnessComposerAccount[]): { account: HarnessComposerAccount; signIn: HarnessSignIn; scope: ModelScope }[] {
+	return accounts.flatMap((account) => account.signedIn ? (account.signIns ?? []).map((signIn) => ({ account, signIn, scope: { accountId: account.id, provider: signIn.provider, type: signIn.type } })) : []);
+}
+
+export const sameScope = (a: ModelScope | null, b: ModelScope | null): boolean => !!a && !!b && a.accountId === b.accountId && a.provider === b.provider && a.type === b.type;
+
+/** The sign-in an account runs `provider` on; with none for it, its first. */
+export function scopeOf(account: HarnessComposerAccount, provider: string | undefined): ModelScope | null {
+	const signIn = (provider && signInOf(account.signIns, provider)) || account.signIns?.[0];
+	return account.signedIn && signIn ? { accountId: account.id, provider: signIn.provider, type: signIn.type } : null;
+}
+
+/** What a model becomes under a newly picked account: itself, its Bedrock name there, else the model the account starts on. Null leaves the pick to the user. */
+export function modelUnder(lists: readonly AccountModelList[], scope: ModelScope, model: HarnessModelRef | null): HarnessModelOption | null {
+	const listed = modelEntries(modelsForSignIn(lists, scope), null).map(({ option }) => option);
+	const same = model && (listed.find((option) => modelKey(option) === modelKey(model)) ?? bedrockTwin(model, listed));
+	if (same) return same;
+	const lead = listed.find((option) => option.isDefault);
+	if (lead) return lead;
+	// The account's default belongs to another of its sign-ins: start on this one's leading model.
+	const elsewhere = lists.find(({ account }) => account.id === scope.accountId)?.models?.some((option) => option.isDefault);
+	return elsewhere ? (dev3ModelOrder(listed.map((option) => ({ ...option, selector: modelKey(option), option })), null)[0]?.option ?? null) : null;
 }
 
 /** The model's identity across accounts. */
@@ -163,37 +190,20 @@ export function directRoute(entry: ModelEntry, current: CurrentRoute | null): Mo
 	return kept.length === 1 ? kept[0] : (kept.find((route) => route.option.provider === current.model?.provider) ?? null);
 }
 
-/** What is known of the accounts that have no route for a model; without `entry`, of all accounts. */
+/** The accounts that may serve a model but cannot say; without `entry`, of all accounts. */
 export interface UnroutedAccounts {
 	loading: HarnessComposerAccount[];
 	/** Could not be read, so they may serve it. */
 	unknown: HarnessComposerAccount[];
-	/** Known not to serve it, and why; empty without `entry`. */
-	without: AccountWithout[];
 }
 
-/** `signed-out`: no sign-in at all. `no-sign-in`: none for the model's provider. `no-model`: its list was read and lacks it. */
-export interface AccountWithout {
-	account: HarnessComposerAccount;
-	reason: "signed-out" | "no-sign-in" | "no-model";
-	/** The same model under the Bedrock name this account has it by. */
-	twin?: HarnessModelOption;
-}
-
-export function unroutedAccounts(lists: readonly AccountModelList[], entry: ModelEntry | null, currentAccountId: string | null): UnroutedAccounts {
-	const result: UnroutedAccounts = { loading: [], unknown: [], without: [] };
+export function unroutedAccounts(lists: readonly AccountModelList[], entry: ModelEntry | null): UnroutedAccounts {
+	const result: UnroutedAccounts = { loading: [], unknown: [] };
 	const provider = entry && providerFamily(entry.option.provider);
 	for (const { account, status, models } of lists) {
-		if (entry && (account.id === currentAccountId || entry.routes.some((route) => route.account.id === account.id))) continue;
-		if (!account.signedIn) entry && result.without.push({ account, reason: "signed-out" });
-		else if (status === "loading") result.loading.push(account);
+		if (!account.signedIn || entry?.routes.some((route) => route.account.id === account.id)) continue;
+		if (status === "loading") result.loading.push(account);
 		else if (status === "failed" || models?.some((option) => option.unconfirmed && (!provider || providerFamily(option.provider) === provider))) result.unknown.push(account);
-		else if (entry) {
-			// An AWS account sells models under its own names: another provider's sign-in is not what it lacks.
-			const onBedrock = !!account.signIns?.some((signIn) => signIn.provider === "amazon-bedrock");
-			const twin = onBedrock ? bedrockTwin(entry.option, models ?? []) : null;
-			result.without.push({ account, reason: onBedrock || signInOf(account.signIns, entry.option.provider) ? "no-model" : "no-sign-in", ...(twin ? { twin } : {}) });
-		}
 	}
 	return result;
 }

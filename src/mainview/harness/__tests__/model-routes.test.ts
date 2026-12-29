@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HarnessSignIn } from "../../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
 import type { AccountModelList, HarnessListStatus } from "../model-lists";
-import { accountOrdinal, directRoute, modelEntries, modelsForSignIn, onePerRegionModel, otherModelRegions, quickEntries, regionEntries, unroutedAccounts } from "../model-routes";
+import { accountOrdinal, directRoute, modelEntries, modelsForSignIn, modelUnder, onePerRegionModel, otherModelRegions, quickEntries, regionEntries, unroutedAccounts } from "../model-routes";
 
 const option = (ref: string, name: string, extra: Partial<HarnessModelOption> = {}): HarnessModelOption => {
 	const slash = ref.indexOf("/");
@@ -46,11 +46,26 @@ describe("modelEntries", () => {
 		];
 		expect(modelEntries(lists, onA).map((entry) => entry.option.id)).toEqual(["gpt-6.3-astra", "gpt-6-terra"]);
 		const entry = modelEntries([C], null)[0];
-		const unrouted = unroutedAccounts([C, ...lists], entry, "a");
+		const unrouted = unroutedAccounts([C, ...lists.slice(1)], entry);
 		expect(unrouted.loading.map((account) => account.id)).toEqual(["loading"]);
 		expect(unrouted.unknown.map((account) => account.id)).toEqual(["failed", "unsure"]);
-		expect(unrouted.without.map(({ account, reason }) => [account.id, reason])).toEqual([["out", "signed-out"], ["lacks", "no-model"]]);
-		expect(unroutedAccounts([A], entry, null).without).toEqual([{ account: A.account, reason: "no-sign-in" }]);
+	});
+});
+
+describe("modelUnder", () => {
+	const scope = (accountId: string, provider: string) => ({ accountId, provider, type: "oauth" as const });
+	const opus = option("anthropic/claude-opus-5-6", "Claude Opus 5.6", { isDefault: true });
+	const both = list("both", [oauth("anthropic"), oauth("openai-codex")], [opus, option("openai-codex/gpt-6-terra", "GPT-6 Terra")]);
+
+	it("keeps the model the account has, else starts on that sign-in's own model, never on another sign-in's", () => {
+		expect(modelUnder([A, both], scope("both", "openai-codex"), { provider: "openai", id: "gpt-6-terra" })?.provider).toBe("openai-codex");
+		expect(modelUnder([A, both], scope("both", "openai-codex"), opus)?.id).toBe("gpt-6-terra");
+		expect(modelUnder([A, both], scope("both", "anthropic"), onA.model)?.id).toBe(opus.id);
+	});
+
+	it("leaves the model to the user when the account names no default", () => {
+		const bare = list("bare", [oauth("anthropic")], [{ ...opus, isDefault: undefined }]);
+		expect(modelUnder([bare], scope("bare", "anthropic"), onA.model)).toBeNull();
 	});
 });
 

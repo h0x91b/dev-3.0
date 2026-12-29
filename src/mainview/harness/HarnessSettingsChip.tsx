@@ -2,7 +2,7 @@ import type { Dev3Mode } from "../../shared/dev3-agent";
 import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
 import { HarnessPermissions } from "./HarnessPermissions";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerChoice, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerChoice, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignIn } from "../../shared/harness-accounts";
 import type { AgentRateLimitsReport } from "../../shared/rate-limits";
 import { bedrockModelRegion, withoutRegionName } from "../../shared/agent-live-models";
@@ -17,9 +17,9 @@ import type { CarriedEffort } from "./account-switch";
 import { contextLimitsSummary, HarnessContextLimits, type SaveContextLimits } from "./HarnessContextLimits";
 import HarnessModelList from "./HarnessModelList";
 import { useHarnessSignIn } from "./use-harness-sign-in";
-import { ACCOUNT_SLOT, HarnessAccountRow, HarnessRouteList, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "./HarnessRoutes";
+import { ACCOUNT_SLOT, HarnessRouteList, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "./HarnessRoutes";
 import type { AccountModelList } from "./model-lists";
-import { accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, modelsForSignIn, type ModelScope, type ModelEntry, type ModelRoute, onePerRegionModel, quickEntries, regionEntries, routeOf, supersededKeys, unroutedAccounts } from "./model-routes";
+import { accountChoices, accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, modelsForSignIn, type ModelScope, type ModelEntry, type ModelRoute, onePerRegionModel, quickEntries, regionEntries, sameScope, scopeOf, supersededKeys, unroutedAccounts } from "./model-routes";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { CoordinatorAutonomyMenu, CoordinatorAutonomyRow, useCoordinatorAutonomy } from "./CoordinatorAutonomy";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
@@ -36,14 +36,14 @@ export interface SettingsChipOpen {
 	focus?: "effort" | "account";
 	/** The model to choose an account for, with `view: "route"`. */
 	entry?: ModelEntry;
+	/** Lists the models of all accounts, not only the chat's own. */
+	everyAccount?: boolean;
 	n: number;
 }
 
 /** A model picked that needs an account chosen before anything is saved. */
 interface PendingPick {
 	entry: ModelEntry;
-	/** "Account default": picking the chat's own route goes back to it instead of naming the model. */
-	asDefault: boolean;
 	/** Where Back leads. */
 	from: "main" | "model";
 }
@@ -97,14 +97,14 @@ interface HarnessSettingsChipProps {
 }
 
 /**
- * The composer's settings control (H8 item 5): the chip names the model and its effort; its popover holds the models of
- * every account, the accounts that serve the current one (`chat-model-first-picker` decision), the effort slider, the
- * permissions and the chat's text size. The usage has its own meter.
+ * The composer's settings control (H8 item 5): the chip names the model and its effort; its popover holds the account,
+ * that account's models (`account-first-then-its-models` decision), the effort slider, the permissions and the chat's text size. The usage has its own meter.
  */
 function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists, limits, onRoute, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, chat, coordinator, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
 	const [view, setView] = useState<SettingsChipOpen["view"] | "accounts">("main");
-	const [scope, setScope] = useState<ModelScope | null>(null);
+	/** Whose models are listed: null is the chat's own account. Looking around saves nothing. */
+	const [browsed, setBrowsed] = useState<ModelScope | "all" | null>(null);
 	const filterFrom = useRef<"main" | "model">("main");
 	const filterRef = useRef<HTMLButtonElement>(null);
 	const viewRef = useRef(view);
@@ -115,7 +115,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const pendingRef = useRef<Omit<SettingsChipOpen, "n"> | null>(null);
 	const effortRef = useRef<HTMLDivElement>(null);
 	const panelId = useId();
-	const focusOn = (target: SettingsChipOpen["focus"]) => requestAnimationFrame(() => (target === "effort" ? effortRef.current : target === "account" ? panelRef.current?.querySelector<HTMLElement>(`[aria-labelledby="${panelId}-account"] [tabindex="0"]`) : null)?.focus());
+	const focusOn = (target: SettingsChipOpen["focus"]) => requestAnimationFrame(() => (target === "effort" ? effortRef.current : target === "account" ? filterRef.current : null)?.focus());
 	/** The limits were asked for: focus moves to them once they render, which can wait for the model list. */
 	const limitsAsked = useRef(false);
 	/** How many times it opened: the MCP row counts the servers again. */
@@ -132,9 +132,9 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 		onOpen: () => {
 			const pending = pendingRef.current;
 			pendingRef.current = null;
-			setScope(null);
+			setBrowsed(pending?.everyAccount ? "all" : null);
 			setView(pending?.view ?? "main");
-			setPendingPick(pending?.entry ? { entry: pending.entry, asDefault: false, from: "main" } : null);
+			setPendingPick(pending?.entry ? { entry: pending.entry, from: "main" } : null);
 			setQuery("");
 			setSwitched(null);
 			setOpens((count) => count + 1);
@@ -154,13 +154,13 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 		if (!open || open.n === seenOpen.current) return;
 		seenOpen.current = open.n;
 		if (triggerRef.current?.getAttribute("aria-expanded") === "true") {
-			setScope(null);
+			setBrowsed(open.everyAccount ? "all" : null);
 			setView(open.view);
-			setPendingPick(open.entry ? { entry: open.entry, asDefault: false, from: "main" } : null);
+			setPendingPick(open.entry ? { entry: open.entry, from: "main" } : null);
 			limitsAsked.current = open.view === "context";
 			if (!limitsAsked.current) focusOn(open.focus);
 		} else {
-			pendingRef.current = { view: open.view, focus: open.focus, entry: open.entry };
+			pendingRef.current = { view: open.view, focus: open.focus, entry: open.entry, everyAccount: open.everyAccount };
 			triggerRef.current?.click();
 		}
 	}, [open?.n]);
@@ -188,37 +188,25 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const accounts = useMemo(() => lists.map((list) => list.account), [lists]);
 	// Everything below is kept between renders: the composer renders the chip on every keystroke, and a list holds hundreds of models.
 	const current = useMemo((): CurrentRoute | null => (choice ? { accountId: choice.accountId, model: next ?? choice.model } : null), [choice, next]);
-	const known = useMemo(() => modelEntries(lists, current), [lists, current]);
+	const ownScope = useMemo(() => (own && current ? scopeOf(own.account, current.model?.provider) : null), [own, current]);
+	const scope = browsed === "all" ? null : (browsed ?? ownScope);
+	const showsCurrent = !scope || sameScope(scope, ownScope);
 	// A current model its list lacks (still loading, failed, or gone) keeps its own row, so the setting never vanishes.
 	const currentEntry = useMemo((): ModelEntry | null => {
 		if (!current?.model) return null;
-		const listed = known.find((entry) => entry.key === modelKey(current.model as HarnessModelRef));
 		const stored = { ...current.model, name: modelName };
-		if (!own) return listed ?? null;
-		if (!listed) return lonelyEntry(own.account, stored);
-		return listed.routes.some((route) => route.account.id === own.account.id) ? listed : { ...listed, routes: [routeOf(own.account, stored), ...listed.routes] };
-	}, [known, own, current, modelName]);
-	const entries = useMemo(() => {
-		if (!currentEntry) return known;
-		return known.some((entry) => entry.key === currentEntry.key) ? known.map((entry) => (entry.key === currentEntry.key ? currentEntry : entry)) : [currentEntry, ...known];
-	}, [known, currentEntry]);
+		const listed = modelEntries(ownScope ? modelsForSignIn(lists, ownScope) : lists, current).find((entry) => entry.key === modelKey(stored));
+		return listed ?? (own ? lonelyEntry(own.account, stored) : null);
+	}, [lists, own, ownScope, current, modelName]);
 	const currentRoute = currentEntry?.routes.find((route) => route.account.id === current?.accountId && route.option.provider === current?.model?.provider) ?? null;
 	const visibleLists = useMemo(() => scope ? modelsForSignIn(lists, scope) : lists, [lists, scope]);
-	const showsCurrent = !scope || (scope.accountId === current?.accountId && scope.provider === current.model?.provider);
-	const visibleEntries = useMemo(() => {
-		if (!scope) return entries;
-		const scoped = modelEntries(visibleLists, current);
-		const active = visibleLists[0]?.account;
-		if (active && showsCurrent && current?.model && !scoped.some((entry) => entry.key === currentEntry?.key)) {
-			scoped.unshift(lonelyEntry(active, { ...current.model, name: modelName }));
-		}
-		return scoped;
-	}, [scope, entries, visibleLists, current, currentEntry, showsCurrent, modelName]);
+	const known = useMemo(() => modelEntries(visibleLists, current), [visibleLists, current]);
+	const entries = useMemo(() => (!currentEntry || !showsCurrent || known.some((entry) => entry.key === currentEntry.key) ? known : [currentEntry, ...known]), [known, currentEntry, showsCurrent]);
 	const regions = useMemo(() => regionEntries(entries, currentEntry), [entries, currentEntry]);
-	const rows = useMemo(() => onePerRegionModel(entries, currentEntry, account?.id ?? null), [entries, currentEntry, account?.id]);
-	const filteredRows = useMemo(() => scope ? onePerRegionModel(visibleEntries, currentEntry, scope.accountId) : rows, [scope, visibleEntries, currentEntry, rows]);
-	const allRows = useSteadyRows(filteredRows, filteredRows, opens, false);
-	const quick = useMemo(() => quickEntries(onePerRegionModel(known, currentEntry, account?.id ?? null), account?.id ?? null), [known, currentEntry, account?.id]);
+	const listedFor = scope?.accountId ?? account?.id ?? null;
+	const rows = useMemo(() => onePerRegionModel(entries, currentEntry, listedFor), [entries, currentEntry, listedFor]);
+	const allRows = useSteadyRows(rows, rows, opens, false);
+	const quick = useMemo(() => quickEntries(onePerRegionModel(known, currentEntry, listedFor), listedFor), [known, currentEntry, listedFor]);
 	const isCurrentRow = (entry: ModelEntry) => !!currentEntry && rowKey(entry) === rowKey(currentEntry);
 	const quickRows = quick.map((entry) => (currentEntry && isCurrentRow(entry) ? currentEntry : entry));
 	// A row that left the quick ones comes from the grouped rows, so it stays in the chat's region.
@@ -226,36 +214,33 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const superseded = supersededKeys(shortlist);
 	const anyChecked = shortlist.some((entry) => entry.key === currentEntry?.key);
 
-	const asks = (entry: ModelEntry) => directRoute(entry, current) === null;
-	const askAccount = (entry: ModelEntry, from: PendingPick["from"], asDefault = false) => {
-		setPendingPick({ entry, asDefault, from });
-		setView("route");
-	};
+	/** Under one account the pick is final. Across all of them only a model that a single one can run is. */
+	const finalRoute = (entry: ModelEntry): ModelRoute | null =>
+		scope
+			? (entry.routes.find((route) => route.account.id === scope.accountId) ?? null)
+			: entry.routes.length === 1 && !lists.some((list) => list.account.signedIn && list.status === "loading") ? entry.routes[0] : null;
+	const asks = (entry: ModelEntry) => finalRoute(entry) === null;
 	/** True when it was saved at once; else the account view opened and nothing is saved yet. */
-	const choose = (entry: ModelEntry, from: PendingPick["from"], asDefault = false): boolean => {
+	const choose = (entry: ModelEntry, from: PendingPick["from"], route = finalRoute(entry)): boolean => {
 		if (switching) return false;
-		const route = directRoute(entry, current);
 		if (!route) {
-			askAccount(entry, from, asDefault);
+			setPendingPick({ entry, from });
+			setView("route");
 			return false;
 		}
-		setSwitched(null);
-		// The composer names a failure under the box; nothing changed.
-		if (asDefault) onDefaultModel();
-		else onRoute(route).catch(() => {});
+		void pickRoute(route);
 		return true;
 	};
-	const pickRoute = async (route: ModelRoute, asDefault = false) => {
+	/** A typed provider/id runs on the chat's own account, and asks first when another sign-in would pay. */
+	const chooseTyped = (entry: ModelEntry) => choose({ ...entry, typed: true }, "model", directRoute(entry, current));
+	const pickRoute = async (route: ModelRoute) => {
 		if (switching) return;
-		const moves = route.account.id !== account?.id;
+		const moves = route.account.id !== account?.id || (!!currentRoute && route.billing !== currentRoute.billing);
 		setSwitching(true);
 		setSwitched(null);
 		try {
-			if (asDefault && !moves) onDefaultModel();
-			else {
-				const effort = await onRoute(route);
-				if (moves) setSwitched({ effort, route });
-			}
+			const effort = await onRoute(route);
+			if (moves) setSwitched({ effort, route });
 			if (viewRef.current === "route") backToMain("model");
 		} catch {
 			// The composer names the failure under the box; the panel stays where the pick was made.
@@ -267,7 +252,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	// Focus returns to the control that opened the list: the picked row may not exist yet, or may be gone (review 2719 B1).
 	const backToMain = (row: "model" | "context" | "autonomy") => {
 		setPendingPick(null);
-		setScope(null);
+		setBrowsed(null);
 		setView("main");
 		requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>(`[data-settings-row="${row}"]`)?.focus());
 	};
@@ -310,57 +295,74 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 		for (const route of list) if (!keys.includes(route.key)) keys.push(route.key);
 		return [...list].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key));
 	};
-	const routes = inOrder(currentEntry?.routes ?? []);
 	// As the lists stand now; a typed model no list holds keeps the one route it was typed for.
 	const stepRegion = pendingPick && bedrockModelRegion(pendingPick.entry.option);
-	const stepEntry = pendingPick && (visibleEntries.find((entry) => entry.key === pendingPick.entry.key) ?? null);
+	const stepEntry = pendingPick && (entries.find((entry) => entry.key === pendingPick.entry.key) ?? null);
 	const typedRoute = pendingPick?.entry.routes.length === 1 && pendingPick.entry.typed ? pendingPick.entry.routes : [];
 	const stepRoutes = inOrder(stepEntry?.routes ?? typedRoute);
 	const lead = models?.find((model) => model.isDefault);
-	const leadEntry = lead && entries.find((entry) => entry.key === modelKey(lead));
 	// An account whose models are known but hold no default has nothing to go back to.
-	const accountDefault = !choice || (models?.length && !lead)
+	const listsDefault = scope ? scope.accountId === choice?.accountId && (!lead || lead.provider === scope.provider) : !ownScope;
+	const accountDefault = !choice || !listsDefault || (models?.length && !lead)
 		? null
 		: {
 				label: lead ? t("harness.modelDefaultNamed", { model: lead.name || `${lead.provider}/${lead.id}` }) : t("harness.modelDefault"),
-				asks: !!leadEntry && asks(leadEntry),
 				pick: () => {
-					if (leadEntry) return void (choose(leadEntry, "model", true) && backToMain("model"));
 					onDefaultModel();
 					backToMain("model");
 				},
 			};
-	const signIns = accounts.flatMap((item) => item.signedIn ? (item.signIns ?? []).map((signIn) => ({ item, signIn })) : []);
-	const browse = (filter: ModelScope | null) => {
-		setScope(filter);
+	const choices = accountChoices(accounts);
+	const browse = (next: ModelScope | "all") => {
+		setBrowsed(next);
 		setQuery("");
 		setView("model");
 	};
-	// Only the model list holds a filter: the settings show every account's models.
+	// Only the model list looks around: the settings show the chat's own account.
 	const backFromAccounts = () => {
-		if (filterFrom.current === "main") setScope(null);
+		if (filterFrom.current === "main") setBrowsed(null);
 		setView(filterFrom.current);
 		requestAnimationFrame(() => filterRef.current?.focus());
 	};
-	// To the accounts the filter was picked from, and from there to the settings, never back into this list.
+	// To the accounts the list was picked from, and from there to the settings, never back into this list.
 	const backFromModels = () => {
-		if (!scope) return backToMain("model");
+		if (!browsed) return backToMain("model");
 		filterFrom.current = "main";
 		setView("accounts");
 	};
-	const scopedAccount = visibleLists[0]?.account;
-	const accountFilter = (signIns.length > 1 || scope) && (
-		<button ref={filterRef} type="button" data-popover-keep-open onClick={() => {
+	const scopedAccount = scope ? accounts.find((item) => item.id === scope.accountId) : undefined;
+	const scopedSignIn = scope && scopedAccount?.signIns?.find((signIn) => signIn.provider === scope.provider && signIn.type === scope.type);
+	const accountProblem = account?.status === "removed" ? t("harness.accountRowRemoved") : account?.status === "not-harness" ? t("harness.accountRowForeign") : account?.status === "signed-out" ? t("harness.accountRowSignedOut") : null;
+	const listedAccount = browsed === "all" ? t("harness.allAccounts")
+		: scope ? (scopedAccount && scopedSignIn ? (
+			<>
+				<HarnessAccountIdentity account={scopedAccount} signIns={[scopedSignIn]} provider={scope.provider} ordinal={accountOrdinal(accounts, scopedAccount, scope.provider)} />
+				{view === "main" && <HarnessAccountLimits report={limits} accountId={scopedAccount.id} signIn={scopedSignIn} />}
+			</>
+		) : t("harness.accountUnavailable"))
+		: account?.label != null ? <HarnessAccountIdentity account={{ ...account, label: account.label }} signIns={account.signIns ?? []} /> : t("launch.dev3AccountChoose");
+	const accountButton = (
+		<button ref={filterRef} type="button" data-popover-keep-open id={`${panelId}-account-button`} aria-labelledby={`${panelId}-account ${panelId}-account-button`} onClick={() => {
 				filterFrom.current = view === "model" ? "model" : "main";
 				setView("accounts");
-			}} className={POPOVER_TOUCH_TARGET} data-testid="harness-model-filter">
-			<span className="shrink-0 text-fg-2">{t("harness.filterLabel")}</span>
-			<span className="ms-auto min-w-0 truncate text-fg">
-				{scope && scopedAccount ? <HarnessAccountName account={scopedAccount} provider={scope.provider} ordinal={accountOrdinal(accounts, scopedAccount, scope.provider)} /> : t(scope ? "harness.accountUnavailable" : "harness.allAccounts")}
+			}} className={POPOVER_TOUCH_TARGET} data-testid="harness-account-button">
+			<span className="flex min-w-0 flex-1 flex-col gap-1 text-start text-xs">{listedAccount}</span>
+			<span className="ms-auto flex shrink-0 items-center gap-2 text-xs text-fg-2">
+				{view === "main" && accountProblem}
+				<span aria-hidden className="w-3 text-center">›</span>
 			</span>
-			<span aria-hidden className="w-3 shrink-0 text-center text-fg-2">›</span>
 		</button>
 	);
+	const accountSection = <><div className="popover-title" id={`${panelId}-account`}>{t("harness.account")}</div>{accountButton}</>;
+	const switchedNote = switched && (
+									<div role="status" className="px-2.5 pb-1 pt-0.5 text-xs text-fg-2 text-pretty" data-testid="harness-account-switched">
+										{switched.effort
+											? switched.effort.to
+												? t("harness.accountEffortClamped", { from: t(effortLabelKey(switched.effort.from)), to: t(effortLabelKey(switched.effort.to)) })
+												: t("harness.accountEffortNone", { from: t(effortLabelKey(switched.effort.from)) })
+											: withAccount(t("harness.accountSwitched", { account: ACCOUNT_SLOT }), <HarnessAccountName account={switched.route.account} provider={switched.route.option.provider} ordinal={accountOrdinal(accounts, switched.route.account, switched.route.option.provider)} />)}
+									</div>
+								);
 	const inForce = <HarnessIcon name="check-check" className="ms-auto size-3 shrink-0 text-accent" />;
 	const limitsModel = next?.context && contextBudgets && onContextBudget ? { ...next, context: next.context } : null;
 	const openLimits = () => {
@@ -407,56 +409,66 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 								<HarnessRouteList
 									routes={stepRoutes}
 									accounts={accounts}
-									checkedKey={pendingPick.asDefault || !choice?.model ? null : (currentRoute?.key ?? null)}
+									checkedKey={choice?.model ? (currentRoute?.key ?? null) : null}
 									busy={switching}
 									labelledBy={`${panelId}-route`}
 									limits={limits}
-									onPick={(route) => void pickRoute(route, pendingPick.asDefault)}
+									onPick={(route) => void pickRoute(route)}
 								/>
 							) : (
 								<p className="px-2.5 py-2 text-xs text-fg-2">{t("harness.routesNone")}</p>
 							)}
 							{stepRoutes.some((route) => route.option.catalogOnly) && <p className="px-2.5 py-1 text-xs text-fg-2 text-pretty" data-testid="harness-route-catalog-note">{t("harness.routeCatalogNote")}</p>}
-							<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(visibleLists, { ...pendingPick.entry, routes: stepRoutes }, null)} model={{ label: pendingPick.entry.label, provider: pendingPick.entry.option.provider }} onSignIn={signIn.open} />
+							<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(visibleLists, { ...pendingPick.entry, routes: stepRoutes })} />
 						</div>,
 					)
 				) : view === "accounts" ? (
 					drillIn(backFromAccounts, <>
-						<div className="popover-title">{t("harness.filterModels")}</div>
-						<button type="button" aria-current={!scope} data-popover-keep-open className={POPOVER_TOUCH_TARGET} onClick={() => browse(null)}>{t("harness.allAccounts")}{!scope && inForce}</button>
-						{signIns.map(({ item, signIn }) => {
-							const chosen = scope?.accountId === item.id && scope.provider === signIn.provider && scope.type === signIn.type;
-							return <button key={`${item.id}/${signIn.provider}`} type="button" aria-current={chosen} data-popover-keep-open className={POPOVER_TOUCH_TARGET}
-								onClick={() => browse({ accountId: item.id, provider: signIn.provider, type: signIn.type })}>
+						<div className="popover-title">{t("launch.dev3AccountChoose")}</div>
+						{choices.map(({ account: item, signIn: way, scope: own }) => {
+							const chosen = sameScope(scope, own);
+							return <button key={`${item.id}/${way.provider}/${way.type}`} type="button" aria-current={chosen} data-popover-keep-open className={POPOVER_TOUCH_TARGET} onClick={() => browse(own)}>
 								<span className="flex min-w-0 flex-1 flex-col gap-1 text-start text-xs">
-									<HarnessAccountIdentity account={item} signIns={[signIn]} provider={signIn.provider} ordinal={accountOrdinal(accounts, item, signIn.provider)} />
-									<HarnessAccountLimits report={limits} accountId={item.id} signIn={signIn} />
+									<HarnessAccountIdentity account={item} signIns={[way]} provider={way.provider} ordinal={accountOrdinal(accounts, item, way.provider)} />
+									<HarnessAccountLimits report={limits} accountId={item.id} signIn={way} />
 								</span>
 								{chosen ? inForce : <span aria-hidden className="ms-auto w-3 shrink-0 text-center text-fg-2">›</span>}
 							</button>;
 						})}
+						{choices.length > 1 && <button type="button" aria-current={browsed === "all"} data-popover-keep-open className={POPOVER_TOUCH_TARGET} onClick={() => browse("all")}>
+							{t("harness.allAccounts")}{browsed === "all" ? inForce : <span aria-hidden className="ms-auto w-3 shrink-0 text-center text-fg-2">›</span>}
+						</button>}
+						{accounts.filter((item) => !item.signedIn).map((item) => (
+							<button key={item.id} type="button" className={POPOVER_TOUCH_TARGET} onClick={() => signIn.open(item)} data-testid="harness-account-sign-in">
+								<span className="min-w-0 flex-1 text-start text-xs"><HarnessAccountIdentity account={item} signIns={[]} ordinal={accountOrdinal(accounts, item)} /></span>
+								<span className="ms-auto shrink-0 text-xs font-medium text-accent">{t("launch.dev3SignIn")}</span>
+							</button>
+						))}
+						<hr />
+						<button type="button" className={`!text-xs !text-accent ${POPOVER_TOUCH_TARGET}`} onClick={() => signIn.open(null)}>{t(accounts.length > 0 ? "launch.accountAddAnother" : "settings.accountsAdd")}</button>
 					</>)
 				) : view === "model" ? (
 					drillIn(
 						backFromModels,
-						<>{accountFilter}<HarnessModelList
+						<>{accountSection}<HarnessModelList
 							entries={allRows}
-							currentKey={(scope ? showsCurrent : choice?.model) ? (currentEntry?.key ?? null) : null}
-							accountDefault={scope ? null : accountDefault}
+							currentKey={showsCurrent && (choice?.model || !accountDefault) ? (currentEntry?.key ?? null) : null}
+							accountDefault={accountDefault}
 							asks={asks}
 							onPick={(entry) => choose(entry, "model") && backToMain("model")}
-							onTyped={!scope && own && choice ? (model) => choose({ ...lonelyEntry(own.account, { ...model, name: `${model.provider}/${model.id}` }), typed: true }, "model") && backToMain("model") : undefined}
+							onTyped={showsCurrent && own && choice ? (model) => chooseTyped(lonelyEntry(own.account, { ...model, name: `${model.provider}/${model.id}` })) && backToMain("model") : undefined}
 							query={query}
 							onQuery={setQuery}
 							onCancel={() => backToMain("model")}
 							empty={t((scope ? visibleLists[0]?.status === "failed" : modelsFailed) ? "harness.modelsFailed" : visibleLists.some((list) => list.account.signedIn && list.status === "loading") ? "harness.modelsLoading" : "harness.noModels")}
 						>
-							<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(visibleLists, null, null)} onSignIn={signIn.open} />
+							<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(visibleLists, null)} />
 						</HarnessModelList></>,
 					)
 				) : (
 					<div className="flex flex-col">
-						{accountFilter}
+						{accountSection}
+						{switchedNote}
 						<div className="popover-title" id={`${panelId}-model`}>{t("harness.model")}</div>
 						<div role="radiogroup" aria-labelledby={`${panelId}-model`} onKeyDownCapture={moveRadioFocus} data-testid="harness-model-shortlist">
 							{shortlist.map((entry, index) => {
@@ -496,8 +508,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 								<span aria-hidden className="w-3 text-center">›</span>
 							</span>
 						</button>
-						{/* Any account still read or unreadable may add models above, whatever the chat runs now. */}
-						<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(lists, null, null)} onSignIn={signIn.open} />
+						<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(visibleLists, null)} />
 						{regions.length > 0 && (
 							<>
 								<hr />
@@ -514,37 +525,6 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 								</div>
 							</>
 						)}
-						{account?.label != null && (
-							<>
-								<hr />
-								<div className="popover-title" id={`${panelId}-account`}>{t("harness.account")}</div>
-								{currentEntry ? (
-									<HarnessRouteList routes={routes} accounts={accounts} checkedKey={currentRoute?.key ?? null} busy={switching} labelledBy={`${panelId}-account`} limits={limits} onPick={(route) => void pickRoute(route)} />
-								) : (
-									<div role="radiogroup" aria-labelledby={`${panelId}-account`} data-testid="harness-account-list">
-										<HarnessAccountRow
-											account={{ ...account, label: account.label, signedIn: !!choice }}
-											route={null}
-											ordinal={own ? accountOrdinal(accounts, own.account) : null}
-											checked
-											focusable
-											busy={false}
-											problem={account.status === "removed" ? t("harness.accountRowRemoved") : account.status === "not-harness" ? t("harness.accountRowForeign") : account.status === "signed-out" ? t("harness.accountRowSignedOut") : null}
-										/>
-									</div>
-								)}
-								{switched && (
-									<div role="status" className="px-2.5 pb-1 pt-0.5 text-xs text-fg-2 text-pretty" data-testid="harness-account-switched">
-										{switched.effort
-											? switched.effort.to
-												? t("harness.accountEffortClamped", { from: t(effortLabelKey(switched.effort.from)), to: t(effortLabelKey(switched.effort.to)) })
-												: t("harness.accountEffortNone", { from: t(effortLabelKey(switched.effort.from)) })
-											: withAccount(t("harness.accountSwitched", { account: ACCOUNT_SLOT }), <HarnessAccountName account={switched.route.account} provider={switched.route.option.provider} ordinal={accountOrdinal(accounts, switched.route.account, switched.route.option.provider)} />)}
-									</div>
-								)}
-							</>
-						)}
-						{currentEntry && <HarnessUnroutedNotes accounts={accounts} unrouted={{ loading: [], unknown: [], without: unroutedAccounts(lists, currentEntry, account?.id ?? null).without }} model={{ label: currentEntry.label, provider: currentEntry.option.provider }} onSignIn={signIn.open} />}
 						{choice && (
 							<>
 						{next && levels.length > 1 && (

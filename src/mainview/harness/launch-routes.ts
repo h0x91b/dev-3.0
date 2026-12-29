@@ -29,6 +29,18 @@ export function autoModel(entry: ModelEntry): HarnessModelRef | null {
 	return best ? refOf(best[0]) : null;
 }
 
+/** The models Auto can run, each under the key it balances. */
+export function autoEntries(entries: readonly ModelEntry[]): ModelEntry[] {
+	return entries.flatMap((entry) => {
+		const model = autoModel(entry);
+		const route = model && entry.routes.find(({ option }) => option.provider === model.provider && option.id === model.id);
+		return route ? [{ ...entry, option: route.option }] : [];
+	});
+}
+
+/** The accounts that can run `entry`. */
+export const usableRoutes = (entry: ModelEntry): ModelRoute[] => entry.routes.filter(isUsable);
+
 /** Auto is worth offering once it has two subscriptions to choose between. */
 export function autoOffered(entry: ModelEntry): boolean {
 	const model = autoModel(entry);

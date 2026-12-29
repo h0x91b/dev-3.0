@@ -628,7 +628,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [chipOpen, setChipOpen] = useState<SettingsChipOpen | null>(null);
 	/** Bumped by `/usage`: the meter opens its panel. */
 	const [usageOpen, setUsageOpen] = useState(0);
-	const openChip = (view: SettingsChipOpen["view"], more: Pick<SettingsChipOpen, "focus" | "entry"> = {}) => setChipOpen((current) => ({ view, ...more, n: (current?.n ?? 0) + 1 }));
+	const openChip = (view: SettingsChipOpen["view"], more: Pick<SettingsChipOpen, "focus" | "entry" | "everyAccount"> = {}) => setChipOpen((current) => ({ view, ...more, n: (current?.n ?? 0) + 1 }));
 	useComposerMenuRequest(taskId, (view) => (view === "account" ? openChip("main", { focus: "account" }) : openChip(view)));
 	const listId = useId();
 	const sleepNoteId = useId();
@@ -1324,7 +1324,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (found.match === "none") found = await search(latest.current.accounts.filter((entry) => entry.signedIn).map((entry) => entry.id));
 		if (found.match === "many") {
 			setError(t("harness.modelManyMatch", { query }));
-			openChip("model");
+			openChip("model", { everyAccount: true });
 			return;
 		}
 		if (!found.entry) return setError(t("harness.modelNoMatch", { query }));
@@ -1333,7 +1333,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (!route && shownTask.current !== from) return;
 		clearDraft();
 		if (route) chooseRoute(route).catch(() => {});
-		else openChip("route", { entry: found.entry });
+		else openChip("route", { entry: found.entry, everyAccount: true });
 	};
 
 	const runCommand = async (name: ComposerCommandName, args: string) => {

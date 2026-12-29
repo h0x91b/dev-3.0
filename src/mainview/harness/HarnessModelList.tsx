@@ -25,12 +25,12 @@ interface Row {
 }
 
 interface HarnessModelListProps {
-	/** The models of every account, in the order to show them. */
+	/** The listed accounts' models, in the order to show them. */
 	entries: readonly ModelEntry[];
 	/** The chat's model; null while it runs its account's default. */
 	currentKey: string | null;
 	/** "Account default" of the chat's account; absent when it has none. */
-	accountDefault: { label: string; asks: boolean; pick: () => void } | null;
+	accountDefault: { label: string; pick: () => void } | null;
 	asks: (entry: ModelEntry) => boolean;
 	onPick: (entry: ModelEntry) => void;
 	/** A typed provider/id no account lists; absent when the chat has no account to try it on. */
@@ -45,7 +45,7 @@ interface HarnessModelListProps {
 	children?: ReactNode;
 }
 
-/** The settings chip's model view: a filter over every account's models, which also takes a typed provider/id. */
+/** The settings chip's model view: a filter over the listed accounts' models, which also takes a typed provider/id. */
 function HarnessModelList({ entries, currentKey, accountDefault, asks, onPick, onTyped, query, onQuery, onCancel, empty, children }: HarnessModelListProps) {
 	const t = useT();
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -55,7 +55,7 @@ function HarnessModelList({ entries, currentKey, accountDefault, asks, onPick, o
 	useEffect(() => overlayKit().scheduleReposition(), [entries, query]);
 
 	const listed: Row[] = [
-		...(accountDefault ? [{ key: "", label: accountDefault.label, refs: [], checked: currentKey === null, asks: accountDefault.asks, pick: accountDefault.pick }] : []),
+		...(accountDefault ? [{ key: "", label: accountDefault.label, refs: [], checked: currentKey === null, asks: false, pick: accountDefault.pick }] : []),
 		...entries.map((entry) => ({
 			key: entry.key,
 			label: entry.label,
@@ -74,7 +74,7 @@ function HarnessModelList({ entries, currentKey, accountDefault, asks, onPick, o
 	const typedIsNew = typed !== null && !listed.some((row) => row.refs.includes(text));
 	const rows: Row[] = [...filtered, ...(typedIsNew ? [{ key: `typed:${text}`, label: text, refs: [text], checked: false, asks: false, pick: () => onTyped?.(typed) }] : [])];
 
-	const choose = (row: Row) => (row.checked ? onCancel() : row.pick());
+	const choose = (row: Row) => (row.checked && !row.asks ? onCancel() : row.pick());
 
 	// Enter commits what was typed: the exact row, then the typed provider/id, then the first match.
 	// An empty filter keeps the model, so opening the menu and pressing Enter changes nothing.

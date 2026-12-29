@@ -340,6 +340,8 @@ function Select({
 	maxListHeight,
 	onOptionDisabledClick,
 	onOpen,
+	onClose,
+	openSignal = 0,
 	searchable,
 	inlineSearch,
 	matchOn = "labelAndValue",
@@ -371,6 +373,10 @@ function Select({
 	onOptionDisabledClick?: (value: string) => void;
 	/** Called each time the list opens. */
 	onOpen?: () => void;
+	/** Called after the list closed, whether or not something was picked. */
+	onClose?: () => void;
+	/** Opens the list when it goes up: another control leads here. */
+	openSignal?: number;
 	/** Show a filter field inside the panel. Implied by `allowCustom`. */
 	searchable?: boolean;
 	/** The field itself is a text input: typing in it filters the list, which
@@ -474,6 +480,20 @@ function Select({
 		setOpen(true);
 		onOpen?.();
 	}
+
+	const seenSignal = useRef(openSignal);
+	useEffect(() => {
+		if (openSignal === seenSignal.current) return;
+		seenSignal.current = openSignal;
+		openList();
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per signal
+	}, [openSignal]);
+	const wasOpen = useRef(false);
+	useEffect(() => {
+		if (wasOpen.current && !open) onClose?.();
+		wasOpen.current = open;
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per close
+	}, [open]);
 
 	/** Returns false when there was no row to commit, so the list stays open. */
 	function commitOption(index: number): boolean {

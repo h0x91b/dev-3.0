@@ -25,21 +25,31 @@ async function open(first = list("Paris", "eu"), chosen: ReturnType<typeof model
 		</I18nProvider>
 	);
 	const { rerender } = render(chip());
-	const filter = () => user.click(screen.getByTestId("harness-model-filter"));
+	const filter = () => user.click(screen.getByTestId("harness-account-button"));
 	await user.click(screen.getByTestId("harness-settings-chip"));
 	return { user, saved, filter, refresh: (second: AccountModelList) => rerender(chip(second)) };
 }
 
-it("keeps a Bedrock region change explicit and never commits a removed account", async () => {
-	const { user, filter, saved, refresh } = await open();
+it("opens on the chat's own account, saves nothing while looking around, and takes a pick under another account at once", async () => {
+	const { user, filter, saved } = await open();
+	expect(screen.getAllByRole("radio").filter((row) => /Opus/.test(row.textContent ?? ""))).toHaveLength(1);
 	await filter();
 	await user.click(screen.getByRole("button", { name: /Other/ }));
+	expect(saved).toEqual([]);
 	await user.click(screen.getByRole("option"));
-	expect(screen.getByTestId("harness-route-step").textContent).toContain("Global");
+	expect(saved).toEqual(["Other\namazon-bedrock/global.anthropic.claude-opus-5"]);
+});
+
+it("asks which account under All accounts only when several can run the pick, and never commits a removed one", async () => {
+	const { user, filter, saved, refresh } = await open();
+	refresh(list("Other", "eu"));
+	await filter();
+	await user.click(screen.getByRole("button", { name: /All accounts/ }));
+	await user.click(screen.getByRole("option", { name: /eu\.anthropic/ }));
+	expect(screen.getByTestId("harness-route-step")).toBeTruthy();
+	expect(screen.getAllByRole("radio")).toHaveLength(2);
 	refresh(list("Replacement", "global"));
-	expect(screen.queryByRole("radio")).toBeNull();
-	await user.keyboard("{Escape}");
-	expect(screen.queryByRole("option")).toBeNull();
+	expect(screen.getAllByRole("radio")).toHaveLength(1);
 	expect(saved).toEqual([]);
 });
 
@@ -50,7 +60,7 @@ it("keeps the current model and filter across a failed list and cancelled accoun
 	expect(screen.getByRole("option", { selected: true }).textContent).toContain(model("eu").id);
 	await filter();
 	await user.keyboard("{Escape}");
-	await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("harness-model-filter")));
+	await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("harness-account-button")));
 	expect(screen.getByRole("option", { selected: true }).textContent).toContain(model("eu").id);
 	expect(saved).toEqual([]);
 });

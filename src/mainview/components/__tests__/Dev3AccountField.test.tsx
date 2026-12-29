@@ -31,7 +31,7 @@ const mixed = { id: "mixed", label: "ChatGPT", createdAt: 1, signIns: [signIn("o
 const codex = { id: "codex", label: "ChatGPT", createdAt: 2, signIns: [signIn("openai-codex", "oauth", "other@example.test")] };
 const claude = { id: "claude", label: "Claude", createdAt: 3, signIns: [signIn("anthropic", "oauth", "second@example.test")] };
 const billing = { id: "billing", label: "Billing", createdAt: 4, signIns: [signIn("anthropic", "api_key")] };
-const models: Record<string, unknown[]> = { mixed: [GPT, OPUS], codex: [{ ...GPT, provider: "openai-codex" }], claude: [OPUS], billing: [OPUS] };
+const models: Record<string, unknown[]> = { mixed: [GPT, OPUS], codex: [{ ...GPT, provider: "openai-codex", isDefault: true }], claude: [OPUS], billing: [OPUS] };
 
 const opusConfig = "dev3-ask-changes|model=anthropic/claude-opus-5-6";
 const gptConfig = "dev3-ask-changes|model=openai/gpt-6.2";
@@ -89,23 +89,34 @@ async function openPanel(user: ReturnType<typeof userEvent.setup>) {
 	await user.click(await trigger());
 	return screen.findByTestId("dev3-account-panel");
 }
-async function pickModel(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
-	await user.click(screen.getByLabelText("Model"));
-	await user.click(await screen.findByRole("option", { name }));
-}
 
 describe("Dev3AccountField", () => {
-	it("asks who pays when two subscriptions could, keeping mode and effort, and stores the pick with that account's model key", async () => {
+	it("lists only the picked account's models, and moves the launch to that account and its own model key", async () => {
 		const user = userEvent.setup();
 		render(<Launch start={start({ accountId: "claude", harnessThinkingLevel: "high" })} />);
 		await settled();
-		await pickModel(user, /GPT-6\.2/);
-		expect(variant.accountId).toBe("unpicked");
-		expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("Choose who pays for GPT-6.2.");
-		const panel = await openPanel(user);
-		await user.click(within(panel).getByText("other@example.test", { exact: false }));
+		await user.click(screen.getByLabelText("Model"));
+		expect(screen.queryByRole("option", { name: /GPT-6\.2/ })).toBeNull();
+		await user.keyboard("{Escape}");
+		await user.click(within(await openPanel(user)).getByText("other@example.test", { exact: false }));
 		expect(variant).toEqual({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai-codex/gpt-6.2", accountId: "codex", harnessThinkingLevel: "high" });
 		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
+	});
+
+	it("under All accounts asks which account only when several can run the model, and changes nothing until then", async () => {
+		const user = userEvent.setup();
+		render(<Launch start={start({ accountId: "claude" })} />);
+		await settled();
+		const browseAll = async () => user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
+		await browseAll();
+		await user.click(await screen.findByRole("option", { name: /GPT-6\.2/ }));
+		expect(await screen.findByRole("dialog", { name: /Choose an account for GPT-6\.2/ })).toBeInTheDocument();
+		await user.keyboard("{Escape}");
+		expect(variant).toEqual(start({ accountId: "claude", harnessThinkingLevel: null }));
+		await browseAll();
+		await user.click(await screen.findByRole("option", { name: /GPT-6\.2/ }));
+		await user.click(within(await screen.findByTestId("dev3-account-panel")).getByText("other@example.test", { exact: false }));
+		expect(variant).toMatchObject({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
 	});
 
 	describe("a clicked favorite", () => {
@@ -138,15 +149,6 @@ describe("Dev3AccountField", () => {
 		});
 	});
 
-	it("never moves onto an API key by itself", async () => {
-		const user = userEvent.setup();
-		serveAccounts([codex, billing], "codex");
-		render(<Launch start={start({ configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" })} />);
-		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(2));
-		await pickModel(user, /Opus 5\.6/);
-		expect(variant.accountId).toBe("unpicked");
-	});
-
 	it("runs a Claude model on a Bedrock account under the name that account has it by, once the account is picked by hand", async () => {
 		const aws = { id: "aws", label: "AWS", createdAt: 5, signIns: [signIn("amazon-bedrock", "api_key")] };
 		serveAccounts([claude, aws], "claude");
@@ -154,7 +156,8 @@ describe("Dev3AccountField", () => {
 		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => (accountId === "aws" ? [onBedrock("us.anthropic.claude-opus-5-6"), onBedrock("global.anthropic.claude-opus-5-6")] : [OPUS]));
 		render(<Launch start={start({ accountId: "claude" })} />);
 		await userEvent.click(await trigger());
-		await userEvent.click(await screen.findByTestId("dev3-account-row-bedrock"));
+		await waitFor(() => expect(screen.getAllByTestId("dev3-account-row")).toHaveLength(2));
+		await userEvent.click(screen.getByRole("radio", { name: /Bedrock/ }));
 		expect(variant).toMatchObject({ accountId: "aws", configId: "dev3-ask-changes|model=amazon-bedrock/global.anthropic.claude-opus-5-6" });
 	});
 
@@ -203,14 +206,12 @@ describe("the account saved for new launches", () => {
 		);
 	}
 
-	it("keeps a fixed account that cannot run the new model, and says so", async () => {
+	it("saves a newly picked account together with a model it has", async () => {
 		const user = userEvent.setup();
 		render(<Settings start={start({ accountId: "claude" })} />);
 		await settled();
-		await pickModel(user, /GPT-6\.2/);
-		expect(variant.accountId).toBe("claude");
-		expect(saved).not.toHaveBeenCalled();
-		expect(await screen.findByTestId("dev3-account-problem")).toHaveTextContent("This account doesn't offer GPT-6.2");
-		expect(screen.getByTestId("dev3-account-name")).toHaveTextContent("second@example.test");
+		await user.click(within(await openPanel(user)).getByText("other@example.test", { exact: false }));
+		expect(saved).toHaveBeenCalledWith("codex");
+		expect(variant.configId).toBe("dev3-ask-changes|model=openai-codex/gpt-6.2");
 	});
 });
