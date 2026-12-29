@@ -13,7 +13,7 @@ import { useT } from "../i18n";
 
 export const QUOTE = "whitespace-pre-wrap border-s-[3px] border-role-agent py-1 ps-3 font-mono text-chat [overflow-wrap:anywhere]";
 /** A row of the kit around an answer field, the same for a question and the reply: one line is never lower than Send with its margins, at any zoom or text size. */
-export const ANSWER_ROW = "dev3-ui flex [&_textarea]:!min-h-[max(2.5rem,44px)] sm:[@media(pointer:fine)]:[&_textarea]:!min-h-10 sm:[@media(pointer:fine)]:[&_textarea]:!py-[0.4375rem]";
+export const ANSWER_ROW = "dev3-ui flex [&_textarea]:placeholder:text-fg-3 [&_textarea]:!min-h-[max(2.5rem,44px)] sm:[@media(pointer:fine)]:[&_textarea]:!min-h-10 sm:[@media(pointer:fine)]:[&_textarea]:!py-[0.4375rem]";
 // Drawn here: with no color-scheme set, a native control is a white box in the dark theme.
 const CONTROL = "size-4 shrink-0 appearance-none border border-fg-3 bg-transparent transition-colors";
 const RADIO = `${CONTROL} rounded-full checked:border-[5px] checked:border-accent`;
