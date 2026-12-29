@@ -143,13 +143,13 @@ type ContentBlock = { type?: string; text?: unknown; thinking?: unknown; redacte
  * thinking block with its time when dev3 timed it (`thinkingTimes`, by pi's content index). The hidden topic line is
  * left out here, so no view, copy, search or plain-text reader of a transcript has it.
  */
-function blocksOf(content: unknown, results: Map<string, HarnessToolResult>, thinkingTimes?: ReadonlyMap<number, number>): HarnessBlock[] {
+function blocksOf(content: unknown, results: Map<string, HarnessToolResult>, thinkingTimes?: ReadonlyMap<number, number>, cutShort?: boolean): HarnessBlock[] {
 	if (typeof content === "string") content = [{ type: "text", text: content }];
 	if (!Array.isArray(content)) return [];
 	const blocks: HarnessBlock[] = [];
 	for (const [index, block] of (content as ContentBlock[]).entries()) {
 		if (block?.type === "text" && typeof block.text === "string") {
-			const text = withoutTopicLine(block.text);
+			const text = withoutTopicLine(block.text, cutShort);
 			if (text) blocks.push({ kind: "text", text });
 		}
 		else if (block?.type === "thinking" && typeof block.thinking === "string" && (block.thinking || block.redacted)) {
@@ -342,7 +342,7 @@ export function toMessage(entry: SessionEntry, results: Map<string, HarnessToolR
 	}
 	if (message.role !== "assistant") return null;
 	const timed = typeof message.timestamp === "number" ? thinkingTimes().get(message.timestamp) : undefined;
-	const blocks = blocksOf(message.content, results, timed);
+	const blocks = blocksOf(message.content, results, timed, message.stopReason === "length");
 	const failed = message.stopReason === "error";
 	const stopped = message.stopReason === "aborted";
 	const failure = failed ? failureOf(message) : undefined;

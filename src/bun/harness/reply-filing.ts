@@ -45,6 +45,8 @@ export interface Reply {
 	text: string;
 	/** Of one read back after a crash: when it was written. */
 	at?: string;
+	/** Cut by the length limit: a line left in an open fence is its example. */
+	cut?: true;
 	/** The run ended on it: without a usable line it gets a topic of dev3's own. */
 	last: boolean;
 	/** What the model said when dev3 asked for the line. */
@@ -65,14 +67,15 @@ export function storedReplies(entries: readonly SessionEntryLike[]): Reply[] {
 		if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") continue;
 		const text = textOfReply(message.content);
 		const whole = (message.stopReason === "stop" || message.stopReason === "length") && !blocksOf(message.content).some((block) => block?.type === "toolCall");
-		tail = whole && id && withoutTopicLine(text).trim() ? { entryId: id, text, at: timestamp, last: false } : undefined;
+		const short = message.stopReason === "length" ? (true as const) : undefined;
+		tail = whole && id && withoutTopicLine(text, short).trim() ? { entryId: id, text, at: timestamp, last: false, cut: short } : undefined;
 		if (tail) replies.push(tail);
 	}
 	if (tail) tail.last = true;
 	return replies;
 }
 
-type Filing = { kind: "note" } | { kind: "topic"; thread: DiscussionThread; next: TopicNext } | { kind: "new"; title: string; next: TopicNext };
+type Filing = { kind: "note" } | { kind: "topic"; thread: DiscussionThread; next: TopicNext } | { kind: "new"; title: string; next: TopicNext; ownTitle?: true };
 
 const isNext = (next: string): next is TopicNext => (NEXT_PARAMETER.enum as readonly string[]).includes(next);
 
@@ -95,11 +98,11 @@ function checkedMatter(records: readonly LedgerRecord[], matter: AnswerMatter | 
 }
 
 /** dev3's question for the line, or null when `text` needs none. */
-export function matterAsk(records: readonly LedgerRecord[], text: string): string | null {
-	if (!withoutTopicLine(text).trim()) return null;
-	const checked = checkedMatter(records, answerMatter(text));
+export function matterAsk(records: readonly LedgerRecord[], text: string, cutShort?: true): string | null {
+	if (!withoutTopicLine(text, cutShort).trim()) return null;
+	const checked = checkedMatter(records, answerMatter(text, cutShort));
 	return "refused" in checked
-		? `[dev3] Your final reply ${checked.refused}. Is it for the user, and in which topic, or is it your working note? Call no tool. Answer with that one hidden line only: <!-- dev3-matter: d-1234abcd; user -->, <!-- dev3-matter: new "Short name"; none --> or <!-- dev3-matter: note -->.`
+		? `[dev3] Your final reply ${checked.refused}. Is it for the user, and in which topic, or is it your working note? Call no tool. Answer with that one hidden line only, on a line of its own: <!-- dev3-matter: d-1234abcd; user -->, <!-- dev3-matter: new "Short name"; none --> or <!-- dev3-matter: note -->.`
 		: null;
 }
 
@@ -116,7 +119,7 @@ const startedTopicId = (runId: string, entryId: string) => `d-${createHash("sha2
 export function replyRecords(records: readonly LedgerRecord[], runId: string, reply: Reply, at: string, pending: ReadonlySet<string> = new Set()): LedgerRecord[] {
 	const current = currentConversation(records);
 	const toolCallId = `reply:${reply.entryId}`;
-	const whole = withoutTopicLine(reply.text).trim();
+	const whole = withoutTopicLine(reply.text, reply.cut).trim();
 	const text = cut(whole, MAX_DISCUSSION_TEXT_CHARS);
 	const written = current.filter(
 		(record): record is Extract<LedgerRecord, { type: "topic-opened" | "topic-post" | "discussion-replied" }> =>
@@ -127,10 +130,12 @@ export function replyRecords(records: readonly LedgerRecord[], runId: string, re
 	if (current.some((record) => record.type === "reply-filed" && record.entryId === reply.entryId)) return [];
 	const byTool = written.filter((record) => record.runId === runId && !record.toolCallId.startsWith("reply:") && record.text?.trim() === whole);
 
-	let filing = [reply.text, reply.answer ?? ""].map((said) => checkedMatter(records, answerMatter(said))).find((each) => !("refused" in each)) as Filing | undefined;
+	let filing = [answerMatter(reply.text, reply.cut), answerMatter(reply.answer ?? "")].map((said) => checkedMatter(records, said)).find((each) => !("refused" in each)) as Filing | undefined;
+	// What an earlier attempt wrote before its write failed: not again, and a topic it opened is finished, line or not.
+	const attempted = current.filter((record) => "toolCallId" in record && record.toolCallId === toolCallId);
 	if (!filing) {
-		if (!reply.last) return [];
-		filing = { kind: "new", title: firstLine(text), next: "user" };
+		if (!reply.last && !attempted.some((record) => record.type === "topic-opened")) return [];
+		filing = { kind: "new", title: firstLine(text), next: "user", ownTitle: true };
 	}
 	// The model's answer is kept nowhere else: after a crash the reply would look like one without a line.
 	if (filing.kind === "note") return reply.answer ? [{ type: "reply-filed", runId, at, entryId: reply.entryId }] : [];
@@ -141,38 +146,38 @@ export function replyRecords(records: readonly LedgerRecord[], runId: string, re
 		const { thread } = filing;
 		const resolve = topicResolver(records);
 		if (byTool.some((record) => resolve(record.id) === thread.id)) return [];
-		// Read back after a crash, behind what the run wrote there since: it must not move the topic back.
-		const late = !!reply.at && current.some((record) => "runId" in record && "id" in record && record.runId === runId && resolve(record.id) === thread.id && Date.parse(record.at) > Date.parse(reply.at as string));
+		// Read back after a crash, behind what happened there since: it must not move the topic back, or undo a close.
+		const late = !!reply.at && current.some((record) => "id" in record && resolve(record.id) === thread.id && Date.parse(record.at) > Date.parse(reply.at as string) && (record.type === "discussion-resolved" ? record.toolCallId !== toolCallId : "runId" in record && record.runId === runId));
 		const answers = late ? null : unansweredRead(records, thread, pending);
-		const filed: LedgerRecord[] = [
-			answers?.length
-				? { type: "discussion-replied", at, id: thread.id, runId, toolCallId, text, answers, ...mark }
-				: { type: "topic-post", at, id: thread.id, runId, toolCallId, text, ...(late ? { late: true as const, ...(quiet ? { quiet } : {}) } : mark) },
-		];
-		if (!thread.resolvedAt) return filed;
-		if (!late && next !== "none") filed.push({ type: "discussion-resolved", at, id: thread.id, resolved: false, toolCallId });
+		const post: LedgerRecord = answers?.length
+			? { type: "discussion-replied", at, id: thread.id, runId, toolCallId, text, answers, ...mark }
+			: { type: "topic-post", at, id: thread.id, runId, toolCallId, text, ...(late ? { late: true as const, ...(quiet ? { quiet } : {}) } : mark) };
+		if (!thread.resolvedAt) return [post];
+		// The close or reopen goes first: the post says the reply is filed, so a write that fails before it is done again.
+		if (!late && next !== "none") return [{ type: "discussion-resolved", at, id: thread.id, resolved: false, toolCallId }, post];
 		// News in a closed topic is the agent's close, as manage_topic's is: else it stays unmarked.
-		else if (late || (!quiet && !thread.resolvedBy)) filed.push({ type: "discussion-resolved", at, id: thread.id, resolved: true, by: "agent", toolCallId });
-		return filed;
+		return !quiet && !thread.resolvedBy ? [{ type: "discussion-resolved", at, id: thread.id, resolved: true, by: "agent", toolCallId }, post] : [post];
 	}
 
 	if (byTool.length) return [];
 	const id = startedTopicId(runId, reply.entryId);
 	const said = takenWords(records, runId, (inbox) => !pending.has(inbox) && !current.some((record) => record.type === "run-end" && record.runId === runId && record.steersUndelivered?.includes(inbox)));
-	return [
-		{ type: "topic-opened", at, id, title: filing.title, runId, toolCallId },
+	const opened: LedgerRecord[] = [
+		{ type: "topic-opened", at, id, title: filing.title, ...(filing.ownTitle ? { ownTitle: true as const } : {}), runId, toolCallId },
 		...(said.length === 1 && !said[0].quoted ? [{ type: "topic-heard", at, id, runId, toolCallId, message: said[0].id, text: said[0].text } satisfies LedgerRecord] : []),
 		{ type: "topic-post", at, id, runId, toolCallId, text, ...mark },
 	];
+	return opened.filter((record) => !attempted.some((each) => each.type === record.type));
 }
 
 /** What an edit of the message sent at `since` takes out of the topics: the replies filed for what it takes out of the chat. */
 export function filedRepliesAfter(records: readonly LedgerRecord[], since: string): string[] {
 	const from = Date.parse(since);
-	const starts = records.filter((record) => record.type === "run-start");
+	const current = currentConversation(records);
+	const starts = current.filter((record) => record.type === "run-start");
 	// Runs over before that message: a reply of theirs filed only now stays.
 	const earlier = new Set(starts.flatMap((start, index) => (index + 1 < starts.length && Date.parse(starts[index + 1].at) <= from ? [start.runId] : [])));
-	return [...new Set(records.flatMap((record) =>
+	return [...new Set(current.flatMap((record) =>
 		(record.type === "topic-opened" || record.type === "topic-heard" || record.type === "topic-post" || record.type === "discussion-replied") && record.toolCallId.startsWith("reply:") && Date.parse(record.at) >= from && !earlier.has(record.runId)
 			? [record.toolCallId]
 			: []))];

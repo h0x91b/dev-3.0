@@ -55,9 +55,10 @@ function cutOffStart(text: string, streaming: boolean): number {
 
 /**
  * The text without its hidden lines, and what they held. `streaming`: more may come, so anything that could still
- * become one is held back. As a streaming text grows, what it shows only ever grows too.
+ * become one is held back. As a streaming text grows, what it shows only ever grows too. `cutShort`: the length limit
+ * ended the text.
  */
-function cut(text: string, streaming: boolean): { text: string; names: string[]; matters: string[] } {
+function cut(text: string, streaming: boolean, cutShort?: boolean): { text: string; names: string[]; matters: string[] } {
 	const names: string[] = [];
 	const matters: string[] = [];
 	if (!text.includes("<")) return { text, names, matters };
@@ -69,11 +70,15 @@ function cut(text: string, streaming: boolean): { text: string; names: string[];
 			if (text.slice(end).trim()) continue;
 			// Last thing in an open fence: quoted if the fence goes on, else named by a model that never closed it.
 			if (streaming) return { text: shown + text.slice(from, match.index), names, matters };
+			if (cutShort) continue;
 		}
 		const [line, kind, body] = match;
 		const matter = kind.toLowerCase() === "matter";
-		// A matter line starts its line; further in, or in indented code, it is only quoted.
-		if (matter && !/(?:^|\n) {0,3}$/.test(shown + text.slice(from, match.index))) continue;
+		if (matter) {
+			// A matter line starts its line or ends the text; elsewhere, or in indented code, it is only quoted.
+			const lead = /[^\n]*$/.exec(shown + text.slice(from, match.index))?.[0] ?? "";
+			if (!/^ {0,3}$/.test(lead) && (!lead.trim() || text.slice(end).trim())) continue;
+		}
 		if (line.endsWith("-->")) {
 			if (matter) matters.push(body.trim());
 			else names.push(...body.split(/[,;]/).map((name) => name.trim()).filter(Boolean));
@@ -87,8 +92,8 @@ function cut(text: string, streaming: boolean): { text: string; names: string[];
 }
 
 /** A finished text without its hidden lines; one that has none comes back as it is. */
-export function withoutTopicLine(text: string): string {
-	const { text: shown } = cut(text, false);
+export function withoutTopicLine(text: string, cutShort?: boolean): string {
+	const { text: shown } = cut(text, false, cutShort);
 	return shown === text ? text : shown.trimEnd();
 }
 
@@ -99,8 +104,8 @@ export const namedTopics = (text: string): string[] => cut(text, false).names;
 export type AnswerMatter = { kind: "note" } | { kind: "topic"; id: string; next: string } | { kind: "new"; title: string; next: string };
 
 /** What a finished text's last `dev3-matter:` line says; undefined with none, or one that cannot be read. */
-export function answerMatter(text: string): AnswerMatter | undefined {
-	const { matters } = cut(text, false);
+export function answerMatter(text: string, cutShort?: boolean): AnswerMatter | undefined {
+	const { matters } = cut(text, false, cutShort);
 	const body = matters[matters.length - 1];
 	if (!body) return undefined;
 	if (/^note$/i.test(body)) return { kind: "note" };

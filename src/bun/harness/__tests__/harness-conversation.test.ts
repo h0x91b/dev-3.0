@@ -34,6 +34,18 @@ import { LOCK_FILE, markDev3HostThread } from "../lock";
 import { harnessSessionId } from "../ledger";
 import { readHarnessTranscript } from "../transcript";
 
+/** A ledger record of this type cannot be written, as on a full disk. */
+const unwritable = vi.hoisted(() => ({ type: "" }));
+vi.mock("../ledger", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../ledger")>();
+	return {
+		...original,
+		appendLedger: (dir: string, record: Parameters<typeof original.appendLedger>[1]) => {
+			if (record.type === unwritable.type) throw new Error("no space left on device");
+			original.appendLedger(dir, record);
+		},
+	};
+});
 // The real reader, wrapped so a test can make one read race the end of a message.
 vi.mock("../transcript", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../transcript")>();
@@ -2096,6 +2108,28 @@ describe("a coordinator's topics", () => {
 		await conversations.recoverAtBoot(project, task);
 		expect(await own()).toEqual(expect.arrayContaining([first, ["The build is broken.", "user", ["Fix the build", "The build is broken."]]]));
 		expect(await own()).toHaveLength(2);
+	});
+
+	it("leaves a run whose reply could not be written to be filed later, once, and takes the next message", async () => {
+		const { conversations } = coordinator(cutShort);
+		await conversations.send(project, task, "work");
+		unwritable.type = "topic-post";
+		replied('Broken.\n<!-- dev3-matter: new "Build"; user -->');
+		const file = join(taskDir(), `2026_${harnessSessionId(task.id, ledger())}.jsonl`);
+		appendFileSync(file, `${[
+			{ type: "session", version: BUNDLED_PI_SESSION_VERSION, id: "s" },
+			{ type: "message", id: `e-${storedReplyCount}`, parentId: null, timestamp: new Date().toISOString(), message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: 'Broken.\n<!-- dev3-matter: new "Build"; user -->' }] } },
+		].map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+		release();
+		await ended(1);
+		unwritable.type = "";
+
+		await conversations.send(project, task, "more");
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		release();
+		await ended(2);
+		await conversations.recoverAtBoot(project, task);
+		expect((await conversations.conversation(project, task)).discussions?.map((each) => [each.title, each.messages.map((message) => message.text)])).toEqual([["Build", ["work", "Broken."]]]);
 	});
 
 	it("adds nothing to the run, its note or the ledger with topics off", async () => {

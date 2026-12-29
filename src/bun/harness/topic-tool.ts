@@ -93,7 +93,7 @@ const SETTLE_PARAMETERS = {
 } as const;
 
 /** `ask`: one request beside the conversation about its last reply (`side-question.ts`). */
-export function topicExtension(host: HarnessTopicHost, ask?: (reply: AssistantMessage, question: string) => Promise<string>): ExtensionFactory {
+export function topicExtension(host: HarnessTopicHost, ask?: (reply: AssistantMessage, question: string) => Promise<string | undefined>): ExtensionFactory {
 	const run = async (name: string, call: HarnessTopicCall) => {
 		const reply = await host(call);
 		if (!reply.ok) throw new Error(`${name}: ${reply.error}`);
@@ -109,7 +109,9 @@ export function topicExtension(host: HarnessTopicHost, ask?: (reply: AssistantMe
 			const reply = llmMessages[llmMessages.length - 1];
 			if (!ask || event.outcome !== "completed" || reply?.role !== "assistant") return undefined;
 			const due = await host({ action: "reply-end" });
-			if (due.ok && due.text) await host({ action: "reply-line", answer: await ask(reply, due.text) });
+			const answer = due.ok && due.text ? await ask(reply, due.text) : undefined;
+			// Undefined: the question was cut short, and the run's end decides about the reply.
+			if (answer !== undefined) await host({ action: "reply-line", answer });
 			return undefined;
 		});
 		pi.registerTool({
@@ -121,7 +123,7 @@ export function topicExtension(host: HarnessTopicHost, ask?: (reply: AssistantMe
 			promptSnippet: "Open, continue or close a topic of the Topics panel",
 			promptGuidelines: [
 				"The user may read only the Topics panel. Every matter that needs their attention is in a topic: a question, something they must do or decide, a problem, an answer you owe later, a result they waited for. Continue or reopen the matter's topic; start one when the matter is new.",
-				'End the final reply of every run with one hidden line, never mentioned: <!-- dev3-matter: d-1234abcd; user --> files the reply in that topic, <!-- dev3-matter: new "Short name"; none --> starts one, <!-- dev3-matter: note --> leaves it in the chat only. The second value is one of next. dev3 files the reply itself, so do not write it there with a tool too.',
+				'End the final reply of every run with one hidden line on a line of its own, never mentioned: <!-- dev3-matter: d-1234abcd; user --> files the reply in that topic, <!-- dev3-matter: new "Short name"; none --> starts one, <!-- dev3-matter: note --> leaves it in the chat only. The second value is one of next. dev3 files the reply itself, so do not write it there with a tool too.',
 				"A result they waited for goes to the topic where it was promised, in whichever run it arrives, also one an agent, a subagent or a command woke.",
 				'"note" is your working note: what you started, what you wait for, agents\' traffic and progress. An answer to the user, a problem, or anything they must do or decide is never a note. A bare "done" or "started" is a note, or status inside a topic. Write no empty replies.',
 				"One topic is one matter, not a message, a turn or a task. Another decision about the same task is another topic. With several matters in one run, write each with manage_topic or reply_in_discussion before the final reply, whose line names one.",

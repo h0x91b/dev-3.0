@@ -332,6 +332,8 @@ function eraseRecords(dir: string, ids: ReadonlySet<string>, replies: ReadonlySe
 		if (filed && replies.has(record.toolCallId)) {
 			return JSON.stringify({ type: "reply-filed", runId: record.runId, at: record.at, entryId: record.toolCallId.slice("reply:".length) } satisfies LedgerRecord);
 		}
+		// A title dev3 took from the erased reply goes too: the topic then shows its first words left.
+		if (record.type === "topic-opened" && record.ownTitle && replies.has(record.toolCallId)) return JSON.stringify({ ...record, title: undefined, ownTitle: undefined } satisfies LedgerRecord);
 		if (!WORDED.has(record.type) || !("id" in record) || !ids.has(record.id)) return null;
 		return JSON.stringify({ type: "discussion-blank", at: record.at, id: record.id } satisfies LedgerRecord);
 	});

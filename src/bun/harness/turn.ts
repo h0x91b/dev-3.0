@@ -539,6 +539,8 @@ export function startHarnessTurn(
 		return child && `${child.handle} ("${child.label}")`;
 	};
 	const commands = request.compact ? undefined : runCommand;
+	/** Ends the question dev3 has open beside the turn: the user wrote. */
+	let cutAside: (() => void) | undefined;
 	/** Set while a subagent's turn waits for its commands: the parent's message is read then too. */
 	let readNow: ((steer: HarnessSteer) => void) | undefined;
 	const aborts = new ToolCallAborts();
@@ -1058,9 +1060,16 @@ export function startHarnessTurn(
 					? [{ name: TASK_WATCH_EXTENSION, factory: taskWatchExtension({ call: callTaskWatch, turn: request.compact ? {} : request.taskWatch }) }]
 					: []),
 				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion, { topics: request.topics }) }] : []),
-				...(request.topics && callTopic && !request.subagent && !request.compact ? [{ name: TOPIC_EXTENSION, factory: topicExtension(callTopic, askAside && ((reply, question) => askAside(reply, question, cancel.signal, (response) => {
-					sessionManager.appendUsage("dev3-matter", response.provider, response.responseModel ?? response.model, response.usage);
-				}))) }] : []),
+				...(request.topics && callTopic && !request.subagent && !request.compact ? [{ name: TOPIC_EXTENSION, factory: topicExtension(callTopic, askAside && (async (reply, question) => {
+					const asking = new AbortController();
+					cutAside = () => asking.abort();
+					// A steer already on its way counts too.
+					await steering;
+					if (userSteersWait()) return undefined;
+					return askAside(reply, question, AbortSignal.any([cancel.signal, asking.signal]), (response) => {
+						sessionManager.appendUsage("dev3-matter", response.provider, response.responseModel ?? response.model, response.usage);
+					});
+				})) }] : []),
 				...(request.ownTask && callTopic && !request.subagent && !request.compact ? [{ name: OWN_TASK_EXTENSION, factory: ownTaskExtension(callTopic) }] : []),
 				...(request.startsJobs && callTopic && !request.subagent && !request.compact ? [{ name: START_JOB_EXTENSION, factory: startJobExtension(callTopic) }] : []),
 				...(request.taskWatch && callTopic && !request.subagent && !request.compact ? [{ name: DECISION_EXTENSION, factory: ((extension) => { decisionExtension(callTopic)(extension); taskQuestionExtension(callTopic)(extension); }) satisfies ExtensionFactory }] : []),
@@ -1717,7 +1726,7 @@ export function startHarnessTurn(
 			if (steer.from === "agent") {
 				if (waitsForUser) return false;
 				agentSteers.add(steer.id);
-			}
+			} else cutAside?.();
 			if (readNow) readNow(steer);
 			else if (!promptSent || !session) early.push(steer);
 			else queueSteer(session, steer);

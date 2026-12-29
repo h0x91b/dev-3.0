@@ -120,7 +120,7 @@ import { returnLostSteers } from "./lost-steers";
 import { requeueUnsentInput } from "./unsent-prompt";
 import { batchParts, lineHasUserWords, pastedTextOf, splitComposedPrompt, userPartsReader, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
-import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
+import { HARNESS_LOCK_TAKEN_OVER, HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
 import { type Lease, type RestartGate, restartGate, RestartSealedError } from "../restart-gate";
 import { chatWorkKey } from "../../shared/restart-wait";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
@@ -237,10 +237,12 @@ interface TaskTurn {
 	keptTopics?: boolean;
 	/** The agent ended a step with its reply in the main conversation, and nothing but discussions came after it. */
 	replied?: boolean;
-	/** The text of the whole reply just ended, until pi says where it stored it. */
-	whole?: string;
+	/** The whole reply just ended, until pi says where it stored it. */
+	whole?: { text: string; cut?: true };
 	/** The run's last whole reply, stored with no usable matter line: still to be filed. */
-	unlined?: { entryId: string; text: string };
+	unlined?: { entryId: string; text: string; cut?: true };
+	/** A reply's records could not be written: the run stays for recovery to file. */
+	unfiled?: true;
 	backoff?: boolean;
 	runId: string | null;
 	worker: HarnessAccountWorker | null;
@@ -3422,9 +3424,9 @@ export class HarnessConversations {
 		if (call.action === "answer-task") return entry.coordinator ? this.answerTask(project, task, entry, runId, call.toolCallId, call.answer) : { ok: false, error: "not available in this conversation" };
 		if (call.action === "decided") return entry.coordinator ? this.recordDecision(project, task, entry, runId, call) : { ok: false, error: "not available in this conversation" };
 		if (!entry.topics) return { ok: false, error: "not available in this conversation" };
-		if (call.action === "reply-end") return { ok: true, text: (entry.unlined && matterAsk(readLedger(this.dir(project, task.id)), entry.unlined.text)) || "" };
+		if (call.action === "reply-end") return { ok: true, text: (entry.unlined && matterAsk(readLedger(this.dir(project, task.id)), entry.unlined.text, entry.unlined.cut)) || "" };
 		if (call.action === "reply-line") {
-			if (entry.unlined) this.appendReply(project, task, runId, { ...entry.unlined, answer: call.answer, last: true }, undelivered(entry));
+			if (entry.unlined && !this.appendReply(project, task, runId, { ...entry.unlined, answer: call.answer, last: true }, undelivered(entry))) entry.unfiled = true;
 			entry.unlined = undefined;
 			return { ok: true, text: "" };
 		}
@@ -3663,37 +3665,45 @@ export class HarnessConversations {
 		return listing(id);
 	}
 
-	/** Appends what files `reply` of run `runId` in its topic (`reply-filing.ts`), once however often it is asked. */
-	private appendReply(project: StorageProject & { id: string }, task: ConversationTask, runId: string, reply: Reply, pending?: ReadonlySet<string>): void {
-		if (this.runState(project, task).newerVersion) return;
-		const dir = this.dir(project, task.id);
+	/** Appends what files `reply` of run `runId` in its topic (`reply-filing.ts`), once. False: not done, still to file. */
+	private appendReply(project: StorageProject & { id: string }, task: ConversationTask, runId: string, reply: Reply, pending?: ReadonlySet<string>): boolean {
 		try {
+			if (this.runState(project, task).newerVersion) return false;
+			const dir = this.dir(project, task.id);
 			const filed = replyRecords(readLedger(dir), runId, reply, new Date().toISOString(), pending);
 			for (const record of filed) appendLedger(dir, record);
-			if (!filed.length) return;
-			this.pushDiscussions(project, task);
-			this.topicActions?.look(task.id, { project, task });
+			if (filed.length) {
+				this.pushDiscussions(project, task);
+				this.topicActions?.look(task.id, { project, task });
+			}
+			return true;
 		} catch (error) {
 			log.warn("Could not file a reply in its topic", { taskId: task.id.slice(0, 8), error: String(error) });
+			return false;
 		}
 	}
 
 	/** A whole reply pi just stored: filed at once with a usable line, else kept for the run's end. */
-	private fileStored(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, reply: { entryId: string; text: string }): void {
+	private fileStored(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, reply: { entryId: string; text: string; cut?: true }): void {
 		const records = readLedger(this.dir(project, task.id));
-		if (!runStartOf(records, runId)?.matters || !withoutTopicLine(reply.text).trim()) return;
-		if (matterAsk(records, reply.text)) entry.unlined = reply;
-		else this.appendReply(project, task, runId, { ...reply, last: false }, undelivered(entry));
+		if (!runStartOf(records, runId)?.matters || !withoutTopicLine(reply.text, reply.cut).trim()) return;
+		if (matterAsk(records, reply.text, reply.cut)) entry.unlined = reply;
+		else if (!this.appendReply(project, task, runId, { ...reply, last: false }, undelivered(entry))) entry.unfiled = true;
 	}
 
-	/** The run ended by itself: a last reply still without a line gets a topic of dev3's own. */
+	/** The run ended by itself: a last reply still without a line gets a topic of dev3's own. Never throws. */
 	private closeReplies(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn): void {
-		const { runId, unlined } = entry;
-		const dir = this.dir(project, task.id);
-		if (!runId || !runStartOf(readLedger(dir), runId)?.matters) return;
-		if (unlined) this.appendReply(project, task, runId, { ...unlined, last: true });
+		const { runId, unlined, unfiled } = entry;
 		entry.unlined = undefined;
-		appendLedger(dir, { type: "reply-filed", runId, at: new Date().toISOString() });
+		try {
+			const dir = this.dir(project, task.id);
+			if (!runId || this.runState(project, task).newerVersion || !runStartOf(readLedger(dir), runId)?.matters) return;
+			// One reply not filed leaves the whole run to recovery.
+			if ((unlined && !this.appendReply(project, task, runId, { ...unlined, last: true })) || unfiled) return;
+			appendLedger(dir, { type: "reply-filed", runId, at: new Date().toISOString() });
+		} catch (error) {
+			log.warn("Could not mark a run's replies filed", { taskId: task.id.slice(0, 8), error: String(error) });
+		}
 	}
 
 	/** After a crash: files the replies of each run that left none filed, from the stored messages. At boot or before a send. */
@@ -3708,8 +3718,8 @@ export class HarnessConversations {
 				// Without its run-end a run another dev3 holds may still be writing.
 				if (!run.ended && runLockLive(dir)) continue;
 				const replies = file ? storedReplies(await readEntriesBetween(file, run.from, run.to)) : [];
-				for (const reply of replies) this.appendReply(project, task, run.runId, reply);
-				appendLedger(dir, { type: "reply-filed", runId: run.runId, at: new Date().toISOString() });
+				const done = replies.map((reply) => this.appendReply(project, task, run.runId, reply));
+				if (done.every(Boolean)) appendLedger(dir, { type: "reply-filed", runId: run.runId, at: new Date().toISOString() });
 			}
 		} catch (error) {
 			log.warn("Could not read back a chat's replies", { taskId: task.id.slice(0, 8), error: String(error) });
@@ -4433,7 +4443,9 @@ export class HarnessConversations {
 					// A later message takes the place of an earlier reply as the run's last one.
 					entry.unlined = undefined;
 					const { content } = event.message as { content?: unknown };
-					entry.whole = endsTurn(event.message) && Array.isArray(content) ? content.map((block: { type?: unknown; text?: unknown }) => (block.type === "text" ? block.text : "")).join("") : undefined;
+					entry.whole = endsTurn(event.message) && Array.isArray(content)
+						? { text: content.map((block: { type?: unknown; text?: unknown }) => (block.type === "text" ? block.text : "")).join(""), ...(stopReason === "length" ? { cut: true as const } : {}) }
+						: undefined;
 				}
 				this.deps.push({ ...ids, runId, kind: "assistant-done" });
 				const said = finishedText(event.message);
@@ -4445,7 +4457,7 @@ export class HarnessConversations {
 				if (typeof event.entryId === "string") {
 					this.deps.push({ ...ids, runId, kind: "assistant-stored", entryId: event.entryId, ended: entry.messagesEnded });
 					// Filed now, before pi takes a steer in: nothing newer can be written ahead of it.
-					if (entry.topics && entry.whole !== undefined) this.fileStored(project, task, entry, runId, { entryId: event.entryId, text: entry.whole });
+					if (entry.topics && entry.whole !== undefined) this.fileStored(project, task, entry, runId, { entryId: event.entryId, ...entry.whole });
 					entry.whole = undefined;
 				}
 			} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "toolResult") {
@@ -4732,8 +4744,11 @@ export class HarnessConversations {
 					// A run someone stopped waits no more; one that crashed keeps its question's deadline for the next.
 					if (entry.runId) this.desk.endRun(this.questionChat(project, task), entry.runId, !!entry.stoppedBy || result.outcome === "settled" || result.outcome === "aborted");
 					// A run that did not end by itself, or whose last reply pi never placed, is read back as after a crash.
-					if (entry.topics && (result.outcome === "settled" || result.outcome === "aborted") && entry.whole === undefined) this.closeReplies(project, task, entry);
-					else if (entry.topics) await this.fileReplies(project, task);
+					// Another dev3 that took the run over files its replies.
+					if (entry.topics && result.error !== HARNESS_LOCK_TAKEN_OVER) {
+						if ((result.outcome === "settled" || result.outcome === "aborted") && entry.whole === undefined) this.closeReplies(project, task, entry);
+						else await this.fileReplies(project, task);
+					}
 					if (recover && entry.runId && await this.retry(project, task, entry.runId, true, entry).catch(() => false)) {
 						stream.close();
 						entry.previews?.close();

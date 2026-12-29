@@ -273,7 +273,7 @@ export type LedgerRecord =
 	/** What an erased `discussion-opened`, `-message` or `-replied` line became. */
 	| { type: "discussion-blank"; at: string; id: string }
 	/** The agent started a topic, with its own words in it or with a question (`ask_user`). */
-	| { type: "topic-opened"; at: string; id: string; title?: string; taskSeq?: number; text?: string; next?: TopicTurn; runId: string; toolCallId: string }
+	| { type: "topic-opened"; at: string; id: string; title?: string; /** The title is dev3's, from a filed reply's first line. */ ownTitle?: true; taskSeq?: number; text?: string; next?: TopicTurn; runId: string; toolCallId: string }
 	/** An older dev3's: the chat reply of `runId`, copied into the topics whose messages it answers. Read only. */
 	| { type: "topic-said"; at: string; ids: string[]; runId: string; text: string; messageId: string }
 	/** The agent wrote in a topic on its own. */
