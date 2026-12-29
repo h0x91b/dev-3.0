@@ -254,6 +254,22 @@ describe("useTranscriptScroll", () => {
 		expect(view.following()).toBe(true);
 	});
 
+	it("waits anew for the event of a second selection cleared right after the first", () => {
+		const view = chat();
+		view.select("m139");
+		view.clearUnheard();
+		view.grow(141);
+		act(() => void vi.advanceTimersByTime(30));
+		view.click();
+		view.select("m140");
+		view.clearUnheard();
+		view.grow(142);
+		act(() => void vi.advanceTimersByTime(30));
+		view.click();
+		expect(view.left()).toBe(0);
+		expect(view.following()).toBe(true);
+	});
+
 	it("follows a reader who reaches the end just as the selection is lost unheard", () => {
 		const view = chat();
 		view.select("m139");

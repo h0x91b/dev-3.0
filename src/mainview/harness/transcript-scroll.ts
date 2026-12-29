@@ -442,7 +442,12 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	}, [resume]);
 
 	useEffect(() => {
+		const stopWaiting = () => {
+			if (unheard.current !== null) clearTimeout(unheard.current);
+			unheard.current = null;
+		};
 		const onSelection = () => {
+			stopWaiting();
 			const text = selectedText();
 			if (text && text === dropped.current) return;
 			dropped.current = "";
@@ -468,8 +473,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 			document.removeEventListener(LEAVE_BOTTOM_EVENT, onLeave);
 			window.removeEventListener("pointerup", lift);
 			window.removeEventListener("pointercancel", lift);
-			if (unheard.current !== null) clearTimeout(unheard.current);
-			unheard.current = null;
+			stopWaiting();
 		};
 	}, [leave, resume, selectedText, stay]);
 
