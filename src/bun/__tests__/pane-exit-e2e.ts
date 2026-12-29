@@ -123,7 +123,7 @@ pty.setOnPaneExited((taskId, paneId) => {
 	routePaneExited(taskId, paneId);
 });
 
-pty.setOnPaneKilled((taskId) => void routePaneKilled(taskId));
+pty.setOnPaneKilled((sessionName) => void routePaneKilled(sessionName));
 
 // ── Test ────────────────────────────────────────────────────────────
 

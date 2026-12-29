@@ -196,7 +196,6 @@ vi.mock("../pty-server", () => ({
 	isNativeSessionSettling: vi.fn(() => false),
 	tmuxSessionExists: vi.fn(() => true),
 	listPaneIds: vi.fn(() => Promise.resolve(["%5"])),
-	readPaneIds: vi.fn(() => Promise.resolve(["%5"])),
 	listPaneWindows: vi.fn(() => Promise.resolve([])),
 	installPaneHooks: vi.fn(() => Promise.resolve()),
 	refreshStalePaneHooks: vi.fn(() => Promise.resolve()),
@@ -524,7 +523,7 @@ import * as github from "../github";
 import { mergeOfferHeld, runPrWatches } from "../pr-watch-runner";
 import * as pty from "../pty-server";
 import { getUserShell } from "../shell-env";
-import { tmux } from "../tmux";
+import { taskSessionName, tmux } from "../tmux";
 import * as agents from "../agents";
 import * as launchAvailability from "../agent-launch-availability";
 import * as accountRouter from "../account-router";
@@ -5990,19 +5989,40 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		const closed = { ...stalePane, paneId: "%3", sessionId: "closed-reviewer", main: false };
 		const { project, task } = arrange([main, open, closed]);
 		const saved = async () => (await data.getTask(project, task.id)).sessionState?.panes;
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
 
-		vi.mocked(pty.readPaneIds).mockResolvedValue(null);
-		await routePaneKilled(task.id);
+		vi.mocked(pty.listPaneIds).mockResolvedValue([]);
+		await routePaneKilled(taskSessionName(task.id));
 		expect(await saved()).toEqual([main, open, closed]);
 
-		vi.mocked(pty.readPaneIds).mockResolvedValue(["%1", "%2"]);
-		await routePaneKilled(task.id);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%1", "%2"]);
+		await routePaneKilled(taskSessionName(task.id));
 		expect(await saved()).toEqual([main, open]);
 
 		// Only a user's shell is left: the main agent's conversation stays resumable, the reviewer's does not come back.
-		vi.mocked(pty.readPaneIds).mockResolvedValue(["%9"]);
-		await routePaneKilled(task.id);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%9"]);
+		await routePaneKilled(taskSessionName(task.id));
 		expect(await saved()).toEqual([{ ...main, paneId: null, parked: true }]);
+
+		// An extra still waiting for its pane is no agent left: the main is parked, that entry stays.
+		const launching = { ...closed, paneId: null, sessionId: "launching" };
+		await data.updateTask(project, task.id, { sessionState: { panes: [main, closed, launching] } });
+		await routePaneKilled(taskSessionName(task.id));
+		expect(await saved()).toEqual([{ ...main, paneId: null, parked: true }, launching]);
+
+		// Two reviewers closed at once and no main entry: neither was the task's own agent.
+		await data.updateTask(project, task.id, { sessionState: { panes: [open, closed] } });
+		await routePaneKilled(taskSessionName(task.id));
+		expect(await saved()).toEqual([]);
+	});
+
+	it("parks only the main when it exits beside a shell, not a reviewer closed earlier", async () => {
+		const main = { ...stalePane, paneId: "%1", main: true };
+		const closed = { ...stalePane, paneId: "%3", sessionId: "closed-reviewer", main: false };
+		const { project, task } = arrange([main, closed]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%9"]);
+		await handlePaneExited(task.id, "%1");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...main, paneId: null, parked: true }]);
 	});
 
 	it("parks the main rather than hand the task to a bug hunter or the AI Review agent", async () => {

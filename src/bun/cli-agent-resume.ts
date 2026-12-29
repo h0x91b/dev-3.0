@@ -14,7 +14,7 @@ interface ResumeOptions {
 	task: Task;
 	/** The task's agent or external sender that asked; null for a person at a terminal, who is the one clicking. */
 	requester: LaunchRequester | null;
-	/** Let a pane with no saved id resume the harness's own latest conversation. */
+	/** Let a main pane with no saved id resume the harness's own latest conversation. */
 	allowAgentLatest: boolean;
 	/** `--account`: resume Claude panes on this account (null: system login). The dialog preselects it. */
 	accountId?: string | null;

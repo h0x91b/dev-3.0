@@ -37,7 +37,7 @@ import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunch
 import { agentLiveFlag } from "../../agent-live-flag";
 import { giveWindowRoom, splitExtraAgentPane } from "../../extra-agent-split";
 import { reapplyMainHalfLayout } from "../../main-half-layout";
-import { applyAgentHooksToCommand, ensureAgentTrust, launchTaskPty, notifyBedrockProfileMissing, notifyStaleAccountDropped, openCodeServerEnv } from "./task-launch";
+import { applyAgentHooksToCommand, ensureAgentTrust, forgetClosedAgentPanes, launchTaskPty, notifyBedrockProfileMissing, notifyStaleAccountDropped, openCodeServerEnv } from "./task-launch";
 import { launchRunScriptPath, setupAgentScriptPath } from "../../launch-script-paths";
 import { beginSetupRestore, cancelSetupRestore, endSetupRestore, setupRestoreIsCurrent } from "./setup-restore-gate";
 import { findTaskAcrossProjects, markTerminalAttached, wakeIfHibernated } from "./task-state";
@@ -63,7 +63,7 @@ export function resolveResumeTargets(project: Project, task: Task, panes: readon
 		}
 		// `--continue` here would reopen another pane's conversation, so the pane
 		// starts on a new one. An extra pane carrying nothing but a command string
-		// cannot be launched that way and keeps the harness's own latest.
+		// cannot be launched that way: it stays `agent-latest` and is not started.
 		// A Claude main with no id of its own in a shared folder would `--continue` into a sibling's conversation.
 		const sharedClaudeMain = i === 0 && !ownsFolder && !target.sessionId && getAgentAdapter(panes[0].agentCmd, panes[0].agentFamily ?? undefined).command === "claude";
 		const startsFresh = (target.startFresh && (i === 0 || !!panes[i].agentId)) || sharedClaudeMain;
@@ -318,8 +318,9 @@ async function assertAccountReachesPanes(
 ): Promise<void> {
 	const configDir = await assertResumeAccountUsable(accountId, panes, mainOnly, reports);
 	for (const [i, pane] of panes.entries()) {
-		if (!switches(pane, i) || (mainOnly && i > 0)) continue;
 		const { sessionId, mode } = targets[i];
+		// An extra left on `agent-latest` is never started, so no account can fail to reach it.
+		if (!switches(pane, i) || (i > 0 && (mainOnly || mode === "agent-latest"))) continue;
 		// The project folder's own login reopens it there, as the launch will. `--continue` only for a
 		// pane that ran in that folder (no account): one from another account's folder is elsewhere.
 		if ((mode !== "agent-latest" || pane.accountId === undefined) && keepsProjectFolder(sessionId)) continue;
@@ -884,6 +885,11 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 		if (!await taskLeftWithIdleShells(task)) return { kind: "already-running", backend: taskTerminalBackendIdentity(task) };
 		replacesTerminal = true;
 	}
+	// A raw `tmux kill-window` fires no hook: forget closed agents before a terminal is replaced.
+	if (replacesTerminal || pty.hasSession(task.id)) {
+		await forgetClosedAgentPanes(task.id);
+		task.sessionState = (await data.getTask(project, task.id)).sessionState;
+	}
 	const woke = task.hibernated === true;
 	const resolvedProject = await resolveLaunchProject(project, task, task.worktreePath);
 	const recordedPanes = task.sessionState?.panes ?? [];
@@ -898,7 +904,10 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	// Every Codex pane is chosen from one snapshot; a pane that cannot be chosen safely
 	// refuses the whole resume. The choice is claimed only after every other refusal below.
 	const panesBeforeChoices = [...panes];
-	const codexChoices = await chooseTaskCodexConversations(resolvedProject, task, panes, "explicit-resume", { persist: false });
+	// An extra without a conversation id is not started, so it must not be able to refuse the resume.
+	const choosable = panes.flatMap((pane, i) => (i === 0 || pane.sessionId ? [i] : []));
+	const chosen = await chooseTaskCodexConversations(resolvedProject, task, choosable.map((i) => panes[i]), "explicit-resume", { persist: false });
+	const codexChoices = new Map([...chosen].map(([i, choice]) => [choosable[i], choice]));
 	const codexHomes = new Map<number, string>();
 	for (const [index, choice] of codexChoices) {
 		panes[index] = { ...panes[index], sessionId: choice.sessionId };
@@ -978,7 +987,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 			typeof accountOverride === "string" && agents.claudeLaunchKeepsProjectFolder(accountOverride, { ...launch, sessionId: sessionId ?? undefined });
 		await assertAccountReachesPanes(accountOverride, panes, targets, reports, taskTerminalBackendIdentity(task) !== "tmux", switchesAccount, keepsProjectFolder);
 	}
-	// Nothing above wrote anything, so a refused resume leaves the saved panes untouched.
+	// No conversation was claimed above, so a refused resume keeps every saved one.
 	if (codexChoices.size) await claimCodexChoices(project, task, stored, panesBeforeChoices, codexChoices);
 	await wakeIfHibernated(project, task);
 
@@ -1023,14 +1032,15 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	if (mainFreshSessionId) reports[0].sessionId = mainFreshSessionId;
 	const backend = taskTerminalBackendIdentity(task);
 	// An extra without a conversation id would open the latest one, which another pane may already have open.
-	const unknown = backend === "tmux" ? targets.flatMap((target, i) => (i > 0 && target.mode === "agent-latest" ? [i] : [])) : [];
-	for (const i of unknown) {
+	const withoutConversation = backend === "tmux" ? targets.flatMap((target, i) => (i > 0 && target.mode === "agent-latest" ? [i] : [])) : [];
+	for (const i of withoutConversation) {
 		log.warn("Extra agent not resumed: its conversation id is not known", { taskId: task.id.slice(0, 8), paneIndex: i });
 		reports[i].detail = "Its conversation id is not known, so it was not started and is no longer saved.";
 	}
-	if (unknown.length) await dropExtraPanes(project, task, panes, unknown);
-	const restored = await restoreExtraPanes({ project, resolvedProject, task, worktreePath: task.worktreePath, panes, targets, codexHomes, reports, accountOverride, switchesAccount, skip: new Set(unknown) });
-	if (unknown.length) await notifyFewerExtras(project, task, { total: panes.length - 1, restored, dropped: unknown.length, stuck: null });
+	// A replaced terminal stored the target ids, so the entries to drop are matched on those.
+	if (withoutConversation.length) await dropExtraPanes(project, task, task.sessionState?.panes ?? panes, withoutConversation);
+	const restored = await restoreExtraPanes({ project, resolvedProject, task, worktreePath: task.worktreePath, panes, targets, codexHomes, reports, accountOverride, switchesAccount, skip: new Set(withoutConversation) });
+	if (withoutConversation.length) await notifyFewerExtras(project, task, { total: panes.length - 1, restored, dropped: withoutConversation.length, stuck: null });
 
 	await markTerminalAttached(project, task);
 	await clearAgentExited(project, task);

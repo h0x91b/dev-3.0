@@ -8,17 +8,20 @@ Separately, a saved extra agent with no conversation id was resumed on "the late
 
 ## Decision
 
-`forgetClosedAgentPanes` (`task-launch.ts`) drops saved agents whose recorded pane is gone. It runs on the `after-kill-pane` hook, and before the agents are stopped for a hibernate, a completion or another teardown. The second run covers `kill-window` and kills made while the app was down.
+`forgetClosedAgentPanes` (`task-launch.ts`) drops saved agents whose recorded pane is gone. It runs on the `after-kill-pane` hook, before the agents are stopped for a hibernate, a completion or another teardown, and before a resume or restart replaces a terminal. The last two cover `kill-window` and kills made while the app was down. The hook's session name is resolved from the stored tasks, because after an app restart no terminal may be open yet.
 
-An open pane is what counts, not a running process: an agent that crashed leaves its pane open and is still restored. When the main agent's pane is gone too, its entry is parked, so its conversation can be resumed.
+An open pane is what counts, not a running process: an agent that crashed leaves its pane open and is still restored.
 
-It changes nothing when tmux gives no answer or lists no panes (`readPaneIds` returns null on an error, unlike `listPaneIds`): a silent tmux must not detach live agents. An entry with no pane id yet is mid-launch and is left alone.
+When no agent pane is left, only the main entry and the pane that just exited are parked, so their conversations can be resumed; with no pane named and no main entry, a sole removed agent is parked. While other panes are still live, every other removed agent was closed on its own and is dropped.
+
+It changes nothing when the pane listing is empty or fails: a silent tmux must not detach live agents. An entry with no pane id yet is mid-launch and is left alone.
 
 A resume no longer starts an extra agent without a conversation id, with or without `--allow-agent-latest`; it drops the entry and raises a badge, as a reopen does. Such an extra no longer refuses the whole `dev3 agent resume`. The flag now concerns the main agent only.
 
 ## Risks
 
 - Entries that went stale before this change are dropped at the next kill, hibernate or completion. A crash before that restores them once more.
+- If every pane of the session is gone at once, a crash and a close look the same, so every entry is kept.
 - A completed task has no terminal left to compare with, so its old entries come back once on a reopen. No stored data is migrated.
 - An extra whose CLI never reports a conversation id (OpenCode V1) is not restored on resume.
 

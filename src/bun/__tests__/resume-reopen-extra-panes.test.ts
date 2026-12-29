@@ -97,6 +97,7 @@ vi.mock("../rpc-handlers/shared", () => ({ pushCliAttention: vi.fn() }));
 vi.mock("../rpc-handlers/tmux-pty/task-launch", () => ({
 	launchTaskPty: vi.fn(async () => undefined),
 	ensureAgentTrust: vi.fn(),
+	forgetClosedAgentPanes: vi.fn(async () => undefined),
 	applyAgentHooksToCommand: vi.fn(async (_wt: string, _base: string, cmd: string) => cmd),
 	notifyStaleAccountDropped: vi.fn(),
 	openCodeServerEnv: vi.fn((_project: unknown, _task: unknown, _worktree: string, env: Record<string, string>) => env),
@@ -209,16 +210,20 @@ describe("reopen restores the extra agents", () => {
 
 it("Resume starts no extra without a conversation id, so two panes never open one conversation", async () => {
 	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
-	const panes = [claudeMain, agyExtra, { ...agyExtra, sessionId: null }];
+	const panes = [claudeMain, agyExtra, { ...agyExtra, sessionId: null }, { ...codexExtra, sessionId: null }];
 	saved = panes;
-	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
+	// Like the real selector, which cannot choose for a Codex pane with nothing saved.
+	vi.mocked(chooseTaskCodexConversations).mockImplementation((async (_p: unknown, _t: unknown, asked: PaneSessionEntry[]) => {
+		if (asked.some((pane) => pane.agentCmd === "codex" && !pane.sessionId)) throw new Error("Cannot resume Codex: no conversation");
+		return new Map();
+	}) as never);
 	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
 
 	const outcome = await resumeTaskSession("t1", { requireSessionIds: true });
 
 	expect(launchedSessionIds()).toEqual([S3]);
 	expect(savedPanes().map((pane) => pane.sessionId)).toEqual([S1, S3]);
-	expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { status: "resumed" }, { status: "skipped" }] } });
+	expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { status: "resumed" }, { status: "skipped" }, { status: "skipped" }] } });
 	expect(pushCliAttention).toHaveBeenCalledTimes(1);
 });
 

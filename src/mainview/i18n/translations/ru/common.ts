@@ -102,6 +102,7 @@ const common = {
 	"agentLaunch.loadRetry": "Повторить",
 	"agentLaunch.resumeConversation": "Разговор {id}",
 	"agentLaunch.resumeLatest": "Нет сохранённого id разговора — агент откроет свой последний",
+	"agentLaunch.resumeNotStarted": "Нет сохранённого id разговора — не запустится",
 	"agentLaunch.resumeStartAgain": "Запустить заново (агент не стартовал)",
 	"agentLaunch.resume": "Возобновить",
 	"agentLaunch.resuming": "Возобновляю…",

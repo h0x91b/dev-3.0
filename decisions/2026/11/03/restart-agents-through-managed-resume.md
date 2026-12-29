@@ -1,5 +1,7 @@
 # Restart agents through managed resume
 
+> Superseded in part on 2026-12-29 by `decisions/2026/12/29/closed-agent-panes-stay-closed.md`: an extra pane without a conversation id is dropped, not resumed on the harness's latest, and `requireSessionIds` judges the main pane only.
+
 ## Context
 
 An agent may need a restart while its terminal still exists, including the shell left after the agent exits. Opening another agent and resuming manually can detach the conversation from the pane metadata that hibernation uses.

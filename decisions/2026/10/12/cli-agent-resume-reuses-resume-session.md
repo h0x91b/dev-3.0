@@ -1,5 +1,7 @@
 # `dev3 agent resume` reuses the Resume Session path, with CLI-only guards
 
+> Superseded in part on 2026-12-29 by `decisions/2026/12/29/closed-agent-panes-stay-closed.md`: an extra pane without a conversation id is dropped, not resumed on the harness's latest, and `requireSessionIds` judges the main pane only.
+
 ## Context
 
 After a machine restart a task keeps its worktree, branch and saved conversations but has no terminal (h0x91b/dev-3.0#1887). The app's **Resume Session** button recovers it; the CLI had nothing. `agent spawn` needs a live terminal, `task move --status in-progress` on an active task is a plain board move (`prepareTask` only runs on activation), and `task open` only navigates.

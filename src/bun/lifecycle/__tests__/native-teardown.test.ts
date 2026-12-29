@@ -177,6 +177,9 @@ const calls: string[] = [];
 
 function recordSideEffects(): void {
 	calls.length = 0;
+	vi.mocked(forgetClosedAgentPanes).mockImplementation(async () => {
+		calls.push("forgetClosedAgents");
+	});
 	vi.mocked(requestGracefulAgentExit).mockImplementation(async () => {
 		calls.push("askAgentToExit");
 		return { kind: "skipped", reason: "no-agent-pane" };
@@ -299,8 +302,7 @@ describe("native teardown ordering", () => {
 			}, nativeTask());
 
 			expect(run.error, terminalStatus).toBeNull();
-			expect(forgetClosedAgentPanes, terminalStatus).toHaveBeenCalledWith(TASK_ID);
-			expect(run.order, terminalStatus).toEqual(["askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "diffStats", "removeWorktree"]);
+			expect(run.order, terminalStatus).toEqual(["forgetClosedAgents", "askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "diffStats", "removeWorktree"]);
 		}
 	});
 
@@ -316,7 +318,7 @@ describe("native teardown ordering", () => {
 			runId: "run-1",
 		}, nativeTask());
 
-		expect(run.order).toEqual(["askAgentToExit", "stopNative"]);
+		expect(run.order).toEqual(["forgetClosedAgents", "askAgentToExit", "stopNative"]);
 		expect(run.error?.message).toMatch(/still present after teardown/);
 		expect(run.compensation).toMatchObject({ type: "teardownFailed", runId: "run-1" });
 	});
@@ -333,7 +335,7 @@ describe("native teardown ordering", () => {
 			runId: "run-1",
 		}, nativeTask());
 
-		expect(run.order).toEqual(["askAgentToExit", "stopNative", "stopOpenCode"]);
+		expect(run.order).toEqual(["forgetClosedAgents", "askAgentToExit", "stopNative", "stopOpenCode"]);
 		expect(run.error?.message).toBe("OpenCode server is still responding");
 		expect(run.compensation).toMatchObject({ type: "teardownFailed", runId: "run-1" });
 		expect(tmux.spawnAttachedSession).not.toHaveBeenCalled();
@@ -345,7 +347,7 @@ describe("native teardown ordering", () => {
 
 		const run = await runTeardown(activeState("in-progress"), { type: "deleteRequested" }, nativeTask());
 
-		expect(run.order).toEqual(["askAgentToExit"]);
+		expect(run.order).toEqual(["forgetClosedAgents", "askAgentToExit"]);
 		expect(run.error?.message).toBe("host did not exit");
 		expect(run.compensation).toMatchObject({ type: "deleteFailed" });
 		expect(data.deleteTask).not.toHaveBeenCalled();
@@ -368,7 +370,9 @@ describe("native teardown ordering", () => {
 		// The failed attempt asked the agent too (its rejected stop recorded nothing), and
 		// the retry asks again: the agent is re-asked on every attempt, never assumed gone.
 		expect(retried.order).toEqual([
+			"forgetClosedAgents",
 			"askAgentToExit",
+			"forgetClosedAgents",
 			"askAgentToExit",
 			"stopNative",
 			"stopOpenCode",
