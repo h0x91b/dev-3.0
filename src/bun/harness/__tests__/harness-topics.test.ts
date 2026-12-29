@@ -119,13 +119,13 @@ describe("a filed reply", () => {
 
 	it("read back after a crash, does not reopen a topic the user closed since", () => {
 		const records = [topic, start("r1", 2), { type: "discussion-resolved", at: at(5), id: "d-1", resolved: true } as LedgerRecord];
-		const filed = replyRecords(records, "r1", { entryId: "e1", text: "Broken.\n<!-- dev3-matter: d-1; user -->", at: at(4), last: false }, at(9));
+		const filed = replyRecords(records, "r1", { entryId: "e1", text: "Broken.\n<!-- dev3-matter: d-1; user -->", at: at(4) }, at(9));
 		expect(shownDiscussions([...records, ...filed], idle, true).discussions[0]).toMatchObject({ resolvedAt: expect.any(String), turn: "none", messages: [{ text: "Checking." }, { text: "Broken." }] });
 	});
 
 	it("read back after a crash, does not move the topic off what its run said there since", () => {
 		const records = [topic, start("r1", 2), post("d-1", 5, "user", "Which branch?")];
-		const filed = replyRecords(records, "r1", { entryId: "e1", text: "Broken.\n<!-- dev3-matter: d-1; none -->", at: at(4), last: false }, at(9));
+		const filed = replyRecords(records, "r1", { entryId: "e1", text: "Broken.\n<!-- dev3-matter: d-1; none -->", at: at(4) }, at(9));
 		expect(shownDiscussions([...records, ...filed], idle, true).discussions[0]).toMatchObject({ turn: "user", messages: [{ text: "Checking." }, { text: "Which branch?" }, { text: "Broken." }] });
 	});
 });

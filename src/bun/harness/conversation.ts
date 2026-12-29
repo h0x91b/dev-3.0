@@ -239,7 +239,7 @@ interface TaskTurn {
 	replied?: boolean;
 	/** The whole reply just ended, until pi says where it stored it. */
 	whole?: { text: string; cut?: true };
-	/** The run's last whole reply, stored with no usable matter line: still to be filed. */
+	/** A whole reply stored with no usable matter line: still to be filed. */
 	unlined?: { entryId: string; text: string; cut?: true };
 	/** A reply's records could not be written: the run stays for recovery to file. */
 	unfiled?: true;
@@ -3426,8 +3426,7 @@ export class HarnessConversations {
 		if (!entry.topics) return { ok: false, error: "not available in this conversation" };
 		if (call.action === "reply-end") return { ok: true, text: (entry.unlined && matterAsk(readLedger(this.dir(project, task.id)), entry.unlined.text, entry.unlined.cut)) || "" };
 		if (call.action === "reply-line") {
-			if (entry.unlined && !this.appendReply(project, task, runId, { ...entry.unlined, answer: call.answer, last: true }, undelivered(entry))) entry.unfiled = true;
-			entry.unlined = undefined;
+			this.fileUnlined(project, task, entry, runId, call.answer);
 			return { ok: true, text: "" };
 		}
 		return call.action === "settle" ? this.settleQuestion(project, task, entry, call.questionIds, call.answer) : this.manageTopicAction(project, task, entry, runId, call);
@@ -3688,18 +3687,25 @@ export class HarnessConversations {
 		const records = readLedger(this.dir(project, task.id));
 		if (!runStartOf(records, runId)?.matters || !withoutTopicLine(reply.text, reply.cut).trim()) return;
 		if (matterAsk(records, reply.text, reply.cut)) entry.unlined = reply;
-		else if (!this.appendReply(project, task, runId, { ...reply, last: false }, undelivered(entry))) entry.unfiled = true;
+		else if (!this.appendReply(project, task, runId, reply, undelivered(entry))) entry.unfiled = true;
 	}
 
-	/** The run ended by itself: a last reply still without a line gets a topic of dev3's own. Never throws. */
-	private closeReplies(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn): void {
-		const { runId, unlined, unfiled } = entry;
+	/** Files the reply still without a line, by what the model answered or in a topic of dev3's own. Does nothing with none. */
+	private fileUnlined(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, answer?: string): void {
+		const { unlined } = entry;
 		entry.unlined = undefined;
+		if (unlined && !this.appendReply(project, task, runId, { ...unlined, answer }, undelivered(entry))) entry.unfiled = true;
+	}
+
+	/** The run ended by itself. Never throws. */
+	private closeReplies(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn): void {
+		const { runId } = entry;
 		try {
 			const dir = this.dir(project, task.id);
 			if (!runId || this.runState(project, task).newerVersion || !runStartOf(readLedger(dir), runId)?.matters) return;
 			// One reply not filed leaves the whole run to recovery.
-			if ((unlined && !this.appendReply(project, task, runId, { ...unlined, last: true })) || unfiled) return;
+			this.fileUnlined(project, task, entry, runId);
+			if (entry.unfiled) return;
 			appendLedger(dir, { type: "reply-filed", runId, at: new Date().toISOString() });
 		} catch (error) {
 			log.warn("Could not mark a run's replies filed", { taskId: task.id.slice(0, 8), error: String(error) });
@@ -4440,8 +4446,7 @@ export class HarnessConversations {
 					entry.replied = true;
 				}
 				if (whole) {
-					// A later message takes the place of an earlier reply as the run's last one.
-					entry.unlined = undefined;
+					this.fileUnlined(project, task, entry, runId);
 					const { content } = event.message as { content?: unknown };
 					entry.whole = endsTurn(event.message) && Array.isArray(content)
 						? { text: content.map((block: { type?: unknown; text?: unknown }) => (block.type === "text" ? block.text : "")).join(""), ...(stopReason === "length" ? { cut: true as const } : {}) }
@@ -4525,9 +4530,9 @@ export class HarnessConversations {
 				if (!steerId || !steer || steer.delivered) return;
 				// What streamed before it is one message; what follows answers the steer.
 				stream.flush();
+				// The run goes on: nobody will say any more where the reply before it belongs.
+				this.fileUnlined(project, task, entry, runId);
 				steer.delivered = true;
-				// The run goes on: an earlier reply is no longer its last.
-				entry.unlined = undefined;
 				if (!pendingUserSteers(entry).length) delete entry.interrupting;
 				if (!steer.parts?.length || steer.parts.some((part) => owesChat(part, !!entry.topics))) entry.replied = false;
 				this.deps.push({ ...ids, runId, kind: "steer-delivered", steerId, prompt: clipPrompt(steer.typed), at: new Date().toISOString(), ...(steer.parts ? { parts: steer.parts.map(clipPart) } : {}), ...(steer.images ? { images: steer.images } : {}) });

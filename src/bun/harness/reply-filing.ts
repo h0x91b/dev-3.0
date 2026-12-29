@@ -47,8 +47,6 @@ export interface Reply {
 	at?: string;
 	/** Cut by the length limit: a line left in an open fence is its example. */
 	cut?: true;
-	/** The run ended on it: without a usable line it gets a topic of dev3's own. */
-	last: boolean;
 	/** What the model said when dev3 asked for the line. */
 	answer?: string;
 }
@@ -60,18 +58,14 @@ const textOfReply = (content: unknown) => blocksOf(content).flatMap((block) => (
 /** The whole replies among a run's stored messages, oldest first. A cut-off or failed one is none. */
 export function storedReplies(entries: readonly SessionEntryLike[]): Reply[] {
 	const replies: Reply[] = [];
-	let tail: Reply | undefined;
 	for (const { type, id, timestamp, message } of entries) {
 		if (type !== "message" || !message) continue;
-		if (message.role === "user") tail = undefined;
 		if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") continue;
 		const text = textOfReply(message.content);
 		const whole = (message.stopReason === "stop" || message.stopReason === "length") && !blocksOf(message.content).some((block) => block?.type === "toolCall");
 		const short = message.stopReason === "length" ? (true as const) : undefined;
-		tail = whole && id && withoutTopicLine(text, short).trim() ? { entryId: id, text, at: timestamp, last: false, cut: short } : undefined;
-		if (tail) replies.push(tail);
+		if (whole && id && withoutTopicLine(text, short).trim()) replies.push({ entryId: id, text, at: timestamp, cut: short });
 	}
-	if (tail) tail.last = true;
 	return replies;
 }
 
@@ -131,12 +125,10 @@ export function replyRecords(records: readonly LedgerRecord[], runId: string, re
 	const byTool = written.filter((record) => record.runId === runId && !record.toolCallId.startsWith("reply:") && record.text?.trim() === whole);
 
 	let filing = [answerMatter(reply.text, reply.cut), answerMatter(reply.answer ?? "")].map((said) => checkedMatter(records, said)).find((each) => !("refused" in each)) as Filing | undefined;
-	// What an earlier attempt wrote before its write failed: not again, and a topic it opened is finished, line or not.
+	// What an earlier attempt wrote before its write failed: not again.
 	const attempted = current.filter((record) => "toolCallId" in record && record.toolCallId === toolCallId);
-	if (!filing) {
-		if (!reply.last && !attempted.some((record) => record.type === "topic-opened")) return [];
-		filing = { kind: "new", title: firstLine(text), next: "user", ownTitle: true };
-	}
+	// Without a usable line it gets a topic of dev3's own: a needless one is better than a lost reply.
+	filing ??= { kind: "new", title: firstLine(text), next: "user", ownTitle: true };
 	// The model's answer is kept nowhere else: after a crash the reply would look like one without a line.
 	if (filing.kind === "note") return reply.answer ? [{ type: "reply-filed", runId, at, entryId: reply.entryId }] : [];
 	const { next, quiet } = storedNext(filing.next);

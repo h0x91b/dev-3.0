@@ -110,7 +110,7 @@ export function topicExtension(host: HarnessTopicHost, ask?: (reply: AssistantMe
 			if (!ask || event.outcome !== "completed" || reply?.role !== "assistant") return undefined;
 			const due = await host({ action: "reply-end" });
 			const answer = due.ok && due.text ? await ask(reply, due.text) : undefined;
-			// Undefined: the question was cut short, and the run's end decides about the reply.
+			// Undefined: the question was cut short, and the host files the reply without it.
 			if (answer !== undefined) await host({ action: "reply-line", answer });
 			return undefined;
 		});
