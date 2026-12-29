@@ -1,6 +1,7 @@
 import type { BedrockProfile, CodingAgent, LlmProvider } from "../shared/types";
 import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../shared/aws-profiles";
 import { agentAwsProvider, agentBedrockProfiles, withAwsProfile } from "../shared/llm-provider";
+import { DEV3_AGENT } from "../shared/dev3-agent";
 import { getAllAgents, saveAllAgents, updateStoredAgent } from "./agents";
 
 export interface AgentAwsProfiles {
@@ -21,8 +22,13 @@ function describe(agent: CodingAgent, provider: LlmProvider): AgentAwsProfiles {
 	};
 }
 
+function assertKeepsAwsProfiles(agentId: string | undefined): void {
+	if (agentId === DEV3_AGENT.id) throw new Error(`${DEV3_AGENT.name} keeps no AWS profiles: it runs on the accounts in Settings → Accounts → ${DEV3_AGENT.name}.`);
+}
+
 /** Every agent on a Bedrock backend, or just `agentId`. */
 export async function listAgentAwsProfiles(agentId?: string): Promise<AgentAwsProfiles[]> {
+	assertKeepsAwsProfiles(agentId);
 	const agents = await getAllAgents();
 	if (agentId && !agents.some((a) => a.id === agentId)) throw new Error(`Unknown agent "${agentId}" — see dev3 agent list.`);
 	return agents.flatMap((agent) => {
@@ -66,6 +72,7 @@ export function validateAwsProfiles(profiles: unknown, defaultProfile: unknown):
 /** Replace an agent's whole AWS profile list. `defaultProfile` undefined keeps the
  *  current default while still listed; null clears it. */
 export async function setAgentAwsProfiles(agentId: string, profiles: unknown, defaultProfile: unknown): Promise<AgentAwsProfiles> {
+	assertKeepsAwsProfiles(agentId);
 	const valid = validateAwsProfiles(profiles, defaultProfile);
 	const agents = await getAllAgents();
 	const agent = agents.find((a) => a.id === agentId);

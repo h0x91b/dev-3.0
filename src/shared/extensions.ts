@@ -7,7 +7,7 @@
 export const EXTENSION_CHANGED_ERROR = "dev3:extension-changed-while-reviewing";
 
 /** The version of the extension contract (`ctx.board`, `ctx.boardViews`, `ctx.commands`, the `ctx.harness*` slots) an extension's `engines.dev3` is matched against. */
-export const EXTENSION_API_VERSION = "1.4.0";
+export const EXTENSION_API_VERSION = "1.5.0";
 
 /** The public author guide; it also tells an agent outside a dev3 clone where the `dev3-extensions` skill comes from. */
 export const EXTENSION_AUTHOR_GUIDE_URL = "https://github.com/h0x91b/dev-3.0/blob/main/docs/extensions.md";
@@ -20,6 +20,25 @@ export const EXTENSION_AGENT_FILE = "agent.js";
 export const EXTENSION_AGENT_SINCE = "1.4.0";
 /** A prebuilt bundle bigger than this is refused before it is ever read into the renderer. */
 export const EXTENSION_MAX_BUNDLE_BYTES = 5 * 1024 * 1024;
+export const EXTENSION_MAX_MANIFEST_BYTES = 1024 * 1024;
+/** Small enough for a drop to travel over one RPC message; the files an extension may have fit in it with room. */
+export const EXTENSION_MAX_ZIP_BYTES = 10 * 1024 * 1024;
+/** Every file dev3 reads from an extension; anything else in its folder or zip is never opened. */
+export const EXTENSION_FILES = [EXTENSION_MANIFEST_FILE, EXTENSION_MAIN_FILE, EXTENSION_AGENT_FILE] as const;
+
+/**
+ * Where an install reads an extension from: a folder or a zip on disk, or the content of a drop, because a webview
+ * names a dropped file but not its path. Inspecting and installing each get the whole source and compare its hash.
+ */
+export type ExtensionSource =
+	| { path: string }
+	| { droppedZip: { name: string; base64: string } }
+	| { droppedFolder: { name: string; files: { name: string; base64: string }[] } };
+
+export type ExtensionSourceKind = "folder" | "zip" | "droppedFolder" | "droppedZip";
+
+/** A longer description is cut, not refused. */
+export const EXTENSION_MAX_DESCRIPTION_CHARS = 280;
 
 /** Built-in board views a user may switch off. Kanban is not one of them: it is the fallback (D16). */
 export const TOGGLEABLE_BUILTIN_VIEWS = ["builtin:table", "builtin:tree", "builtin:attention"] as const;
@@ -71,6 +90,8 @@ export interface ExtensionManifest {
 	name: string;
 	version: string;
 	publisher: string;
+	/** What the author says it does, in one or two sentences. Optional, and never a reason to refuse a manifest. */
+	description?: string;
 	/** A semver range over `EXTENSION_API_VERSION`. */
 	engines: { dev3: string };
 	/** At least one contribution in total; a kind the manifest leaves out is empty. `commands` since API 1.2.0, the harness kinds since 1.3.0. */
@@ -123,13 +144,14 @@ export interface ExtensionsOverview {
 /** What the consent modal shows before anything is copied. */
 export interface ExtensionInspection {
 	manifest: ExtensionManifest;
-	/** Absolute folder the user picked. */
+	/** What the user picked, for the dialog: an absolute path, or the name of what was dropped. */
 	sourcePath: string;
+	sourceKind: ExtensionSourceKind;
 	compatible: boolean;
 	problem?: string;
 	/** True only when this exact code (every file) is already trusted, so no consent is asked. Any change asks again. */
 	alreadyTrusted: boolean;
-	/** The digest of the files as inspected: the install carries it back, and is refused if the folder changed since. */
+	/** The digest of the files as inspected: the install carries it back, and is refused if the source changed since. */
 	codeHash: string;
 }
 
@@ -313,6 +335,7 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 			name: (m.name as string).trim(),
 			version: m.version,
 			publisher: (m.publisher as string).trim(),
+			...(typeof m.description === "string" && m.description.trim() ? { description: m.description.trim().slice(0, EXTENSION_MAX_DESCRIPTION_CHARS) } : {}),
 			engines: { dev3: (engines.dev3 as string).trim() },
 			contributes: { boardViews: views.list, commands: commands.list, ...harness },
 			...(main ? { main: EXTENSION_MAIN_FILE } : {}),

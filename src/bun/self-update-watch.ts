@@ -24,6 +24,7 @@ import { readRemoteState, recordUpdateFailure } from "./remote-state";
 import { buildPlan, chooseRestartStrategy, runSelfUpdate, type SelfUpdateOutcome } from "./self-update";
 import { restartWhenIdle } from "./restart-gate";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
+import { OWN_AGENT_NAME } from "../shared/own-agent-name";
 
 const log = createLogger("self-update-watch");
 
@@ -366,7 +367,7 @@ export async function checkOnce(push: (name: string, payload: unknown) => void):
 		recordSilentOutcome(outcome, state, failedAttempts, plan.version);
 		return outcome;
 	});
-	if ("waiting" in applied) log.info("Silent update waits for dev3 Agent work", { version: plan.version, working: applied.waiting });
+	if ("waiting" in applied) log.info(`Silent update waits for ${OWN_AGENT_NAME} work`, { version: plan.version, working: applied.waiting });
 }
 
 /** What one silent attempt leaves for the next poll: its failure counted, a refusal not. */

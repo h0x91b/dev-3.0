@@ -27,6 +27,7 @@ import { readTaskTerminalBackendState, switchTaskTerminalBackend } from "../task
 import { armLaunchAfter, clearLaunchAfter, launchAfterRefusal, prerequisiteRefusal, writeLaunchAfter } from "../launch-after";
 import { addDependencies, planDependencyChange, writeDependencyPlan } from "../task-dependencies";
 import { dependencyInfo, indexDependencies, summarizeDependencies, type DependencyBoard, type TaskDependencyInfo } from "../../shared/task-dependencies";
+import type { SuggestionTarget } from "../dev3-launch-suggestion";
 import { announceClosedWithoutDialog } from "./closed-without-dialog";
 import { approvalStatusOf, launchSuggestionRequested, launcherHandoffNote, requestAgentLaunchApproval, requestDestructiveApproval, resolveLaunchSuggestion } from "./approvals";
 import { githubLoginParam, log, type Handler, withSenderVariant } from "./shared";
@@ -105,7 +106,7 @@ interface StartAfterRequest {
 	variant: LaunchVariant | null;
 }
 
-async function readStartAfter(params: Record<string, unknown>, project: Project): Promise<StartAfterRequest | null> {
+async function readStartAfter(params: Record<string, unknown>, project: Project, target: SuggestionTarget): Promise<StartAfterRequest | null> {
 	if (params.startAfter === undefined) {
 		if (params.until !== undefined) throw new Error("--until only applies together with --start-after.");
 		return null;
@@ -117,7 +118,7 @@ async function readStartAfter(params: Record<string, unknown>, project: Project)
 	if (!LAUNCH_AFTER_UNTIL.includes(until)) throw new Error(`--until must be one of ${LAUNCH_AFTER_UNTIL.join(", ")} (got "${String(params.until)}").`);
 	const prereq = findTaskByRef(await data.loadTasks(project), ref);
 	if (!prereq) throw await scopedTaskNotFoundError(ref, project);
-	return { prereq, until, variant: await resolveLaunchSuggestion(params) };
+	return { prereq, until, variant: await resolveLaunchSuggestion(params, target) };
 }
 
 /** Arm the condition on `task`. Inside a task's context the arming agent is recorded, which routes the launch through its approval dialog. */
@@ -340,7 +341,7 @@ export const taskHandlers: Record<string, Handler> = {
 		// decision already made on the base branch (see task-start-ref.ts).
 		const existingBranch = await resolveTaskStartRef({ project, pr: prRef, branch: branchRef, ownWorktree, githubLogin: githubLoginParam(params) });
 		// Before the task exists, so an unknown prerequisite or agent id leaves nothing behind.
-		const startAfter = await readStartAfter(params, project);
+		const startAfter = await readStartAfter(params, project, { taskType });
 		if (!startAfter && launchSuggestionRequested(params)) throw new Error("--agent/--config on task create only apply together with --start-after.");
 		// A new To Do task can only be refused for its prerequisite, so this is the whole check.
 		const startAfterRefusal = startAfter && prerequisiteRefusal(startAfter.prereq, startAfter.until, await data.loadTasks(project));
@@ -533,7 +534,7 @@ export const taskHandlers: Record<string, Handler> = {
 			assertEpicAttachable(epic, task);
 			epicChange = { epicId: epic.id };
 		}
-		const startAfter = await readStartAfter(params, project);
+		const startAfter = await readStartAfter(params, project, { ...task, ...(change.taskType !== undefined ? { taskType: change.taskType } : {}) });
 		const clearStartAfter = params.noStartAfter === true;
 		const dependsOn = await readDependencyRefs(params.dependsOn, "--depends-on", project);
 		const dropDependencies = params.noDependsOn === true ? "all" as const : await readDependencyRefs(params.noDependsOn, "--no-depends-on", project);
@@ -775,7 +776,7 @@ export const taskHandlers: Record<string, Handler> = {
 			throw new Error("--agent/--config only apply when the move asks to start another task's agent — this one is a plain move.");
 		}
 		if (isLaunch) {
-			const suggested = await resolveLaunchSuggestion(params);
+			const suggested = await resolveLaunchSuggestion(params, task);
 			const { queuePosition } = approvalQueuePositionField(params);
 			const { reason } = approvalReasonFromParams(params);
 			return requestAgentLaunchApproval({

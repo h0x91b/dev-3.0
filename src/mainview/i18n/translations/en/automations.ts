@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const automations = {
 	"automations.tabLabel": "Automations",
 	"automations.tabDesc": "Scheduled agent runs: recurring prompts that create real tasks on this board.",
@@ -61,7 +63,7 @@ const automations = {
 	"automations.agentTerminalDefault": "Terminal default agent",
 	"automations.agentPick": "Choose for this automation",
 	"automations.agentNow": "Runs use {agent}.",
-	"automations.agentTerminalNote": "Saved before automations could run on dev3 Agent, so it keeps its terminal agent. Pick “Default agent” to follow your default.",
+	"automations.agentTerminalNote": `Saved before automations could run on ${OWN_AGENT_NAME}, so it keeps its terminal agent. Pick “Default agent” to follow your default.`,
 	"automations.apiKeyAllow": "Let runs spend on this account's API key",
 	"automations.apiKeyHint": "An API key would pay for every run, with nobody watching. Runs do not start until you allow it.",
 	"automations.blockedNow": "A run would not start now: {reason}",
@@ -71,7 +73,7 @@ const automations = {
 	"automations.runBlocked": "not started",
 	"automations.runWaitsApproval": "It asks for permission.",
 	"automations.runWaitsPayment": "An API key would pay. Allow it in the chat or sign in again.",
-	"automations.blockDev3Off": "dev3 Agent is turned off.",
+	"automations.blockDev3Off": `${OWN_AGENT_NAME} is turned off.`,
 	"automations.blockNoAccount": "no dev3 account is signed in.",
 	"automations.blockAccountRemoved": "the account it ran on was removed. Edit the automation and save it to use another one.",
 	"automations.blockSignedOut": "its dev3 account is signed out.",

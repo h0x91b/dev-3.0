@@ -1,5 +1,7 @@
 # A bash call of dev3 Agent that takes long moves to the background by itself
 
+> Superseded in part on 2026-12-29 by [short-background-commands-cost-no-call](../29/short-background-commands-cost-no-call.md): a call with `background: true` moves the same way after 10 s, or at once when the user writes.
+
 ## Context
 A `bash` call holds the agent's turn until its command ends. In 374 real chats with 20,049 such calls, 406 ran over 2 minutes, and agents stood still for about 17 hours after that point. A message the user typed meanwhile waited too. At 1 minute 919 calls would move, and 513 of them end within the next minute, so the user chose 2 minutes.
 

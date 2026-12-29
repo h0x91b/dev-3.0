@@ -12,6 +12,7 @@ interface OptionLabelProps {
 	text: string;
 	/** Said after the text, in the option and in its name. */
 	note?: string;
+	/** The note's size and colour. */
 	noteClassName?: string;
 	/** A second line under the text: what picking it leads to. */
 	detail?: string;
@@ -23,7 +24,7 @@ interface OptionLabelProps {
  * A radio or checkbox with its text. A reference may not sit inside the label (a control in a control), so with one the
  * label is stretched under the text and the chip is its neighbour: its own Tab stop, which never picks the option.
  */
-export function OptionLabel({ text, note, noteClassName = "text-fg-3", detail, className, input }: OptionLabelProps) {
+export function OptionLabel({ text, note, noteClassName = "text-xs text-fg-3", detail, className, input }: OptionLabelProps) {
 	const id = useId();
 	const refs = hasTextRefs(text) || (!!detail && hasTextRefs(detail));
 	const words = (
@@ -32,7 +33,7 @@ export function OptionLabel({ text, note, noteClassName = "text-fg-3", detail, c
 				<TaskRefText text={text} pathLinks={false} />
 				{detail && <span className="block text-fg-2"><TaskRefText text={detail} pathLinks={false} /></span>}
 			</span>
-			{note && <span className={`shrink-0 text-xs ${noteClassName} ${refs ? OVER_CONTROL : ""}`}>{note}</span>}
+			{note && <span className={`shrink-0 ${noteClassName} ${refs ? OVER_CONTROL : ""}`}>{note}</span>}
 		</>
 	);
 	if (!refs) {

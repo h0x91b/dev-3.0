@@ -2,19 +2,21 @@
  * The host's side of the commands of a chat's `bash`: starts what the agent asks for, holds what runs, and records how
  * each background one ended. A command belongs to dev3, not to the worker or the turn that asked for it, so either may
  * go; one a call waits for is ended with its turn, unless it became a background command first.
- * decisions/2026/12/24/background-bash-commands.md, decisions/2026/12/26/long-commands-move-to-the-background.md
+ * decisions/2026/12/24/background-bash-commands.md, decisions/2026/12/26/long-commands-move-to-the-background.md,
+ * decisions/2026/12/29/short-background-commands-cost-no-call.md
  */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { commandName } from "../../shared/background-command";
 import type { HarnessActiveCommand, HarnessRunningCommand } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { createLogger } from "../logger";
 import { COMMAND_UPDATE_WAIT_MS, type Lease } from "../restart-gate";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandEnd, loggedOutput, NO_OUTPUT } from "./command-process";
-import { COMMAND_REMINDER_MS, COMMAND_SILENCE_MS, COMMAND_TEXT_CHARS, COMMAND_WAIT_MS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, shortCommand, spokenDuration } from "./command-state";
+import { COMMAND_REMINDER_MS, COMMAND_SILENCE_MS, COMMAND_TEXT_CHARS, COMMAND_WAIT_MS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, spokenDuration } from "./command-state";
 import { type CommandRunner, commandThread } from "./command-thread";
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
@@ -27,6 +29,10 @@ export const MAX_RUNNING_COMMANDS = 8;
 export const FOREGROUND_LIMIT_MS = 2 * 60_000;
 /** The same while the user's message waits for the call. */
 export const FOREGROUND_USER_WAIT_MS = 10_000;
+/** A command the agent wants in the background is waited for this long first: most of the short ones end within their own call. */
+export const BACKGROUND_HOLD_MS = 10_000;
+/** The same for a service, which never ends by itself: only one that dies at once is caught. */
+export const SERVICE_HOLD_MS = 1_500;
 /** How much of the output so far the agent gets with a command that moved: it can ask for more, and the end comes. */
 const MOVED_OUTPUT_CHARS = 2_000;
 /** An answer to the agent that stops a command waits this long for its end. */
@@ -63,6 +69,8 @@ export interface CommandDeskDeps {
 	updateWaitMs?: number;
 	foregroundLimitMs?: number;
 	userWaitMs?: number;
+	holdMs?: number;
+	serviceHoldMs?: number;
 	/** Without any output, the card waits for a command this long. */
 	silenceMs?: number;
 	reminderMs?: number;
@@ -75,6 +83,7 @@ interface LiveCommand {
 	toolCallId: string;
 	handle: string;
 	command: string;
+	title?: string;
 	log: string;
 	startedAt: string;
 	lease: Lease | null;
@@ -93,7 +102,7 @@ interface LiveCommand {
 	awaited?: boolean;
 	stop?: { by: NonNullable<CommandEndDetails["by"]>; quiet: boolean };
 	/** Set while a call waits for it: it is no background command, and on no record. */
-	call?: { answer: (reply: HarnessCommandReply) => void; since: number; stays: boolean; recorded: () => void; timer?: ReturnType<typeof setTimeout>; moving?: true };
+	call?: { answer: (reply: HarnessCommandReply) => void; since: number; stays: boolean; /** The agent asked for the background: so long at most. */ holdMs?: number; recorded: () => void; timer?: ReturnType<typeof setTimeout>; moving?: true };
 	/** Its start is on record: an end that came first waits for this. */
 	recorded: Promise<void>;
 	done: Promise<void>;
@@ -143,36 +152,16 @@ export class CommandDesk {
 		return this.of(key).length;
 	}
 
+	/** Those that are no service, so another end may follow soon. */
+	finite(key: string): number {
+		return this.of(key).filter((each) => !each.service).length;
+	}
+
 	private at(): string {
 		return new Date(this.deps.now()).toISOString();
 	}
 
-	async start(chat: CommandChat, runId: string, call: Extract<HarnessCommandCall, { action: "start" }>): Promise<HarnessCommandReply> {
-		const live = this.of(chat.key);
-		const most = this.deps.running ?? MAX_RUNNING_COMMANDS;
-		if (live.length >= most) return { ok: false, error: `not started: ${live.length} background commands already run in this chat (${live.map((each) => `${each.handle} ${shortCommand(each.command)}`).join("; ")}). Stop one you no longer need first` };
-		const { command, recorded } = this.fresh(chat, runId, randomUUID(), call);
-		const { id, handle } = command;
-		// Before the first await: two calls of one batch must not both take the last place.
-		this.chats.set(chat.key, [...live, command]);
-		try {
-			await this.runner.start({ id, command: call.command, cwd: call.cwd, env: call.env, shell: call.shell, log: command.log, ...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}) }, (end) => void command.recorded.then(() => this.finish(command, end)));
-			this.record(command);
-		} catch (error) {
-			// Started, but not on record: nobody could ever be told of it.
-			this.runner.stop(id);
-			this.drop(command);
-			return { ok: false, error: `not started: ${String((error as Error)?.message ?? error)}` };
-		}
-		if (this.holdsRestart()) command.lease = chat.lease();
-		recorded();
-		// Stopped while it was starting: the thread did not know it yet.
-		if (command.stop) this.runner.stop(id);
-		chat.changed();
-		return { ok: true, text: `Running in the background as ${handle}. Its exit code and output will come in a [dev3] message: go on with other work, or end your turn if none is left.${call.service ? " As a service it does not keep your task in progress." : ""}\nLog: ${command.log}` };
-	}
-
-	private fresh(chat: CommandChat, runId: string, id: string, call: { toolCallId: string; command: string; timeoutMs?: number; service?: true }): { command: LiveCommand; recorded: () => void } {
+	private fresh(chat: CommandChat, runId: string, id: string, call: { toolCallId: string; command: string; title?: string; timeoutMs?: number; service?: true }): { command: LiveCommand; recorded: () => void } {
 		const handle = `cmd-${id.slice(0, 8)}`;
 		const done = Promise.withResolvers<void>();
 		const recorded = Promise.withResolvers<void>();
@@ -181,6 +170,7 @@ export class CommandDesk {
 			command: {
 				chat, id, runId, toolCallId: call.toolCallId, handle, log: join(logFolder(), `${handle}.log`), startedAt: this.at(), known: false, lease: null,
 				command: call.command.length > COMMAND_TEXT_CHARS ? `${call.command.slice(0, COMMAND_TEXT_CHARS)}…` : call.command,
+				...(call.title ? { title: call.title } : {}),
 				...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}), ...(call.service ? { service: true } : {}),
 				recorded: recorded.promise, done: done.promise, settle: done.resolve,
 			},
@@ -188,8 +178,8 @@ export class CommandDesk {
 	}
 
 	private record(live: LiveCommand): void {
-		const { chat, startedAt: at, id, runId, toolCallId, handle, command, log, service, timeoutMs } = live;
-		appendLedger(chat.dir, { type: "command-started", at, id, runId, toolCallId, handle, command, log, pid: process.pid, instance: DEV3_INSTANCE, ...(service ? { service } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
+		const { chat, startedAt: at, id, runId, toolCallId, handle, command, title, log, service, timeoutMs } = live;
+		appendLedger(chat.dir, { type: "command-started", at, id, runId, toolCallId, handle, command, ...(title ? { title } : {}), log, pid: process.pid, instance: DEV3_INSTANCE, ...(service ? { service } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
 		this.watchPatience(live);
 		this.planReminder(chat);
 	}
@@ -230,7 +220,7 @@ export class CommandDesk {
 		}));
 		const live = new Set(this.reminded(chat.key));
 		const commands = looks.flatMap(({ command, pulse }) => (pulse === null || !live.has(command) ? [] : [{
-			commandId: command.id, handle: command.handle, command: command.command, elapsedMs: Math.max(0, this.deps.now() - Date.parse(command.startedAt)), ...(pulse ? pulse : {}),
+			commandId: command.id, handle: command.handle, command: command.command, ...(command.title ? { title: command.title } : {}), elapsedMs: Math.max(0, this.deps.now() - Date.parse(command.startedAt)), ...(pulse ? pulse : {}),
 		}]));
 		if (!commands.length || this.reminders.get(chat.key) !== plan) return;
 		plan.due = { notice: randomUUID(), commands };
@@ -296,10 +286,15 @@ export class CommandDesk {
 		const { id } = call;
 		const { command, recorded } = this.fresh(chat, runId, id, call);
 		const answer = Promise.withResolvers<HarnessCommandReply>();
-		command.call = { answer: answer.resolve, since: performance.now(), stays, recorded };
+		const { holdMs = BACKGROUND_HOLD_MS, serviceHoldMs = SERVICE_HOLD_MS } = this.deps;
+		if (call.background) {
+			const taken = [...this.of(chat.key), ...[...this.foreground.values()].filter((each) => each.chat.key === chat.key && each.call?.holdMs !== undefined)];
+			if (taken.length >= (this.deps.running ?? MAX_RUNNING_COMMANDS)) return { ok: false, error: `not started: ${taken.length} background commands already run in this chat (${taken.map((each) => `${each.handle} ${commandName(each)}`).join("; ")}). Stop one you no longer need first` };
+		}
+		command.call = { answer: answer.resolve, since: performance.now(), stays, recorded, ...(call.background ? { holdMs: call.service ? serviceHoldMs : holdMs } : {}) };
 		this.foreground.set(id, command);
 		try {
-			await this.runner.start({ id, command: call.command, cwd: call.cwd, env: call.env, shell: call.shell, log: command.log, feed: call.feed, ...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}) }, (end) => {
+			await this.runner.start({ id, command: call.command, cwd: call.cwd, env: call.env, shell: call.shell, log: command.log, feed: call.feed, ...(call.background ? { own: true as const } : {}), ...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}) }, (end) => {
 				if (command.call) this.answerEnd(command, end);
 				else void command.recorded.then(() => this.finish(command, end));
 			});
@@ -327,9 +322,12 @@ export class CommandDesk {
 		if (!call || call.stays) return;
 		clearTimeout(call.timer);
 		const { foregroundLimitMs = FOREGROUND_LIMIT_MS, userWaitMs = FOREGROUND_USER_WAIT_MS } = this.deps;
-		const limit = () => (chat.userWaits?.() ? Math.min(userWaitMs, foregroundLimitMs) : foregroundLimitMs);
+		const { holdMs } = call;
+		// One for the background keeps the user's message waiting for nothing.
+		const limit = () => (holdMs !== undefined ? (chat.userWaits?.() ? 0 : holdMs) : chat.userWaits?.() ? Math.min(userWaitMs, foregroundLimitMs) : foregroundLimitMs);
 		const left = () => limit() - (performance.now() - call.since);
-		call.timer = setTimeout(() => (left() > 0 ? this.watch(command) : this.move(command)), Math.max(0, left()));
+		if (left() <= 0) return this.move(command);
+		call.timer = setTimeout(() => this.watch(command), left());
 		call.timer.unref?.();
 	}
 
@@ -341,8 +339,9 @@ export class CommandDesk {
 	/** The same process goes on as a background command. One that ended first is a call's ordinary end. */
 	private move(command: LiveCommand): void {
 		const { chat, id, call, handle } = command;
-		// A restart a person asked for waits for the call, not for a background command: moving it now would kill it.
-		if (!call || call.moving || command.stop || this.restart === "now") return;
+		// A restart a person asked for waits for the call, not for a background command: moving it now would kill it. One
+		// the agent wants in the background may never end, so nothing waits for it.
+		if (!call || call.moving || command.stop || (this.restart === "now" && call.holdMs === undefined)) return;
 		call.moving = true;
 		this.runner.detach(id, (output) => {
 			command.call = undefined;
@@ -361,6 +360,12 @@ export class CommandDesk {
 			if (this.holdsRestart()) command.lease = chat.lease();
 			call.recorded();
 			chat.changed();
+			if (call.holdMs !== undefined) {
+				const card = command.service ? " As a service it does not keep your task in progress." : "";
+				const sofar = output.bytes ? outputBlock(output.text.slice(-MOVED_OUTPUT_CHARS), output.bytes, command.log) : `No output yet.\nLog: ${command.log}`;
+				call.answer({ ok: true, text: `Running in the background as ${handle}. Its exit code and output will come in a [dev3] message: go on with other work, or end your turn if none is left.${card}\n\n${sofar}` });
+				return;
+			}
 			const after = chat.subagent
 				? "or end your turn to wait for it: you then get its exit code and output and go on, and your answer is handed in only after that. Stop it if you no longer need it"
 				: "or end your turn: its exit code and output come in a [dev3] message and wake you, and your task stays in progress until then. If it is a server or a watcher, tell dev3 with background_command and service: true";
@@ -478,8 +483,8 @@ export class CommandDesk {
 		return { ok: true, text: `${this.line(command)}\nIts end comes by itself: do not poll for it.\n\n${outputBlock(output.text, output.bytes, command.log)}` };
 	}
 
-	private line({ handle, command, startedAt, stop, service }: LiveCommand): string {
-		return `${handle} is ${stop ? "stopping" : "running"}, ${spokenDuration(this.deps.now() - Date.parse(startedAt))} so far${service ? ", a service" : ""}: ${shortCommand(command)}`;
+	private line({ handle, command, title, startedAt, stop, service }: LiveCommand): string {
+		return `${handle} is ${stop ? "stopping" : "running"}, ${spokenDuration(this.deps.now() - Date.parse(startedAt))} so far${service ? ", a service" : ""}: ${commandName({ title, command })}`;
 	}
 
 	/** One that has ended, as its message would say it: the agent reads it here, so no message follows. */
@@ -565,8 +570,8 @@ export class CommandDesk {
 	active(key: string, dir: string, records = readLedger(dir)): HarnessActiveCommand[] {
 		const own = this.of(key);
 		const ids = new Set(own.map((each) => each.id));
-		const shown = ({ id, handle, toolCallId, command, startedAt }: LiveCommand | CommandRecord, state: HarnessActiveCommand["state"]): HarnessActiveCommand => ({
-			commandId: id, handle, toolCallId, command: visibleApprovalText(command), state, elapsedMs: Math.max(0, this.deps.now() - Date.parse(startedAt)),
+		const shown = ({ id, handle, toolCallId, command, title, startedAt }: LiveCommand | CommandRecord, state: HarnessActiveCommand["state"]): HarnessActiveCommand => ({
+			commandId: id, handle, toolCallId, command: visibleApprovalText(command), ...(title ? { title } : {}), state, elapsedMs: Math.max(0, this.deps.now() - Date.parse(startedAt)),
 		});
 		const elsewhere = commandState(records).commands.filter((each) => !ids.has(each.id) && each.pid !== process.pid && commandAlive(each));
 		return [...own.map((each) => shown(each, each.stop ? "stopping" : "running")), ...elsewhere.map((each) => ({ ...shown(each, "running"), elsewhere: true as const }))];

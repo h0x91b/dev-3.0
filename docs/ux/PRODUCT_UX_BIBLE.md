@@ -77,8 +77,8 @@ Evidence: `concept.md`, `AGENTS.md`, `src/mainview/state.ts`, `src/shared/types.
 | Project | `dashboard` | `project` | workspace | add, clone, open settings, reorder, remove, pull main | `types.ts (Project)`, `Dashboard.tsx`, `ProjectSettings.tsx` |
 | Project (kind: virtual) | `dashboard` (badged) | `project` | workspace | add (Operations), open, rename, remove | `types.ts (Project.kind)`, `AddProjectModal.tsx`, `data.ts (addVirtualProject)` |
 | Task | `project` (card) | `task` (full terminal) / split in `project` | project | create, move status, rename, set overview, note, spawn variants, add attempts, duplicate, delete, watch, keep-alive, open-in, git, dev-server | `types.ts (Task)`, `TaskCard.tsx`, `TaskHeader.tsx`, `application-menu.ts` |
-| Extension | Settings → Extensions | — | workspace | install from folder (desktop), trust (danger consent, Cancel focused), enable, remove, kill switch (remote: off only) | `extensions.ts`, `ExtensionsSettingsSection.tsx` |
-| MCP server | chat's Context tab; Settings → Agents → dev3 Agent | — | one chat, or every chat | Load / Unload (this chat), switch (every chat), Retry; one click when the user's own app has it, else the whole definition first; desktop only, never on foreign code | `context-mcp.tsx`, `HarnessMcpSection.tsx` |
+| Extension | Settings → Extensions; its tools: chat's Context tab | — | workspace; tools: one chat | install from folder (desktop), trust (danger consent, Cancel focused), enable, remove, kill switch (remote: off only); tool switches (this chat) | `extensions.ts`, `ExtensionsSettingsSection.tsx`, `context-extensions.tsx` |
+| MCP server | chat's Context tab; Settings → Agents → dev3 Agent | — | one chat, or every chat | Load / Unload (this chat), switch per tool (this chat), switch (every chat), Retry; one click when the user's own app has it, else the whole definition first; desktop only, never on foreign code | `context-mcp.tsx`, `HarnessMcpSection.tsx` |
 | Label | — (overlay on tasks) | — | project | create, rename, recolor, assign, filter | `types.ts (Label)`, `LabelPicker.tsx`, `LabelFilterBar.tsx` |
 | Epic | — (card chip; Settings → Tasks & Board → Epics) | — | workspace (global) | create, rename, recolor, archive, assign, filter `epic:` | `types/epics.ts`, `EpicChip.tsx`, `EpicsSettingsSection.tsx` |
 | Custom Column | — (board column) | — | project | create, rename, recolor, set LLM instruction, attach agent | `types.ts (CustomColumn)`, `KanbanView.tsx` |
@@ -620,7 +620,7 @@ Owner: `better-writing`, including sentence case as the default. dev3-specific:
 | Confirmation buttons | `confirmLabel` is **required** and repeats the consequence — the confirm service rejects a generic default so "OK" cannot come back |
 | Error messages | Every error ends with an imperative next step; `{error}` is a parenthetical detail, never the whole message. Reference shape: `en/kanban.ts` |
 | Empty states | Three parts: what this is → why useful → one action. "No X" alone is incomplete; search empty states name the query and offer an exit |
-| Settings paths in tips/help | Never spell a path in prose — declare the destination as data and let the carrier render the link. Tips set `Tip.settingsSection` (`SettingsRouteSectionId`, `tips/registry.ts`) and `TipCard` renders "Open the setting" via `OPEN_SETTINGS_SECTION_EVENT` |
+| Settings paths in tips/help | Never spell a path in prose — declare the destination as data and let the carrier render the link. Tips set `Tip.settingsSection` (`SettingsRouteSectionId`, `tips/registry.ts`) and `TipCard` renders "Open the setting" via `OPEN_SETTINGS_SECTION_EVENT`. In an agent's reply `<settings:NAME>` is that link, labelled by dev3 |
 | i18n defects | `(s)` is a defect — use `t.plural`. `...` is a defect — use `…` |
 
 ### 9a.5 Motion — `Proposed`

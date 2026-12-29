@@ -6,6 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
+import { commandName } from "../../shared/background-command";
 import type { HarnessCommandPart, HarnessRunningCommand } from "../../shared/harness-conversation";
 import type { CommandEndCause } from "./command-process";
 import { currentConversation, type LedgerRecord } from "./ledger";
@@ -188,25 +189,24 @@ export function outputBlock(text: string, bytes: number, log: string, whole = fa
 	return `Output${cut}, not the user's words:\n<command-output>\n${quotedOutput(shown.trimEnd()) || "(no output)"}\n</command-output>${rest}`;
 }
 
-export const shortCommand = (command: string): string => {
-	const line = command.replace(/\s+/g, " ").trim();
-	return line.length > 200 ? `${line.slice(0, 199)}…` : line;
-};
+const clipped = (line: string, max: number): string => (line.length > max ? `${line.slice(0, max - 1)}…` : line);
+/** Enough of a command to know it again beside its title, or in a reminder that stays in every later request. */
+const KNOWN_COMMAND_CHARS = 80;
 
 /** What the agent reads of a command that ended, in a message of its own or as the answer of `background_command`. */
-export function commandNotice(command: EndedCommand, output: string, running: readonly Pick<CommandRecord, "handle" | "command">[]): string {
-	const { handle, end, log } = command;
+export function commandNotice(command: EndedCommand, output: string, running: readonly Pick<CommandRecord, "handle" | "command" | "title">[]): string {
+	const { handle, title, end, log } = command;
+	const ran = title ? `${title}\nCommand: ${clipped(commandName({ command: command.command }), KNOWN_COMMAND_CHARS)}` : `Command: ${commandName(command)}`;
 	return [
-		`${commandOpening(handle)}: ${howItEnded(end.details)}.\nCommand: ${shortCommand(command.command)}`,
+		`${commandOpening(handle)}: ${howItEnded(end.details)}.\n${ran}`,
 		// Its start named the log already: said again only when it is needed.
 		outputBlock(output, end.details.bytes, log, end.details.cause === "exited" && end.details.exitCode === 0),
-		...(running.length ? [`Still running: ${running.map((each) => `${each.handle} (${shortCommand(each.command)})`).join("; ")}.`] : []),
+		...(running.length ? [`Still running: ${running.map((each) => `${each.handle} (${commandName(each)})`).join("; ")}.`] : []),
 	].join("\n\n");
 }
 
 /** The agent is reminded of its running commands this often, or it would wait for ever for the end of one that hangs. */
 export const COMMAND_REMINDER_MS = 10 * 60_000;
-const REMINDED_COMMAND_CHARS = 80;
 
 const minutes = (ms: number): string => {
 	const all = Math.round(ms / 60_000);
@@ -215,20 +215,19 @@ const minutes = (ms: number): string => {
 
 /** Stays in the chat and goes with every later request: as short as it can be. */
 export function runningNotice(commands: readonly HarnessRunningCommand[]): string {
-	const lines = commands.map(({ handle, command, elapsedMs, quietMs }) => {
+	const lines = commands.map(({ handle, command, title, elapsedMs, quietMs }) => {
 		const output = quietMs === undefined ? "" : quietMs === null ? ", no output yet" : `, last output ${minutes(quietMs)} ago`;
-		const line = command.replace(/\s+/g, " ").trim();
-		return `${handle}, ${minutes(elapsedMs)}${output}: ${line.length > REMINDED_COMMAND_CHARS ? `${line.slice(0, REMINDED_COMMAND_CHARS - 1)}…` : line}`;
+		return `${handle}, ${minutes(elapsedMs)}${output}: ${clipped(commandName({ title, command }), KNOWN_COMMAND_CHARS)}`;
 	});
 	return `[dev3] Still running in the background:\n${lines.join("\n")}\nHangs? background_command reads or stops it. A server? service: true ends these reminders.`;
 }
 
 /** A command's end as the conversation shows it. */
-export function commandPart(dir: string, { id, handle, toolCallId, command, end }: EndedCommand): HarnessCommandPart {
+export function commandPart(dir: string, { id, handle, toolCallId, command, title, end }: EndedCommand): HarnessCommandPart {
 	const { cause, exitCode, durationMs } = end.details;
 	return {
 		kind: "command",
-		commandId: id, handle, toolCallId, command, cause,
+		commandId: id, handle, toolCallId, command, ...(title ? { title } : {}), cause,
 		...(exitCode !== undefined ? { exitCode } : {}),
 		...(durationMs !== undefined ? { durationMs } : {}),
 		output: visibleClip(readCommandOutput(dir, id), TOOL_TEXT_LIMIT),

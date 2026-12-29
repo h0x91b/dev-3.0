@@ -3549,6 +3549,8 @@ function App() {
 				e.preventDefault();
 				// One level at a time: an agent's page steps back to the list of agents first.
 				if (settingsLocation(route).agentId) navigate(AGENTS_SETTINGS_ROUTE, { replace: true });
+				// Opened from a task, by a link in its chat above all: back to that place, not home.
+				else if (canGoBack(state) && routeTaskId(state.routeHistory[state.historyIndex - 1])) dispatch({ type: "goBack" });
 				else navigate({ screen: "dashboard" });
 			} else if (route.screen === "project-settings") {
 				e.preventDefault();

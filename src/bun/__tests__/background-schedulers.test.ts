@@ -39,6 +39,7 @@ vi.mock("../leftover-sweep-scheduler", () => ({
 	startLeftoverSweepScheduler: record("startLeftoverSweepScheduler"),
 	stopLeftoverSweepScheduler: record("stopLeftoverSweepScheduler"),
 }));
+vi.mock("../turn-end-notices", () => ({ startTurnEndNotices: vi.fn(), stopTurnEndNotices: vi.fn() }));
 vi.mock("../worktree-cleanup-scheduler", () => ({
 	startWorktreeCleanupScheduler: record("startWorktreeCleanupScheduler"),
 	stopWorktreeCleanupScheduler: record("stopWorktreeCleanupScheduler"),

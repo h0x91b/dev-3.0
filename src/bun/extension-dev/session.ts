@@ -6,7 +6,7 @@ import type { ExtensionFailureEvent } from "../../shared/extension-failures";
 import { extensionStatusEntry, extensionStatusReport, visualItemIds, type ExtensionStatusEntry, type ExtensionStatusReport } from "../../shared/extension-status";
 import { forgetExtensionFailures } from "../extension-failures";
 import { forgetExtensionRuns, getExtensionRuns } from "../extension-runs";
-import { getExtensionsOverview, inspectExtensionFolder, installExtensionFromFolder, removeExtension } from "../extensions";
+import { getExtensionsOverview, inspectExtension, installExtension, removeExtension } from "../extensions";
 import { ReloadTracker } from "./reload-tracker";
 
 export interface ExtensionDevSessionDeps {
@@ -26,7 +26,7 @@ type SourceRead = { ok: true; inspection: ExtensionInspection } | { ok: false; e
 
 /**
  * One `dev3 extension dev` run: copies the author's folder into the disposable store whenever it changes, and
- * reports each version once. `installExtensionFromFolder` pins every named file exactly as Settings does.
+ * reports each version once. `installExtension` pins every named file exactly as Settings does.
  */
 export class ExtensionDevSession {
 	private readonly tracker = new ReloadTracker();
@@ -96,7 +96,7 @@ export class ExtensionDevSession {
 
 	private async readSource(): Promise<SourceRead> {
 		try {
-			return { ok: true, inspection: await inspectExtensionFolder(this.deps.source) };
+			return { ok: true, inspection: await inspectExtension({ path: this.deps.source }) };
 		} catch (error) {
 			return { ok: false, error: error instanceof Error ? error.message : String(error) };
 		}
@@ -119,7 +119,7 @@ export class ExtensionDevSession {
 		const { id } = inspection.manifest;
 		if (this.installed && this.installed.id !== id) await this.forget(this.installed.id);
 		try {
-			this.installed = await installExtensionFromFolder(this.deps.source, true, inspection.codeHash);
+			this.installed = await installExtension({ path: this.deps.source }, true, inspection.codeHash);
 		} catch {
 			// Changed between the two reads: the next tick sees the newer version.
 			this.seen = null;

@@ -1,6 +1,7 @@
 import { chmodSync, unlinkSync, writeFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { launchDialect } from "../../shared/platform-launch";
+import { redactSecrets } from "../../shared/redact-secrets";
 import type { CliToastMessageKey } from "../../shared/types";
 import { dev3TaskTempPath } from "../temp-paths";
 
@@ -147,33 +148,6 @@ export function cleanupToastContent(
 		messageKey: UNFINISHED_KEYS[outcome.reason][hasNote ? 0 : 1],
 		...(outcome.reason === "timed-out" ? { messageParams: { minutes: TIMEOUT_MINUTES } } : {}),
 	};
-}
-
-const SECRET_NAME = "(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIAL)";
-const VALUE = `"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|\\S+`;
-const SECRET_PATTERNS: Array<[RegExp, string | ((...match: string[]) => string)]> = [
-	// NAME=value, any case, bare or quoted.
-	[new RegExp(`\\b([A-Za-z0-9_]*${SECRET_NAME}[A-Za-z0-9_]*)[ \\t]*=[ \\t]*(?:${VALUE})`, "gi"), "$1=[redacted]"],
-	// "key": "value" and 'key': 'value' as JSON or a dict dump prints them.
-	[new RegExp(`(["'])([A-Za-z0-9_.-]*${SECRET_NAME}[A-Za-z0-9_.-]*)\\1[ \\t]*:[ \\t]*(?:"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|[^\\s,}\\]]+)`, "gi"), `$1$2$1: [redacted]`],
-	// X-Api-Key: abc — a quoted value whole, a bare one to the end of the line.
-	[
-		new RegExp(`\\b(X-[A-Za-z0-9-]*(?:Api-?Key|Token|Secret|Password|Auth)[A-Za-z0-9-]*)(["']?)[ \\t]*:[ \\t]*(?:("|')(?:(?!\\3)[^\\\\\\n]|\\\\.)*\\3|[^\\n]*)`, "gi"),
-		(_all, name, nameQuote, valueQuote) => `${name}${nameQuote}: ${valueQuote ?? ""}[redacted]${valueQuote ?? ""}`,
-	],
-	// Authorization: Bearer abc, Digest username="u", response="x": the rest of the line is the credential.
-	[
-		/\b((?:Proxy-)?Authorization)(["']?)[ \t]*:[ \t]*(["']?)(?:(Bearer|Basic|Digest|Token)[ \t]+)?[^\n]*/gi,
-		(all, name, nameQuote, valueQuote, scheme) =>
-			`${name}${nameQuote}: ${valueQuote}${scheme ? `${scheme} ` : ""}[redacted]${valueQuote && all.endsWith(valueQuote) ? valueQuote : ""}`,
-	],
-	// KEY: value only for an UPPER_SNAKE key; lowercase prose like "invalid token: expired" stays.
-	[new RegExp(`\\b([A-Z0-9_]*${SECRET_NAME}[A-Z0-9_]*)[ \\t]*:[ \\t]*(?:${VALUE})`, "g"), "$1: [redacted]"],
-];
-
-/** Runs on the log's bounded read (16 KiB), so the cost is bounded too. */
-export function redactSecrets(text: string): string {
-	return SECRET_PATTERNS.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement as string), text);
 }
 
 /** `logPath`: a headless run's log, which outlives the run; the tmux run's is temporary and goes unnamed. */

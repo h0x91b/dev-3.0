@@ -72,8 +72,19 @@ export function parseDevConversation(raw: unknown): HarnessTranscriptMessage[] {
 	});
 }
 
+/** What the author's own buttons sent since the host started; nobody answers them. */
+const pressed: HarnessTranscriptMessage[] = [];
+
+/** `reply()` on the sample conversation: the message shows as it would in a chat, with no agent behind it. */
+export function devButtonReply(extension: { id: string; name: string }, text: string): void {
+	const from = { kind: "extension" as const, id: extension.id, label: extension.name };
+	pressed.push({ id: `button-${pressed.length + 1}`, at: new Date().toISOString(), role: "user", text, parts: [{ kind: "agent-message", from, body: text }] });
+}
+
+const readMessages = async (file: string | null): Promise<HarnessTranscriptMessage[]> => [...(await writtenMessages(file)), ...pressed];
+
 /** Read again every time, so an edited file shows up with a page reload. */
-async function readMessages(file: string | null): Promise<HarnessTranscriptMessage[]> {
+async function writtenMessages(file: string | null): Promise<HarnessTranscriptMessage[]> {
 	let raw: unknown = DEFAULT_MESSAGES;
 	if (file) {
 		try {
@@ -120,7 +131,6 @@ export async function devConversation(file: string | null): Promise<HarnessConve
 		queue: { items: [], together: true, held: false, waitsFor: null },
 		questions: { open: [], settled: [] },
 		approval: null,
-		extensionFailure: null,
 		unsentTurn: null,
 		composer: { account: null, choice: null },
 	};

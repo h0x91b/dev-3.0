@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const dashboard = {
 	// Dashboard
 	"dashboard.screenTitle": "Панель проектов",
@@ -11,8 +13,8 @@ const dashboard = {
 	"dashboard.firstRun.sandboxHint": "dev-3.0 создаст свой маленький одноразовый репозиторий — ваши проекты не затрагиваются.",
 	"dashboard.firstRun.sandboxFailed": "Не удалось создать репозиторий-песочницу. ({error})",
 	"dashboard.firstRun.connectAgentAction": "Сначала подключите агента",
-	"dashboard.firstRun.noAgentInstalled": "На этой машине не найден ни один CLI-агент. Войдите в dev3 Agent, встроенного агента dev-3.0, или установите CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode или GitHub Copilot.",
-	"dashboard.firstRun.noAgentSignedIn": "CLI-агент установлен, но вход не выполнен. Запустите его один раз в терминале и войдите или войдите в dev3 Agent, встроенного агента dev-3.0.",
+	"dashboard.firstRun.noAgentInstalled": `На этой машине не найден ни один CLI-агент. Войдите в ${OWN_AGENT_NAME}, встроенного агента dev-3.0, или установите CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode или GitHub Copilot.`,
+	"dashboard.firstRun.noAgentSignedIn": `CLI-агент установлен, но вход не выполнен. Запустите его один раз в терминале и войдите или войдите в ${OWN_AGENT_NAME}, встроенного агента dev-3.0.`,
 	// The first start: three steps instead of an empty dashboard.
 	"firstStart.title": "Поручите дело своему ИИ",
 	"firstStart.body": "Он работает с файлами в папке на вашем компьютере. Результат появится здесь.",
@@ -443,6 +445,9 @@ const dashboard = {
 	"command.openSessions": "Открыть сессии агентов",
 	"command.openLibrary": "Открыть библиотеку",
 	"rateLimits.noRecentData": "нет свежих данных",
+	"rateLimits.payPerUse": "оплата по факту, без лимитов",
+	"rateLimits.fromCodex": "По данным входа Codex с этой почтой",
+	"rateLimits.thisChat": "Этот чат",
 	"rateLimits.noApiKey": "нет API-ключа",
 	"rateLimits.noApiKeyHint": "Добавьте API-ключ этого провайдера в Настройки → Модели по API, чтобы видеть его лимиты.",
 	"rateLimits.spendLabel": "траты",
@@ -569,9 +574,9 @@ const dashboard = {
 	"memory.processCount_other": "({count} процессов)",
 	"memory.dev3Section": "dev-3.0",
 	"usage.app": "Само приложение",
-	"usage.appWithEngine": "Приложение и движок dev3 Agent",
-	"usage.engine": "Движок dev3 Agent",
-	"usage.engineHint": "Ведёт чаты dev3 Agent внутри приложения. Нагрузка их команд записана на задачи.",
+	"usage.appWithEngine": `Приложение и движок ${OWN_AGENT_NAME}`,
+	"usage.engine": `Движок ${OWN_AGENT_NAME}`,
+	"usage.engineHint": `Ведёт чаты ${OWN_AGENT_NAME} внутри приложения. Нагрузка их команд записана на задачи.`,
 	"usage.moreTasks_one": "ещё {count} задача",
 	"usage.moreTasks_few": "ещё {count} задачи",
 	"usage.moreTasks_many": "ещё {count} задач",

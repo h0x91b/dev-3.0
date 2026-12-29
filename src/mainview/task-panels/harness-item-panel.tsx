@@ -1,8 +1,9 @@
 import type { Context } from "cordis";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { ToolDetail, ToolHeadline, toolSummary } from "../harness/HarnessBlocks";
+import { backgroundTitle, namingArgs, ToolDetail, ToolHeadline, toolSummary } from "../harness/HarnessBlocks";
 import { SubagentDetail } from "../harness/SubagentCard";
 import type { TFunction } from "../i18n";
+import type { HarnessToolResult } from "../../shared/harness-conversation";
 import { getHarnessItem, setHarnessItemRegistrar, useHarnessItem } from "../harness/item-tabs";
 import type { TaskPanelDef } from "./registry";
 
@@ -19,13 +20,13 @@ export function clipMiddle(text: string, max: number): string {
 }
 
 /**
- * A tab's short target, as a person would name it: a file's name (its path is in the panel), a command's first
- * words, a search's pattern, or one short string argument; never a JSON dump (the panel lists the arguments).
+ * A tab's short target, as a person would name it: a file's name (its path is in the panel), a background command's
+ * title, another command's first words, a search's pattern, or one short string argument; never a JSON dump (the panel lists the arguments).
  */
-export function tabTarget(name: string, args: Record<string, unknown>): string {
+export function tabTarget(name: string, args: Record<string, unknown>, result?: HarnessToolResult): string {
 	const path = typeof args.path === "string" ? args.path : "";
 	if (path && name !== "grep" && name !== "find") return visibleApprovalText(path.split("/").filter(Boolean).pop() ?? path);
-	if (name === "bash") return toolSummary(name, args).trim().split(/\s+/).slice(0, 3).join(" ");
+	if (name === "bash") return backgroundTitle(name, args, result) ?? toolSummary(name, args, result).trim().split(/\s+/).slice(0, 3).join(" ");
 	if (name === "grep" || name === "find" || name === "ls") return toolSummary(name, args);
 	const strings = Object.values(args).filter((value): value is string => typeof value === "string" && value.trim() !== "");
 	return strings.length === 1 && strings[0].length <= TITLE_SUMMARY_CHARS * 2 ? visibleApprovalText(strings[0].split("\n")[0]) : "";
@@ -40,7 +41,7 @@ export function itemTitle(panelId: string, t: TFunction): string {
 		const kind = t("harnessSubagent.kind");
 		return label ? `${kind} · ${clipMiddle(visibleApprovalText(label), TITLE_SUMMARY_CHARS)}` : kind;
 	}
-	const summary = tabTarget(item.name, item.args);
+	const summary = tabTarget(item.name, namingArgs(item.args, item.state), item.result);
 	const name = visibleApprovalText(item.name);
 	return summary ? `${name} · ${clipMiddle(summary, TITLE_SUMMARY_CHARS)}` : name;
 }

@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const kanban = {
 	"autoHibernateSuggestion.inactive_one": "Без активности {count} мин.",
 	"autoHibernateSuggestion.inactive_few": "Без активности {count} мин.",
@@ -509,7 +511,7 @@ const kanban = {
 	"launch.accountForLaunchTitle": "Аккаунт для этого запуска",
 	"launch.accountForLaunchSubtitle": "Действует только для этого запуска — ваш аккаунт по умолчанию не меняется.",
 	"launch.accountForLaunchHint": "Расход взят из лимитов самих аккаунтов, по последним данным от агента.",
-	"launch.dev3NeedsAccount": "Войдите, чтобы использовать dev3 Agent: по подписке или с API-ключом.",
+	"launch.dev3NeedsAccount": `Войдите, чтобы использовать ${OWN_AGENT_NAME}: по подписке или с API-ключом.`,
 	"launch.dev3SignIn": "Войти",
 	"launch.dev3AccountForLaunchSubtitle": "Вариант остаётся на этом аккаунте всю жизнь. Другой аккаунт — это другой вариант.",
 	"launch.dev3AccountDefaultSubtitle": "Предвыбран для новых запусков; в каждом можно взять другой аккаунт. Авто заново сравнивает расход при каждом запуске.",
@@ -630,7 +632,7 @@ const kanban = {
 
 	// SpawnAgentModal
 	"spawnAgent.title": "Добавить агента в задачу",
-	"spawnAgent.joinsDev3": "Он откроется во вкладке терминала рядом с dev3 Agent, который останется основным. Вкладка закроется, когда завершится всё, что в ней запущено, включая оставшийся шелл, а задача останется открытой.",
+	"spawnAgent.joinsDev3": `Он откроется во вкладке терминала рядом с ${OWN_AGENT_NAME}, который останется основным. Вкладка закроется, когда завершится всё, что в ней запущено, включая оставшийся шелл, а задача останется открытой.`,
 	"spawnAgent.spawn": "Добавить агента",
 	"spawnAgent.spawning": "Добавляется…",
 	"spawnAgent.failed": "Не удалось добавить агента. {error}",

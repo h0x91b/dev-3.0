@@ -31,6 +31,7 @@ import { harnessSignInWorker, retireHarnessAccountWorker, stopHarnessAccountWork
 import { HarnessSignIns, type SignInDeps } from "../harness/sign-in";
 import { settleStockDefaultAgent } from "./settings-config";
 import { getPushMessage } from "./shared";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 function defaultDeps(): SignInDeps {
 	return {
@@ -101,7 +102,7 @@ export function closeAllHarnessSignIns(): Promise<void> {
 }
 
 function requireOn(): void {
-	if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off (Settings → Advanced Experience)");
+	if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off (Settings → Advanced Experience)`);
 }
 
 function requireAccount(accountId: string): void {

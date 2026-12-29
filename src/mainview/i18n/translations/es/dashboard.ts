@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const dashboard = {
 	// Dashboard
 	"dashboard.screenTitle": "Panel de proyectos",
@@ -11,8 +13,8 @@ const dashboard = {
 	"dashboard.firstRun.sandboxHint": "dev-3.0 crea su propio repositorio desechable — tu trabajo no se toca.",
 	"dashboard.firstRun.sandboxFailed": "No se pudo crear el repositorio de pruebas. ({error})",
 	"dashboard.firstRun.connectAgentAction": "Conecta un agente primero",
-	"dashboard.firstRun.noAgentInstalled": "No se encontró ninguna CLI de agente en esta máquina. Inicia sesión en dev3 Agent, el agente integrado en dev-3.0, o instala una CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode o GitHub Copilot.",
-	"dashboard.firstRun.noAgentSignedIn": "Hay una CLI de agente instalada pero sin sesión iniciada. Ejecútala una vez en la terminal e inicia sesión, o inicia sesión en dev3 Agent, el agente integrado en dev-3.0.",
+	"dashboard.firstRun.noAgentInstalled": `No se encontró ninguna CLI de agente en esta máquina. Inicia sesión en ${OWN_AGENT_NAME}, el agente integrado en dev-3.0, o instala una CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode o GitHub Copilot.`,
+	"dashboard.firstRun.noAgentSignedIn": `Hay una CLI de agente instalada pero sin sesión iniciada. Ejecútala una vez en la terminal e inicia sesión, o inicia sesión en ${OWN_AGENT_NAME}, el agente integrado en dev-3.0.`,
 	// The first start: three steps instead of an empty dashboard.
 	"firstStart.title": "Dale un trabajo a tu IA",
 	"firstStart.body": "Trabaja con los archivos de una carpeta de tu ordenador. El resultado vuelve aquí.",
@@ -403,6 +405,9 @@ const dashboard = {
 	"command.openSessions": "Abrir sesiones de agentes",
 	"command.openLibrary": "Abrir biblioteca",
 	"rateLimits.noRecentData": "sin datos recientes",
+	"rateLimits.payPerUse": "pago por uso, sin límites",
+	"rateLimits.fromCodex": "Según el inicio de sesión de Codex con este correo",
+	"rateLimits.thisChat": "Este chat",
 	"rateLimits.noApiKey": "sin clave de API",
 	"rateLimits.noApiKeyHint": "Añade la clave de API de este proveedor en Configuración → Modelos por API para ver sus límites.",
 	"rateLimits.spendLabel": "gasto",
@@ -523,9 +528,9 @@ const dashboard = {
 	"memory.processCount_other": "({count} procesos)",
 	"memory.dev3Section": "dev-3.0",
 	"usage.app": "La aplicación en sí",
-	"usage.appWithEngine": "La aplicación y el motor de dev3 Agent",
-	"usage.engine": "Motor de dev3 Agent",
-	"usage.engineHint": "Ejecuta los chats de dev3 Agent dentro de la aplicación. Lo que usan sus comandos figura en las tareas.",
+	"usage.appWithEngine": `La aplicación y el motor de ${OWN_AGENT_NAME}`,
+	"usage.engine": `Motor de ${OWN_AGENT_NAME}`,
+	"usage.engineHint": `Ejecuta los chats de ${OWN_AGENT_NAME} dentro de la aplicación. Lo que usan sus comandos figura en las tareas.`,
 	"usage.moreTasks_one": "{count} tarea más",
 	"usage.moreTasks_other": "{count} tareas más",
 	"usage.unknown": "Iniciado desde dev-3.0, tarea desconocida",

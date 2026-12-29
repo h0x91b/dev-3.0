@@ -1831,6 +1831,8 @@ async function addTaskWorktree(
 		{ taskId: task.id.slice(0, 8), projectPath: project.path },
 		() => fetchOrigin(project.path, baseBranch),
 	);
+	// The fetch took the stage; the checkout below is what takes minutes in a big repository.
+	await reportCurrentPreparationStage("creating-worktree");
 	const remoteBase = `origin/${baseBranch}`;
 	const refCheckResult = fetched
 		? await run(["git", "rev-parse", "--verify", "--quiet", remoteBase], project.path)
@@ -1931,6 +1933,7 @@ export async function createOpsWorktree(
 	// A registration left by a failed prune would make `add` refuse this very path.
 	await pruneWorktrees(repo);
 	const fetched = await fetchOrigin(repo, baseBranch);
+	await reportCurrentPreparationStage("creating-worktree");
 	const remoteBase = `origin/${baseBranch}`;
 	const base = fetched && (await run(["git", "rev-parse", "--verify", "--quiet", remoteBase], repo)).ok ? remoteBase : baseBranch;
 	const args = await localBranchExists(repo, branch)

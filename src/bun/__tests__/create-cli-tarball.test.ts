@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ afterEach(() => {
 function fixture() {
 	const dir = mkdtempSync(join(tmpdir(), "dev3-cli-tarball-"));
 	fixtures.push(dir);
-	for (const path of ["dist/workers", "src/assets/artifact-template", "src/mainview", "scratch"]) {
+	for (const path of ["dist/workers", "dist/harness", "dist/bifrost", "src/assets/artifact-template", "src/mainview", "scratch"]) {
 		mkdirSync(join(dir, path), { recursive: true });
 	}
 	cpSync(publicDir, join(dir, "src/mainview/public"), { recursive: true });
@@ -26,6 +26,7 @@ function fixture() {
 	writeFileSync(join(dir, "dist/dev3"), "cli fixture");
 	writeFileSync(join(dir, "dist/index.html"), "<!doctype html><title>App</title>");
 	writeFileSync(join(dir, "dist/workers/worktree-cleanup-worker.js"), "worker fixture");
+	for (const path of ["dist/harness/pi-sdk.js", "dist/harness/quickjs.wasm", "dist/bifrost/bifrost-http"]) writeFileSync(join(dir, path), "runtime fixture");
 	return dir;
 }
 
@@ -37,8 +38,8 @@ function pack(dir: string) {
 	});
 }
 
-describe.skipIf(process.platform === "win32")("CLI release public assets", () => {
-	it("ships the actual service worker, manifest and nested public assets in the archive", () => {
+describe.skipIf(process.platform === "win32")("CLI release archive", () => {
+	it("ships the real public assets, the worker bundles, the agent engine and the model proxy", () => {
 		const dir = fixture();
 		const result = pack(dir);
 		expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -49,13 +50,17 @@ describe.skipIf(process.platform === "win32")("CLI release public assets", () =>
 		for (const asset of ["sw.js", "manifest.webmanifest", "favicon.png", "future assets/nested.js"]) {
 			expect(readFileSync(join(extracted, "dist", asset))).toEqual(readFileSync(join(dir, "src/mainview/public", asset)));
 		}
-	});
+		for (const part of ["dist/workers/worktree-cleanup-worker.js", "dist/harness/pi-sdk.js", "bifrost/bifrost-http"]) {
+			expect(existsSync(join(extracted, part)), part).toBe(true);
+		}
+	}, 30_000);
 
-	it("refuses to publish when Vite's service worker output is missing", () => {
+	// The last two: a green build without pi or the pinned proxy leaves their folders empty, and dev3 Agent could not start.
+	it.each(["dist/sw.js", "dist/harness/pi-sdk.js", "dist/bifrost/bifrost-http"])("refuses to publish without %s", (missing) => {
 		const dir = fixture();
-		rmSync(join(dir, "dist/sw.js"));
+		rmSync(join(dir, missing));
 		const result = pack(dir);
 		expect(result.status).not.toBe(0);
-		expect(result.stdout).toContain("dist/sw.js missing");
+		expect(result.stdout).toContain(`${missing} missing`);
 	});
 });

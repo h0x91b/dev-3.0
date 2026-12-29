@@ -127,6 +127,20 @@ export function useSpendLimitDetail(): (spend: SpendLimit | null | undefined) =>
 	};
 }
 
+/** Why an account shows no gauge, in the words every surface uses; "no recent data" only where nobody has a number. */
+export function useNoGaugeText(): (snap: AgentRateLimitSnapshot | null, payPerUse: boolean) => string {
+	const t = useT();
+	const [locale] = useLocale();
+	return (snap, payPerUse) => {
+		if (payPerUse) return t("rateLimits.payPerUse");
+		if (!snap) return t("rateLimits.noRecentData");
+		return snap.creditsBalance === null ? t("rateLimits.claudeLimitsNotReported") : t("rateLimits.credits", { balance: creditsText(snap.creditsBalance, locale) });
+	};
+}
+
+const creditsText = (balance: string, locale: string): string =>
+	balance.trim() !== "" && Number.isFinite(Number(balance)) ? new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(Number(balance)) : balance;
+
 /** A live reading whose plan reports no limits: say so, with its age, and never draw a bar. `hint` explains it for
  *  a login other than Claude Code's. */
 export function LimitsNotReported({ capturedAt, now, className, hint }: { capturedAt: number; now: number; className: string; hint?: string }) {
@@ -424,12 +438,7 @@ export function AccountQuotaLines({ snap, now }: { snap: AgentRateLimitSnapshot;
 				/>
 			)}
 			{snap.creditsBalance != null && !unlimited && (
-				<span className="text-fg-3">{t("rateLimits.credits", {
-					balance:
-						snap.creditsBalance.trim() !== "" && Number.isFinite(Number(snap.creditsBalance))
-							? numberFormat.format(Number(snap.creditsBalance))
-							: snap.creditsBalance,
-				})}</span>
+				<span className="text-fg-3">{t("rateLimits.credits", { balance: creditsText(snap.creditsBalance, locale) })}</span>
 			)}
 		</>
 	);

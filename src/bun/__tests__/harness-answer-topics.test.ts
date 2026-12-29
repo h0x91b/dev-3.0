@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ANSWER_TOPICS_RULE, namedTopics, withoutTopicLine } from "../../shared/harness-answer-topics";
+import { ANSWER_TOPICS_RULE, answerMatter, namedTopics, TopicLineFilter, withoutTopicLine } from "../../shared/harness-answer-topics";
 import { applyProfileEdit, emptyUserProfile, holdsProfileRecords, PROFILE_SECTION_LIMIT, profilePromptSection, type UserProfile } from "../../shared/user-profile";
 
 const LINE = "<!-- dev3-topics: Backend, SQL -->";
@@ -20,6 +20,23 @@ describe("the hidden topic line", () => {
 	it("touches no text that only looks like it, nor one that quotes it as code", () => {
 		for (const text of ["a < b", "x <", "<!-- a note -->\nText", `Write \`${LINE}\` at the end.`, `\`\`\`html\n${LINE}\n\`\`\`\nThat is it.`, "trailing space  \n"]) expect(withoutTopicLine(text)).toBe(text);
 		expect(namedTopics(`\`\`\`html\n${LINE}\n\`\`\`\nThat is it.`)).toEqual([]);
+	});
+});
+
+describe("a reply's matter line", () => {
+	it("files the reply only when it ends it, outside code", () => {
+		const note = "<!-- dev3-matter: note -->";
+		expect(answerMatter(`${ANSWER}\n${note}\n${LINE}`)).toEqual({ kind: "note" });
+		expect(answerMatter(`Progress.\n${note}\nThe build failed.`)).toBeUndefined();
+		expect(answerMatter(`Write:\n\`\`\`\`\n\`\`\`html\n${note}\n\`\`\`\n\`\`\`\``)).toBeUndefined();
+	});
+});
+
+describe("a reply as it streams", () => {
+	it("never shows a hidden line whose end is still to come", () => {
+		const filter = new TopicLineFilter();
+		const deltas = ["Reply <!-- dev3-matter: note -->\n", "<!", "-- dev3-topics: Backend -->"];
+		expect(deltas.map((delta) => filter.add(delta)).join("") + filter.end()).toBe("Reply \n");
 	});
 });
 

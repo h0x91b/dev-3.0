@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const help = {
 	// ── UI chrome ──
 	"help.ui.aboutSection": "Acerca de esta sección",
@@ -148,7 +150,7 @@ const help = {
 	"help.settings.devtools.body": "Presets de teclado de la terminal y el estado de instalación del CLI dev3.",
 	"help.settings.rateLimits.title": "Seguimiento de límites",
 	"help.settings.rateLimits.body":
-		"Muestra el uso en vivo de los límites de Claude/Codex en la cabecera, y los de una suscripción de Claude en los chats de dev3 Agent, para que veas venir un límite antes de que detenga a tus agentes. El porcentaje se vuelve amarillo cerca del tope; desactívalo si no quieres el indicador.",
+		`Muestra el uso en vivo de los límites de Claude/Codex en la cabecera, y los de una suscripción de Claude en los chats de ${OWN_AGENT_NAME}, para que veas venir un límite antes de que detenga a tus agentes. El porcentaje se vuelve amarillo cerca del tope; desactívalo si no quieres el indicador.`,
 	"help.settings.pxpipe.title": "Proxy de ahorro de tokens",
 	"help.settings.pxpipe.body":
 		"Un proxy local experimental (pxpipe) que renderiza el contexto voluminoso como imágenes para recortar tokens de entrada — a menudo ~2× más barato, algo más lento. Desactivado por defecto; activarlo desbloquea el preset «Fable 5 (cost trick)».",
@@ -193,10 +195,10 @@ const help = {
 		"Las conversaciones de Claude Code y Codex que se ejecutaron en la carpeta de este proyecto fuera de dev3 se convierten en tareas normales: un título, un resumen de la conversación como descripción y la etiqueta «imported». Claude titula sus propias conversaciones; una de Codex se titula con la primera petición. Lo reciente conserva un worktree; lo antiguo llega a Completado.",
 	"help.modal.spawnAgent.title": "Añadir un agente",
 	"help.modal.spawnAgent.body":
-		"Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en un panel. Elige dev3 Agent para abrir un chat en otra pestaña.",
-	"help.modal.migrateToDev3.title": "Migrar a dev3 Agent",
+		`Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en un panel. Elige ${OWN_AGENT_NAME} para abrir un chat en otra pestaña.`,
+	"help.modal.migrateToDev3.title": `Migrar a ${OWN_AGENT_NAME}`,
 	"help.modal.migrateToDev3.body":
-		"El coordinador conserva su tarjeta, su worktree y su terminal. dev3 Agent resume esta conversación en una pestaña de chat, que pasa a ser la principal cuando el resumen está listo y continúa una vez. Detén tú el agente de la terminal cuando ya no lo necesites.",
+		`El coordinador conserva su tarjeta, su worktree y su terminal. ${OWN_AGENT_NAME} resume esta conversación en una pestaña de chat, que pasa a ser la principal cuando el resumen está listo y continúa una vez. Detén tú el agente de la terminal cuando ya no lo necesites.`,
 	"help.modal.taskDetail.title": "Detalles de la tarea",
 	"help.modal.taskDetail.body":
 		"Edita todo sobre la tarea: título, descripción (el prompt del agente), etiquetas, prioridad y estado. La fila de backend de terminal cambia tmux/nativo para el próximo arranque de esta tarea y se bloquea mientras su terminal está activo.",
@@ -219,7 +221,7 @@ const help = {
 		"Un informe HTML interactivo que un agente construyó con `dev3 show-artifact`, aislado y abierto como una ventana emergente sobre la tarea, igual que las imágenes. Ponlo a pantalla completa, recorre artefactos pasados o descárgalo como HTML (o un ZIP cuando incluye imágenes). Escape lo cierra.",
 	"help.workspace.topics.title": "Temas",
 	"help.workspace.topics.body":
-		"Tus consultas al coordinador y sus preguntas para ti, una tarjeta por asunto. Para ti reúne lo que te espera, En curso lo que el coordinador aún te debe y Archivo lo que ya terminó. Una opción elegida responde la pregunta; el texto solo la comenta. Un clic en el título de la tarjeta abre la tarea de la que trata.",
+		"Lo que sigue abierto entre tú y el coordinador, una tarjeta por asunto. Para ti reúne lo que te espera, En curso lo que el coordinador aún te debe y Archivo lo que ya terminó. Una opción elegida responde la pregunta; el texto solo la comenta. Un clic en la tarea del encabezado de la tarjeta la abre.",
 
 	// ── Terminal ──
 	"help.terminal.quickShell.title": "Terminal del proyecto",
@@ -258,7 +260,7 @@ const help = {
 	"help.header.connectionQuality.title": "Qué tan lenta es esta conexión",
 	"help.header.connectionQuality.body":
 		"Solo cuando ves dev3 desde otro dispositivo: es la ida y vuelta de una petición real por la misma conexión que usa la aplicación. Sube a la cabecera cuando el enlace deja de ser rápido; el resto del tiempo espera en este menú. Pasa el cursor para ver cuánto se gastó en tu ordenador y cuánto en la red.",
-	"help.header.memory.body": "El número es memoria libre, no usada. Pasa el cursor para ver quién se llevó el resto: la aplicación en sí, el motor de dev3 Agent y cada tarea tienen su propia línea, junto a lo demás que esté corriendo.",
+	"help.header.memory.body": `El número es memoria libre, no usada. Pasa el cursor para ver quién se llevó el resto: la aplicación en sí, el motor de ${OWN_AGENT_NAME} y cada tarea tienen su propia línea, junto a lo demás que esté corriendo.`,
 	"help.header.systemLoad.title": "Las píldoras de CPU y disco avisan de que va justo",
 	"help.header.systemLoad.body": "Solo aparecen mientras la carga de CPU o el disco libre cruzan tus niveles (Ajustes → Sistema). Pasa el cursor para ver quién los usa.",
 	"help.sidebar.scope.title": "Qué proyectos entran en la lista",

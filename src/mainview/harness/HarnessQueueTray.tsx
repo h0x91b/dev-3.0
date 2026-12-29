@@ -54,6 +54,7 @@ const movable = (item: HarnessQueueItem) => item.kind !== "steer" && !item.steer
 function senderName(item: HarnessQueueItem, t: TFunction): string | null {
 	if (!item.from) return null;
 	if (item.from.kind === "reminder") return t("harness.ownReminder");
+	if (item.from.kind === "extension") return t("harness.sentWith", { name: item.from.label });
 	return item.from.kind === "task" ? item.from.ref : item.from.label;
 }
 
@@ -67,7 +68,7 @@ function Glyph({ item, position }: { item: HarnessQueueItem; position: number })
 	}
 	if (item.kind === "agent") {
 		const coordinator = item.from?.kind === "task" && item.from.role === "coordinator";
-		return <SpeakerBadge kind={coordinator ? "coordinator" : item.from?.kind === "reminder" ? "agent" : "peer"} />;
+		return <SpeakerBadge kind={coordinator ? "coordinator" : item.from?.kind === "reminder" ? "agent" : item.from?.kind === "extension" ? "you" : "peer"} />;
 	}
 	return (
 		<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-md bg-edge/30 text-dense font-semibold tabular-nums text-fg-2">
@@ -508,7 +509,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, o
 								) : (
 									<>
 										<span className="flex min-w-0 items-center">
-											{name && <span className={`me-1.5 shrink-0 text-xs font-semibold ${item.from?.kind === "task" && item.from.role === "coordinator" ? "text-role-coordinator" : item.from?.kind === "reminder" ? "text-role-agent" : "text-agent"}`}>{name}</span>}
+											{name && <span className={`me-1.5 shrink-0 text-xs font-semibold ${item.from?.kind === "task" && item.from.role === "coordinator" ? "text-role-coordinator" : item.from?.kind === "extension" ? "text-accent-emphasis" : item.from?.kind === "reminder" ? "text-role-agent" : "text-agent"}`}>{name}</span>}
 											{mine ? (
 												<button
 													type="button"

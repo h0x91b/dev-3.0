@@ -3,6 +3,8 @@
  * a `run-start` before it runs and a `run-end` after, so a start with no end is a turn that
  * died with dev3. Readers skip lines they do not know, and a torn last line.
  */
+import { type ChatExtensionFault, countsToPause, EXTENSION_FAULTS_TO_PAUSE, pausesAtOnce } from "../../shared/extension-faults";
+import type { ExtensionFault } from "./extension-guard";
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import type { DecisionKind } from "../../shared/coordinator-autonomy";
 import type { TaskPriority } from "../../shared/types/task-priority";
@@ -15,7 +17,7 @@ import type { HarnessProviderFailure } from "../../shared/harness-provider-failu
 import { appendFileSync, closeSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { traceBlocking } from "../stall-breadcrumbs";
-import { type FailedAgentExtension, type HarnessAnswerBy, type HarnessApprovalDecision, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import { type HarnessAnswerBy, type HarnessApprovalDecision, type HarnessEarlierAnswer, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { PassReason, QuestionHolder, QuestionSource, ReceivedQuestion } from "./coordinated-questions";
 import type { HarnessStopCause, HarnessSubagentRole, HarnessTurnOutcome } from "./protocol";
 import type { CommandEndDetails } from "./command-state";
@@ -106,8 +108,8 @@ export interface PlannedRestart {
 	compactInstructions?: string;
 }
 
-/** The user's own words as a topic took them; `inbox` names the queued message they came from. */
-export interface LedgerTopic {
+/** The user's own words from the chat as a run took them; `inbox` names the queued message they came from. */
+export interface LedgerWords {
 	id: string;
 	text: string;
 	inbox?: string;
@@ -118,6 +120,17 @@ export interface LedgerTopic {
 	/** Their words one by one, when no single text was the whole message: a quote is found in one, never across `text`. */
 	pieces?: string[];
 }
+
+/** The Task Watch event a topic's action waits on, at the version it was linked. */
+export interface LedgerTopicEvent {
+	projectId: string;
+	taskId: string;
+	id: string;
+	version: string;
+}
+
+export const sameEvent = (one: LedgerTopicEvent, other: LedgerTopicEvent | undefined): boolean =>
+	one.projectId === other?.projectId && one.taskId === other.taskId && one.id === other.id && one.version === other.version;
 
 /** A picture an `ask_user` question shows: the path the agent gave, the file it was, and its bytes' hash. */
 export interface LedgerPicture {
@@ -167,8 +180,12 @@ export type LedgerRecord =
 			levels?: string[];
 			/** Questions an edit left behind on the old branch. */
 			droppedQuestions?: string[];
-			/** The user's own messages this run took, each opening a topic (a coordinator's chat only). */
-			topics?: LedgerTopic[];
+			/** Its final reply is filed in a topic once it is over (`reply-filing.ts`). */
+			matters?: true;
+			/** The user's own messages this run took (a coordinator's chat only): what a topic quotes and a decision is read from. */
+			said?: LedgerWords[];
+			/** An older dev3's, each of which opened a topic. Read only. */
+			topics?: LedgerWords[];
 			/** The run shows topics; one that goes on after a crash keeps that. */
 			showsTopics?: true;
 			/** Discussions whose reply an edit left behind on the old branch. */
@@ -195,6 +212,10 @@ export type LedgerRecord =
 	/** Run `runId` failed on something that passes: dev3 goes on with it at `due`, or sooner (`long-retry.ts`). */
 	| { type: "retry-wait"; runId: string; at: string; attempt: number; due: number; notBefore?: number }
 	/** That wait is over with no try: the user stopped it, or the try cannot be sent. */
+	/** An installed extension's agent part had a fault in this chat; `extension-cleared` is the user's Try again, `extension-fault-hidden` their Dismiss: it stays as it is, unmentioned. */
+	| ({ type: "extension-fault"; runId: string; at: string } & ExtensionFault)
+	| { type: "extension-cleared"; id: string; at: string }
+	| { type: "extension-fault-hidden"; id: string; at: string }
 	| { type: "retry-wait-over"; runId: string; at: string; by: "user" | "dev3" }
 	| {
 			type: "run-end";
@@ -217,8 +238,6 @@ export type LedgerRecord =
 			questionWithdrawn?: { toolCallId: string; reason: string };
 			/** The batch it parked for the user's approval (H4b-2a): waiting until a later turn starts. */
 			parked?: HarnessParked;
-			/** The installed agent extension that failed to load, so the turn never ran (H5b-2): the view offers Disable. */
-			extension?: FailedAgentExtension;
 			/** The turn's numbers (time, calls, tokens, cost); a run an older dev3 ended, or one dev3 died in, has none. */
 			stats?: HarnessTurnStats;
 			/** The profile topics its answer named, and their levels as it was written. */
@@ -232,12 +251,12 @@ export type LedgerRecord =
 	 * The user steered run `runId` with inbox message `inbox` (written before the worker hears of it, as `run-start` is):
 	 * taken unless that run's `run-end` names it undelivered. `prompt` splits it like a `run-start`'s.
 	 */
-	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[]; topic?: { id: string; text: string; wrote?: string; quoted?: true; pieces?: string[] }; /** Level changes told beside it. */ levels?: string[] }
+	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[]; said?: LedgerWords; /** An older dev3's `said`, which opened a topic. */ topic?: LedgerWords; /** Level changes told beside it. */ levels?: string[] }
 	/** The user set their level of a profile topic under an answer written for `written`, or undid that and is back at `level`. */
 	| { type: "level-set"; at: string; id: string; topicId: string; level: KnowledgeLevel; written?: KnowledgeLevel; undo?: true }
 	/** The agent recorded the user's level in a profile topic during run `runId`: shown under that run's answer. */
 	| { type: "level-guess"; runId: string; at: string; topicId: string; previous?: KnowledgeLevel; first?: true }
-	/** dev3 died in run `runId`, and pi never stored these steers or its own inbox messages (`lost-steers.ts`): they wait in the queue again. */
+	/** dev3 died in run `runId`, and pi never stored these steers or its own inbox messages (`lost-steers.ts`): they wait in the queue again. Or the user took this steer back. */
 	| { type: "steers-returned"; runId: string; at: string; inbox: string[] }
 	/** The user opened a discussion beside a reply (`discussions.ts`). `notice` is its first message's id and how it is sent. */
 	| { type: "discussion-opened"; at: string; id: string; anchor: HarnessDiscussionAnchor; anchorAt: string; text: string; notice: string }
@@ -245,8 +264,8 @@ export type LedgerRecord =
 	/** An unanswered message goes again, under a new notice id. */
 	| { type: "discussion-notice"; at: string; id: string; messageId: string; notice: string }
 	/** The agent answered the messages `answers`, all of which it had read by then. */
-	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[]; next?: TopicTurn }
-	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; by?: "agent" }
+	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[]; next?: TopicTurn; /** A bare status: it does not count as unread. */ quiet?: true }
+	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; /** Of a close; absent: the user's own. */ by?: "agent" | "dev3"; /** A reopen by the user's Undo. */ undo?: true; /** Of dev3's close: the request it saw end. */ event?: LedgerTopicEvent; /** Of the reopen or close a filed reply wrote: an edit takes it out with the reply. */ toolCallId?: string }
 	/** The user has seen the thread up to the message sent at `to`. */
 	| { type: "discussion-read"; at: string; id: string; to: string }
 	/** The user removed a discussion for good (`discussion-erase.ts`): it shows nowhere from here on. */
@@ -258,17 +277,23 @@ export type LedgerRecord =
 	/** What an erased `discussion-opened`, `-message` or `-replied` line became. */
 	| { type: "discussion-blank"; at: string; id: string }
 	/** The agent started a topic, with its own words in it or with a question (`ask_user`). */
-	| { type: "topic-opened"; at: string; id: string; title?: string; taskSeq?: number; text?: string; next?: TopicTurn; runId: string; toolCallId: string }
-	/** The chat reply of `runId`, copied into the topics whose messages it answers. */
+	| { type: "topic-opened"; at: string; id: string; title?: string; /** The title is dev3's, from a filed reply's first line. */ ownTitle?: true; taskSeq?: number; text?: string; next?: TopicTurn; runId: string; toolCallId: string }
+	/** An older dev3's: the chat reply of `runId`, copied into the topics whose messages it answers. Read only. */
 	| { type: "topic-said"; at: string; ids: string[]; runId: string; text: string; messageId: string }
 	/** The agent wrote in a topic on its own. */
-	| { type: "topic-post"; at: string; id: string; runId: string; toolCallId: string; text: string; next?: TopicTurn }
-	/** Whose turn it is after the chat reply that run `runId` is about to copy into the topic. */
+	| { type: "topic-post"; at: string; id: string; runId: string; toolCallId: string; text: string; next?: TopicTurn; quiet?: true; /** Filed after newer records of its run: it moves the topic nowhere. */ late?: true }
+	/** Run `runId`'s replies are filed (`reply-filing.ts`), never looked at again; with `entryId`, that one reply is. */
+	| { type: "reply-filed"; runId: string; at: string; entryId?: string }
+	/** An older dev3's: whose turn it is after the reply it was about to copy into the topic. Read only. */
 	| { type: "topic-next"; at: string; id: string; runId: string; next: TopicTurn }
+	/** The agent quoted `text` into topic `id` from the user's chat message `message`, one of a run's `said`. */
+	| { type: "topic-heard"; at: string; id: string; runId: string; toolCallId: string; message: string; text: string; next?: TopicTurn }
+	/** What only the user can do in topic `id`. With `event` the topic waits until dev3 sees that request over. */
+	| { type: "topic-action"; at: string; id: string; runId: string; toolCallId: string; reason: string; where: string; todo: string; event?: LedgerTopicEvent }
 	| { type: "topic-named"; at: string; id: string; title?: string; taskSeq?: number }
 	/** The messages and open questions of `id` belong to `into` from here on. */
 	| { type: "topic-merged"; at: string; id: string; into: string }
-	/** The words run `runId` began with went back to the queue unsent: the turn that takes them opens the topic. */
+	/** The words run `runId` began with went back to the queue unsent: the turn that takes them records them again. */
 	| { type: "input-requeued"; at: string; runId: string }
 	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
 	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; restartOf?: string; /** From 2 on: it goes on with the session of the earlier run of the same `handle`. */ run?: number; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
@@ -289,7 +314,7 @@ export type LedgerRecord =
 	/** The session was seen to hold the result, after a run that took it failed. */
 	| { type: "subagent-told"; at: string; id: string }
 	/** A background command of the agent's `bash` (`command-state.ts`); `pid` and `instance` name the dev3 that runs it. */
-	| { type: "command-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; command: string; log: string; pid: number; instance: string; service?: true; timeoutMs?: number }
+	| { type: "command-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; command: string; title?: string; log: string; pid: number; instance: string; service?: true; timeoutMs?: number }
 	/** It never ends by itself, so the card does not wait for it. `dev3`: nobody said so, but it ran too long or too quietly. */
 	| { type: "command-service"; at: string; id: string; by: "agent" | "dev3" }
 	/** It is over, once; the end of its output is a file beside the ledger. `quiet`: the user stopped it with no turn running, so it wakes nobody. */
@@ -304,11 +329,13 @@ export type LedgerRecord =
 	/** The coordinator put question `id` to the user, as its own question `asked`. */
 	| { type: "question-fronted"; at: string; id: string; asked: string }
 	/** The coordinator has it no more: the user is asked. */
-	| { type: "question-passed"; at: string; id: string; why: PassReason }
+	| { type: "question-passed"; at: string; id: string; why: PassReason; earlier?: HarnessEarlierAnswer }
 	/** In a coordinator's ledger: a task under it asked this. */
 	| ({ type: "question-received"; at: string } & ReceivedQuestion)
 	/** Whose message is the newest in this chat, written when that changes: the user's or a coordinator's. */
 	| { type: "led"; at: string; by: "user" | "coordinator" }
+	/** In a coordinator's ledger: the user's words that answered a task's question. `settle_question` takes them no second time. */
+	| { type: "words-used"; at: string; questionId: string; quotedFrom: string; text: string }
 	/** The coordinator settled this itself instead of asking. The task's title is kept: the task may be gone later. */
 	| { type: "decision-made"; runId: string; at: string; id: string; toolCallId: string; question: string; options: string[]; chosen: number; recommended?: number; why: string; kinds: DecisionKind[]; /** The switches in force then. */ setting: { on: DecisionKind[]; board?: true }; task?: { seq: number; title: string } }
 	/** The user saw every decision up to and including `through`. */
@@ -316,7 +343,7 @@ export type LedgerRecord =
 	/** The user asked the agent, in a message of theirs, to undo it. */
 	| { type: "decision-undo"; at: string; id: string }
 	/** `notice` identifies what the agent must be told; the first record that settles a question wins. */
-	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[]; by?: HarnessAnswerBy; fromChat?: true; /** The thread message the words were quoted from. */ quotedFrom?: string }
+	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[]; /** The option picked with words beside it; without them the text is the option. */ option?: number; /** A coordinator's, about a task's question: what else the user typed in its topic, or `held` while the task has not got it (`passed-answer.ts`). */ beside?: string[]; held?: true; by?: HarnessAnswerBy; fromChat?: true; /** The thread message the words were quoted from. */ quotedFrom?: string }
 	/** The wait gave up; the question stays open. */
 	| { type: "question-timeout"; at: string; id: string; notice: string }
 	| { type: "question-closed"; at: string; id: string; by: "user" | "agent"; reason?: string; notice?: string }
@@ -326,6 +353,8 @@ export type LedgerRecord =
 	| { type: "question-wait-over"; at: string; id: string }
 	/** pi stored the waiting call's result, which carried `notice`. */
 	| { type: "question-told"; at: string; notice: string }
+	/** The held answer to this coordinator's question `id` waits for no hand-over: its task has it, or waits no more. */
+	| { type: "answer-handed-over"; at: string; id: string }
 	/** From dev3 before the records above: the user dismissed the waiting question. */
 	| { type: "question-dismissed"; at: string; toolCallId: string; question: string }
 	/** The user switched the conversation's account in the composer; `previous` is null when none was stamped. */
@@ -549,14 +578,29 @@ export function unsentRun(records: readonly LedgerRecord[]): { runId: string; ou
 	return { runId: end.runId, outcome: end.outcome, ...(end.error ? { error: end.error } : {}) };
 }
 
-/** The agent extension the newest turn failed on, until a later turn starts: the view still offers to disable it. */
-export function failedExtensionRun(records: readonly LedgerRecord[]): (FailedAgentExtension & { runId: string }) | null {
+/** What this chat knows of its extensions' faults, by id: of one code each, since the user last cleared it. */
+export function extensionFaults(records: readonly LedgerRecord[]): Map<string, { sha256: string; count: number; last: ChatExtensionFault; hidden?: boolean }> {
+	const byId = new Map<string, { sha256: string; count: number; last: ChatExtensionFault; hidden?: boolean }>();
+	for (const record of currentConversation(records)) {
+		if (record.type === "extension-cleared") byId.delete(record.id);
+		if (record.type === "extension-fault-hidden" && byId.has(record.id)) byId.set(record.id, { ...byId.get(record.id)!, hidden: true });
+		if (record.type !== "extension-fault") continue;
+		const { id, name, sha256, kind, why, at } = record;
+		const before = byId.get(id);
+		const known = before?.sha256 === sha256 ? before : undefined;
+		const count = (known?.count ?? 0) + (countsToPause(kind) ? 1 : 0);
+		const paused = known?.last.paused || pausesAtOnce(kind) || count >= EXTENSION_FAULTS_TO_PAUSE;
+		// What paused it stays the reason shown.
+		byId.set(id, { sha256, count, last: known?.last.paused ? known.last : { id, name, kind, why, paused, at } });
+	}
+	return byId;
+}
+
+/** Faults since the newest run began that its agent was not told of: a load fault it heard of in that very run. */
+export function untoldExtensionFaults(records: readonly LedgerRecord[]): Extract<LedgerRecord, { type: "extension-fault" }>[] {
 	const current = currentConversation(records);
-	let last: string | null = null;
-	for (const record of current) if (record.type === "run-start") last = record.runId;
-	if (!last) return null;
-	const end = current.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
-	return end?.extension ? { ...end.extension, runId: last } : null;
+	const start = current.map((record) => record.type).lastIndexOf("run-start");
+	return current.slice(start + 1).filter((record): record is Extract<LedgerRecord, { type: "extension-fault" }> => record.type === "extension-fault" && countsToPause(record.kind) && !pausesAtOnce(record.kind));
 }
 
 /** The wait the newest run is in, until another run starts or it is called off. */
@@ -688,7 +732,7 @@ export function runMcpProblems(records: readonly LedgerRecord[], shown = newestR
 	return problems;
 }
 
-/** The steers, and messages it began with, of `runId` that went back to the queue after dev3 died in it. */
+/** The steers, and messages it began with, of `runId` that went back to the queue after dev3 died in it, or to the user. */
 export function returnedSteers(records: readonly LedgerRecord[], runId: string): string[] {
 	return records.flatMap((record) => (record.type === "steers-returned" && record.runId === runId ? record.inbox : []));
 }

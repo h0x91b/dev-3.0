@@ -7,6 +7,7 @@ import Tooltip from "../components/Tooltip";
 import { ContextMarker } from "./ContextMarker";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
+import { commandName } from "../../shared/background-command";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { toast } from "../toast";
@@ -48,6 +49,8 @@ export const PinnedToolContext = createContext<PinnedTool | null>(null);
 
 /** The line `clipMiddle` puts where it cut: not content, and never a diff line. */
 const CLIP_MARKER = /^… \d+ characters not shown …$/;
+/** Cut in the middle, or at the end as the list of running commands cuts one. */
+const isCut = (text: string): boolean => text.endsWith("…") || text.split("\n").some((line) => CLIP_MARKER.test(line));
 
 export interface ToolCardProps {
 	id: string;
@@ -71,8 +74,18 @@ export interface ToolCardProps {
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 const lines = (text: string): string[] => text.replace(/\n$/, "").split("\n");
 
+/** A `bash` call meant for the background, or one that moved there by itself. */
+const inBackgroundCall = (name: string, args: Record<string, unknown>, result?: HarnessToolResult): boolean => name === "bash" && (args.background === true || args.service === true || result?.background === true);
+
+/** The agent's own words for a background command: read as text where a command is read as code. */
+export const backgroundTitle = (name: string, args: Record<string, unknown>, result?: HarnessToolResult): string | undefined => (inBackgroundCall(name, args, result) && str(args.title)) || undefined;
+
+/** What names a call: while the user decides on it, its command alone, since a title is only what the agent says of it. */
+export const namingArgs = (args: Record<string, unknown>, state: ToolState): Record<string, unknown> => (state === "waiting" && args.title !== undefined ? { command: args.command } : args);
+
 /** The header's one line: what the call did, never the whole payload, and no control that could reorder it. */
-export function toolSummary(name: string, args: Record<string, unknown>): string {
+export function toolSummary(name: string, args: Record<string, unknown>, result?: HarnessToolResult): string {
+	if (inBackgroundCall(name, args, result)) return commandName({ title: backgroundTitle(name, args, result), command: str(args.command) });
 	if (name === "read_terminal") return typeof args.tab === "string" ? args.tab : "";
 	if (name === "bash") return visibleApprovalText(lines(str(args.command))[0] ?? "");
 	if (PATH_TOOLS.has(name) && str(args.path)) return visibleApprovalText(str(args.path));
@@ -218,7 +231,7 @@ export function Elapsed({ since }: { since: number }) {
 export function ToolMeta({ name, args, result, state, startedAt }: Pick<ToolCardProps, "name" | "args" | "result" | "state" | "startedAt">) {
 	const t = useT();
 	const [locale] = useLocale();
-	const inBackground = name === "bash" && (args.background === true || result?.background === true);
+	const inBackground = inBackgroundCall(name, args, result);
 	const stateWord = useToolOutcomeWord(state);
 	// A background command may be stopped by dev3 too, not only by the user.
 	const word = inBackground && state === "aborted" ? t("harnessCommand.outcomeStopped") : stateWord;
@@ -266,14 +279,16 @@ function FailureReason({ text, settled }: { text: string; settled: boolean }) {
 export function ToolHeadline({ name, args, result, state, startedAt, reason, wrap = false }: Pick<ToolCardProps, "name" | "args" | "result" | "state" | "startedAt"> & { wrap?: boolean; reason?: string }) {
 	const t = useT();
 	const word = useToolStateWord(state);
+	const named = namingArgs(args, state);
+	const title = backgroundTitle(name, named, result);
 	return (
 		<>
 			<StatusGlyph state={state} />
 			<span className="shrink-0 rounded-md bg-edge/30 px-1.5 py-px font-mono text-micro font-semibold leading-4 text-fg-2">{visibleApprovalText(name)}</span>
 			{/* `wrap` is the dock tab's heading, which keeps the inspector's 12 px; a row in the stream reads at 13 px. */}
-			<span className={`min-w-0 flex-1 font-mono text-fg ${wrap ? "break-all text-xs font-semibold" : "truncate text-sm-plus"}`}>
+			<span className={`min-w-0 flex-1 text-fg ${title ? "" : "font-mono"} ${wrap ? `${title ? "break-words" : "break-all"} text-xs font-semibold` : "truncate text-sm-plus"}`} title={title && visibleApprovalText(str(args.command))}>
 				{word && <span className="sr-only">{word}: </span>}
-				{toolSummary(name, args)}
+				{toolSummary(name, named, result)}
 			</span>
 			{reason && <FailureReason text={reason} settled={false} />}
 			{result?.contextReplacement !== undefined && (
@@ -336,6 +351,8 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 	// An exit code alone is already in the heading's meta: the strip only adds a line that names the failure.
 	const failure = state === "failed" ? failureExcerpt(output, result?.exitCode) : null;
 	const failureLine = failure?.kind === "line" ? failure.text : undefined;
+	const command = name === "bash" ? str(args.command) : "";
+	const background = inBackgroundCall(name, args, result);
 	const argRows = !PATH_TOOLS.has(name) && name !== "bash" ? Object.entries(args) : [];
 	const pre = `overflow-auto px-3 py-2 font-mono text-xs leading-relaxed text-fg-2 ${body}`;
 	return (
@@ -360,10 +377,13 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 					<span className="min-w-0 break-words">{visibleBidi(failureLine)}</span>
 				</p>
 			)}
-			{/* A tab's heading wraps the whole command already; a second copy earns its place only for a multi-line one. */}
-			{name === "bash" && str(args.command) && !(fill && !str(args.command).trim().includes("\n")) && (
-				<DetailFrame label={t("harness.toolCommand")}>
-					<pre className={pre}>{visibleBidi(`$ ${str(args.command)}`)}</pre>
+			{/* A tab's heading wraps an ordinary one-line command whole; a background one is only named there. */}
+			{command && (background || !fill || command.trim().includes("\n")) && (
+				<DetailFrame
+					label={t("harness.toolCommand")}
+					action={background && <CopyButton text={command} label={t(isCut(command) ? "harness.copyShortened" : "harness.copyCommand")} testId="harness-command-copy" />}
+				>
+					<pre className={pre}>{visibleBidi(`$ ${command}`)}</pre>
 				</DetailFrame>
 			)}
 			{argRows.length > 0 && (
@@ -380,7 +400,7 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 			)}
 			<DetailFrame
 				label={diff ? t("harness.toolChanges") : t("harness.toolOutput")}
-				action={copy && <CopyButton text={copy} label={copy.split("\n").some((line) => CLIP_MARKER.test(line)) ? t("harness.copyShortened") : diff ? t("harness.copyDiff") : t("harness.copyOutput")} />}
+				action={copy && <CopyButton text={copy} label={isCut(copy) ? t("harness.copyShortened") : diff ? t("harness.copyDiff") : t("harness.copyOutput")} />}
 			>
 				{diff ? (
 					<pre className={pre} data-testid="harness-tool-diff">
@@ -421,12 +441,14 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	const { id, name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId, startedAt, abortTarget } = props;
 	const t = useT();
 	const word = useToolStateWord(state);
+	const named = namingArgs(args, state);
+	const title = backgroundTitle(name, named, result);
 	const flat = useContext(InToolStepContext);
 	const pinned = useContext(PinnedToolContext);
 	const runId = useContext(ToolAbortRunContext);
 	const rowRef = useRef<HTMLButtonElement>(null);
 	const target = abortTarget ?? (runId ? { runId, toolCallId: id } : null);
-	const abort = state === "running" && target && canAbortTool(name) ? <AbortToolButton projectId={projectId} taskId={taskId} target={target} summary={toolSummary(name, args)} returnFocusTo={rowRef} /> : null;
+	const abort = state === "running" && target && canAbortTool(name) ? <AbortToolButton projectId={projectId} taskId={taskId} target={target} summary={toolSummary(name, args, result)} returnFocusTo={rowRef} /> : null;
 	const bodyId = useId();
 	const shared = useContext(OpenToolsContext);
 	const [ownOpen, setOwnOpen] = useState(false);
@@ -484,9 +506,9 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 					{pinned?.icon ? <HarnessIcon name={pinned.icon} className={`size-3.5 shrink-0 ${pinned.settled ? "text-fg-3" : "text-accent"}`} /> : <StatusGlyph state={state} />}
 					<span className={pinned ? "sr-only" : "rounded-md bg-edge/30 px-1.5 py-px font-mono text-micro font-semibold leading-4 text-fg-2"}>{visibleApprovalText(name)}</span>
 					<span className="flex min-w-0 items-baseline gap-2">
-					<span className="min-w-0 truncate font-mono text-sm-plus text-fg">
+					<span className={`min-w-0 truncate text-sm-plus text-fg ${title ? "" : "font-mono"}`} title={title && visibleApprovalText(str(args.command))}>
 						{pinned?.label ? <span className={`font-sans font-semibold ${pinned.settled ? "text-fg-2" : "text-danger-strong"}`}>{pinned.label} </span> : word && <span className="sr-only">{word}: </span>}
-						{toolSummary(name, args)}
+						{toolSummary(name, named, result)}
 					</span>
 						{failureLine && <FailureReason text={failureLine} settled={pinned?.settled === true} />}
 					</span>

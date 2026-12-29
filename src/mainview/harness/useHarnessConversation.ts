@@ -27,7 +27,7 @@ import { useTaskApprovals } from "./task-approvals";
 import { useWaitingCards } from "./waiting-cards";
 import { subscribeReads } from "./discussion-store";
 import { coordinatorQuestionsNow, useCoordinatorQuestions } from "./topic-store";
-import { waitingTopicCount } from "./topics";
+import { unreadAnswers, waitingTopicCount } from "./topics";
 
 /** A streamed block: a tool's output and result live in the tools overlay, keyed by its call id. */
 export type HarnessLiveBlock = Exclude<HarnessBlock, { kind: "tool" }> | Omit<Extract<HarnessBlock, { kind: "tool" }>, "result">;
@@ -132,8 +132,6 @@ export interface HarnessTurnEnd {
 	outcome: string;
 	error?: string;
 	failure?: HarnessProviderFailure;
-	/** The agent extension whose failed load stopped the turn. */
-	extension?: { id: string; name: string };
 	/** The prompt never reached the model: the message the user sent was not sent. */
 	notRun?: boolean;
 	/** dev3 goes on with it by itself later. */
@@ -387,6 +385,11 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, commands } } : current));
 				return;
 			}
+			if (event.kind === "extension-faults") {
+				const extensionFaults = event.faults;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, extensionFaults } } : current));
+				return;
+			}
 			// What one of them does feeds `subagent-live.ts`: it names the run that started it, which may be long over.
 			if (event.kind.startsWith("subagent-")) return;
 			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;
@@ -418,7 +421,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				retire(event.runId);
 				active.current = null;
 				endDiscussionPreviews(projectId, taskId);
-				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.failure ? { failure: event.failure } : {}), ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}), ...(event.retrying ? { retrying: true } : {}) });
+				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.failure ? { failure: event.failure } : {}), ...(event.notRun ? { notRun: true } : {}), ...(event.retrying ? { retrying: true } : {}) });
 				// The stored transcript replaces the streamed text once it is read back.
 				void reload();
 				return;
@@ -558,7 +561,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	useEffect(() => {
 		if (state.status !== "ready") return;
 		const { conversation } = state;
-		const publish = () => publishDecisionCount(taskId, pendingDecisions(conversation) + waitingCards, forUser(conversation.questions.open).length, waitingTopicCount(taskId, conversation));
+		const publish = () => publishDecisionCount(taskId, pendingDecisions(conversation) + waitingCards, forUser(conversation.questions.open).length, waitingTopicCount(conversation), unreadAnswers(taskId, conversation));
 		publish();
 		return subscribeReads(publish);
 	}, [state, taskId, waitingCards, questionsShow]);

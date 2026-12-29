@@ -34,9 +34,12 @@ export const takesToolsLater = (model: { compat?: unknown } | undefined): boolea
 
 const textOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? (content as Block[]).map((block) => (typeof block?.text === "string" ? block.text : "")).join("\n") : "");
 
+/** An extension's button sends in the same envelope, and no agent stands behind it. */
+const FROM_ANOTHER_AGENT = /<dev3-ai-message>(?!\n<from-extension>)/;
+
 /** What a message to the agent makes possible: a thread to answer, another task's agent to deal with. */
 function eventsOfText(text: string): Event[] {
-	return [...(text.includes(DISCUSSION_TOOL) ? (["discussion"] as const) : []), ...(text.includes("<dev3-ai-message>") ? (["tasks"] as const) : [])];
+	return [...(text.includes(DISCUSSION_TOOL) ? (["discussion"] as const) : []), ...(FROM_ANOTHER_AGENT.test(text) ? (["tasks"] as const) : [])];
 }
 
 function eventsOfCall(name: string, input: unknown, own: readonly string[]): Event[] {

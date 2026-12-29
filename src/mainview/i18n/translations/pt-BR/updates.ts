@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const updates = {
 	// Update
 	"update.checkingTitle": "Verificando atualizações",
@@ -129,15 +131,15 @@ const updates = {
 	"update.workingTasksWarning_other": "{count} agentes de terminal estão trabalhando. O reinício não espera por eles e pode interrompê-los.",
 	"update.terminalAgentsNote_one": "Também há {count} agente de terminal trabalhando. Ele não segura o reinício.",
 	"update.terminalAgentsNote_other": "Também há {count} agentes de terminal trabalhando. Eles não seguram o reinício.",
-	"update.agentsWorkingNote_one": "{count} chat do dev3 Agent está trabalhando. Ele pausa após o passo atual, o dev3 reinicia e o chat continua sozinho.",
-	"update.agentsWorkingNote_other": "{count} chats do dev3 Agent estão trabalhando. Eles pausam após o passo atual, o dev3 reinicia e os chats continuam sozinhos.",
+	"update.agentsWorkingNote_one": `{count} chat do ${OWN_AGENT_NAME} está trabalhando. Ele pausa após o passo atual, o dev3 reinicia e o chat continua sozinho.`,
+	"update.agentsWorkingNote_other": `{count} chats do ${OWN_AGENT_NAME} estão trabalhando. Eles pausam após o passo atual, o dev3 reinicia e os chats continuam sozinhos.`,
 	"update.waitingChip_one": "Aguardando {count} chat",
 	"update.waitingChip_other": "Aguardando {count} chats",
 	"update.waitingOtherChip": "Finalizando",
 	"update.waitingOtherBody": "O dev3 está terminando uma tarefa curta própria, como entregar uma mensagem. Ele reinicia logo depois.",
-	"update.waitingBody_one": "{count} chat do dev3 Agent termina o passo atual e pausa. O dev3 reinicia quando ninguém digitar por 30 segundos, e o chat continua sozinho.",
-	"update.waitingBody_other": "{count} chats do dev3 Agent terminam o passo atual e pausam. O dev3 reinicia quando ninguém digitar por 30 segundos, e os chats continuam sozinhos.",
-	"update.waitingCommandsBody": "O dev3 espera no máximo 10 minutos pelos comandos em segundo plano dos chats do dev3 Agent, e os chats seguem trabalhando. Depois os chats pausam, o reinício interrompe os comandos e os chats continuam sozinhos.",
+	"update.waitingBody_one": `{count} chat do ${OWN_AGENT_NAME} termina o passo atual e pausa. O dev3 reinicia quando ninguém digitar por 30 segundos, e o chat continua sozinho.`,
+	"update.waitingBody_other": `{count} chats do ${OWN_AGENT_NAME} terminam o passo atual e pausam. O dev3 reinicia quando ninguém digitar por 30 segundos, e os chats continuam sozinhos.`,
+	"update.waitingCommandsBody": `O dev3 espera no máximo 10 minutos pelos comandos em segundo plano dos chats do ${OWN_AGENT_NAME}, e os chats seguem trabalhando. Depois os chats pausam, o reinício interrompe os comandos e os chats continuam sozinhos.`,
 	"update.waitingTypingChip": "Aguardando uma pausa na digitação",
 	"update.waitingTypingBody": "Os chats estão em pausa e continuam sozinhos após o reinício. O dev3 reinicia quando ninguém digitar por 30 segundos.",
 	"launchLocation.waitingOther": "A cópia já está no lugar. O dev3 abre por ela em um instante.",
@@ -169,8 +171,8 @@ const updates = {
 	"update.restartNow": "Reiniciar agora",
 	"update.cancelRestart": "Cancelar reinício",
 	"update.restartCancelled": "Reinício cancelado. A atualização continua pronta.",
-	"launchLocation.waiting_one": "A cópia já está no lugar. O dev3 abre por ela quando {count} chat do dev3 Agent terminar o passo atual.",
-	"launchLocation.waiting_other": "A cópia já está no lugar. O dev3 abre por ela quando {count} chats do dev3 Agent terminarem o passo atual.",
+	"launchLocation.waiting_one": `A cópia já está no lugar. O dev3 abre por ela quando {count} chat do ${OWN_AGENT_NAME} terminar o passo atual.`,
+	"launchLocation.waiting_other": `A cópia já está no lugar. O dev3 abre por ela quando {count} chats do ${OWN_AGENT_NAME} terminarem o passo atual.`,
 	"changelog.showMore": "Mostrar mais",
 } as const;
 

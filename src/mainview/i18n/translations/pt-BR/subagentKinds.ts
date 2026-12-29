@@ -1,7 +1,9 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const subagentKinds = {
 	"contextPanel.part.subagentKinds": "Seus subagentes",
 	"subagentKinds.title": "Seus subagentes",
-	"subagentKinds.desc": "O dev3 Agent escolhe um pela descrição ou quando você o pede pelo nome.",
+	"subagentKinds.desc": `O ${OWN_AGENT_NAME} escolhe um pela descrição ou quando você o pede pelo nome.`,
 	"subagentKinds.new": "Novo subagente",
 	"subagentKinds.emptyTitle": "Você ainda não tem nenhum",
 	"subagentKinds.emptyDesc": "Adicione um para o trabalho que você delega com frequência, como revisar uma mudança ou escrever testes. Ele recebe suas instruções toda vez.",
@@ -13,7 +15,7 @@ const subagentKinds = {
 	"subagentKinds.namePlaceholder": "Revisor",
 	"subagentKinds.when": "Quando usar",
 	"subagentKinds.whenPlaceholder": "Procura erros em uma mudança pronta. Passe o diff.",
-	"subagentKinds.whenHint": "Uma frase. O dev3 Agent a lê para escolher.",
+	"subagentKinds.whenHint": `Uma frase. O ${OWN_AGENT_NAME} a lê para escolher.`,
 	"subagentKinds.used": "{used} / {max}",
 	"subagentKinds.access": "O que ele pode fazer",
 	"subagentKinds.accessHint": "Nunca mais do que o chat que o inicia.",
@@ -29,7 +31,7 @@ const subagentKinds = {
 	"subagentKinds.instructions": "Instruções",
 	"subagentKinds.optional": "(opcional)",
 	"subagentKinds.instructionsPlaceholder": "O que verificar, como trabalhar, o que relatar",
-	"subagentKinds.instructionsHint": "Ele as recebe antes de cada tarefa. O dev3 Agent não as lê.",
+	"subagentKinds.instructionsHint": `Ele as recebe antes de cada tarefa. O ${OWN_AGENT_NAME} não as lê.`,
 	"subagentKinds.more": "Mais opções",
 	"subagentKinds.availableIn": "Disponível em",
 	"subagentKinds.everyProject": "Todos os projetos",
@@ -63,7 +65,7 @@ const subagentKinds = {
 	"subagentKinds.discardConfirm": "Descartar alterações",
 	"subagentKinds.newer": "Criado com um dev3 mais novo. Atualize o dev3 para usá-lo ou alterá-lo.",
 	"subagentKinds.proposalTitle": "Adicionar “{name}” aos seus subagentes?",
-	"subagentKinds.proposalNote": "O dev3 Agent o escreveu. Nada é salvo até você adicioná-lo.",
+	"subagentKinds.proposalNote": `O ${OWN_AGENT_NAME} o escreveu. Nada é salvo até você adicioná-lo.`,
 	"subagentKinds.editFirst": "Editar antes",
 	"subagentKinds.drop": "Não adicionar",
 	"subagentKinds.noInstructions": "Nenhuma",

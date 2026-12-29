@@ -3,6 +3,7 @@
  * itself, as the question it was, for the user's "Decided for you" list. It records and permits nothing.
  * decisions/2026/12/27/human-attention-is-the-scarcest-resource.md
  */
+import { keepActive } from "./active-tools";
 import { MAX_ASK_USER_OPTIONS, MAX_OPTION_CHARS } from "./ask-user";
 import { DECISION_KINDS, type DecisionKind, parseDecisionKinds } from "../../shared/coordinator-autonomy";
 import type { HarnessTopicHost } from "./topic-tool";
@@ -66,6 +67,10 @@ function reported(params: ReportParams): ReportedDecision {
 
 export function decisionExtension(host: HarnessTopicHost): ExtensionFactory {
 	return (pi) => {
+		pi.on("before_agent_start", async () => {
+			keepActive(pi, REPORT_DECISION_TOOL);
+			return undefined;
+		});
 		pi.registerTool({
 			name: REPORT_DECISION_TOOL,
 			label: "Report your own decision",

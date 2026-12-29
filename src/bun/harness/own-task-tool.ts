@@ -3,6 +3,7 @@
  * note and labels of the conversation's own task and nothing else, so dev3's own bookkeeping never asks for permission.
  * decisions/2026/12/27/own-task-details-without-a-permission-question.md
  */
+import { keepActive } from "./active-tools";
 import type { HarnessTopicHost } from "./topic-tool";
 import type { ExtensionFactory } from "./turn";
 
@@ -40,6 +41,10 @@ export function ownTaskDetails(params: OwnTaskDetails): OwnTaskDetails {
 
 export function ownTaskExtension(host: HarnessTopicHost): ExtensionFactory {
 	return (pi) => {
+		pi.on("before_agent_start", async () => {
+			keepActive(pi, DESCRIBE_TASK_TOOL);
+			return undefined;
+		});
 		pi.registerTool({
 			name: DESCRIBE_TASK_TOOL,
 			label: "Describe this task",

@@ -54,4 +54,14 @@ describe("review comment handlers", () => {
 		});
 		expect(task.review?.map((c) => c.id)).toEqual(["c1", "c2"]);
 	});
+
+	it("leaves a comment edited during its send unsent", async () => {
+		await reviewCommentHandlers.addReviewComment({ taskId: "t1", projectId: "p1", comment });
+		const sent = [{ id: "c1", body: "Wrong number" }];
+		await reviewCommentHandlers.updateReviewComment({ taskId: "t1", projectId: "p1", commentId: "c1", body: "Wrong total" });
+		const edited = await reviewCommentHandlers.markReviewCommentsSent({ taskId: "t1", projectId: "p1", sent });
+		expect(edited.review?.[0]).toMatchObject({ body: "Wrong total", sentAt: undefined });
+		const resent = await reviewCommentHandlers.markReviewCommentsSent({ taskId: "t1", projectId: "p1", sent: [{ id: "c1", body: "Wrong total" }] });
+		expect(resent.review?.[0].sentAt).toEqual(expect.any(String));
+	});
 });

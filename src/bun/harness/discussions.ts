@@ -2,7 +2,7 @@
  * Discussions beside a reply, read from the ledger: every message, answer and Resolve is one appended record, so a
  * thread survives a restart and nothing the model writes in its own words can change one. The user's messages reach the
  * agent as notices, like an answer to `ask_user`; the agent answers with `reply_in_discussion` only.
- * A coordinator's chat also has topics: threads with no anchor, opened by the user's chat messages or by the agent.
+ * A coordinator's chat also has topics: threads with no anchor, which the agent opens and quotes the user's words into.
  * decisions/2026/12/22/margin-discussions.md, decisions/2026/12/24/coordinator-topics.md
  */
 import {
@@ -20,11 +20,14 @@ import {
 	type FinishedTopicsCursor,
 	type TopicTurn,
 } from "../../shared/harness-discussions";
+import { WITHDRAW_QUESTION_TOOL } from "./ask-user";
+import { handOverCall, sourceOfQuestion } from "./coordinated-questions";
 import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
-import { currentConversation, type LedgerRecord, type LedgerTopic, openRetryWait, pendingApproval, returnedSteers, runStartOf, steerReturned } from "./ledger";
+import { currentConversation, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, openRetryWait, sameEvent, pendingApproval, returnedSteers, runStartOf, steerReturned } from "./ledger";
 import { ledgerCursor, requireFullFold } from "./ledger-cursor";
-import { questionState, quotedQuestion } from "./questions";
-import { LATEST_TOPIC, MIN_SETTLE_QUOTE_CHARS, SETTLE_QUESTION_TOOL } from "./topic-tool";
+import type { HarnessQuestionNote, NotedTopic } from "./question-note";
+import { handOverOwed, questionState, quotedQuestion } from "./questions";
+import { MIN_SETTLE_QUOTE_CHARS, SETTLE_QUESTION_TOOL } from "./topic-tool";
 
 type RunStart = Extract<LedgerRecord, { type: "run-start" }>;
 type RunEnd = Extract<LedgerRecord, { type: "run-end" }>;
@@ -34,7 +37,14 @@ interface UserMessage extends HarnessDiscussionMessage {
 	answered?: true;
 }
 
-/** The user's message in the chat itself: never a notice. An agent message after it answers it. */
+/** A message the user wrote in the chat and a run took. `topic`: the one an older dev3 opened for it. */
+interface Said extends LedgerWords {
+	at: string;
+	run: string;
+	topic?: string;
+}
+
+/** The user's words from the chat in a topic: never a notice. An agent message after them answers them. */
 interface ChatMessage extends HarnessDiscussionMessage {
 	run: string;
 	/** The queued message or steer it came from; absent for one sent straight from the composer. */
@@ -42,18 +52,31 @@ interface ChatMessage extends HarnessDiscussionMessage {
 	wrote?: string;
 	quoted?: true;
 	pieces?: string[];
+	/** Of words the agent quoted there (`topic-heard`): their message, and whose turn it said it is. `run` filed them. */
+	source?: string;
+	next?: TopicTurn;
 }
 
 /** `next`: whose turn the agent said it is after this message of its own. */
 interface AgentMessage extends HarnessDiscussionMessage {
 	next?: TopicTurn;
+	/** Filed after newer things happened in the thread: it moves the topic nowhere. */
+	late?: true;
 }
 
-export interface DiscussionThread extends Omit<HarnessDiscussion, "messages"> {
+export interface DiscussionThread extends Omit<HarnessDiscussion, "messages" | "action"> {
 	/** When the reply it hangs on was written: an edit of an earlier message leaves it behind. */
 	anchorAt?: string;
 	/** Where a topic began, for the chat to scroll to: the user's words, or the agent's call. The older one once merged. */
 	origin?: { at: string; chat: string } | { at: string; toolCallId: string };
+	/** Its newest message in the ledger, which a quote's time may not show: whose turn it says it is, and when recorded. */
+	latest?: { order: number; at: string; next?: TopicTurn };
+	/** What only the user can do, while it is open. `since`: when the topic began to wait on it. */
+	action?: { order: number; since: string; reason: string; where: string; todo: string; event?: LedgerTopicEvent };
+	/** The last action that ended: nothing but the finished card reads it. */
+	ended?: DiscussionThread["action"];
+	/** What the user's own Resolve ended: Undo brings it back. */
+	undoable?: DiscussionThread["action"];
 	messages: (HarnessDiscussionMessage | UserMessage | ChatMessage)[];
 }
 
@@ -78,8 +101,10 @@ const byTime = (a: { at: string }, b: { at: string }) => (a.at < b.at ? -1 : a.a
 
 const chatMessageId = (topicId: string) => `chat:${topicId}`;
 const TOPIC_NAME_CHARS = 80;
-/** How many other open topics the run's opening note names, and a `manage_topic` result lists. */
+/** How many open and finished topics the run's opening note names, and how many open ones a `manage_topic` result lists. */
 const NOTED_TOPICS = 8;
+const NOTED_FINISHED_TOPICS = 5;
+const NOTED_WORDS_CHARS = 160;
 const LISTED_TOPICS = 12;
 
 /** No run goes on: what a read outside a turn is judged by. */
@@ -87,12 +112,12 @@ const IDLE: DiscussionLive = { runId: null, pending: new Set() };
 
 const isUnreached = (end: RunEnd | undefined) => end?.promptSent === false || end?.outcome === "refused";
 
-/** What a topic keeps of the user's message: what they typed, or what they pasted when they typed nothing. */
+/** What dev3 keeps of the user's message for topics: what they typed, or what they pasted when they typed nothing. */
 export function topicText(typed: string, pastes: readonly string[] = []): string {
 	return cut(typed || pastes.join("\n\n"), MAX_DISCUSSION_TEXT_CHARS);
 }
 
-/** The pieces of a message, cut to what a topic's text may hold in all. */
+/** The pieces of a message, cut to what a thread message may hold in all. */
 export function topicPieces(pieces: readonly string[]): string[] {
 	let left = MAX_DISCUSSION_TEXT_CHARS;
 	return pieces.flatMap((piece) => {
@@ -111,25 +136,12 @@ export function topicName(thread: Pick<DiscussionThread, "id" | "title" | "start
 	return thread.title ?? (cut(words.replace(/\s+/g, " ").trim(), TOPIC_NAME_CHARS) || thread.id);
 }
 
-/** The topics run `runId` took the user's words for: what it began with, and its steers that `delivered` says pi took. */
-export function takenTopics(records: readonly LedgerRecord[], runId: string, delivered: (inbox: string) => boolean): LedgerTopic[] {
+/** The user's words run `runId` took: what it began with, and its steers that `delivered` says pi took. */
+export function takenWords(records: readonly LedgerRecord[], runId: string, delivered: (inbox: string) => boolean): LedgerWords[] {
 	const current = currentConversation(records);
 	const returned = new Set(returnedSteers(current, runId));
-	const steered = current.flatMap((record) => (record.type === "steer" && record.runId === runId && record.topic && delivered(record.inbox) ? [{ ...record.topic, inbox: record.inbox }] : []));
-	return [...(runStartOf(current, runId)?.topics ?? []), ...steered].filter((topic) => !topic.inbox || !returned.has(topic.inbox));
-}
-
-/** The topics, by their own ids, whose message of run `runId` no agent message answers yet: the chat reply goes into them. */
-export function repliedTopics(records: readonly LedgerRecord[], runId: string, delivered: (inbox: string) => boolean): string[] {
-	const mine = new Map(takenTopics(records, runId, delivered).map((topic) => [chatMessageId(topic.id), topic.id]));
-	if (!mine.size) return [];
-	// Not the thread's id: an edit drops a message's own topic, also after a merge.
-	return discussionThreads(records).flatMap((thread) =>
-		thread.messages.flatMap((message, index) => {
-			const topic = mine.get(message.id);
-			return topic && !agentAfter(thread.messages, index) ? [topic] : [];
-		}),
-	);
+	const steered = current.flatMap((record) => (record.type === "steer" && record.runId === runId && record.said && delivered(record.inbox) ? [{ ...record.said, inbox: record.inbox }] : []));
+	return [...(runStartOf(current, runId)?.said ?? []), ...steered].filter((words) => !words.inbox || !returned.has(words.inbox));
 }
 
 /** The threads the user removed for good, of every conversation of the task: when, and whether their text is erased. */
@@ -162,18 +174,25 @@ export function topicResolver(records: readonly LedgerRecord[]): (id: string) =>
 
 interface ThreadFold {
 	readonly threads: readonly DiscussionThread[];
+	/** The user's chat messages that count, by id. */
+	readonly said: ReadonlyMap<string, Said>;
 	resolve: (id: string) => string;
 }
 
 /** What a fold of threads holds between records. */
 interface ThreadState {
 	threads: Map<string, Readonly<DiscussionThread>>;
+	said: Map<string, Readonly<Said>>;
 	merged: Map<string, string>;
-	/** `next` given without a text, by topic: the next chat reply copied into it takes it. */
+	/** An older dev3's `next` given without a text, by topic: its next copied reply takes it. */
 	pending: Map<string, TopicTurn>;
 	/** Questions an answer or a close has settled. */
 	decided: Set<string>;
 	dropped: Set<string>;
+	/** The calls that opened a topic. */
+	opening: Set<string>;
+	/** Counts only what sets `latest` or `action`: a cached ledger holds its records at other places than the file. */
+	order: number;
 }
 
 const threadCursor = ledgerCursor(stepThreads);
@@ -190,22 +209,28 @@ function resolveIn(merged: ReadonlyMap<string, string>, id: string): string {
 function foldThreads(current: readonly LedgerRecord[]): ThreadFold {
 	let fold = folds.get(current);
 	if (!fold) {
-		const { threads, merged } = threadCursor(current);
-		folds.set(current, (fold = { threads: [...threads.values()], resolve: (id) => resolveIn(merged, id) }));
+		const { threads, said, merged } = threadCursor(current);
+		folds.set(current, (fold = { threads: [...threads.values()], said, resolve: (id) => resolveIn(merged, id) }));
 	}
 	return fold;
 }
 
-/** `records` after `base`, which stays as it is: a thread of it is copied, messages too, before it changes. */
+function endAction(thread: DiscussionThread): void {
+	if (thread.action) thread.ended = thread.action;
+	delete thread.action;
+}
+
+/** `records` after `base`, which stays as it is: a thread or a chat message of it is copied before it changes. */
 function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[]): ThreadState {
 	const unreached = new Set(records.flatMap((record) => (record.type === "run-end" && isUnreached(record) ? [record.runId] : [])));
 	const ends = new Map(records.flatMap((record) => (record.type === "run-end" ? [[record.runId, record] as const] : [])));
-	// Words that went back to the queue: the turn that takes them opens the topic, not the lost run or one it retried.
-	// By topic id, the last mark's place: a retry recorded after it opens the topic again.
+	// Words that went back to the queue: the turn that takes them records them, not the lost run or one it retried.
+	// By their id, the last mark's place: a retry recorded after it counts again.
 	const requeued = new Map<string, number>();
 	records.forEach((record, index) => {
 		if (record.type !== "input-requeued") return;
-		for (const topic of runStartOf(records, record.runId)?.topics ?? []) requeued.set(topic.id, index);
+		const lost = runStartOf(records, record.runId);
+		for (const words of [...(lost?.said ?? []), ...(lost?.topics ?? [])]) requeued.set(words.id, index);
 	});
 	const returned = new Set(records.flatMap((record) => (record.type === "steers-returned" ? record.inbox.map((inbox) => `${record.runId} ${inbox}`) : [])));
 	const dropped = new Set(base?.dropped);
@@ -215,6 +240,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 	const resolve = (id: string) => resolveIn(merged, id);
 	const pending = new Map<string, TopicTurn>(base?.pending);
 	const decided = new Set(base?.decided);
+	let order = base?.order ?? 0;
 	/** The thread under `id`, which must be there, safe to change. */
 	const writable = (id: string): DiscussionThread => {
 		const thread = threads.get(id) as DiscussionThread;
@@ -223,27 +249,74 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		threads.set(id, copy);
 		return copy;
 	};
+	/** When the record being folded was written. */
+	let recorded = "";
+	const stamp = () => ({ order: order++, at: recorded });
+	/** A message with no `next` of its own, the user's above all, clears the one before. */
+	const latestOf = (message: DiscussionThread["messages"][number]) => {
+		const { next } = message as AgentMessage | ChatMessage;
+		return { ...stamp(), ...(next ? { next } : {}) };
+	};
 	const say = (id: string, message: DiscussionThread["messages"][number]) => {
-		const thread = threads.get(resolve(id));
-		if (!thread || thread.messages.some((each) => each.id === message.id)) return;
-		writable(thread.id).messages.push(message);
+		const found = threads.get(resolve(id));
+		if (!found || found.messages.some((each) => each.id === message.id)) return;
+		const thread = writable(found.id);
+		// A quote is as old as the message it is from: it goes before what was said since.
+		const later = fromChat(message) && message.source ? thread.messages.findIndex((each) => each.at > message.at || (each.at === message.at && each.from === "agent")) : -1;
+		thread.messages.splice(later < 0 ? thread.messages.length : later, 0, message);
+		if ((message as AgentMessage).late) return;
+		thread.latest = latestOf(message);
+		// "none" settles the matter. The host refuses it while a linked request is still there.
+		if (thread.latest.next === "none") {
+			endAction(thread);
+			delete thread.undoable;
+		}
 		if (message.from === "user") pending.delete(thread.id);
 	};
-	const userSaid = (topic: LedgerTopic, at: string, run: string) => {
-		if (dropped.has(topic.id) || (topic.inbox && returned.has(`${run} ${topic.inbox}`))) return;
-		if (!threads.has(resolve(topic.id))) threads.set(topic.id, { id: topic.id, startedBy: "chat", at, origin: { at, chat: topic.quoted ? "" : (topic.pieces?.[0] ?? topic.text) }, messages: [] });
-		say(topic.id, { id: chatMessageId(topic.id), at, from: "user", text: topic.text, run, ...(topic.inbox ? { inbox: topic.inbox } : {}), ...(topic.wrote ? { wrote: topic.wrote } : {}), ...(topic.quoted ? { quoted: true } : {}), ...(topic.pieces ? { pieces: topic.pieces } : {}) });
+	const said = new Map<string, Readonly<Said>>(base?.said);
+	const opening = new Set(base?.opening);
+	/** The user's chat message as run `run` took it; none once an edit dropped it, or its steer came back. */
+	const take = (words: LedgerWords, at: string, run: string, id = words.id): Readonly<Said> | undefined => {
+		if (dropped.has(words.id) || (words.inbox && returned.has(`${run} ${words.inbox}`))) return undefined;
+		let message = said.get(id);
+		if (!message) said.set(id, (message = { ...words, id, at, run }));
+		return message;
+	};
+	const origin = (words: Readonly<Said>) => ({ at: words.at, chat: words.quoted ? "" : (words.pieces?.[0] ?? words.text) });
+	/** An older dev3's message, which opened a topic of its own. */
+	const openedByWords = (words: LedgerWords, at: string, run: string) => {
+		const taken = take(words, at, run, chatMessageId(words.id));
+		if (!taken) return;
+		const message = { ...taken, topic: words.id };
+		said.set(message.id, message);
+		if (!threads.has(resolve(words.id))) threads.set(words.id, { id: words.id, startedBy: "chat", at, origin: origin(message), messages: [] });
+		say(words.id, { ...message, from: "user" } as ChatMessage);
 	};
 	for (const [index, record] of records.entries()) {
+		recorded = record.at;
+		// A filed reply an edit took out of the chat is named among what it dropped (`filedRepliesAfter`).
+		if ("toolCallId" in record && record.toolCallId && dropped.has(record.toolCallId)) continue;
 		if (record.type === "run-start") {
 			if (unreached.has(record.runId)) continue;
-			for (const topic of record.topics ?? []) if (index > (requeued.get(topic.id) ?? -1)) userSaid(topic, record.at, record.runId);
+			const kept = (words: LedgerWords) => index > (requeued.get(words.id) ?? -1);
+			for (const words of record.said?.filter(kept) ?? []) take(words, record.at, record.runId);
+			for (const words of record.topics?.filter(kept) ?? []) openedByWords(words, record.at, record.runId);
 		} else if (record.type === "steer") {
-			if (record.topic && !unreached.has(record.runId) && !ends.get(record.runId)?.steersUndelivered?.includes(record.inbox)) userSaid({ ...record.topic, inbox: record.inbox }, record.at, record.runId);
+			if (unreached.has(record.runId) || ends.get(record.runId)?.steersUndelivered?.includes(record.inbox)) continue;
+			if (record.said) take({ ...record.said, inbox: record.inbox }, record.at, record.runId);
+			if (record.topic) openedByWords({ ...record.topic, inbox: record.inbox }, record.at, record.runId);
+		} else if (record.type === "topic-heard") {
+			const source = said.get(record.message);
+			const id = resolve(record.id);
+			if (!source || !threads.has(id)) continue;
+			// The call that opened the topic filed them: it began with the user's message.
+			if (opening.has(`${record.id} ${record.runId} ${record.toolCallId}`)) writable(id).origin = origin(source);
+			say(record.id, { id: `heard:${record.id}:${record.runId}:${record.toolCallId}`, at: source.at, from: "user", text: record.text, run: record.runId, source: source.id, ...(source.inbox ? { inbox: source.inbox } : {}), ...(source.wrote ? { wrote: source.wrote } : {}), ...(record.next ? { next: record.next } : {}) } as ChatMessage);
 		} else if (record.type === "topic-opened") {
 			if (dropped.has(record.id) || threads.has(resolve(record.id))) continue;
+			opening.add(`${record.id} ${record.runId} ${record.toolCallId}`);
 			const first = record.text ? [{ id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent" as const, text: record.text, ...(record.next ? { next: record.next } : {}) }] : [];
-			threads.set(record.id, { id: record.id, startedBy: "agent", at: record.at, ...(record.title ? { title: record.title } : {}), ...(record.taskSeq ? { taskSeq: record.taskSeq } : {}), origin: { at: record.at, toolCallId: record.toolCallId }, messages: first });
+			threads.set(record.id, { id: record.id, startedBy: "agent", at: record.at, ...(record.title ? { title: record.title } : {}), ...(record.taskSeq ? { taskSeq: record.taskSeq } : {}), origin: { at: record.at, toolCallId: record.toolCallId }, messages: first, ...(first.length ? { latest: latestOf(first[0]) } : {}) });
 		} else if (record.type === "topic-next") {
 			pending.set(resolve(record.id), record.next);
 		} else if (record.type === "topic-said") {
@@ -253,7 +326,16 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				say(id, { id: record.messageId, at: record.at, from: "agent", text: record.text, ...(next ? { next } : {}) } as AgentMessage);
 			}
 		} else if (record.type === "topic-post") {
-			say(record.id, { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}) } as AgentMessage);
+			say(record.id, { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}), ...(record.late ? { late: true } : {}) } as AgentMessage);
+		} else if (record.type === "topic-action") {
+			const id = resolve(record.id);
+			if (!threads.has(id)) continue;
+			const thread = writable(id);
+			const { reason, where, todo, event } = record;
+			// The same wait set again keeps its start: its place in the queue, and which words are later than it.
+			const since = event && thread.action && sameEvent(event, thread.action.event) ? thread.action.since : record.at;
+			thread.action = { order: order++, since, reason, where, todo, ...(event ? { event } : {}) };
+			thread.latest = { ...stamp(), next: "user" };
 		} else if (record.type === "topic-named") {
 			const id = resolve(record.id);
 			if (!threads.has(id)) continue;
@@ -267,7 +349,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			const source = writable(from);
 			const target = writable(into);
 			// Nothing unread may become read: the mark stays behind the oldest message either side had not seen.
-			const unseen = [source, target].flatMap(({ messages, readTo = "" }) => messages.flatMap((message) => (message.from === "agent" && message.at > readTo ? [message.at] : []))).sort()[0];
+			const unseen = [source, target].flatMap(({ messages, readTo = "" }) => messages.flatMap((message) => (message.from === "agent" && !message.quiet && message.at > readTo ? [message.at] : []))).sort()[0];
 			const seen = (source.readTo ?? "") > (target.readTo ?? "") ? source.readTo : target.readTo;
 			// What was still going on stays in sight, not among the done.
 			if (!source.resolvedAt) {
@@ -280,6 +362,9 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			if (unseen && target.messages.some((message) => message.at < unseen)) target.readTo = new Date(Date.parse(unseen) - 1).toISOString();
 			else if (unseen) delete target.readTo;
 			else if (seen) target.readTo = seen;
+			if (source.latest && !(target.latest && target.latest.order > source.latest.order)) target.latest = source.latest;
+			if (source.action && !(target.action && target.action.order > source.action.order)) target.action = source.action;
+			if (source.ended && !(target.ended && target.ended.order > source.ended.order)) target.ended = source.ended;
 			target.title ??= source.title;
 			target.taskSeq ??= source.taskSeq;
 			target.absorbed = [...(target.absorbed ?? []), ...(source.absorbed ?? []), from];
@@ -314,41 +399,76 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				if (found.messages.some((each) => each.id === id)) continue;
 				const thread = writable(found.id);
 				for (const message of thread.messages) if (own(message) && record.answers.includes(message.id)) message.answered = true;
-				thread.messages.push({ id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}) } as AgentMessage);
+				const reply = { id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage;
+				thread.messages.push(reply);
+				thread.latest = latestOf(reply);
+				if (record.next === "none") {
+					// A reply does not end a linked request.
+					if (!thread.action?.event) endAction(thread);
+					delete thread.undoable;
+				}
 			} else if (record.type === "discussion-read") {
 				if (record.to > (found.readTo ?? "")) writable(found.id).readTo = record.to;
 			} else if (record.type === "discussion-resolved") {
+				// dev3's close ends only the request it saw end: a newer one, or a second process saying it again, changes nothing.
+				if (record.by === "dev3" && !(record.event && sameEvent(record.event, found.action?.event))) continue;
 				const thread = writable(found.id);
 				delete thread.resolvedBy;
 				if (record.resolved) {
+					const open = thread.action;
 					thread.resolvedAt = record.at;
 					if (record.by) thread.resolvedBy = record.by;
-				} else delete thread.resolvedAt;
+					endAction(thread);
+					// The user's own close says nothing was done; the agent's and dev3's say it is over.
+					if (record.by) delete thread.undoable;
+					else if (open) thread.undoable = open;
+				} else {
+					delete thread.resolvedAt;
+					// Writing there again opens it, but only the Undo says the close did not happen.
+					if (record.undo) thread.action ??= thread.undoable;
+					delete thread.undoable;
+				}
 			}
 		}
 	}
-	return { threads, merged, pending, decided, dropped };
+	return { threads, said, merged, pending, decided, dropped, opening, order };
 }
 
-/** By question id, the thread holding the message a recorded decision quoted, merges followed. */
-export function sourceTopics(records: readonly LedgerRecord[]): ReadonlyMap<string, string> {
-	const threads = new Map(discussionThreads(records).flatMap((thread) => thread.messages.map((message) => [message.id, thread.id] as const)));
-	const sources = new Map<string, string>();
+/** The record that settled each question, when it was an answer: the first one wins. */
+function answerRecords(current: readonly LedgerRecord[]): Extract<LedgerRecord, { type: "question-answered" }>[] {
 	const decided = new Set<string>();
-	for (const record of currentConversation(records)) {
-		// The first record that settles a question wins.
-		if ((record.type !== "question-answered" && record.type !== "question-closed") || decided.has(record.id)) continue;
+	return current.flatMap((record) => {
+		if ((record.type !== "question-answered" && record.type !== "question-closed") || decided.has(record.id)) return [];
 		decided.add(record.id);
-		const thread = record.type === "question-answered" && record.quotedFrom ? threads.get(record.quotedFrom) : undefined;
-		if (thread) sources.set(record.id, thread);
-	}
-	return sources;
+		return record.type === "question-answered" ? [record] : [];
+	});
+}
+
+/** By question id, the thread holding the words a recorded decision quoted, merges followed; none when several do. */
+export function sourceTopics(records: readonly LedgerRecord[]): ReadonlyMap<string, string> {
+	const threads = discussionThreads(records);
+	return new Map(answerRecords(currentConversation(records)).flatMap((record) => {
+		const { quotedFrom } = record;
+		const words = quotedFrom ? wholeWords(record.text) : null;
+		if (!words) return [];
+		// A quote filed from that message counts only when it holds the deciding words.
+		const holding = threads.filter((thread) => thread.messages.some((message) => (fromChat(message) && message.source ? message.source === quotedFrom && places(message, words).length > 0 : message.id === quotedFrom)));
+		return holding.length === 1 ? [[record.id, holding[0].id] as const] : [];
+	}));
 }
 
 /** The thread `id` names now, following merges. */
 export function threadOf(records: readonly LedgerRecord[], id: string): DiscussionThread | undefined {
 	const target = topicResolver(records)(id);
 	return discussionThreads(records).find((thread) => thread.id === target);
+}
+
+/** What the user typed in their topics from `since` on, up to `until`; `answered`: the agent wrote there after it, by then. */
+export function typedInTopics(records: readonly LedgerRecord[], since: string, until?: string): { topicId: string; id: string; text: string; at: string; answered: boolean }[] {
+	return discussionThreads(records).flatMap((thread) => {
+		const messages = thread.messages.filter((message) => message.at >= since && (!until || message.at <= until));
+		return messages.flatMap((message, index) => (own(message) ? [{ topicId: thread.id, id: message.id, text: message.text, at: message.at, answered: agentAfter(messages, index) }] : []));
+	});
 }
 
 /** The run each notice went into, unless that run handed it back or never reached the model. */
@@ -505,19 +625,31 @@ interface Side {
 	ended?: string;
 }
 
-/** Whose turn `thread` is. The Topics panel's rule: the first match wins. */
+/** Whose turn `thread` is, the Topics panel's rule. An answer not yet with its task keeps it on the agent. */
 function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadContext>): Side {
+	const side = ruledTurn(thread, context);
+	if (side.turn !== "none" || !context.settled.get(thread.id)?.some(handOverOwed)) return side;
+	// The user's own close, with nothing since, stays.
+	return thread.resolvedAt && !thread.resolvedBy && side.at === thread.resolvedAt ? side : { turn: "agent" };
+}
+
+/** By the thread's messages and questions: the first match wins. */
+function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadContext>): Side {
+	// Only the user can end a linked request: nothing written here does.
+	if (thread.action?.event) return { turn: "user", at: thread.action.since };
 	const { starts, ends, lastRun } = context;
 	const open = context.open.get(thread.id) ?? [];
 	const closed = context.settled.get(thread.id) ?? [];
 	const latest = (list: readonly HarnessSettledQuestion[]) => list.reduce<HarnessSettledQuestion | undefined>((found, question) => (!found || question.at >= found.at ? question : found), undefined);
 	const settled = latest(closed);
 	const { messages, resolvedAt } = thread;
-	const last = messages[messages.length - 1];
+	const last = [...messages].reverse().find((message) => !(message as AgentMessage).late);
 	if (resolvedAt && !(last && last.at > resolvedAt) && !(settled && settled.at > resolvedAt) && !open.length) return { turn: "none", at: resolvedAt };
 	let index = messages.length - 1;
 	while (index >= 0 && messages[index].from !== "user") index--;
 	const said = messages[index];
+	// A quote the agent filed: once its run is over with no reply after it, the turn is as the agent said.
+	const heard = !!said && fromChat(said) && !!said.source;
 	if (said) {
 		// Asked at or after the user's last words: it waits for them, whatever their run still does.
 		if (open.some((question) => (question.at ?? "") >= said.at)) return { turn: "user" };
@@ -525,7 +657,9 @@ function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadConte
 			// Nothing goes out of a resolved thread.
 			? said.answered || (resolvedAt && !context.runs.has(said.notice)) ? undefined : stateOf(said, context).state
 			: fromChat(said) && !agentAfter(messages, index) ? runState(lastRun(said.run), context).state : undefined;
-		if (state) {
+		// Words filed as settled stay so when their run fails or is stopped after it.
+		const over = state === "silent" || ((state === "failed" || state === "stopped") && (said as ChatMessage).next === "none");
+		if (state && !(heard && over)) {
 			const taken = own(said) ? (context.runs.get(said.notice) ?? starts[starts.length - 1]?.runId) : (said as ChatMessage).run;
 			const run = taken && lastRun(taken);
 			const agents = state === "sending" || state === "approval" || state === "answering";
@@ -533,6 +667,9 @@ function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadConte
 		}
 	}
 	if (open.length) return { turn: "user" };
+	// No question's outcome ends an open action; only the agent saying since that it goes on moves the turn.
+	const goesOn = thread.latest?.next === "agent" && !(settled && settled.at >= thread.latest.at);
+	if (thread.action && !goesOn) return { turn: "user", at: thread.action.since };
 	// What the agent said after a decision goes before it.
 	const answered = closed.filter((question) => question.outcome === "answered" && (!last || question.at >= last.at));
 	const runOf = (question: HarnessSettledQuestion) => {
@@ -552,11 +689,12 @@ function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadConte
 		const { state } = runState(run, context);
 		if (state === "failed" || state === "stopped") return { turn: "user", ended: ends.get(run)?.at };
 	}
-	if (settled && (!last || settled.at >= last.at)) {
+	// What was recorded after the decision, a quote of earlier words too, says the turn itself.
+	if (settled && (!last || settled.at >= last.at) && settled.at >= (thread.latest?.at ?? "")) {
 		const over = settled.outcome === "answered" ? ends.get(runOf(settled) as string)?.at : undefined;
 		return { turn: "none", at: over && over > settled.at ? over : settled.at };
 	}
-	const next = last?.from === "agent" ? (last as AgentMessage).next : undefined;
+	const next = thread.latest?.next;
 	return next && next !== "none" ? { turn: next } : { turn: "none", at: last?.at ?? thread.at };
 }
 
@@ -572,6 +710,7 @@ function heldSince(thread: DiscussionThread, context: ReturnType<typeof threadCo
 	];
 	const waits = (at: string) => questions.some(({ asked, settled }) => asked <= at && (!settled || settled.at > at));
 	const events: { at: string; side: TopicTurn }[] = [
+		...(thread.action ? [{ at: thread.action.since, side: "user" as const }] : []),
 		...thread.messages.map((message) => {
 			const next = (message as AgentMessage).next;
 			return { at: message.at, side: message.from === "user" || (next === "agent" && turn === "agent") ? ("agent" as const) : waits(message.at) ? ("user" as const) : (next ?? "none") };
@@ -608,14 +747,23 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
 		const turn = turns.get(id);
 		return turn ? { turn: turn.turn, turnAt: turn.at } : {};
 	};
-	const view = ({ anchorAt: _anchorAt, origin: _origin, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
+	// A finished topic still shows what was asked of the user, as over.
+	const actionFields = (id: string, action: DiscussionThread["action"], ended: DiscussionThread["action"]): Pick<HarnessDiscussion, "action"> => {
+		const over = turns.get(id)?.turn === "none";
+		const shown = action ?? (over ? ended : undefined);
+		if (!shown) return {};
+		const { reason, where, todo } = shown;
+		return { action: { reason, where, todo, ...(action?.event ? { linked: true as const } : {}), ...(over ? { over: true as const } : {}) } };
+	};
+	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, action, ended, undoable: _undoable, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
 		...thread,
+		...actionFields(thread.id, action, ended),
 		...turnFields(thread.id),
 		...(isBusy({ ...thread, messages }, context) ? { busy: true as const } : {}),
 		messages: messages.map((message, index) => {
-			const { id, at, from, text } = message;
+			const { id, at, from, text, quiet } = message;
 			const state = own(message) ? (message.answered ? {} : stateOf(message, context)) : fromChat(message) && !agentAfter(messages, index) ? answering(message) : {};
-			return { id, at, from, text, ...state };
+			return { id, at, from, text, ...(quiet ? { quiet } : {}), ...state };
 		}),
 	});
 	return { threads, view, finished, coordinator: turns.size > 0 };
@@ -693,13 +841,14 @@ function discussionPart(thread: DiscussionThread, message: UserMessage, open: re
 }
 
 /**
- * The threads an edit of the message sent at `at` leaves behind: those on replies written since, the topics opened since,
- * and the topics of the turn or steer that brought that message, which is recorded a little before pi stores it.
+ * What an edit of the message sent at `at` leaves behind: the threads on replies written since, the topics opened since,
+ * and the user's words of the turns and steers since, or of the one that brought that message (recorded a little before).
  */
 export function discussionsAfter(records: readonly LedgerRecord[], at: string): string[] {
 	const since = Date.parse(at);
 	const current = currentConversation(records);
 	const ends = new Map(current.flatMap((record) => (record.type === "run-end" ? [[record.runId, record] as const] : [])));
+	const returned = steerReturned(current);
 	const anchored = discussionThreads(records).flatMap((thread) => (thread.anchorAt && Date.parse(thread.anchorAt) >= since ? [thread.id] : []));
 	const later: string[] = [];
 	let brought: string[] = [];
@@ -708,11 +857,11 @@ export function discussionsAfter(records: readonly LedgerRecord[], at: string): 
 	for (const record of current) {
 		let ids: string[];
 		if (record.type === "run-start" && !isUnreached(ends.get(record.runId))) {
-			ids = (record.topics ?? []).map((topic) => topic.id);
-			// A run that sends no message of its own only carries earlier topics: it brought none. A retry may send it again.
+			ids = [...(record.said ?? []), ...(record.topics ?? [])].map((words) => words.id);
+			// A run that sends no message of its own only carries earlier words: it brought none. A retry may send it again.
 			if ((parked || record.longRetry || record.continuation) && ids.every((id) => seen.has(id))) ids = [];
 			parked = !!ends.get(record.runId)?.parked;
-		} else if (record.type === "steer" && record.topic && !ends.get(record.runId)?.steersUndelivered?.includes(record.inbox)) ids = [record.topic.id];
+		} else if (record.type === "steer" && (record.said || record.topic) && !ends.get(record.runId)?.steersUndelivered?.includes(record.inbox) && !returned(record.runId, record.inbox)) ids = [record.said, record.topic].flatMap((words) => words?.id ?? []);
 		else {
 			if (record.type === "topic-opened" && Date.parse(record.at) >= since) later.push(record.id);
 			continue;
@@ -727,96 +876,153 @@ export function discussionsAfter(records: readonly LedgerRecord[], at: string): 
 	return [...anchored, ...later, ...brought];
 }
 
-/** The ledger without the topics of the steers `unheard` names: words the model has not got, or the user took back. */
-export function withoutSteerTopics(records: readonly LedgerRecord[], unheard: (inbox: string) => boolean): readonly LedgerRecord[] {
+/** The ledger without the words of the steers `unheard` names: the model has not got them, or the user took them back. */
+export function withoutUnheardWords(records: readonly LedgerRecord[], unheard: (inbox: string) => boolean): readonly LedgerRecord[] {
 	let hidden = -1;
 	const shown = records.map((record, index) => {
-		if (record.type !== "steer" || !record.topic || !unheard(record.inbox)) return record;
+		if (record.type !== "steer" || !(record.said || record.topic) || !unheard(record.inbox)) return record;
 		if (hidden < 0) hidden = index;
-		const { topic: _topic, ...rest } = record;
+		const { said: _said, topic: _topic, ...rest } = record;
 		return rest;
 	});
 	// The same array while nothing is hidden, so what was folded from it still holds.
 	if (hidden < 0) return records;
-	// Before the newest run, a kept state may hold the hidden topic.
+	// Before the newest run, a kept state may hold the hidden words.
 	if (shown.some((record, index) => index > hidden && record.type === "run-start")) requireFullFold(currentConversation(shown));
 	return shown;
 }
 
-/** The topic `id` names; "latest" is the one of the user's newest chat message. A margin discussion is no topic. */
+/** The topic `id` names now, following merges; a margin discussion is no topic. */
 export function namedTopic(records: readonly LedgerRecord[], id: string): DiscussionThread | undefined {
-	if (id !== LATEST_TOPIC) {
-		const thread = threadOf(records, id);
-		return thread?.anchor ? undefined : thread;
-	}
-	let latest: DiscussionThread | undefined;
-	let at = "";
-	for (const thread of discussionThreads(records)) {
-		for (const message of thread.messages) {
-			if (!fromChat(message) || message.at < at) continue;
-			latest = thread;
-			at = message.at;
-		}
-	}
-	return latest;
+	const thread = threadOf(records, id);
+	return thread?.anchor ? undefined : thread;
 }
 
-/** Why `thread` cannot be closed yet: an open question, or a message of the user's in it that waits for an answer. */
+/** A message the user typed in `thread` waits for an answer. Words quoted from the chat are answered there. */
+export const unansweredMessage = (thread: Pick<DiscussionThread, "messages">): string | null =>
+	thread.messages.some((message) => own(message) && !message.answered) ? "the user's message in it has no answer yet" : null;
+
+/** What to do about an answer given in topic `id` that its task has not got. */
+export function owedAnswer(records: readonly LedgerRecord[], id: string): string | null {
+	const owed = questionState(records).settled.find((question) => question.topicId === id && handOverOwed(question));
+	return owed ? `the task has not got the user's answer there: ${handOverCall(sourceOfQuestion(records, owed.id)?.questionId ?? "")}` : null;
+}
+
+/** Why `thread` cannot be closed yet: an open question, an answer its task has not got, or a message of the user's that waits. */
 export function unansweredQuestionOrMessage(records: readonly LedgerRecord[], thread: DiscussionThread): string | null {
 	const asked = questionState(records).open.filter((question) => question.topicId === thread.id);
-	if (asked.length) return `question ${asked.map((question) => question.id).join(", ")} is still open in it`;
-	// A chat message is answered by the chat reply itself, which follows the call, so it never holds a topic open.
-	return thread.messages.some((message) => own(message) && !message.answered) ? "the user's message in it has no answer yet" : null;
+	if (asked.length) return `question ${asked.map((question) => question.id).join(", ")} is still open in it: ${WITHDRAW_QUESTION_TOOL} ends one that is no longer needed`;
+	return owedAnswer(records, thread.id) ?? unansweredMessage(thread);
 }
 
-/** A test for `quote` as whole words, however it is spaced or cased; `short`: one or two words, which many messages hold. */
-function quoteTest(quote: string): { whole: RegExp; short: boolean } | null {
-	const wanted = quote.replace(/^[\p{Quotation_Mark}`\s]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
-	if (wanted.length < MIN_SETTLE_QUOTE_CHARS) return null;
+/** A message without the marks around it. */
+export const bare = (text: string) => text.replace(/^[\p{Quotation_Mark}`\s.,!?…;:]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
+const unquoted = (quote: string) => quote.replace(/^[\p{Quotation_Mark}`\s]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
+const wordCount = (text: string) => text.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+
+/** `quote` as whole words, whitespace and case aside; null when nothing is left of it. */
+function wholeWords(quote: string): RegExp | null {
+	const wanted = unquoted(quote);
+	if (!wanted) return null;
 	// "10" is not in "-10", "10.5" or "100".
 	const before = /^\p{N}/u.test(wanted) ? "(?<![-+−–])(?<!\\p{N}[.,])" : "";
 	const after = /\p{N}$/u.test(wanted) ? "(?![.,]\\p{N})" : "";
 	const words = wanted.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
-	return {
-		whole: new RegExp(`(?<![\\p{L}\\p{N}])${before}${words}(?![\\p{L}\\p{N}])${after}`, "iu"),
-		short: wanted.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token)).length <= 2,
-	};
+	return new RegExp(`(?<![\\p{L}\\p{N}])${before}${words}(?![\\p{L}\\p{N}])${after}`, "giu");
 }
 
-const bare = (text: string) => text.replace(/^[\p{Quotation_Mark}`\s.,!?…;:]+|[\p{Quotation_Mark}`\s.,!?…;:]+$/gu, "");
+/** Where the words stand in a message. Each piece alone: no quote runs from one into the next. */
+const places = (message: { text: string; pieces?: readonly string[] }, pattern: RegExp) =>
+	(message.pieces ?? [message.text]).flatMap((text, piece) => [...text.matchAll(pattern)].map((match) => ({ piece, start: match.index, end: match.index + match[0].length, words: match[0] })));
 
-/** Whether one of these messages holds `quote`; one or two words must be the whole message. */
-export function saidIn(messages: readonly string[], quote: string): boolean {
-	const test = quoteTest(quote);
-	return !!test && messages.some((text) => { const found = test.whole.exec(text)?.[0]; return !!found && (!test.short || bare(text) === found); });
+/** `quote` as one of these messages spells it, or null; one or two words must be the whole message, which no `partial` text is. */
+export function wordsIn(messages: readonly string[], quote: string, partial = false): string | null {
+	const wanted = unquoted(quote);
+	const pattern = wholeWords(quote);
+	const short = wordCount(wanted) <= 2;
+	if (!pattern || wanted.length < MIN_SETTLE_QUOTE_CHARS) return null;
+	return messages.flatMap((text) => places({ text }, pattern).flatMap(({ words }) => (!short || (!partial && bare(text) === words) ? [words] : [])))[0] ?? null;
+}
+
+/** What the user wrote in the chat, oldest first. Not an older dev3's message, which has its own topic, nor text that holds no words of theirs. */
+export function writtenInChat(records: readonly LedgerRecord[]): { id: string; pieces: readonly string[]; at: string }[] {
+	return [...foldThreads(currentConversation(records)).said.values()]
+		.flatMap((message) => (message.topic || message.quoted ? [] : [{ id: message.id, pieces: message.pieces ?? [message.text], at: message.wrote ?? message.at }]))
+		.sort(byTime);
+}
+
+/** The newest chat message of the user's holding `quote`, the words as they spelt them and when they wrote it. */
+export function quotedMessage(records: readonly LedgerRecord[], quote: string): { message: string; text: string; wrote: string } | null {
+	const pattern = wholeWords(quote);
+	if (!pattern) return null;
+	for (const { id, pieces, at } of writtenInChat(records).reverse()) {
+		const [found] = pieces.flatMap((text) => places({ text }, pattern));
+		if (found) return { message: id, text: found.words, wrote: at };
+	}
+	return null;
 }
 
 /**
- * The user's words for `quote`, whole ones, written after `since` and read by a run (`unheard`: a notice still on its way).
- * One or two words count only as a whole message or in the question's own `topicId`; `from`: left out when several
- * messages outside that topic hold them.
+ * The user's words for `quote` that decide every question of `asked`, from one message a run has read, written after the
+ * last of them was asked (`unheard`: a notice still on its way). A message typed in a topic decides that topic's
+ * questions, or a task's in three words or more. Words an earlier decision was read from decide no other. One or two words
+ * count only as a whole message or in the question's own topic, never for several questions. `task`: see `wordsForTask`.
  */
-export function userWrote(records: readonly LedgerRecord[], quote: string, since: string, unheard: (notice: string) => boolean = () => false, topicId = ""): { words: string; from?: string } | null {
-	const test = quoteTest(quote);
-	if (!test) return null;
-	const { whole, short } = test;
+export function userWrote(records: readonly LedgerRecord[], quote: string, asked: readonly { at?: string; topicId?: string }[], unheard: (notice: string) => boolean = () => false, task?: { questionId: string; standingUntil?: string }): { words: string; from: string } | null {
+	const standing = task?.standingUntil;
+	const wanted = unquoted(quote);
+	const pattern = wholeWords(quote);
+	const short = wordCount(wanted) <= 2;
+	if (!pattern || wanted.length < MIN_SETTLE_QUOTE_CHARS || (short && asked.length > 1)) return null;
+	const since = asked.reduce((latest, question) => ((question.at ?? "") > latest ? (question.at ?? "") : latest), "");
+	const inTopic = (id: string) => asked.every((question) => question.topicId === id);
+	const current = currentConversation(records);
+	const { said, resolve } = foldThreads(current);
 	const { runs } = runFacts(records);
-	const found = discussionThreads(records).flatMap((thread) =>
-		thread.messages.flatMap((message) => {
-			const wrote = (fromChat(message) && message.wrote) || message.at;
-			const got = !own(message) || message.answered || (runs.has(message.notice) && !unheard(message.notice));
-			const theirs = message.from === "user" && !(fromChat(message) && message.quoted);
-			// Each piece alone: no quote runs from one into the next.
-			const pieces = (fromChat(message) && message.pieces) || [message.text];
-			const words = theirs && wrote > since && got ? pieces.map((piece) => whole.exec(piece)?.[0]).find(Boolean) : undefined;
-			const near = thread.id === topicId;
-			return words && (!short || near || (!(fromChat(message) && message.pieces) && bare(message.text) === words)) ? [{ words, from: message.id, near, waits: own(message) && !message.answered }] : [];
-		}),
-	);
-	const near = found.filter((each) => each.near);
-	// A thread message that still waits: one with the same words may have answered an earlier question.
-	const best = near.find((each) => each.waits) ?? near[0] ?? found[0];
-	return best ? { words: best.words, ...(best.near || found.length === 1 ? { from: best.from } : {}) } : null;
+	// The chat's messages, and what was typed in threads: never a quote of the chat, which the agent files.
+	const messages = [
+		...[...said.values()].flatMap((words) => (words.quoted ? [] : [{ from: words.id, wrote: words.wrote ?? words.at, text: words.text, pieces: words.pieces, near: !!words.topic && inTopic(resolve(words.topic)), waits: false }])),
+		...discussionThreads(records).flatMap((thread) =>
+			thread.messages.flatMap((message) =>
+				own(message) && (thread.anchor || inTopic(thread.id) || (task && !short)) && (message.answered || (runs.has(message.notice) && !unheard(message.notice)))
+					? [{ from: message.id, wrote: message.at, text: message.text, pieces: undefined, near: inTopic(thread.id), waits: !message.answered }]
+					: [],
+			),
+		),
+	];
+	// A reply that settled one question settles no other; what was said before a task asked stays free.
+	const spent = current.flatMap((record) => (record.type === "words-used" && record.questionId !== task?.questionId ? [record] : []));
+	const decided = standing === undefined ? [...answerRecords(current).filter((record) => record.fromChat), ...spent] : [];
+	const found = messages.flatMap((message) => {
+		if (message.wrote <= since || (standing !== undefined && message.wrote > standing)) return [];
+		const earlier = decided.filter((record) => record.quotedFrom === message.from);
+		const taken = earlier.flatMap((record) => {
+			const words = wholeWords(record.text);
+			return words ? places(message, words) : [];
+		});
+		const free = places(message, pattern).find((place) => !taken.some((other) => other.piece === place.piece && other.start < place.end && place.start < other.end));
+		if (!free || (short && !message.near && (message.pieces || bare(message.text) !== free.words))) return [];
+		return [{ words: free.words, from: message.from, wrote: message.wrote, used: earlier.length > 0, rank: message.near ? (message.waits ? 2 : 1) : 0 }];
+	});
+	// A message no decision was read from yet; then one in the question's own topic, waiting first; then the newest.
+	const [best] = found.sort((a, b) => Number(a.used) - Number(b.used) || b.rank - a.rank || b.wrote.localeCompare(a.wrote));
+	return best ? { words: best.words, from: best.from } : null;
+}
+
+/**
+ * The user's words for a task's question: a reply written since in the chat, a topic or beside a reply, else a sentence
+ * from before that says something by itself (an old "yes" was about something else). One or two in a topic answer it only.
+ */
+export function wordsForTask(records: readonly LedgerRecord[], quote: string, { id, at: asked = "" }: { id: string; at?: string }, unheard?: (notice: string) => boolean): { words: string; from: string } | null {
+	const reply = userWrote(records, quote, [{ at: asked }], unheard, { questionId: id });
+	return reply ?? (wordCount(quote) > 2 ? userWrote(records, quote, [{ at: "" }], unheard, { questionId: id, standingUntil: asked }) : null);
+}
+
+/** The topics whose action waits on an event, for dev3 to close once it is over. */
+export function linkedTopics(records: readonly LedgerRecord[]): { topicId: string; event: LedgerTopicEvent }[] {
+	// Most conversations have none: they cost no fold.
+	if (!records.some((record) => record.type === "topic-action" && record.event)) return [];
+	return discussionThreads(records).flatMap((thread) => (thread.action?.event ? [{ topicId: thread.id, event: thread.action.event }] : []));
 }
 
 /** One topic, one task: why `task` cannot go with `thread`, or null. */
@@ -826,43 +1032,48 @@ export function otherTask(thread: Pick<DiscussionThread, "id" | "taskSeq">, task
 
 /** What a `manage_topic` call reports: the topic and the open ones, newest first. */
 export function topicListing(records: readonly LedgerRecord[], id: string, live: DiscussionLive = IDLE): string {
-	const lines = openTopics(records, live).slice(0, LISTED_TOPICS).map(({ thread, name, owed }) => `${thread.id} "${name}"${owed ? " (waits for you)" : ""}`);
+	const lines = openTopics(listedTopics(records, live)).slice(0, LISTED_TOPICS).map(({ thread, name, turn }) => `${thread.id} "${name}"${turn === "agent" ? " (waits for you)" : ""}`);
 	return `Done: topic ${id}. ${lines.length ? `Open topics:\n${lines.join("\n")}` : "No topic is open."}`;
 }
 
-/** The topics somebody's turn is in: what waits for the agent first, then newest first. */
-function openTopics(records: readonly LedgerRecord[], live: DiscussionLive) {
+/** Every topic with its name and whose turn it is, as the agent is told of them; `at` dates a finished one. */
+function listedTopics(records: readonly LedgerRecord[], live: DiscussionLive) {
 	const context = threadContext(records, live);
-	return discussionThreads(records)
-		.flatMap((thread) => {
-			const turn = thread.anchor ? "none" : turnOf(thread, context).turn;
-			if (turn === "none") return [];
-			return [{ thread, owed: turn === "agent", name: topicName(thread, context.open.get(thread.id)) }];
-		})
-		.reverse()
-		.sort((a, b) => Number(b.owed) - Number(a.owed));
+	return discussionThreads(records).flatMap((thread) => {
+		if (thread.anchor) return [];
+		const side = turnOf(thread, context);
+		return [{ thread, turn: side.turn, at: side.at ?? heldSince(thread, context, side), name: topicName(thread, context.open.get(thread.id)) }];
+	});
 }
 
-/** A short id the model can copy, unlike any this ledger used, or `taken`. */
-export function newDiscussionId(records: readonly LedgerRecord[], random: () => string, taken: readonly string[] = []): string {
+/** The topics somebody's turn is in: what waits for the agent first, then newest first. */
+const openTopics = (topics: ReturnType<typeof listedTopics>) =>
+	topics.filter((topic) => topic.turn !== "none").reverse().sort((a, b) => Number(b.turn === "agent") - Number(a.turn === "agent"));
+
+/** A short id the model can copy, unlike any this ledger used, or `taken`: a topic or discussion's, or a chat message's. */
+export function newDiscussionId(records: readonly LedgerRecord[], random: () => string, taken: readonly string[] = [], prefix: "d" | "w" = "d"): string {
 	const used = new Set([...taken, ...records.flatMap((record) => {
 		if (record.type === "discussion-opened" || record.type === "discussion-removed" || record.type === "topic-opened") return [record.id];
-		if (record.type === "run-start") return (record.topics ?? []).map((topic) => topic.id);
-		return record.type === "steer" && record.topic ? [record.topic.id] : [];
+		if (record.type === "run-start") return [...(record.said ?? []), ...(record.topics ?? [])].map((words) => words.id);
+		return record.type === "steer" ? [record.said, record.topic].flatMap((words) => words?.id ?? []) : [];
 	})]);
 	for (;;) {
-		const id = `d-${random().replaceAll("-", "").slice(0, 8)}`;
+		const id = `${prefix}-${random().replaceAll("-", "").slice(0, 8)}`;
 		if (!used.has(id)) return id;
 	}
 }
 
-/** What the run's opening note says of topics: those its user messages opened, and the other open ones. */
-export function topicNote(records: readonly LedgerRecord[], fresh: readonly string[], dropped: ReadonlySet<string>): { fresh: string[]; others: { id: string; name: string; taskSeq?: number; owed?: true }[] } {
-	const others = openTopics(records, IDLE)
-		.filter(({ thread }) => !dropped.has(thread.id) && !fresh.includes(thread.id))
-		.slice(0, NOTED_TOPICS)
-		.map(({ thread, name, owed }) => ({ id: thread.id, name, ...(thread.taskSeq ? { taskSeq: thread.taskSeq } : {}), ...(owed ? { owed: true as const } : {}) }));
-	return { fresh: [...fresh], others };
+/** What the run's opening note says of topics: the open ones, those waiting for the agent first, and the latest finished ones; absent with neither. */
+export function topicNote(records: readonly LedgerRecord[], dropped: ReadonlySet<string>): HarnessQuestionNote["topics"] {
+	const topics = listedTopics(records, IDLE).filter(({ thread }) => !dropped.has(thread.id));
+	const lastWords = (thread: DiscussionThread) => [...thread.messages].reverse().find((message) => message.from === "user")?.text.replace(/\s+/g, " ").trim();
+	const noted = ({ thread, name, turn }: (typeof topics)[number]): NotedTopic => {
+		const said = turn === "agent" ? lastWords(thread) : undefined;
+		return { id: thread.id, name, ...(thread.taskSeq ? { taskSeq: thread.taskSeq } : {}), ...(turn === "agent" ? { owed: true as const } : turn === "user" && thread.action ? { action: true as const } : {}), ...(said ? { said: cut(said, NOTED_WORDS_CHARS) } : {}) };
+	};
+	const open = openTopics(topics).slice(0, NOTED_TOPICS).map(noted);
+	const finished = topics.filter((topic) => topic.turn === "none").sort((a, b) => b.at.localeCompare(a.at)).slice(0, NOTED_FINISHED_TOPICS).map(noted);
+	return open.length || finished.length ? { open, finished } : undefined;
 }
 
 /** How many of the thread's latest messages a follow-up repeats, and how much of each: a compaction may have taken them. */

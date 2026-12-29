@@ -64,6 +64,7 @@ import { scheduleBrokenUploadCleanup } from "./uploaded-files";
 import { startMemoryLog } from "./memory-log";
 import { setOwnHarnessEnabled } from "./harness-visibility";
 import { ownHarnessOn } from "../shared/own-harness";
+import { autostartModelSidecar, killModelSidecarNow } from "./model-sidecar";
 import { configureHarnessRuntime, harnessWorkerHeapsHereMb, harnessWorkerHeapsMb } from "./harness/runner";
 
 const log = createLogger("headless");
@@ -579,6 +580,11 @@ startSelfUpdateWatch((name, payload) => {
 scheduleStartupHostImagePrune();
 scheduleBrokenUploadCleanup();
 startMemoryLog(harnessWorkerHeapsHereMb);
+
+// ── Model proxy: the catalog's providers are served as in the desktop app ──
+// On every exit, a self-update's included: an orphan would keep the user's provider keys in memory.
+process.on("exit", killModelSidecarNow);
+void autostartModelSidecar();
 
 // ── Agent rate-limit monitor (Claude dump / Codex rollouts + monthly credits) ──
 startRateLimitMonitor((name, payload) => {

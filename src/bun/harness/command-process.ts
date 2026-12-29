@@ -32,6 +32,8 @@ export interface CommandSpec {
 	timeoutMs?: number;
 	/** A call waits for it and reads its output here, until `detach` makes it a background command. */
 	feed?: CommandFeed;
+	/** The agent asked for the background: what it leaves running goes with it, also while its call still waits. */
+	own?: true;
 }
 
 /** The output of a command a call waits for, straight from this thread to the call's own: a channel, and the bytes on it not yet read. */
@@ -288,7 +290,11 @@ async function launch(spec: CommandSpec, platform: NodeJS.Platform) {
 			}
 		};
 		const guard = child.stdin as unknown as FileSink;
+		let owned = false;
 		const own = () => {
+			// A second line would tell the watchdog that it is over.
+			if (owned) return;
+			owned = true;
 			guard.write("own\n");
 			void guard.flush?.();
 		};
@@ -348,7 +354,7 @@ export class CommandEngine {
 			throw error;
 		});
 		const command: Running = { pid: child.pid, log, path: spec.log, ...(spec.feed ? { feed: new Feed(spec.feed) } : {}), wroteAt: began, exited: false, end, kill, own, missed: () => void over(null), timers: [] };
-		if (!spec.feed) own();
+		if (!spec.feed || spec.own) own();
 		this.running.set(spec.id, command);
 		const readers = [child.stdout, child.stderr].flatMap((stream) => (stream instanceof ReadableStream ? [stream.getReader()] : []));
 		const pumps = readers.map(async (reader) => {

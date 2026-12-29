@@ -3,6 +3,7 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { harnessChatId } from "../../shared/harness-chats";
 import type { HarnessConversation, HarnessQuestion, HarnessQuestions, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import type { HarnessDiscussion, TopicTurn } from "../../shared/harness-discussions";
+import { plainRefs } from "../../shared/task-refs";
 import { comparePriority, DEFAULT_PRIORITY, isCoordinatorTask, type Task, type TaskPriority } from "../../shared/types";
 import { userTextWithoutMarks } from "../../shared/user-quotes";
 import { discussionUnread } from "./discussion-store";
@@ -32,9 +33,8 @@ export function coordinatorTopics(task: Task | undefined, conversationKey: strin
 
 export const questionTopicKey = (question: Pick<HarnessQuestion, "id" | "topicId">): string => question.topicId ?? `question:${question.id}`;
 
-/** Every topic of the conversation.
- * `drawn`: the cards this visit showed, so that a question without a thread stays one once settled. */
-export function deriveTopics(discussions: readonly HarnessDiscussion[] | undefined, questions: HarnessQuestions, drawn: readonly Topic[] = []): Topic[] {
+/** Every topic of the conversation. */
+export function deriveTopics(discussions: readonly HarnessDiscussion[] | undefined, questions: HarnessQuestions): Topic[] {
 	const topics = new Map<string, Topic>((discussions ?? []).map((discussion) => [discussion.id, { key: discussion.id, discussion, open: [], settled: [], at: "" }]));
 	for (const question of questions.open) {
 		const key = questionTopicKey(question);
@@ -43,12 +43,6 @@ export function deriveTopics(discussions: readonly HarnessDiscussion[] | undefin
 		topic.open.push(question);
 	}
 	for (const question of questions.settled) if (question.topicId) topics.get(question.topicId)?.settled.push(question);
-	for (const was of drawn) {
-		if (was.discussion || topics.has(was.key)) continue;
-		// A settled question without a thread comes without its words: they are the ones the card showed.
-		const settled = questions.settled.flatMap((each) => (questionTopicKey(each) === was.key ? [{ question: [...was.open, ...was.settled].find((known) => known.id === each.id)?.question, ...each }] : []));
-		if (settled.length > 0) topics.set(was.key, { key: was.key, open: [], settled, at: "" });
-	}
 	for (const topic of topics.values()) {
 		const times = [topic.discussion?.at, ...(topic.discussion?.messages.map((message) => message.at) ?? []), ...topic.open.map((question) => question.at), ...topic.settled.map((question) => question.at)];
 		topic.at = times.reduce<string>((last, at) => (at && at > last ? at : last), "");
@@ -56,38 +50,44 @@ export function deriveTopics(discussions: readonly HarnessDiscussion[] | undefin
 	return [...topics.values()];
 }
 
-/** `unread`: the agent wrote in it since its card was last seen. */
-export function topicPlace({ discussion, open }: Topic, unread: boolean): TopicPlace {
-	// Without a thread a topic is its questions.
+/** Where the host's turn puts a thread; without one a topic is its questions. */
+export function topicPlace({ discussion, open }: Topic): TopicPlace {
 	if (!discussion) return open.length > 0 ? "user" : "none";
-	const turn = discussion.turn ?? "none";
-	if (turn !== "none") return turn;
-	// News that needs nothing back shows once, unless the user closed the topic himself.
-	return unread && !(discussion.resolvedAt && discussion.resolvedBy !== "agent") ? "user" : "none";
+	return discussion.turn ?? "none";
+}
+
+/** A finished topic with an answer not seen yet; one the user closed himself owes him no news. */
+export function finishedUnread(taskId: string, discussion: HarnessDiscussion): boolean {
+	const closedByUser = !!discussion.resolvedAt && !discussion.resolvedBy;
+	return (discussion.turn ?? "none") === "none" && !closedByUser && discussionUnread(taskId, discussion);
 }
 
 /** What For you and In progress are ordered by within one priority, the longest there first. */
-export function turnSince({ discussion, open }: Topic, place: TopicPlace): string {
-	if (!discussion) return open[0]?.at ?? "";
-	// For you for its unread news alone, it waits since the agent wrote that.
-	if (place === "user" && (discussion.turn ?? "none") === "none") return discussion.messages.filter((message) => message.from === "agent").pop()?.at ?? "";
-	return discussion.turnAt ?? "";
+export function turnSince({ discussion, open }: Topic): string {
+	return discussion ? (discussion.turnAt ?? "") : (open[0]?.at ?? "");
 }
 
 /** Its most serious open question's; one with nothing asked stands among the ordinary ones. */
 export const topicPriority = ({ open }: Topic): TaskPriority => open.map((question) => question.priority ?? DEFAULT_PRIORITY).sort(comparePriority)[0] ?? DEFAULT_PRIORITY;
 
 /** What is For you: the tab's badge, the Show rail and the line above the composer count it. */
-export function waitingTopicCount(taskId: string, { discussions, questions }: Pick<HarnessConversation, "discussions" | "questions">): number {
+export function waitingTopicCount({ discussions, questions }: Pick<HarnessConversation, "discussions" | "questions">): number {
 	if (!topicsOn(coordinatorQuestionsNow())) return 0;
-	return deriveTopics(discussions, questions).filter((topic) => topicPlace(topic, !!topic.discussion && discussionUnread(taskId, topic.discussion)) === "user").length;
+	return deriveTopics(discussions, questions).filter((topic) => topicPlace(topic) === "user").length;
+}
+
+/** Finished topics with an answer not read yet, the newest answer first. */
+export function unreadAnswers(taskId: string, { discussions }: Pick<HarnessConversation, "discussions">): string[] {
+	if (!topicsOn(coordinatorQuestionsNow())) return [];
+	const answeredAt = ({ messages }: HarnessDiscussion) => messages.filter((message) => message.from === "agent").pop()?.at ?? "";
+	return (discussions ?? []).filter((each) => finishedUnread(taskId, each)).sort((a, b) => answeredAt(b).localeCompare(answeredAt(a))).map((each) => each.id);
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** What a topic goes by without a task: its title, else the user's first words, else its question.
- * `picture` names one that began with images only. */
+ * `picture` names one that began with images only. References read as plain text. */
 export function topicName({ discussion, open, settled }: Pick<Topic, "discussion" | "open" | "settled">, picture: string): string {
 	const first = discussion?.messages.find((message) => message.from === "user") ?? discussion?.messages[0];
-	return oneLine(discussion?.title || (first && (userTextWithoutMarks(first.text).trim() || picture)) || open[0]?.question || settled[0]?.question || discussion?.anchor?.quote || "");
+	return plainRefs(oneLine(discussion?.title || (first && (userTextWithoutMarks(first.text).trim() || picture)) || open[0]?.question || settled[0]?.question || discussion?.anchor?.quote || ""));
 }

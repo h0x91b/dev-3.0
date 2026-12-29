@@ -18,7 +18,7 @@ function viewOf({ subagents, commands, released, coordinator }: WorkBeside): Har
 		commands: commands.length,
 		...(released ? { released } : {}),
 		...(coordinator ? { coordinator } : {}),
-		...(first ? { command: visibleApprovalText(first.command).replace(/\s+/g, " ").trim().slice(0, COMMAND_CHARS), elapsedMs: Math.max(0, Date.now() - Date.parse(first.startedAt)) } : {}),
+		...(first ? { command: visibleApprovalText(first.command).replace(/\s+/g, " ").trim().slice(0, COMMAND_CHARS), ...(first.title ? { title: first.title } : {}), elapsedMs: Math.max(0, Date.now() - Date.parse(first.startedAt)) } : {}),
 	};
 }
 

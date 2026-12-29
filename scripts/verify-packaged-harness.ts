@@ -1,18 +1,23 @@
 /**
- * The harness process as a packaged dev3 ships it, on any platform:
- *   bun scripts/verify-packaged-harness.ts <update archive, .tar.zst>
- * The archive and not build/: a finished build leaves only the self-extracting wrapper there.
+ * dev3 Agent in every file a platform publishes:
+ *   bun scripts/verify-packaged-harness.ts <the folder that is uploaded>
+ * A file of a kind it cannot prove fails it. A disk image or installer that carries the very bytes of an archive proven
+ * here needs no second run; anything else gets its own. The CLI tarball has another shape: verify-cli-tarball.ts.
+ *
+ * A desktop archive is unpacked, never read from build/: a finished build leaves only the self-extracting wrapper there.
  * Runs the host's code on the bundle's own Bun, and the bundle's workers and pi chunk, against a fake model with a
  * throwaway home. No switch is set, so the channel stamped by generate-build-info decides, as in the release.
  * Proves a turn, a killed harness process, and a dev3 that dies mid-turn and comes back updated.
  */
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { dev3ConfigId, DEV3_MODE_NEVER_ASK } from "../src/shared/dev3-agent";
 import type { ConversationDeps } from "../src/bun/harness/conversation";
 import { fakeModelsJson, startFakeOpenAI } from "../src/bun/harness/__tests__/fixtures/fake-openai";
+import { proveCliTarball } from "./verify-cli-tarball";
 
 const model = { provider: "fake", id: "fake-bash" };
 const alive = (pid: number) => {
@@ -93,12 +98,79 @@ function layout(bundle: string): { app: string; bun: string } {
 	return { app: dirname(dirname(worker)), bun };
 }
 
+async function must(command: string[], cwd: string): Promise<void> {
+	const { spawn } = await import("../src/bun/spawn");
+	assert.equal(await spawn(command, { cwd, stdout: "ignore", stderr: "inherit" }).exited, 0, `${command.join(" ")} failed`);
+}
+
 async function unpack(archive: string, into: string): Promise<void> {
 	mkdirSync(into);
+	// Git Bash puts a tar that reads no zip first in PATH.
+	if (archive.endsWith(".zip")) return must([join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), "-xf", archive], into);
 	writeFileSync(join(into, "payload.tar"), await Bun.zstdDecompress(await Bun.file(archive).bytes()));
-	const { spawn } = await import("../src/bun/spawn");
-	assert.equal(await spawn(["tar", "-xf", "payload.tar"], { cwd: into, stdout: "inherit", stderr: "inherit" }).exited, 0, `tar could not unpack ${archive}`);
+	await must(["tar", "-xf", "payload.tar"], into);
 	rmSync(join(into, "payload.tar"));
+}
+
+const INSTALLER_MARKER = Buffer.from("ELECTROBUN_ARCHIVE_V1");
+
+/** The archive a disk image or a Linux installer wraps, written into `work`; any other archive is its own payload. */
+async function payloadOf(file: string, work: string): Promise<string> {
+	if (file.endsWith(".dmg")) {
+		const mount = join(work, "disk");
+		mkdirSync(mount);
+		await must(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, file], work);
+		try {
+			// Never a recursive read: the image links to /Applications, and Bun would walk all of it.
+			const app = readdirSync(mount).find((name) => name.endsWith(".app"));
+			assert.ok(app, `${file} holds no app`);
+			const resources = join(mount, app, "Contents", "Resources");
+			const inside = readdirSync(resources).filter((name) => name.endsWith(".tar.zst"));
+			assert.equal(inside.length, 1, `${file} holds ${inside.length} archives`);
+			cpSync(join(resources, inside[0]), join(work, "disk.tar.zst"));
+		} finally {
+			await must(["hdiutil", "detach", "-force", mount], work);
+		}
+		return join(work, "disk.tar.zst");
+	}
+	if (file.endsWith("Setup.tar.gz")) {
+		await must(["tar", "-xzf", file, "-C", work], work);
+		const installer = readFileSync(join(work, "installer"));
+		const at = installer.lastIndexOf(INSTALLER_MARKER);
+		assert.ok(at > 0, `${file} holds no archive`);
+		writeFileSync(join(work, "installer.tar.zst"), installer.subarray(at + INSTALLER_MARKER.length));
+		return join(work, "installer.tar.zst");
+	}
+	assert.match(file, /\.(tar\.zst|zip)$/, `No proof for this kind of file: ${file}`);
+	return file;
+}
+
+async function proveAll(target: string): Promise<void> {
+	const files = statSync(target).isDirectory() ? readdirSync(target).filter((name) => !name.endsWith("-update.json")).sort().map((name) => join(target, name)) : [target];
+	assert.ok(files.length > 0, `Nothing to prove in ${target}`);
+	const proven = new Map<string, string>();
+	const work = realpathSync(mkdtempSync(join(tmpdir(), "dev3-published-")));
+	try {
+		for (const [index, file] of files.entries()) {
+			console.log(basename(file));
+			if (basename(file).startsWith("dev3-cli-")) {
+				await proveCliTarball(file);
+			} else {
+				const own = join(work, String(index));
+				mkdirSync(own);
+				const payload = await payloadOf(file, own);
+				const hash = createHash("sha256").update(readFileSync(payload)).digest("hex");
+				const twin = proven.get(hash);
+				if (twin) console.log(`  carries the same archive, byte for byte, as ${twin}`);
+				else await prove(payload);
+				proven.set(hash, basename(file));
+				rmSync(own, { recursive: true, force: true });
+			}
+			console.log(`PASS ${basename(file)}`);
+		}
+	} finally {
+		rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+	}
 }
 
 async function prove(archive: string): Promise<void> {
@@ -162,7 +234,7 @@ async function prove(archive: string): Promise<void> {
 		await passes("updated");
 		assert.deepEqual(readFileSync(join(root, "worktree/counter"), "utf8").trim().split(/\r?\n/), ["turn", "crash", "dies"]);
 		for (const phase of [Number(readFileSync(join(root, "pid"), "utf8"))]) await until("the last harness process ends", () => !alive(phase), 15_000);
-		console.log(`PASS ${process.platform}-${process.arch}: every command ran once, no process is left (${app})`);
+		console.log(`  ${process.platform}-${process.arch}: every command ran once, no process is left (${app})`);
 	} finally {
 		held.resolve();
 		fake.stop();
@@ -173,6 +245,6 @@ async function prove(archive: string): Promise<void> {
 const [bundle, phase, root] = process.argv.slice(2);
 if (phase) await host(root, join(bundle, layout(bundle).app), phase);
 else {
-	await prove(resolve(bundle));
+	await proveAll(resolve(bundle));
 	process.exit(0);
 }

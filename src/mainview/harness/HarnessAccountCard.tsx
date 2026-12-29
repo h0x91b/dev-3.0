@@ -1,8 +1,8 @@
 import { accountOwnName, type NamedAccount } from "../../shared/harness-account-label";
 import { type HarnessSignIn, harnessProviderName, isSubscriptionSignIn } from "../../shared/harness-accounts";
-import { type AgentRateLimitsReport, findDev3AgentLimits } from "../../shared/rate-limits";
+import { type AgentRateLimitsReport, findDev3AgentLimits, hasReportedLimits, isUnlimitedRateLimitSnapshot } from "../../shared/rate-limits";
 import { type AgentIcon, ClaudeIcon, CodexIcon, CopilotIcon, GeminiIcon } from "../components/agent-launcher-icons";
-import { AccountIdentityLine, type AccountLineWrap, AccountLimitsCompact, type AccountNamePart, AccountQuotaLines, LimitsNotReported } from "../components/rate-limit-ui";
+import { AccountIdentityLine, type AccountLineWrap, AccountLimitsCompact, type AccountNamePart, AccountQuotaLines, CapturedAgeSuffix, LimitsNotReported } from "../components/rate-limit-ui";
 import { type TFunction, useT } from "../i18n";
 import { harnessSignInKindText } from "./HarnessAccountName";
 import { HarnessIcon } from "./HarnessIcon";
@@ -103,16 +103,19 @@ export function HarnessAccountLimits({ report, accountId, signIn, compact = fals
 	if (!report || !signIn || !isSubscriptionSignIn(signIn.provider, signIn.type)) return null;
 	const snap = findDev3AgentLimits(report, accountId, signIn.provider);
 	const now = Date.now();
-	if (!snap || snap.windows.length === 0) {
+	if (!snap || !hasReportedLimits(snap)) {
 		return (
 			<span className="block text-xs text-fg-3" data-testid="dev3-account-usage">
 				{snap ? <LimitsNotReported capturedAt={snap.capturedAt} now={now} className="" hint={t("launch.dev3LimitsNotReportedHint")} /> : t("launch.dev3UsageUnread")}
 			</span>
 		);
 	}
+	if (isUnlimitedRateLimitSnapshot(snap)) {
+		return <span className="block text-xs text-success-strong" data-testid="dev3-account-usage">{t("rateLimits.unlimited")}<CapturedAgeSuffix capturedAt={snap.capturedAt} now={now} /></span>;
+	}
 	return (
 		<span className="flex flex-col gap-1 text-xs" data-testid="dev3-account-usage">
-			{compact ? <AccountLimitsCompact snap={snap} now={now} /> : <AccountQuotaLines snap={snap} now={now} />}
+			{compact && snap.windows.length ? <AccountLimitsCompact snap={snap} now={now} /> : <AccountQuotaLines snap={snap} now={now} />}
 		</span>
 	);
 }

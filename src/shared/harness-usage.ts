@@ -13,6 +13,8 @@ export interface HarnessUsageReading {
 	/** The oldest of its windows, so an age shown for the whole reading is never too fresh. */
 	capturedAt: number;
 	windows: HarnessUsageWindow[];
+	/** The plan has no limit. Only a terminal agent on the same subscription can know. */
+	unlimited?: true;
 }
 
 type Headers = Readonly<Record<string, string | undefined>>;

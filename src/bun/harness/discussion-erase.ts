@@ -306,7 +306,17 @@ function eraseSession(file: string, plan: ErasePlan, ids: ReadonlySet<string>): 
 
 const WORDED = new Set(["discussion-opened", "discussion-message", "discussion-replied"]);
 
-function eraseRecords(dir: string, ids: ReadonlySet<string>): void {
+/** The ids dev3 filed the dropped entries of `plan` under (`reply-filing.ts`). */
+const filedIds = (plan: ErasePlan): string[] => [...plan].flatMap(([id, erasure]) => (erasure.kind === "drop" ? [`reply:${id}`] : []));
+
+/** `replies`: entries that leave the session, whose copies filed in topics leave the ledger too. */
+function eraseRecords(dir: string, ids: ReadonlySet<string>, replies: ReadonlySet<string>): void {
+	// A topic that holds anything else stays: only the filed post leaves it.
+	const kept = new Set(readLedger(dir).flatMap((record) => {
+		if (record.type === "question-asked") return record.topicId ? [record.topicId] : [];
+		if (record.type === "discussion-message" || record.type === "topic-action") return [record.id];
+		return (record.type === "topic-post" || record.type === "topic-heard" || record.type === "discussion-replied") && !replies.has(record.toolCallId) ? [record.id] : [];
+	}));
 	overwriteLines(join(dir, INBOX_LOG_FILE), (line) => {
 		if (![...ids].some((id) => line.includes(id))) return null;
 		const record = parsed<InboxLogRecord>(line);
@@ -314,10 +324,16 @@ function eraseRecords(dir: string, ids: ReadonlySet<string>): void {
 		return JSON.stringify({ id: record.id, chars: 0, sha256: inboxTextHash(""), discussion: removedDiscussionPart(record.discussion.id), human: true } satisfies InboxLogRecord);
 	});
 	overwriteLines(join(dir, LEDGER_FILE), (line, partial) => {
-		if (![...ids].some((id) => line.includes(id))) return null;
+		if (![...ids, ...replies].some((id) => line.includes(id))) return null;
 		const record = parsed<LedgerRecord>(line);
 		// Another dev3 may be writing the last line right now; a torn one before it is nobody's.
 		if (!record) return partial ? null : "";
+		const filed = record.type === "topic-post" || record.type === "discussion-replied" || ((record.type === "topic-opened" || record.type === "topic-heard") && !kept.has(record.id));
+		if (filed && replies.has(record.toolCallId)) {
+			return JSON.stringify({ type: "reply-filed", runId: record.runId, at: record.at, entryId: record.toolCallId.slice("reply:".length) } satisfies LedgerRecord);
+		}
+		// A title dev3 took from the erased reply goes too: the topic then shows its first words left.
+		if (record.type === "topic-opened" && record.ownTitle && replies.has(record.toolCallId)) return JSON.stringify({ ...record, title: undefined, ownTitle: undefined } satisfies LedgerRecord);
 		if (!WORDED.has(record.type) || !("id" in record) || !ids.has(record.id)) return null;
 		return JSON.stringify({ type: "discussion-blank", at: record.at, id: record.id } satisfies LedgerRecord);
 	});
@@ -362,12 +378,12 @@ export function eraseDiscussions(dir: string, session: OpenSession, ids: readonl
 	eraseInMemory(session, plan);
 	const file = session.getSessionFile();
 	if (file) eraseSession(file, plan, threads);
-	finish(dir, source, threads);
+	finish(dir, source, threads, new Set(filedIds(plan)));
 }
 
-function finish(dir: string, source: DiscussionSource, ids: ReadonlySet<string>): void {
+function finish(dir: string, source: DiscussionSource, ids: ReadonlySet<string>, replies: ReadonlySet<string> = new Set()): void {
 	removeInboxMessages(dir, [...noticesOf(ids, source)]);
-	eraseRecords(dir, ids);
+	eraseRecords(dir, ids, replies);
 	appendLedger(dir, { type: "discussions-erased", at: new Date().toISOString(), ids: [...ids] });
 }
 
@@ -390,13 +406,16 @@ export function eraseLeftOver(dir: string, session: OpenSession, taskId: string)
 	const due = new Set([...left, ...unsent]);
 	if (due.size > 0) eraseDiscussions(dir, session, [...due]);
 	if (old.size === 0) return;
+	const replies = new Set<string>();
 	for (const name of readdirSync(dir)) {
 		const file = join(dir, name);
 		if (!isHarnessSessionFile(name, taskId) || file === session.getSessionFile()) continue;
 		const entries = readFileSync(file, "utf8").split("\n").flatMap((line) => parsed<StoredEntry>(Buffer.from(line)) ?? []);
-		eraseSession(file, planErase(entries, source, old), old);
+		const plan = planErase(entries, source, old);
+		for (const id of filedIds(plan)) replies.add(id);
+		eraseSession(file, plan, old);
 	}
-	finish(dir, source, old);
+	finish(dir, source, old, replies);
 }
 
 /** Text of a stored user message without the words of threads the user removed, for a reader outside the chat. */

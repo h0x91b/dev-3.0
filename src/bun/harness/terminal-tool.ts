@@ -2,6 +2,7 @@
  * The native `read_terminal` tool, worker side: the model names a tab, the host reads it. Offered only while the task has a
  * terminal, to the chat's own turns and its workers, never to a scout. See decisions/2026/12/25/dev3-agent-reads-the-terminal.md.
  */
+import { keepActive } from "./active-tools";
 import { READ_TERMINAL_TOOL } from "./approvals";
 import { HostCalls, type HostCall } from "./host-calls";
 import type { ExtensionFactory } from "./turn";
@@ -42,9 +43,7 @@ const PARAMETERS = {
 export function terminalExtension(call: (call: HarnessTerminalCall) => Promise<HarnessTerminalReply>): ExtensionFactory {
 	return (pi) => {
 		pi.on("before_agent_start", async () => {
-			// pi keeps a tool a session once dropped inactive (a turn without a terminal removed it), even when registered again.
-			const active = pi.getActiveTools();
-			if (!active.includes(READ_TERMINAL_TOOL)) pi.setActiveTools([...active, READ_TERMINAL_TOOL]);
+			keepActive(pi, READ_TERMINAL_TOOL);
 			return undefined;
 		});
 		pi.registerTool({

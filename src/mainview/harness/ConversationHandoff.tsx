@@ -5,6 +5,7 @@ import { HARNESS_MEASURE } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
 import { TOUCH_TARGET } from "./touch-target";
 import { formatClock } from "./turn-figures";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 type Handoff = NonNullable<HarnessConversation["handoff"]>;
 
@@ -63,7 +64,7 @@ function HandoffRoute({ source }: { source: string | null }) {
 			</span>
 			<span aria-hidden="true" className="harness-handoff-chip harness-handoff-target inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-accent">
 				<HarnessIcon name="sparkles" className="size-3.5 shrink-0" />
-				dev3 Agent
+				{OWN_AGENT_NAME}
 			</span>
 		</p>
 	);

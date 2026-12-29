@@ -1,8 +1,10 @@
 /** The usage of one subscription, joined across a terminal agent and dev3 Agent. Invented accounts only. */
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { codexLoginKey } from "../../shared/agent-accounts";
 import { claudeSubscriptionKey } from "../../shared/claude-config-dir";
 import { type AgentRateLimitSnapshot, withElapsedResets } from "../../shared/rate-limits";
 import { fillProfiles } from "../harness/account-profile";
@@ -87,6 +89,58 @@ describe("one usage figure per subscription", () => {
 		const all = accountUsage([own!], [mine.id, other.id], NOW, mine.root);
 		expect(shown(all.terminal)).toEqual([["t-1", 99, 80], ["t-2", 27, 72]]);
 		expect(shown(all.dev3Agent)).toEqual([[mine.id, 99, 80], [other.id, 27, 72]]);
+	});
+
+	it.each([
+		["a weekly window alone", { windows: [{ id: "primary", windowMinutes: 10_080, usedPercent: 26, resetsAt: NOW + 6000 * MIN }] }, 26],
+		["no limit at all", { creditsBalance: "unlimited" }, "unlimited"],
+		["monthly credits", { windows: [{ id: "monthly_credits", windowMinutes: null, usedPercent: 40, resetsAt: null }], monthlyCredits: { limit: 10, used: 4, remainingPercent: 60, resetsAt: null } }, null],
+	] as const)("gives a ChatGPT sign-in what the Codex login of its workspace reports, never another workspace's: %s", (_name, reported, forAuto) => {
+		tmp ||= mkdtempSync(join(tmpdir(), "dev3-subscription-"));
+		const root = join(tmp, "harness-accounts");
+		const claims = { email: "sam@example.com", "https://api.openai.com/auth": { chatgpt_account_id: "workspace-1", chatgpt_user_id: "person-1" } };
+		const id = createHarnessAccountDir(root);
+		writeFileSync(join(harnessAccountDir(root, id), "auth.json"), JSON.stringify({ "openai-codex": { type: "oauth", access: `h.${btoa(JSON.stringify(claims))}.s`, refresh: "r", expires: NOW + HOUR } }));
+		registerHarnessAccount(id, "ChatGPT", root);
+		const terminal = (accountId: string, figures: object): LoginUsage => {
+			const login = { source: "codex" as const, accountId };
+			return { login, subscription: codexLoginKey({ ...claims, accountId, userId: "person-1" } as never), own: { ...login, capturedAt: NOW - MIN, windows: [], creditsBalance: null, monthlyCredits: null, planType: null, ...figures } as AgentRateLimitSnapshot };
+		};
+		noteTerminalUsage([terminal("workspace-2", { windows: [{ id: "primary", windowMinutes: 300, usedPercent: 99, resetsAt: NOW + HOUR }] }), terminal("workspace-1", reported)]);
+		const silent: AgentRateLimitSnapshot = { source: "codex", accountId: id, providerId: "openai-codex", capturedAt: NOW, windows: [], creditsBalance: null, monthlyCredits: null, planType: null };
+		const { terminal: rows, dev3Agent } = accountUsage([silent], [id], NOW, root);
+		const figures = ({ windows, creditsBalance, monthlyCredits }: AgentRateLimitSnapshot) => ({ windows: windows.map((w) => [w.id, w.usedPercent]), creditsBalance, monthlyCredits });
+		expect(figures(dev3Agent[0])).toEqual(figures(rows[1]));
+		expect(dev3Agent[0]).toMatchObject({ inTerminal: true, ...(reported as object), windows: "windows" in reported ? reported.windows : [] });
+		const auto = subscriptionReading(id, "openai-codex", NOW, root);
+		expect(auto && (auto.unlimited ? "unlimited" : auto.windows[0].usedPercent)).toBe(forAuto);
+	});
+
+	it("reads a sign-in that names no workspace by its email only while one is known for it, and never over its own word", () => {
+		tmp ||= mkdtempSync(join(tmpdir(), "dev3-subscription-"));
+		const root = join(tmp, "harness-accounts");
+		const id = createHarnessAccountDir(root);
+		const access = `h.${btoa(JSON.stringify({ sub: "opaque" }))}.s`;
+		const subject = createHash("sha256").update("opaque").digest("hex").slice(0, 16);
+		writeFileSync(join(harnessAccountDir(root, id), "auth.json"), JSON.stringify({ openai: { type: "oauth", access, refresh: "r", expires: NOW + HOUR } }));
+		writeFileSync(join(harnessAccountDir(root, id), "dev3-profile.json"), JSON.stringify({ emails: { openai: "Sam@example.com" }, subjects: { openai: subject } }));
+		registerHarnessAccount(id, "ChatGPT", root);
+		const codex = (accountId: string, workspace: string | null, email: string, used: number): LoginUsage => {
+			const login = { source: "codex" as const, accountId };
+			return { login, email, subscription: workspace, own: { ...login, capturedAt: NOW - MIN, windows: [{ id: "primary", windowMinutes: 10_080, usedPercent: used, resetsAt: NOW + 6000 * MIN }], creditsBalance: null, monthlyCredits: null, planType: null } };
+		};
+		const home = codex("home", "ws-1", "sam@example.com", 26);
+		const reads = (logins: LoginUsage[], own: AgentRateLimitSnapshot[] = []) => {
+			noteTerminalUsage(logins);
+			const { terminal, dev3Agent } = accountUsage(own, [id], NOW, root);
+			return [shown(terminal), dev3Agent.map((s) => [s.windows[0]?.usedPercent, s.assumed]), subscriptionReading(id, "openai", NOW, root)?.windows[0].usedPercent];
+		};
+		// Two sign-ins of one workspace, and another person's.
+		expect(reads([home, codex("again", "ws-1", "sam@example.com", 26), codex("lee", "ws-9", "lee@example.com", 99)]).slice(1)).toEqual([[[26, true]], 26]);
+		expect(reads([home, codex("acme", "ws-2", "sam@example.com", 71)]).slice(1)).toEqual([[], undefined]);
+		expect(reads([home, codex("unknown", null, "sam@example.com", 71)]).slice(1)).toEqual([[], undefined]);
+		const its: AgentRateLimitSnapshot = { ...home.own!, accountId: id, providerId: "openai", capturedAt: NOW, windows: [{ ...home.own!.windows[0], usedPercent: 90 }] };
+		expect(reads([home], [its]).slice(0, 2)).toEqual([[["home", 26]], [[90, undefined]]]);
 	});
 
 	it("reads a window that has reset since as unknown, never as 0%", () => {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Bm25Ranker, createToolSearchDocument } from "../../../../node_modules/@earendil-works/pi-coding-agent/dist/extensions/tool-search/tool.js";
 import type { HarnessMcpLaunch } from "../mcp-servers";
 import { McpStatusRecorder } from "../mcp-turn";
+import { ToolSwitches } from "../tool-switches";
 import { MAX_SEARCH_CHARS, ToolDiscovery, type ToolDiscoveryOptions } from "../tool-discovery";
 
 const launch = (name: string, over: Partial<HarnessMcpLaunch> = {}): HarnessMcpLaunch => ({ name, transport: "http", url: "https://mcp.example.com/mcp", headers: {}, approval: `${name}-1`, ...over }) as HarnessMcpLaunch;
@@ -80,5 +81,17 @@ describe("what stays loaded", () => {
 		at.offer("docs", "write");
 		await started;
 		expect(at.active()).toEqual(["mcp__docs__read"]);
+	});
+});
+
+describe("a tool the user switched off", () => {
+	it("is neither found, loaded nor restored, and does not make its server look broken", async () => {
+		const at = setup([launch("docs")], { switches: new ToolSwitches({ toolsOff: ["mcp__docs__drop"], extensionsOff: [] }) });
+		at.offer("docs", "drop");
+		await at.start([loadedEntry("mcp__docs__drop", "docs", "docs-1")]);
+		expect(at.active()).toEqual([]);
+		expect(await at.text("tool_search", { queries: ["drop"] })).toMatch(/no match\n\n0 on-demand/);
+		expect(await at.text("tool_load", { ids: ["mcp__docs__drop"] })).toContain("The user switched it off in this chat");
+		expect(at.active()).toEqual([]);
 	});
 });

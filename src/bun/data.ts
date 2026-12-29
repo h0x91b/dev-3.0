@@ -27,12 +27,13 @@ import { readNewTaskTerminalBackendPreference } from "./terminal-backend-prefere
 import { protectedStateFile, snapshotStateFile, writeHourlySnapshot } from "./state-backup";
 import { projectSlug } from "./git";
 import { isHiddenHarnessTask, isOwnHarnessEnabled, rememberHarnessTaskIds } from "./harness-visibility";
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, type Dev3Mode, isDev3Variant, isUnstartedTask, parseDev3ConfigId } from "../shared/dev3-agent";
 import { listHarnessAccounts } from "./harness/accounts";
 import { coordinatorDev3Config } from "../shared/coordinator-launch";
 import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
 import { loadSettingsSync } from "./settings";
 import { traceBlocking } from "./stall-breadcrumbs";
+import { OWN_AGENT_NAME } from "../shared/own-agent-name";
 
 const log = createLogger("data");
 
@@ -1569,6 +1570,15 @@ async function removeDev3TaskFolder(project: Project, taskId: string): Promise<v
 	});
 }
 
+/** One task as the disk holds it, null when no board has it. Throws when a board cannot be read: for a caller that acts on absence. */
+export async function findTaskStrict(projectId: string, taskId: string): Promise<{ project: Project; task: Task } | null> {
+	const projects = [...await rawLoadAllProjects({ strict: true }), ...await rawLoadAllVirtualProjects({ strict: true })];
+	const project = projects.find((each) => each.id === projectId && !each.deleted);
+	if (!project) return null;
+	const task = (await rawLoadTasks(project, { strict: true })).find((each) => each.id === taskId);
+	return task ? { project, task } : null;
+}
+
 export async function getTask(
 	project: Project,
 	taskId: string,
@@ -1718,12 +1728,7 @@ export async function moveTaskToProject(
 	);
 }
 
-const OWN_HARNESS_OFF_ERROR = "dev3 Agent tasks are off. Turn on Settings → Advanced Experience → dev3 Agent (beta) first.";
-
-/** A To Do task that never had a worktree: the only kind a terminal agent may still hand to dev3's own harness. */
-function isUnstartedTask(task: Task): boolean {
-	return task.status === "todo" && !task.worktreePath;
-}
+const OWN_HARNESS_OFF_ERROR = `${OWN_AGENT_NAME} tasks are off. Turn on Settings → Advanced Experience → ${OWN_AGENT_NAME} (beta) first.`;
 
 /**
  * Apply `updates` to `tasks[idx]` in place. `changed` tells the caller whether the

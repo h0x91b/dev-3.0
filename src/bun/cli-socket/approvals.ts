@@ -20,6 +20,7 @@ import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentA
 import type { AgentLaunchChoice, AgentLaunchRequest, LaunchVariant } from "../../shared/types";
 import { JOB_CLOSES_ITSELF } from "../first-coordinator";
 import { coordinatorStartsOnDev3 } from "../coordinator-dev3-readiness";
+import type { SuggestionTarget } from "../dev3-launch-suggestion";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { deliverLaunchHandoff } from "../agent-launch-handoff";
 import { settleHandoff } from "../cut-off-start-outcome";
@@ -372,14 +373,14 @@ export function launchSuggestionRequested(params: Record<string, unknown>): bool
  * BEFORE any dialog or placeholder task exists: a bad id must fail loudly, never
  * fall back to the default preset. Null when nothing was suggested.
  */
-export async function resolveLaunchSuggestion(params: Record<string, unknown>): Promise<LaunchVariant | null> {
+export async function resolveLaunchSuggestion(params: Record<string, unknown>, target?: SuggestionTarget): Promise<LaunchVariant | null> {
 	if ("accountId" in params) throw new Error("Account selection is not supported for launch requests — the user picks the account in the approval dialog.");
 	if (!launchSuggestionRequested(params)) return null;
 	const { validateLaunchSuggestion } = await import("../cli-agent-spawn");
 	return validateLaunchSuggestion({
 		agentId: typeof params.agentId === "string" ? params.agentId : null,
 		configId: typeof params.configId === "string" ? params.configId : null,
-	});
+	}, target);
 }
 
 /**

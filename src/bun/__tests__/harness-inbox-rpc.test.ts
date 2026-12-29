@@ -6,6 +6,10 @@ import type { Task } from "../../shared/types";
 
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
+vi.mock("../extensions", async (original) => {
+	const extension = (id: string, status: string) => ({ id, status, manifest: { id, name: id, contributes: { boardViews: [], harnessMarkdownBlocks: [{ id: "choices" }] } } });
+	return { ...(await original<typeof import("../extensions")>()), getExtensionsOverview: async () => ({ enabled: true, extensions: [extension("pick-one", "active"), extension("switched-off", "disabled")] }) };
+});
 vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
 vi.mock("../lifecycle/service", () => ({ dispatchLifecycleEvent: vi.fn(async () => ({})) }));
 
@@ -52,6 +56,35 @@ describe("a hibernated dev3 task is parked, not gone", () => {
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(liveTask).not.toHaveBeenCalled();
 		reopenHarnessTask("t1");
+	});
+});
+
+describe("a button an extension drew", () => {
+	const press = (text: string, over: object = {}) => harnessConversationHandlers.sendHarnessButtonReply({ projectId: "p1", taskId: "t1", itemId: "pick-one:choices", text, ...over });
+	const queued = () => {
+		try {
+			return readdirSync(join(harnessTaskDataDir(dev3Home, project, "t1"), INBOX_DIR)).length;
+		} catch {
+			return 0;
+		}
+	};
+
+	it("sends a double press once, stops a flood, and names only a running extension's own item", async () => {
+		vi.mocked(data.getTask).mockResolvedValue(harness() as never);
+		await expect(Promise.all([press("one"), press("one")])).resolves.toEqual([{ sent: true }, { sent: true }]);
+		expect(queued()).toBe(1);
+		await expect(press("one", { itemId: "pick-one:undeclared" })).resolves.toEqual({ sent: false, reason: "failed" });
+		await expect(press("one", { itemId: "switched-off:choices" })).resolves.toEqual({ sent: false, reason: "failed" });
+		await expect(press("x".repeat(4_001))).resolves.toEqual({ sent: false, reason: "bad-text" });
+		for (let n = 2; n <= 10; n++) await expect(press(`pick ${n}`)).resolves.toEqual({ sent: true });
+		await expect(press("pick 11")).resolves.toEqual({ sent: false, reason: "too-many" });
+		expect(queued()).toBe(10);
+	});
+
+	it.each([[{ foreignCode: true }, "foreign-code"], [{ hibernated: true }, "asleep"], [{ status: "completed" }, "closed"]] as const)("reaches no agent of a task that is %j", async (over, reason) => {
+		vi.mocked(data.getTask).mockResolvedValue(harness(over as Partial<Task>) as never);
+		await expect(press("one")).resolves.toEqual({ sent: false, reason });
+		expect(queued()).toBe(0);
 	});
 });
 

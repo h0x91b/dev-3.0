@@ -37,10 +37,13 @@ import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { hostEvent } from "./host-event";
+import { ExtensionGuard, extensionNote, extensionNotesExtension } from "./extension-guard";
+import { keepHistorySound, soundMessages } from "./sound-history";
 import { resultLimit } from "./result-limit";
 import { heldRules, RULES_EXTENSION, rulesOnTimeExtension } from "./rules-on-time";
 import { CHECKLIST_EXTENSION, startChecklistExtension } from "./start-checklist";
 import { takesToolsLater, TOOLS_EXTENSION, type ToolsOnTime, toolsOnTime } from "./tools-on-time";
+import { TOOL_SWITCHES_EXTENSION, ToolSwitches } from "./tool-switches";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { SUBAGENT_KIND_LIST_EXTENSION, subagentKindListExtension } from "./subagent-kind-list";
 import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
@@ -49,14 +52,14 @@ import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, OWN_TASK_EXTENSION, START_JOB_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, approvedCallId, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TERMINAL_EXTENSION, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, TOPIC_EXTENSION, DECISION_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSessionCost, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSessionCost, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, EXTENSION_FAULT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { SKILL_RESTORE_TYPE, skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { claudeUserDir, readClaudeProjectInstructions, readClaudeUserInstructions, scopedRuleText } from "./claude-files";
-import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
+import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions, type TrustedExtensionRef } from "./trusted-extensions";
 import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
@@ -90,6 +93,7 @@ import { taskQuestionExtension } from "./task-question-tool";
 import { ownTaskExtension } from "./own-task-tool";
 import { startJobExtension } from "./start-job-tool";
 import { type HarnessTopicHost, topicExtension } from "./topic-tool";
+import { sideQuestions } from "./side-question";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
 import { contextPoints, type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
@@ -538,6 +542,8 @@ export function startHarnessTurn(
 		return child && `${child.handle} ("${child.label}")`;
 	};
 	const commands = request.compact ? undefined : runCommand;
+	/** Ends the question dev3 has open beside the turn: the user wrote. */
+	let cutAside: (() => void) | undefined;
 	/** Set while a subagent's turn waits for its commands: the parent's message is read then too. */
 	let readNow: ((steer: HarnessSteer) => void) | undefined;
 	const aborts = new ToolCallAborts();
@@ -557,47 +563,66 @@ export function startHarnessTurn(
 		if (finished) return;
 		finished = true;
 		markStopped();
-		unsubscribe?.();
-		flushFailureCounts();
-		// An edited message that never landed: the old branch is the conversation again, and a handled command did run.
-		let undone = false;
+		let result: HarnessTurnResult;
 		try {
-			undone = session && edit ? undoUnsentEdit(session, edit) : false;
-		} catch (err) {
-			// A failed append must not leave the turn unresolved: the edit's branch simply stays.
-			error = [error, `could not restore the earlier message: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
+			unsubscribe?.();
+			flushFailureCounts();
+			// An edited message that never landed: the old branch is the conversation again, and a handled command did run.
+			let undone = false;
+			try {
+				undone = session && edit ? undoUnsentEdit(session, edit) : false;
+			} catch (err) {
+				// A failed append must not leave the turn unresolved: the edit's branch simply stays.
+				error = [error, `could not restore the earlier message: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
+			}
+			// A subagent's answer is what it said last in this run, never a tool's output.
+			const last = session ? lastAssistantText(session, request.subagent && { since: begunAt, cut: outcome !== "settled" }) : summary ?? { text: "" };
+			const usage = session ? spentSince(usageBefore, usageOf(session, subscriptions)) : undefined;
+			result = {
+				runId: request.runId,
+				outcome,
+				error,
+				extensionErrors,
+				piVersion: pi.VERSION,
+				sessionHeaderVersion,
+				sessionFile,
+				contextMessages: session?.messages.length ?? 0,
+				lastStopReason: last.stopReason,
+				lastText: last.text,
+				...(last.topics && !request.subagent ? { topics: last.topics } : {}),
+				activeTools: session?.getActiveToolNames() ?? [],
+				durationMs: Math.round(performance.now() - startedAt),
+				promptSent: promptSent && !(undone && outcome !== "settled"),
+				...(parked ? { parked } : {}),
+				...(usage ? { usage } : {}),
+			};
+			const failure = outcome === "error" ? providerAuth?.last() : undefined;
+			if (failure) result.failure = failure;
+			const mcpProblems = discovery?.problems();
+			if (mcpProblems?.length) result.mcp = mcpProblems;
+			mcp?.recorder.close();
+		} catch (thrown) {
+			// Whatever breaks here, the turn has ended: without a result the chat stays busy and Stop has nothing to stop.
+			result = {
+				runId: request.runId,
+				outcome: outcome === "settled" ? "error" : outcome,
+				error: [error, `could not wind up the turn: ${(thrown as Error)?.message ?? thrown}`].filter(Boolean).join("; "),
+				extensionErrors,
+				piVersion: pi.VERSION,
+				sessionHeaderVersion,
+				sessionFile,
+				contextMessages: 0,
+				lastText: "",
+				activeTools: [],
+				durationMs: 0,
+				promptSent,
+			};
 		}
-		// A subagent's answer is what it said last in this run, never a tool's output.
-		const last = session ? lastAssistantText(session, request.subagent && { since: begunAt, cut: outcome !== "settled" }) : summary ?? { text: "" };
-		const usage = session ? spentSince(usageBefore, usageOf(session, subscriptions)) : undefined;
-		const result: HarnessTurnResult = {
-			runId: request.runId,
-			outcome,
-			error,
-			extensionErrors,
-			piVersion: pi.VERSION,
-			sessionHeaderVersion,
-			sessionFile,
-			contextMessages: session?.messages.length ?? 0,
-			lastStopReason: last.stopReason,
-			lastText: last.text,
-			...(last.topics && !request.subagent ? { topics: last.topics } : {}),
-			activeTools: session?.getActiveToolNames() ?? [],
-			durationMs: Math.round(performance.now() - startedAt),
-			promptSent: promptSent && !(undone && outcome !== "settled"),
-			...(parked ? { parked } : {}),
-			...(usage ? { usage } : {}),
-		};
-		const failure = outcome === "error" ? providerAuth?.last() : undefined;
-		if (failure) result.failure = failure;
-		const mcpProblems = discovery?.problems();
-		if (mcpProblems?.length) result.mcp = mcpProblems;
-		mcp?.recorder.close();
 		if (!session) {
 			resolveDone(result);
 			return;
 		}
-		const closing = closeSession(session, SHUTDOWN_GRACE_MS).then((closeError) => {
+		const closing = closeSession(session, SHUTDOWN_GRACE_MS).catch((thrown: unknown) => `closing failed: ${(thrown as Error)?.message ?? thrown}`).then((closeError) => {
 			if (closeError) result.error ??= closeError;
 		});
 		// A hung turn is dropped, not awaited: its session closes in the background.
@@ -764,6 +789,8 @@ export function startHarnessTurn(
 		if (request.subscriptionOnly || (request.keepSubscription && !request.model)) holdToSubscription(modelRuntime as never, whose);
 		// A key picked on purpose pays its own provider; what a subscription pays for as the turn starts stays with it.
 		else if (!request.subagent && subscriptions.size > 0) holdToSubscription(modelRuntime as never, whose, new Set(subscriptions));
+		// A coordinator may be asked, beside the turn, which topic its last reply belongs in.
+		const askAside = request.topics ? sideQuestions(modelRuntime, () => session?.sessionId) : undefined;
 		if (request.summarizeHandoff) {
 			// Never open a session for the retelling. No tool, project code, extension or transcript sees it.
 			if (cancel.signal.aborted) return;
@@ -835,6 +862,7 @@ export function startHarnessTurn(
 			return;
 		}
 		if (finished) return;
+		keepHistorySound(sessionManager);
 		keepImagesBeside(sessionManager, request.sessionDir, ended);
 		rememberSessionPath(pi, sessionManager);
 		const resume = request.planned && plannedResume(sessionManager, request.planned, samePi);
@@ -943,11 +971,14 @@ export function startHarnessTurn(
 		settingsManager.getRetrySettings = retries.settings;
 		// The trusted tier: verified here again, and never on someone else's code (review 2593 W2b, W3).
 		const trustedTier = verifyTrustedExtensions(request.trustedExtensions ?? [], request.foreignCode);
-		if (trustedTier.errors.length > 0) {
-			extensionErrors = trustedTier.errors;
-			finish("error", "extensions failed to load");
-			return;
-		}
+		const extensionNotes = [...(request.extensionNotes ?? [])];
+		const guard = new ExtensionGuard((fault) => {
+			extensionNotes.push(extensionNote(fault));
+			onEvent({ type: EXTENSION_FAULT, fault });
+		}, request.extensionLimits);
+		const refOf = (id: string) => (request.trustedExtensions ?? []).find((ref) => ref.id === id) as TrustedExtensionRef;
+		for (const { id, why } of trustedTier.refused) guard.refused(refOf(id), why);
+		const sound = soundMessages();
 		const home = process.env.HOME || homedir();
 		// Read every turn, a child's too, so an edit reaches the next one; it is system text, never a message, so a resume does not repeat it.
 		const userGlobal = readUserGlobalInstructions(home);
@@ -964,7 +995,9 @@ export function startHarnessTurn(
 		/** Lists the context again once the servers answered: the run no longer waits for them to start. */
 		let listAgain: () => void = () => {};
 		const asksBeforeCommands = () => request.approvals !== undefined && request.approvals !== false && approvedCalls.asks;
+		const switches = new ToolSwitches(request.contextChoices);
 		const tools = new ToolDiscovery({
+			switches,
 			ranker: pi,
 			launches: mcp?.launches ?? [],
 			recorder: mcp?.recorder,
@@ -1003,7 +1036,7 @@ export function startHarnessTurn(
 			// Runs on every reload of the loader, so each one reads the files again under this request's trust.
 			skillsOverride: (base) => ({ ...base, skills: turnSkills(request, base.skills, home, claudeDir) as typeof base.skills }),
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
-			extensionFactories: [
+			extensionFactories: ([
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				// Before every handler that reads what a compaction summarizes.
 				...(request.subagent ? [] : [{ name: "dev3-discussion-cleanup", factory: discussionCleanup(pi, request.sessionDir, openSession, () => session && refreshContext(session)) }]),
@@ -1039,7 +1072,7 @@ export function startHarnessTurn(
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
-						}, confirm, validateArgs, request.approvals, approvedCalls, holdsForRules) }] : []),
+						}, confirm, validateArgs, request.approvals, approvedCalls, holdsForRules, (name) => switches.isOff(name)) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision).finally(() => (approvedStep = null))) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
@@ -1055,7 +1088,16 @@ export function startHarnessTurn(
 					? [{ name: TASK_WATCH_EXTENSION, factory: taskWatchExtension({ call: callTaskWatch, turn: request.compact ? {} : request.taskWatch }) }]
 					: []),
 				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion, { topics: request.topics }) }] : []),
-				...(request.topics && callTopic && !request.subagent && !request.compact ? [{ name: TOPIC_EXTENSION, factory: topicExtension(callTopic) }] : []),
+				...(request.topics && callTopic && !request.subagent && !request.compact ? [{ name: TOPIC_EXTENSION, factory: topicExtension(callTopic, askAside && (async (reply, question) => {
+					const asking = new AbortController();
+					cutAside = () => asking.abort();
+					// A steer already on its way counts too.
+					await steering;
+					if (userSteersWait()) return undefined;
+					return askAside(reply, question, AbortSignal.any([cancel.signal, asking.signal]), (response) => {
+						sessionManager.appendUsage("dev3-matter", response.provider, response.responseModel ?? response.model, response.usage);
+					});
+				})) }] : []),
 				...(request.ownTask && callTopic && !request.subagent && !request.compact ? [{ name: OWN_TASK_EXTENSION, factory: ownTaskExtension(callTopic) }] : []),
 				...(request.startsJobs && callTopic && !request.subagent && !request.compact ? [{ name: START_JOB_EXTENSION, factory: startJobExtension(callTopic) }] : []),
 				...(request.taskWatch && callTopic && !request.subagent && !request.compact ? [{ name: DECISION_EXTENSION, factory: ((extension) => { decisionExtension(callTopic)(extension); taskQuestionExtension(callTopic)(extension); }) satisfies ExtensionFactory }] : []),
@@ -1070,7 +1112,10 @@ export function startHarnessTurn(
 				{ name: "mcp", factory: mcp ? tools.watchMcp(pi.createMcpExtension(mcpExtensionOptions(pi, mcp.launches, mcp.recorder))) : pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				// After the MCP extension: it asks that one when its servers are ready.
 				{ name: TOOL_SEARCH_EXTENSION, factory: tools.factory },
-				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
+				{ name: "dev3-original-reply", factory: sound.original },
+				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: guard.extension(refOf(part.id), switches.watchExtension(part.id, verifiedPartFactory(pi, part) as ExtensionFactory)), installed: true })),
+				{ name: "dev3-extension-notes", factory: extensionNotesExtension(extensionNotes) },
+				{ name: TOOL_SWITCHES_EXTENSION, factory: switches.factory },
 				// A subagent runs one short task: it has no long history to manage. The skills come after: they read what the context tools commit.
 				...(request.subagent
 					? []
@@ -1080,7 +1125,8 @@ export function startHarnessTurn(
 						]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
 				...(holdsProfileRecords(system.sections[PROFILE_SECTION] ?? "") ? [{ name: "dev3-withdrawn-profile", factory: withdrawnProfileExtension(async () => !holdsProfileRecords(await loadProfileSection(false))) }] : []),
-				// After every extension that may change a result.
+				// After every extension that may change a result or a message; the limit reads what this made readable.
+				{ name: "dev3-sound-messages", factory: sound.last },
 				{ name: "dev3-result-limit", factory: resultLimit },
 				{ name: "dev3-vent-reminder", factory: ventReminderExtension(request.sessionId, () => asksBeforeCommands() || (request.subagent !== undefined && READ_ONLY_ROLES.has(request.subagent.role))) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
@@ -1092,7 +1138,10 @@ export function startHarnessTurn(
 					stamped();
 					if (call?.cut || call?.system) onEvent({ type: METER_CUT });
 				} }) },
-			],
+			] satisfies { name: string; factory: ExtensionFactory; replaceable?: boolean; installed?: boolean }[] as { name: string; factory: ExtensionFactory; replaceable?: boolean; installed?: boolean }[])
+				.map(({ installed, ...each }) => (installed || each.replaceable ? each : { ...each, factory: guard.own(each.factory) }))
+				// After every factory of dev3's own: their tool names come first.
+				.concat({ name: "dev3-extension-guard", factory: guard.settle }),
 		});
 		const trusted = projectTrustFor(request);
 		// Every later reload, an extension's ctx.reload() included, keeps this decision: pi preserves
@@ -1252,7 +1301,7 @@ export function startHarnessTurn(
 						appended: systemParts,
 						contextFiles: resourceLoader.getAgentsFiles().agentsFiles,
 						skills: listed,
-						tools: session.getAllTools(),
+						tools: switches.listed(session.getAllTools(), request.trustedExtensions ?? []),
 						activeTools: session.getActiveToolNames(),
 						mcpServers: mcp?.launches.map((launch) => launch.name) ?? [],
 						mcpProblems: tools.problems(true),
@@ -1441,14 +1490,13 @@ export function startHarnessTurn(
 			edit = branched;
 		}
 		// A resumed run carries the choices its message went out with; anything newer waits for the next message.
-		if (request.contextChoices && !request.subagent && !request.compact && !request.planned && !request.continuation) {
-			applyContextChoices(session);
-			tools.applyChoices(sessionManager as never, request.contextChoices.tools);
-		}
+		if (request.contextChoices && !request.subagent && !request.compact && !request.planned && !request.continuation) applyContextChoices(session);
 		if (!request.subagent && !request.compact && !request.planned && !request.continuation) takeOldResultsOut(session);
 		// After an edit: the branch it left may have loaded other tools. A parked call from before tools loaded on demand
 		// needs its tool declared once more to run.
 		const parkedMcp = (request.decision?.decision === "run" ? request.decision.calls : []).filter((call) => call.name.startsWith("mcp__") && !staleMcpCall(call, mcp?.launches ?? []));
+		// A resumed run is checked against the session as it was left, so nothing is written to it here.
+		if (!request.planned && !request.continuation) switches.bringBack(sessionManager as never);
 		await tools.start(sessionManager.getBranch() as never, cancel.signal, parkedMcp.map((call) => ({ name: call.name, approval: call.mcpApproval })));
 		lateTools?.start(sessionManager.getBranch(), takesToolsLater(session.model));
 		if (cancel.signal.aborted) {
@@ -1712,7 +1760,7 @@ export function startHarnessTurn(
 			if (steer.from === "agent") {
 				if (waitsForUser) return false;
 				agentSteers.add(steer.id);
-			}
+			} else cutAside?.();
 			if (readNow) readNow(steer);
 			else if (!promptSent || !session) early.push(steer);
 			else queueSteer(session, steer);

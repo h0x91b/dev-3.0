@@ -1,10 +1,12 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const userProfile = {
 	"contextPanel.part.profile": "Seu perfil",
 	"settings.categoryProfile": "Perfil",
 	"settings.categoryProfileDesc": "O que os agentes sabem sobre você, para explicar no nível certo.",
 	"userProfile.use": "Os agentes usam meu perfil",
 	"userProfile.useDesc": "Os agentes anotam o quanto você conhece cada assunto, principalmente pelas perguntas que você faz, e todos explicam de acordo. O perfil fica neste computador, e os agentes o enviam aos provedores de seus modelos junto com as instruções. Ao desativar, os registros são mantidos.",
-	"userProfile.answerLabels": "Mostrar temas e níveis abaixo das respostas do dev3 Agent",
+	"userProfile.answerLabels": `Mostrar temas e níveis abaixo das respostas do ${OWN_AGENT_NAME}`,
 	"userProfile.answerLabelsDesc": "Abaixo de respostas longas em que o agente cita temas do seu perfil. Você pode mudar o nível ali mesmo.",
 	"userProfile.answer.title": "Seu nível nos temas desta resposta",
 	"userProfile.answer.change": "Mudar nível",
@@ -43,7 +45,7 @@ const userProfile = {
 	"userProfile.guess.removeOf": "Remover {name} do seu perfil",
 	"userProfile.guess.removed": "{name} não está mais no seu perfil, e os agentes não vão adicionar de novo.",
 	"userProfile.topics": "Assuntos",
-	"userProfile.topicsDesc": "Enquanto houver menos de cinco, os agentes avaliam você por quase qualquer mensagem. Cada mudança aparece abaixo da resposta em um chat do dev3 Agent ou em uma notificação. Um nível definido por você fica até você mudar.",
+	"userProfile.topicsDesc": `Enquanto houver menos de cinco, os agentes avaliam você por quase qualquer mensagem. Cada mudança aparece abaixo da resposta em um chat do ${OWN_AGENT_NAME} ou em uma notificação. Um nível definido por você fica até você mudar.`,
 	"userProfile.empty": "Ainda não há nada. Os agentes adicionam assuntos conforme vocês conversam, ou adicione um você mesmo.",
 	"userProfile.topicName": "Nome do assunto",
 	"userProfile.topicPlaceholder": "Por exemplo, bancos de dados",

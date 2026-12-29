@@ -1,3 +1,4 @@
+import type { ChatExtension } from "../chat-extension";
 import type { HarnessImageGenView } from "../image-gen";
 import type { AttentionWords } from "../attention-reasons";
 import type { AnswerLevelEdit, KnowledgeLevel, UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
@@ -6,6 +7,7 @@ import type { AgentLossNotice } from "../agent-loss";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
+import type { ButtonReplyResult } from "../extension-reply";
 import type { HarnessMcpOverview, HarnessMcpPick, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
 import type { RestartChat, QuitWork, RestartWaitState } from "../restart-wait";
@@ -24,7 +26,7 @@ import type { MainAgentOutcome } from "../main-agent";
 import type { DeepLinkNav } from "../deep-link";
 import type { TaskPrRefPreview, TaskPrRefResolution } from "../task-refs";
 import type { GitHubRefPreview } from "../github-refs";
-import type { ReviewComment, ReviewReplyAuthor } from "../review";
+import type { ReviewComment, ReviewReplyAuthor, SentReviewComment } from "../review";
 import type { LiveChange } from "../live-artifact";
 import type { TelemetryProfile } from "../telemetry-profile";
 import type { AttentionEvent } from "../attention-report";
@@ -69,7 +71,7 @@ import type { CustomColumn, Label } from "./labels-columns";
 import type { Space, SpacesFile } from "./spaces";
 import type { BoardFilterState } from "../board-filter-state";
 import type { BoardRef, BoardViewState, NamedViewChange, NamedViewChangeResult } from "../board-view-state";
-import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../extensions";
+import type { ExtensionInspection, ExtensionSource, ExtensionsOverview, InstalledExtension } from "../extensions";
 import type { ExtensionFailureRecord, ExtensionFailureReport, ExtensionFailuresSnapshot } from "../extension-failures";
 import type { Epic, EpicMember, EpicsFile } from "./epics";
 import type { AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, AgentLaunchRequest, LaunchAfterUntil, LaunchVariant, PendingMergeOffer, TaskDialogSubject } from "./agent-launch";
@@ -249,17 +251,17 @@ export type AppRPCSchema = {
 				params: void;
 				response: ExtensionsOverview;
 			};
-			/** Reads and validates a picked folder's manifest without running it. Desktop only. */
+			/** Reads and validates a picked or dropped extension without running it. Desktop only. */
 			inspectExtension: {
-				params: { path: string };
+				params: ExtensionSource;
 				response: ExtensionInspection;
 			};
 			/**
 			 * Copies the extension in and records trust; `consent` is required unless it is already trusted. `codeHash` is
-			 * the inspection's: a folder that changed since is refused. Desktop only.
+			 * the inspection's: a source that changed since is refused. Desktop only.
 			 */
 			installExtension: {
-				params: { path: string; consent: boolean; codeHash: string };
+				params: ExtensionSource & { consent: boolean; codeHash: string };
 				response: InstalledExtension;
 			};
 			/** `codeHash` is the row's, as the consent dialog showed it: a folder that changed since is refused. */
@@ -375,7 +377,7 @@ export type AppRPCSchema = {
 				response: Task;
 			};
 			listDirectory: {
-				params: { path?: string | null; includeFiles?: boolean; showHidden?: boolean };
+				params: { path?: string | null; includeFiles?: boolean; showHidden?: boolean; markExtensions?: boolean };
 				response: FolderListing;
 			};
 			/** One level of the file explorer tree, gated to the task worktree or project checkout. */
@@ -1096,6 +1098,16 @@ export type AppRPCSchema = {
 				params: { projectId: string; taskId: string; change: HarnessContextChange };
 				response: HarnessContextChoicesState;
 			};
+			/** Dismiss on an extension's fault: the notice goes, a paused extension stays paused. */
+			hideHarnessExtensionFault: {
+				params: { projectId: string; taskId: string; extensionId: string };
+				response: void;
+			};
+			/** Try again on an extension's fault: it starts clean in this chat, from the next message on. */
+			clearHarnessExtensionFaults: {
+				params: { projectId: string; taskId: string; extensionId: string };
+				response: void;
+			};
 			/** The consent for one chat: the server loads there from its next message on. Desktop only. */
 			loadHarnessMcpServer: {
 				params: { projectId: string; taskId: string; server: HarnessMcpPick };
@@ -1299,6 +1311,14 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string; draft?: UnsentSend };
 				response: { id: string };
 			};
+			/**
+			 * The user pressed a button that the extension of conversation item `itemId` drew in this chat: its `text` goes to
+			 * the agent as an extension's words, never as the user's. The host checks the extension, the chat and the limits.
+			 */
+			sendHarnessButtonReply: {
+				params: { taskId: string; projectId: string; itemId: string; text: string; sendId?: string };
+				response: ButtonReplyResult;
+			};
 			/** Every message box with unsent text on disk; attachments are named, not included. */
 			listUnsentText: {
 				params: Record<string, never>;
@@ -1370,11 +1390,11 @@ export type AppRPCSchema = {
 			};
 			/**
 			 * Answers the open `ask_user` question `questionId`: its option `option`, taken from the host's record, or the
-			 * user's own `text` (both for a picture and a remark on it), or `picks`, one per item of a decision sheet. The agent reads it at once, at its next step, or in a turn it starts. False when that
+			 * user's own `text` (both for a picture and a remark on it), or `picks`, one per item of a decision sheet, or `earlier`: the one its coordinator never handed over, with `text` beside it. The agent reads it at once, at its next step, or in a turn it starts. False when that
 			 * question no longer waits: never a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[]; sendId?: string; draft?: UnsentSend };
+				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; earlier?: true; picks?: HarnessQuestionPick[]; sendId?: string; draft?: UnsentSend };
 				response: { answered: boolean };
 			};
 			/** Closes the open `ask_user` question `questionId` without answering it. False when it no longer waits. */
@@ -1479,6 +1499,11 @@ export type AppRPCSchema = {
 			findHarnessModel: {
 				params: { taskId: string; projectId: string; src: string };
 				response: { version: string } | null;
+			};
+			/** What a reply's `<extension path>` names, for its install card. Reads only; a remote session gets null. */
+			checkHarnessExtension: {
+				params: { taskId: string; projectId: string; path: string };
+				response: ChatExtension | null;
 			};
 			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
 			readHarnessMessageImage: {
@@ -2411,7 +2436,7 @@ export type AppRPCSchema = {
 				response: Task;
 			};
 			markReviewCommentsSent: {
-				params: { taskId: string; projectId: string; commentIds: string[] };
+				params: { taskId: string; projectId: string; sent: SentReviewComment[] };
 				response: Task;
 			};
 			resolveReviewComment: {
@@ -2714,13 +2739,18 @@ export type AppRPCSchema = {
 			};
 			/**
 			 * Resolved threshold (ms) for the stuck-preparation popover.
-			 * Defaults to {@link STUCK_PREPARATION_FETCH_THRESHOLD_MS} and can be
+			 * Defaults to {@link STUCK_PREPARATION_THRESHOLD_MS} and can be
 			 * overridden by setting `DEV3_STUCK_PREP_THRESHOLD_SEC` when launching
 			 * the app. Read once by the renderer on startup.
 			 */
 			getStuckPreparationThresholdMs: {
 				params: void;
 				response: { ms: number };
+			};
+			/** Whether macOS lets this dev3 process read protected files. False also when it cannot tell. */
+			hasFullDiskAccess: {
+				params: void;
+				response: { granted: boolean };
 			};
 			getAvailableApps: {
 				params: void;
