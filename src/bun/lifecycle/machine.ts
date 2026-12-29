@@ -565,6 +565,8 @@ function goOnTransition(state: LifecycleState, pending: PendingStart): Transitio
 		next: { ...state, runtime },
 		effects: [
 			effect({ type: "claimCutOffStart", runtime, pending }, "abort"),
+			// After the claim, so a refusal ends this run like any failed start.
+			...(TERMINAL_STATUSES.has(pending.origin.status) ? [effect({ type: "refuseMovedAgent" }, "abort", failed)] : []),
 			effect({ type: "push", message: "taskUpdated", view: "current" }),
 			effect({ type: "releasePorts" }),
 			effect({

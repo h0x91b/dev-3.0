@@ -6687,8 +6687,17 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 		expect(result.status).toBe("in-progress");
 		expect(result.customColumnId).toBe("col-aaa");
 	});
+});
 
-	it("refuses to reopen a completed task, changing nothing, while its agent still runs in another tmux session", async () => {
+describe("reopening a completed task whose agent pane was moved to another tmux session", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockSpawn.mockReturnValue({ stderr: new Response(""), stdout: new Response(""), exited: Promise.resolve(0) });
+		vi.mocked(git.createWorktree).mockReset().mockResolvedValue({ worktreePath: "/tmp/new-wt", branchName: "dev3/resumed" } as any);
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first" } as any);
+	});
+
+	it("is refused, changing nothing, until that pane is closed", async () => {
 		const project = makeProject();
 		const extra = { agentCmd: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "s-extra", paneId: "%7", main: false };
 		const task = makeTask({ status: "completed", worktreePath: null, branchName: null, sessionState: { panes: [{ ...extra, sessionId: "s-main", paneId: "%6", main: true }, extra] } });
@@ -6702,6 +6711,9 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 			expect(git.createWorktree).not.toHaveBeenCalled();
 			expect(pty.createSession).not.toHaveBeenCalled();
 			expect(killed).not.toHaveBeenCalled();
+			// The agent-request dialog saves its picks before the move: refused before that too.
+			await expect(launchTaskWithAgentChoice({ taskId: task.id, projectId: project.id, targetStatus: "in-progress", choice: { variants: [{ agentId: "agent-1", configId: "cfg-1" }], priority: "P0" } })).rejects.toThrow(/another tmux session/);
+			expect(data.setTaskPriority).not.toHaveBeenCalled();
 			expect(await data.getTask(project, task.id)).toEqual(task);
 
 			// The user closed that pane: the same reopen goes through.

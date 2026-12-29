@@ -27,7 +27,7 @@ A reopen follows the same rule as a resume: an extra it does not restore is drop
 - Entries that went stale before this change are dropped at the next kill, hibernate or completion. A crash before that restores them once more.
 - If every pane of the session is gone at once, a crash and a close look the same, so every entry is kept.
 - A completed task has no terminal left to compare with, so its old entries come back once on a reopen. No stored data is migrated.
-- An agent pane moved to another tmux session outlives a hibernate or a completion, as before. A resume, wake, restart or reopen refuses while it runs, so its conversation is not opened twice. A reopen checks before its first write and before the worktree, because a failed preparation removes the folder.
+- An agent pane moved to another tmux session outlives a hibernate or a completion, as before. A resume, wake, restart or reopen refuses while it runs, so its conversation is not opened twice. A reopen checks before its first write and before the worktree, because a failed preparation removes the folder; one cut off by the end of dev3 checks again when it goes on. A moved pane whose agent ended and left an idle shell does not refuse.
 - An extra whose CLI never reports a conversation id (OpenCode V1) is not restored on resume.
 
 ## Alternatives considered

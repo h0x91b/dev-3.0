@@ -42,6 +42,7 @@ import {
 	readTaskTerminalBackendState,
 	switchTaskTerminalBackend,
 } from "../task-terminal-backend-switch";
+import { assertNoMovedAgentPane } from "./tmux-pty";
 import {
 	readNewTaskTerminalBackendPreference,
 	writeNewTaskTerminalBackendPreference,
@@ -527,6 +528,8 @@ async function launchOnAccounts(
 	const first = variants[0];
 	const { agentId, configId, accountId, bedrockProfile } = first;
 	const effort = dev3Choice(first);
+	// The lifecycle refuses this reopen too, but only after the picks below are saved.
+	if (TERMINAL_STATUSES.includes(stored.status)) await assertNoMovedAgentPane(stored);
 	rememberVariantBedrockProfile(params.projectId, variants);
 
 	// Priority lands before the move so the card never appears in the wrong sort

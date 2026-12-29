@@ -23,7 +23,7 @@ import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { openTaskPaneInNamedWindow } from "../../task-aux-panes";
 import { nativeTaskPaneCommandsStrict, nativeTaskPanesAlive, stopNativeTaskPanes } from "../../native-task-panes";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
-import { agentPaneLiveness, taskLeftWithIdleShells, taskMainAgentLiveness } from "../../scheduled-message-author";
+import { agentPaneLiveness, isIdleShellPane, taskLeftWithIdleShells, taskMainAgentLiveness } from "../../scheduled-message-author";
 import { NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
 import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
@@ -869,7 +869,7 @@ export async function assertNoMovedAgentPane(task: Task): Promise<void> {
 	const recorded = new Set((task.sessionState?.panes ?? []).flatMap((pane) => (pane.paneId && !pane.parked && !pane.columnAgent ? [pane.paneId] : [])));
 	if (!recorded.size) return;
 	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
-	let rows: Array<{ paneId: string; sessionName: string; startCommand: string }>;
+	let rows: Array<{ paneId: string; panePid: number; sessionName: string; startCommand: string }>;
 	try {
 		rows = await tmux.listPanes(PANE_SESSION_COMMAND_FORMAT, { scope: "server", socket });
 	} catch (err) {
@@ -878,7 +878,10 @@ export async function assertNoMovedAgentPane(task: Task): Promise<void> {
 	}
 	const own = new Set(rows.flatMap((row) => (row.sessionName === taskSessionName(task.id) ? [row.paneId] : [])));
 	const agentScripts = ["run.", "cmd.", "spawn-", "resume-pane-", "bughunt-"].map((kind) => dev3TaskTempPath(task.id, kind));
-	if (rows.some((row) => recorded.has(row.paneId) && !own.has(row.paneId) && agentScripts.some((script) => row.startCommand.includes(script)))) {
+	for (const row of rows) {
+		if (!recorded.has(row.paneId) || own.has(row.paneId) || !agentScripts.some((script) => row.startCommand.includes(script))) continue;
+		// The agent ended and left its shell: nothing runs twice.
+		if (await isIdleShellPane(row.panePid)) continue;
 		throw new Error("Cannot start this task's agents: one of them still runs in another tmux session. Close its pane or move it back first. Nothing was stopped.");
 	}
 }

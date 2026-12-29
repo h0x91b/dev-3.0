@@ -497,6 +497,11 @@ export async function taskLeftWithIdleShells(task: Task): Promise<boolean> {
 	return roots.length > 0 && roots.every((pid) => isIdleShell(table, pid));
 }
 
+/** Whether the pane with this root process is an idle shell. A failed process listing says no. */
+export async function isIdleShellPane(rootPid: number): Promise<boolean> {
+	return isIdleShell(await processTable(), rootPid);
+}
+
 /** A bare shell running nothing but what a prompt keeps in the background: its own workers and gitstatusd. */
 function isIdleShell(table: ProcessTable, pid: number, depth = 0): boolean {
 	return depth < MAX_WRAPPER_DEPTH && isHandedOverShell(table, pid) && (table.childrenOf.get(pid) ?? []).every((child) =>

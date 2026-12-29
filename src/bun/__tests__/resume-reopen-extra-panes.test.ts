@@ -80,7 +80,7 @@ vi.mock("../task-aux-panes", () => ({ openTaskPaneInNamedWindow: vi.fn(async () 
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
 vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), nativeTaskPanesAlive: vi.fn(), stopNativeTaskPanes: vi.fn() }));
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
-vi.mock("../scheduled-message-author", () => ({ agentPaneLiveness: vi.fn(), taskMainAgentLiveness: vi.fn(), taskLeftWithIdleShells: vi.fn(async () => false) }));
+vi.mock("../scheduled-message-author", () => ({ agentPaneLiveness: vi.fn(), isIdleShellPane: vi.fn(async () => false), taskMainAgentLiveness: vi.fn(), taskLeftWithIdleShells: vi.fn(async () => false) }));
 vi.mock("../extra-agent-split", () => ({
 	splitExtraAgentPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
 	giveWindowRoom: vi.fn(async () => restoreWindowSizing),
@@ -125,7 +125,7 @@ import { beginSetupRestore, cancelSetupRestore } from "../rpc-handlers/tmux-pty/
 import { tmux } from "../tmux";
 import { stopOpenCodeServer } from "../opencode-server";
 import { launchTaskPty } from "../rpc-handlers/tmux-pty/task-launch";
-import { agentPaneLiveness, taskMainAgentLiveness } from "../scheduled-message-author";
+import { agentPaneLiveness, isIdleShellPane, taskMainAgentLiveness } from "../scheduled-message-author";
 import { findTaskAcrossProjects } from "../rpc-handlers/tmux-pty/task-state";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
@@ -314,6 +314,9 @@ it("refuses to open a conversation twice while its pane runs in another tmux ses
 	await expect(resumeTaskSession("t1")).rejects.toThrow(/did not list its panes/);
 	expect(launchTaskPty).not.toHaveBeenCalled();
 
+	// Its agent ended and left a bare shell behind: nothing would run twice.
+	vi.mocked(isIdleShellPane).mockResolvedValueOnce(true);
+	await expect(resumeTaskSession("t1")).resolves.toMatchObject({ kind: "resumed" });
 	// In its own session it was never moved; after a tmux server restart the id may be another task's agent or this task's dev server.
 	for (const [session, command] of [["dev3-t1", "bash /tmp/spawn-1.sh"], ["dev3-other", "bash /tmp/dev3-other-spawn-1.sh"], ["dev3-dev-t1", "bash /tmp/dev.sh"]]) {
 		pane2(session, command);

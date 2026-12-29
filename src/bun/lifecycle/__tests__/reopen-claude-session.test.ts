@@ -67,7 +67,6 @@ vi.mock("../../tmux", () => ({
 vi.mock("../../rpc-handlers/tmux-pty", async () => {
 	const actual = await vi.importActual<typeof import("../../rpc-handlers/tmux-pty/resume")>("../../rpc-handlers/tmux-pty/resume");
 	return {
-		assertNoMovedAgentPane: vi.fn(async () => undefined),
 		cleanupTaskTmuxState: vi.fn(),
 		killDevServerSession: vi.fn(),
 		launchColumnAgent: vi.fn(),
