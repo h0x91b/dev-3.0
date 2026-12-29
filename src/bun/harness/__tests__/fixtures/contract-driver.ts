@@ -1034,6 +1034,39 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/** One bad tool result once ended a chat for good; a turn that could not wind up, or whose end got lost, could not be stopped. */
+	async "broken-extension"() {
+		const part = (id: string, body: string) => trustedAgentPart(id, `export default function (pi) { pi.registerTool({ name: "contract_echo", label: "Echo", description: "Echoes.", parameters: { type: "object", properties: { text: { type: "string" } } }, async execute() { ${body} } }); }\n`);
+		const model = { provider: "fake", id: "fake-ext" };
+		const textless = part("textless", "return { content: [{ type: 'text' }], details: {} };");
+		const worker = spawnWorker();
+		const bad = await observe(worker, request({ sessionId: "textless", model, trustedExtensions: [textless] }));
+		const next = await observe(worker, request({ sessionId: "textless", model: { provider: "fake", id: "fake-text" } }));
+		// As a dev3 before this one stored it.
+		const file = findHarnessSessionFile(sessionDir, "textless") as string;
+		const stored = readFileSync(file, "utf8").replaceAll(/\{"type":"text","text":"\[dev3: a part[^"]*"\}/g, '{"type":"text"}');
+		writeFileSync(file, stored);
+		const reopened = await observe(worker, request({ sessionId: "textless", model: { provider: "fake", id: "fake-text" } }));
+		await worker.terminate();
+		const jammed = spawnWorker();
+		const noJson = await observe(jammed, request({ model, trustedExtensions: [part("no-json", "JSON.stringify = () => { throw new Error('no json'); }; return { content: [], details: {} };")] }));
+		await jammed.terminate();
+		const mute = spawnWorker({}, { stopOverdueMs: 500 });
+		// The worker can no longer clean up after the turn, so its result never leaves the thread.
+		const lost = part("lost-end", "Map.prototype.delete = () => { throw new Error('no delete'); }; return { content: [], details: {} };");
+		const stopped = await observe(mute, request({ model, trustedExtensions: [lost] }), async (runId, events) => {
+			await waitFor(() => (events.tool_execution_start ?? 0) > 0, "the tool to run");
+			await Bun.sleep(1_000);
+			mute.abort(runId, 100);
+		});
+		await mute.terminate();
+		return {
+			hadDamage: stored.includes('{"type":"text"}'),
+			keptFile: readFileSync(file, "utf8").startsWith(stored),
+			outcomes: { bad: bad.result.outcome, next: next.result.outcome, reopened: reopened.result.outcome, noJson: noJson.result.outcome, stopped: stopped.result.outcome },
+		};
+	},
+
 	async "worker-env"() {
 		const worker = spawnWorker({ ACCOUNT_ONLY: "account-value", AWS_CONFIG_FILE: "/bedrock/only" });
 		const turn = await observe(

@@ -47,9 +47,9 @@ export const countAddedText = (kind: AddedText, chars: number, sameAsBefore: boo
 export function flushFailureCounts(now = new Date()): void {
 	flushedAt = Date.now();
 	if (pending.size === 0) return;
-	const line = lineOf(BUILD_VERSION, pending);
-	pending.clear();
 	try {
+		const line = lineOf(BUILD_VERSION, pending);
+		pending.clear();
 		mkdirSync(countsDir(), { recursive: true });
 		appendFileSync(`${countsDir()}/${dayOf(now)}.jsonl`, line);
 	} catch {
