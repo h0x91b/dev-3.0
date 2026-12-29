@@ -255,22 +255,26 @@ describe("useTranscriptScroll", () => {
 		expect(view.following()).toBe(true);
 	});
 
-	it("keeps the selected line on the screen when a row above the chat goes while the view is at its end", () => {
+	it.each(["selected at the end", "a little above it"])("keeps the line read on the screen when a row above the chat goes, %s", (place) => {
 		const view = chat();
 		view.resize(36, VIEW - 36);
-		view.select("m138");
+		if (place === "selected at the end") view.select("m138");
+		else {
+			view.wheel(-20);
+			view.flick(-20);
+		}
 		const line = view.line("m138");
 		view.resize(0, VIEW);
 		expect(view.line("m138")).toBe(line);
 	});
 
-	it("follows again when the view grows and the browser puts it at the end", () => {
+	it.each([["and the browser moves it back to the end", 150], ["to exactly the end, with no scroll", 100]])("follows again when the view grows %s", (_, by) => {
 		const view = chat();
 		view.resize(0, VIEW - 150);
 		view.wheel(-100);
 		view.flick(-100);
 		expect(view.following()).toBe(false);
-		view.resize(0, VIEW);
+		view.resize(0, VIEW - 150 + by);
 		expect(view.following()).toBe(true);
 	});
 
