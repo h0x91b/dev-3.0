@@ -95,6 +95,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	const perMessage = useRef<number | null>(null);
 	const landing = useRef<string | null>(null);
 	const resting = useRef<ReturnType<typeof setTimeout> | null>(null);
+	/** Where the view stood on the screen, and its height, when it last changed size. */
+	const frame = useRef<{ top: number; height: number } | null>(null);
 	const touching = useRef(false);
 	const frozen = useRef(false);
 	/** The reader's last scroll input, and until when a pointer on the scroller itself (its scrollbar) speaks for a scroll. */
@@ -320,6 +322,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		const el = scrollRef.current;
 		if (!el) return;
 		const moved = el.scrollTop - settledTop.current;
+		// A view that grew was scrolled back to its end by the browser: the ResizeObserver, next in this frame, sees to it.
+		if (moved < 0 && toEnd(el) <= END_PX && frame.current && el.clientHeight > frame.current.height) return;
 		const { up, at, pressedUntil } = input.current;
 		const fresh = Date.now() - at < INPUT_MS;
 		const pressed = Date.now() < pressedUntil;
@@ -518,8 +522,6 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	}, [leave, resume, selectedText, stay]);
 
 	const observer = useRef<ResizeObserver | null>(null);
-	/** Where the view stood on the screen, and its height, when it last changed size. */
-	const frame = useRef<{ top: number; height: number } | null>(null);
 	const contentRef = useCallback((node: HTMLDivElement | null) => {
 		observer.current?.disconnect();
 		observer.current = null;
@@ -543,7 +545,9 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 			// A row that came or went above took its height from the view: the line read stays where it is on the screen.
 			const pushed = frame.current && Math.abs(shown.height - frame.current.height + top - frame.current.top) < 1 ? top - frame.current.top : 0;
 			frame.current = shown;
-			settle(false, false, pushed);
+			// A taller view near the end is scrolled back by the browser itself: that much of the way is made already.
+			const made = pushed < 0 ? Math.min(-pushed, Math.max(0, settledTop.current - el.scrollTop)) : 0;
+			settle(false, false, pushed + made);
 			if (pushed && !following.current) stirred();
 			// What the reader opened may have put the end far away.
 			if (near.current && !late.current) markNear(el);

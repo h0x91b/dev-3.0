@@ -5,10 +5,14 @@ import { useTranscriptScroll } from "../transcript-scroll";
 
 const VIEW = 400;
 const ROW = 100;
+let resized = () => {};
 
 beforeEach(() => {
 	vi.useFakeTimers();
 	vi.stubGlobal("ResizeObserver", class {
+		constructor(callback: () => void) {
+			resized = callback;
+		}
 		observe() {}
 		disconnect() {}
 	});
@@ -32,16 +36,18 @@ function chat() {
 	const px = (value: string) => Number.parseFloat(value) || 0;
 	const room = () => px(edge.style.height) + px(edge.style.marginBlockStart);
 	let top = 0;
+	/** Where the view stands on the screen; a row above it takes its height from it. */
+	let view = { top: 0, height: VIEW };
 	/** Every position the code wrote; the reader's own scrolling goes around it. */
 	const written: number[] = [];
 	const rows = () => [...stream.children];
 	Object.defineProperties(scroller, {
-		clientHeight: { value: VIEW },
+		clientHeight: { get: () => view.height },
 		scrollHeight: { get: () => room() + stream.offsetHeight },
-		scrollTop: { get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, scroller.scrollHeight - VIEW)); written.push(top); } },
+		scrollTop: { get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, scroller.scrollHeight - view.height)); written.push(top); } },
 	});
 	Object.defineProperty(stream, "offsetHeight", { get: () => rows().length * ROW });
-	scroller.getBoundingClientRect = () => new DOMRect(0, 0, 100, VIEW);
+	scroller.getBoundingClientRect = () => new DOMRect(0, view.top, 100, view.height);
 	const draw = (from: number, to: number) => {
 		stream.replaceChildren(...Array.from({ length: to - from }, (_, index) => {
 			const id = `m${from + index}`;
@@ -50,7 +56,7 @@ function chat() {
 			const row = document.createElement("p");
 			row.setAttribute("data-entry-id", id);
 			row.textContent = id;
-			row.getBoundingClientRect = () => new DOMRect(0, room() + rows().indexOf(row) * ROW - top, 100, ROW);
+			row.getBoundingClientRect = () => new DOMRect(0, view.top + room() + rows().indexOf(row) * ROW - top, 100, ROW);
 			return row;
 		}));
 	};
@@ -85,6 +91,16 @@ function chat() {
 			top += by;
 			hook.result.current.onScroll();
 		}),
+		/** A row this high stands above the view; the browser keeps the position within the content. */
+		rowAbove: (height: number) => {
+			view = { top: height, height: VIEW - height };
+			top = Math.min(top, scroller.scrollHeight - view.height);
+			act(() => {
+				// The browser tells the position it kept before the new size.
+				hook.result.current.onScroll();
+				resized();
+			});
+		},
 		/** The browser moved the view; its scroll event has yet to come. */
 		move: (by: number) => {
 			top += by;
@@ -141,7 +157,7 @@ function chat() {
 		following: () => hook.result.current.isFollowing(),
 		rest: () => act(() => hook.result.current.rest(false)),
 		wheel: (deltaY: number) => act(() => hook.result.current.onWheel({ deltaY } as never)),
-		left: () => scroller.scrollHeight - top - VIEW,
+		left: () => scroller.scrollHeight - top - view.height,
 		latest: () => act(() => hook.result.current.jumpToLatest()),
 		floor: () => px(floor.style.height),
 		line: (id: string) => row(id).getBoundingClientRect().top,
@@ -237,6 +253,15 @@ describe("useTranscriptScroll", () => {
 		view.select(null);
 		expect(view.left()).toBe(0);
 		expect(view.following()).toBe(true);
+	});
+
+	it("keeps the selected line on the screen when a row above the chat goes while the view is at its end", () => {
+		const view = chat();
+		view.rowAbove(36);
+		view.select("m138");
+		const line = view.line("m138");
+		view.rowAbove(0);
+		expect(view.line("m138")).toBe(line);
 	});
 
 	it("stays in place when the selected row is replaced without an event, and follows again from the end", () => {
