@@ -172,12 +172,20 @@ export function openTaskPanel(taskId: string, panelId: string, { activate = true
 
 /**
  * Puts a panel in front without the user asking: a hidden dock or a closed drawer stays shut, and the user's own pick
- * is kept. False when the user is working inside the panel it would cover; nothing changes then.
+ * is kept. False when the user is working inside the panel it would cover: its tab opens behind that one.
  */
 export function bringTaskPanelForward(taskId: string, panelId: string): boolean {
 	const dock = getTaskDock(taskId);
 	if (dock.active === panelId && dock.open.includes(panelId)) return true;
-	if (focusedDockBody() === taskId) return false;
+	if (focusedDockBody() === taskId) {
+		if (!dock.open.includes(panelId)) {
+			// The stored front can be the pinned panel, which has its own column; a new tab must not win over the one on screen.
+			const pinned = getTaskDockPinnedSeat(taskId)?.panelId;
+			const active = resolveActiveTab(taskId, dockedPanelIds(dock).filter((id) => id !== pinned), dock.active);
+			setDock(taskId, { ...dock, open: [...dock.open, panelId], active });
+		}
+		return false;
+	}
 	if (dock.active) frontBefore.set(taskId, dock.active);
 	setDock(taskId, { open: dock.open.includes(panelId) ? dock.open : [...dock.open, panelId], active: panelId, floating: dock.floating.filter((id) => id !== panelId) });
 	return true;
