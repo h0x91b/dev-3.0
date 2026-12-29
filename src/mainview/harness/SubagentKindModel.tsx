@@ -22,7 +22,7 @@ interface SubagentKindModelProps {
 export function SubagentKindModel({ access, choice, onChange, idPrefix, launch, settings }: SubagentKindModelProps) {
 	const t = useT();
 	const role = KIND_ACCESS_ROLE[access];
-	const followed = settings && roleChoice(settings, role)?.choice;
+	const followed = settings && roleChoice(settings, role).choice;
 	const entry = choice && launch.entries.find((each) => each.key === modelKey(choice.model));
 	const model = choice?.modelLabel ?? choice?.model.id ?? "";
 	const problem = !choice || !launch.settled ? null

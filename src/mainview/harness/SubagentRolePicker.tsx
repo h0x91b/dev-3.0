@@ -1,6 +1,6 @@
 import { providerFamily } from "../../shared/harness-accounts";
 import { type HarnessThinkingLevel, isHarnessThinkingLevel } from "../../shared/harness-conversation";
-import type { HarnessSubagentRole, SubagentProvider, SubagentRolePick } from "../../shared/harness-subagent-roles";
+import type { HarnessSubagentRole, SubagentProvider, SubagentRolePick, UsableModel } from "../../shared/harness-subagent-roles";
 import Select from "../components/Select";
 import { useT } from "../i18n";
 import { effortLabelKey } from "./effort-labels";
@@ -27,20 +27,24 @@ interface SubagentRolePickerProps {
 	role: HarnessSubagentRole;
 	/** `modelLabel` names a model no account lists now. */
 	value: (SubagentRolePick & { modelLabel?: string }) | "inherit" | null;
-	/** Without it the role cannot be left to the chat's own settings here. */
+	/** Without it the role cannot be left to what the chat runs on here. */
 	onInherit?: () => void;
 	onChange: (pick: SubagentRolePick | null) => void;
 	idPrefix: string;
 	/** The row that takes the choice back; without it the field starts empty and cannot be emptied again. */
 	none?: string;
+	/** Offers these alone, and says which a key would pay for. */
+	usable?: readonly UsableModel[];
 	/** Names the accounts whose lists say what a model can do. */
 	providers: readonly SubagentProvider[];
 }
 
 /** One role's model and effort. The account is the provider's, chosen elsewhere. */
-export function SubagentRolePicker({ launch, role, value: selection, onChange, onInherit, idPrefix, none, providers }: SubagentRolePickerProps) {
+export function SubagentRolePicker({ launch, role, value: selection, onChange, onInherit, idPrefix, none, usable, providers }: SubagentRolePickerProps) {
 	const t = useT();
-	const able = launch.entries.filter((entry) => canDo(role, entry));
+	const offered = (entry: ModelEntry) => usable?.find((each) => modelKey(each.model) === entry.key);
+	const able = launch.entries.filter((entry) => (usable ? offered(entry) : canDo(role, entry)));
+	const nameOf = (entry: ModelEntry) => (entry.hint && entry.hint !== entry.section ? `${entry.label} · ${entry.hint}` : entry.label);
 	/** The model as the provider's own account runs it, else on a subscription. */
 	const optionOf = (entry: ModelEntry) => {
 		const chosen = providers.find((each) => each.provider === providerFamily(entry.option.provider))?.chosen;
@@ -70,7 +74,7 @@ export function SubagentRolePicker({ launch, role, value: selection, onChange, o
 					options={[
 						...(none ? [{ value: NOBODY, label: none }] : []),
 						...(onInherit ? [{ value: "inherit", label: t("subagentRoles.session") }] : []),
-						...able.map((entry) => ({ value: entry.key, label: entry.hint && entry.hint !== entry.section ? `${entry.label} · ${entry.hint}` : entry.label, section: entry.section })),
+						...able.map((entry) => ({ value: entry.key, label: offered(entry)?.paid ? t("subagentRoles.paidModel", { model: nameOf(entry) }) : nameOf(entry), section: entry.section })),
 						...(value && !picked ? [{ value: key, label: value.modelLabel ?? value.model.id }] : []),
 					]}
 					onChange={pickModel}
@@ -81,7 +85,7 @@ export function SubagentRolePicker({ launch, role, value: selection, onChange, o
 					emptyLabel={t("launch.modelNoMatch")}
 					triggerClassName={`min-h-9 ${TOUCH_TARGET}`}
 				/>
-				{selection === "inherit" && <p className="mt-1 text-xs text-fg-2 text-pretty">{t("subagentRoles.sessionHint")}{role === "vision" && ` ${t("subagentRoles.sessionVision")}`}</p>}
+				{selection === "inherit" && role === "vision" && <p className="mt-1 text-xs text-fg-2 text-pretty">{t("subagentRoles.sessionVision")}</p>}
 			</div>
 			{value && shownLevels.length > 1 && (
 				<div className="min-w-0 flex-1 basis-32">

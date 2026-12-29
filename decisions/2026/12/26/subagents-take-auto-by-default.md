@@ -1,6 +1,6 @@
 # Subagents take Auto by default, and old readings still count
 
-Superseded in part by [subagent-roles-inherit-the-session](../27/subagent-roles-inherit-the-session.md): a role set to inherit skips Auto and keeps to the chat's account.
+Superseded in part by [subagent-roles-inherit-the-session](../27/subagent-roles-inherit-the-session.md): a role with nothing saved keeps to the chat's account. Auto is the default only for a role with a model of its own.
 
 ## Context
 

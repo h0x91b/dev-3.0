@@ -112,8 +112,11 @@ export const harnessSubagentRoleHandlers = {
 		const pick = params.pick === null ? null : params.pick === "inherit" ? "inherit" : parseRolePick(params.pick);
 		if (!isScope(scope) || !isSubagentRole(role) || (params.pick !== null && !pick) || (scope === "chat" && !ids)) throw new Error("Name the role, where to keep it, and a model");
 		try {
-			const before = roleChoice(await settingsOf(ids), role)?.choice;
-			const choice = pick === "inherit" ? pick : pick && await subagentRouting.choiceFrom(pick, role, before === "inherit" ? undefined : before);
+			const settings = await settingsOf(ids);
+			const before = roleChoice(settings, role).choice;
+			// It is the default: only a chat under a model saved for every chat needs the word on disk.
+			const word = scope === "chat" && (settings.shared[role] ?? "inherit") !== "inherit" ? "inherit" as const : null;
+			const choice = pick === "inherit" ? word : pick && await subagentRouting.choiceFrom(pick, role, before === "inherit" ? undefined : before);
 			if (scope === "shared") {
 				await subagentRouting.setSharedRole(role, choice);
 				return { settings: await settingsOf(ids) };
@@ -134,6 +137,13 @@ export const harnessSubagentRoleHandlers = {
 		if (typeof provider !== "string" || !provider || typeof accountId !== "string" || !accountId) throw new Error("Name a provider and an account");
 		return (await subagentRouting.setAccount(provider, accountId)) ?? { settings: await settingsOf(chatIds(params)) };
 	},
+	async forgetHarnessChatKey(params: { provider: string; accountId: string }): Promise<{ settings: SubagentRoleView }> {
+		assertEnabled();
+		const { provider, accountId } = params;
+		if (typeof provider !== "string" || !provider || typeof accountId !== "string" || !accountId) throw new Error("Name a provider and an account");
+		await subagentRouting.forgetChatKey(provider, accountId);
+		return { settings: await settingsOf(null) };
+	},
 	async getHarnessSubagentSetup(params: ChatIds): Promise<SubagentSetupItem[]> {
 		assertEnabled();
 		return subagentRouting.setup((await harnessTask(params)).task.id);
@@ -143,7 +153,7 @@ export const harnessSubagentRoleHandlers = {
 		const { task } = await harnessTask(params);
 		if (!Array.isArray(params.answers) || !isScope(params.scope)) throw new Error("An answer names each role's choice and where to keep it");
 		const answers = params.answers.map((answer): SubagentSetupAnswer => {
-			const pick = answer?.pick === undefined ? undefined : answer.pick === "inherit" ? "inherit" : parseRolePick(answer.pick);
+			const pick = answer?.pick === undefined ? undefined : parseRolePick(answer.pick);
 			const { key, accountId, once } = answer ?? {};
 			if (typeof key !== "string" || pick === null || (accountId !== undefined && (typeof accountId !== "string" || !accountId))) throw new Error("An answer names a model, an account, or neither to cancel");
 			return { key, ...(pick ? { pick } : {}), ...(accountId ? { accountId } : {}), ...(once === true ? { once } : {}) };

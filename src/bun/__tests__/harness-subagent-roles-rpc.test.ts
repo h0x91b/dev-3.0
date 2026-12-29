@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,11 +52,15 @@ afterEach(() => {
 });
 
 describe("who does a subagent role", () => {
-	it("keeps Inherit for each role, for every chat or one, beside the others' choices", async () => {
-		for (const role of ["worker", "scout", "vision"] as const) await rpc.setHarnessSubagentRole({ scope: "shared", role, pick: "inherit" });
-		await rpc.setHarnessSubagentRole({ ...main, scope: "chat", role: "vision", pick: "inherit" });
-		expect(await rpc.setHarnessSubagentRole({ scope: "shared", role: "worker", pick: null })).toMatchObject({ settings: { shared: { scout: "inherit", vision: "inherit" } } });
-		expect(await rpc.getHarnessSubagentRoles(main)).toMatchObject({ shared: { scout: "inherit", vision: "inherit" }, chat: { vision: "inherit" } });
+	it("writes the default to disk only in a chat that sets it over a model saved for every chat", async () => {
+		const inherit = (scope: "shared" | "chat") => rpc.setHarnessSubagentRole({ ...main, scope, role: "worker", pick: "inherit" });
+		await rpc.setHarnessSubagentRole({ scope: "shared", role: "worker", pick });
+		expect(await inherit("chat")).toMatchObject({ settings: { chat: { worker: "inherit" } } });
+		expect(await inherit("shared")).toMatchObject({ settings: { shared: {} } });
+		await rpc.setHarnessSubagentRole({ ...main, scope: "chat", role: "worker", pick });
+		expect(await inherit("chat")).toMatchObject({ settings: { shared: {}, chat: {} } });
+		expect(JSON.parse(readFileSync(join(DEV3_HOME, SUBAGENT_ROLES_FILE), "utf8"))).toEqual({ roles: {} });
+		expect((await data.getTask(project, task.id)).harnessSubagentRoles).toEqual({});
 	});
 
 	describe("with several accounts", () => {

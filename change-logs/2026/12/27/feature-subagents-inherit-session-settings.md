@@ -1,5 +1,5 @@
-Short: Subagents can inherit session settings
+Short: Subagents run on the chat's model
 
-Choose Inherit session settings for Worker, Scout or Vision to run that role on the chat's own account, model and effort. dev3 never moves it to another account, asks before a key pays, and waits when the account is at its limit. If the chat's model cannot read images, Vision does not start and names models you can set instead.
+Worker, Scout and Vision now run on the chat's own account, model and effort unless you choose a model for them, so dev3 no longer asks who does a role before the first subagent. A choice you already saved stays. dev3 still asks before an API key pays, waits when the account is at its limit, and asks once which model Vision uses when the chat's model cannot read images.
 
 Contributed by @fallenfuzz (h0x91b/dev-3.0#3210)

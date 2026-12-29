@@ -54,7 +54,7 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 			state.shared = Object.fromEntries(Object.entries({ ...state.shared, ...change }).filter(([, choice]) => choice)) as SubagentRoleChoices;
 		},
 		chosenAccounts: () => state.chosen,
-		saveAccounts: async (change) => (state.chosen = { ...state.chosen, ...change }),
+		saveAccounts: async (change) => (state.chosen = Object.fromEntries(Object.entries({ ...state.chosen, ...change }).filter(([, kept]) => kept)) as SubagentAccounts),
 		recheckMs: options.recheckMs ?? 5,
 		limits: {
 			out: harnessAccountOut, noteRefused: noteHarnessAccountRefused, release: releaseHarnessAutoReservation,
@@ -88,9 +88,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 beforeEach(() => _resetUsageReadings());
 afterEach(() => _setHarnessAutoDeps({}));
 
-describe("a role inherits the running session", () => {
+describe("a role that runs on what its chat runs on", () => {
 	it("asks before charging Bedrock, then runs Opus 5.6 Medium on the parent's profile only", async () => {
-		const { routing, routed, state, chat } = setup();
+		const { routing, routed, state } = setup();
 		const model = { provider: "amazon-bedrock", id: "us.anthropic.claude-opus-5-6" };
 		const session = { accountId: "west", model, payment: "api", thinkingLevel: "medium" };
 		for (const id of ["east", "west"]) {
@@ -99,11 +99,8 @@ describe("a role inherits the running session", () => {
 		}
 		state.chosen[model.provider] = { accountId: "east", payment: "api", pinned: true };
 		const work = routing.prepare(routed, spawn("1", "scout", { session }));
-		await vi.waitFor(() => expect(routing.setup(routed.id)[0]?.key).toBe("role:scout"));
-		await routing.answer(routed.id, [{ key: "role:scout", pick: "inherit" }], "chat");
 		await vi.waitFor(() => expect(routing.setup(routed.id)[0]?.account?.options.map((o) => o.accountId)).toEqual(["west"]));
 		const [{ key }] = routing.setup(routed.id);
-		expect(chat.choices).toEqual({ scout: "inherit" });
 		await routing.answer(routed.id, [{ key, accountId: "west", once: true }], "chat");
 		const prepared = await work;
 		expect(prepared).toMatchObject({ ok: true, route: { ...session, from: "session" } });
@@ -193,30 +190,80 @@ describe("a role inherits the running session", () => {
 		expect(await routing.named(routed, { role: "scout", effort: "high", session: gpt })).toMatchObject({ ok: true });
 	});
 
-	it("starts no Vision on a model without images, and suggests only what an account can run now", async () => {
-		const made = setup({ shared: { worker: "inherit" } });
-		const { routing, routed, state } = made;
-		const models = (id: string, name: string, provider: string): HarnessModelOption => ({ provider, id, name, images: true });
+	it("is the default, over which a saved model stands, and which one chat can take back", async () => {
+		const { routing, routed, state, chat } = setup({ shared: { scout: claude } });
+		const route = async (role: "worker" | "scout") => {
+			const prepared = await routing.prepare(routed, spawn(role, role, { session: gpt }));
+			return prepared.ok && [prepared.route.accountId, prepared.route.thinkingLevel, prepared.route.from];
+		};
+		expect([await route("worker"), await route("scout")]).toEqual([["gpt", "high", "session"], ["claude", null, "shared"]]);
+		chat.choices = { scout: "inherit" };
+		expect(await route("scout")).toEqual(["gpt", "high", "session"]);
+		expect([state.shared, state.chosen]).toEqual([{ scout: claude }, {}]);
+	});
+
+	it("asks once which model Vision uses when the chat's reads no images, offering what an account can run now", async () => {
+		const made = setup({ chat: { vision: "inherit" } });
+		const { routing, routed, state, chat } = made;
+		const reads = (id: string, name: string, provider: string): HarnessModelOption => ({ provider, id, name, images: true });
 		state.accounts.push(account("spent", "google"), { ...account("out", "xai"), signedIn: false }, account("key", "mistral", "api_key"));
-		Object.assign(state.models, { claude: [opusOption, ...["Sonnet", "Haiku", "Fable"].map((name) => models(name, name, "anthropic"))], spent: [models("s", "Spent", "google")], out: [models("o", "Out", "xai")], key: [models("p", "Pixtral", "mistral")] });
+		Object.assign(state.models, { spent: [reads("s", "Spent", "google")], out: [reads("o", "Out", "xai")], key: [reads("p", "Pixtral", "mistral")] });
 		noteHarnessAccountRefused("spent", "google", Date.now() + HOUR);
-		const problem = { code: "images", model: "Terra", usable: [{ model: "Opus" }, { model: "Pixtral", paid: true }, { model: "Sonnet" }] };
-		const picking = routing.prepare(routed, spawn("1", "vision", { session: gpt }));
-		await asks(made);
-		expect((await routing.answer("chat-a", [{ key: "role:vision", pick: "inherit" }], "shared")).problems).toEqual({ "role:vision": problem });
-		expect(state.shared.vision).toBeUndefined();
-		await routing.answer("chat-a", [{ key: "role:vision" }], "shared");
-		await picking;
-		state.shared = all;
-		const refused = await routing.prepare(routed, spawn("2", "vision", { session: gpt }));
-		expect(refused).toMatchObject({ ok: false, problem });
+		const jobs = ["1", "2"].map((id) => routing.prepare(routed, spawn(id, "vision", { session: gpt })));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ key: "role:vision", jobs: [{ id: "1" }, { id: "2" }] }]));
+		expect(routing.setup("chat-a")[0].images).toEqual({ model: "Terra", usable: [{ model: OPUS, name: "Opus" }, { model: { provider: "mistral", id: "p" }, name: "Pixtral", paid: true }] });
+		// A second click, or a second window, finds nothing left to answer.
+		await Promise.all([routing.answer("chat-a", [{ key: "role:vision", pick: claude }], "shared"), routing.answer("chat-a", [{ key: "role:vision" }], "shared")]);
+		for (const job of jobs) expect(await job).toMatchObject({ ok: true, route: { accountId: "claude", model: OPUS } });
+		expect(await routing.prepare(routed, spawn("3", "vision", { session: gpt }))).toMatchObject({ ok: true, route: { accountId: "claude" } });
+		expect(state.shared.vision).toMatchObject({ model: OPUS });
+		state.shared = {};
+		chat.choices = {};
 		state.models = { gpt: [terraOption] };
-		expect(await routing.prepare(routed, spawn("3", "vision", { session: gpt }))).toMatchObject({ ok: false, problem: { usable: [] } });
-		expect(state.opened).toEqual([]);
+		expect(await routing.prepare(routed, spawn("4", "vision", { session: gpt }))).toMatchObject({ ok: false, problem: { code: "images", none: true } });
+	});
+
+	it("keeps an Always for the chat's key to roles that follow the chat, until it is taken back", async () => {
+		const made = setup({ shared: { scout: { ...gpt, accountId: "unpicked", byProvider: true } } });
+		const { routing, routed, state } = made;
+		state.accounts = [account("gpt", "openai", "api_key"), account("sub", "openai")];
+		state.models.sub = [terraOption];
+		const work = routing.prepare(routed, spawn("1", "worker", { session: KEY }));
+		const { key } = await asks(made);
+		await routing.answer("chat-a", [{ key, accountId: "gpt" }], "shared");
+		expect(await work).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "api" } });
+		expect(await routing.prepare(routed, spawn("2", "worker", { session: KEY }))).toMatchObject({ ok: true, route: { accountId: "gpt" } });
+		expect(await routing.prepare(routed, spawn("3", "scout", { session: KEY }))).toMatchObject({ ok: true, route: { accountId: "sub", payment: "subscription" } });
+		expect((await routing.settings(routed)).chatKeys).toEqual([{ provider: "openai", accountId: "gpt", label: "Account gpt" }]);
+		await routing.forgetChatKey("openai", "gpt");
+		void routing.prepare(routed, spawn("4", "worker", { session: KEY }));
+		expect((await asks(made)).account?.why).toMatchObject({ code: "key", session: true });
+	});
+
+	it.each([
+		["removed", (state: ReturnType<typeof setup>["state"]) => state.accounts.pop()],
+		["signed-out", (state: ReturnType<typeof setup>["state"]) => (state.accounts[1].signedIn = false)],
+		["model", (state: ReturnType<typeof setup>["state"]) => (state.models.gpt = [])],
+	])("ends the wait for a limit when its account is %s", async (code, change) => {
+		const made = setup();
+		noteHarnessAccountRefused("gpt", "openai", Date.now() + HOUR);
+		const work = made.routing.prepare(made.routed, spawn("1", "worker", { session: gpt }));
+		await asks(made);
+		change(made.state);
+		expect(await work).toMatchObject({ ok: false, problem: { code } });
+		expect(made.routing.setup("chat-a")).toEqual([]);
+	});
+
+	it("follows a role changed just before its question would appear", async () => {
+		const made = setup();
+		made.state.accounts[1] = account("gpt", "openai", "api_key");
+		let reads = 0;
+		const routed = { ...made.routed, choices: async () => (reads++ ? { worker: claude } : {}) };
+		expect(await made.routing.prepare(routed, spawn("1", "worker", { session: KEY }))).toMatchObject({ ok: true, route: { accountId: "claude" } });
 	});
 
 	it("says why a job an older dev3 held cannot inherit", async () => {
-		const { routing, routed } = setup({ shared: all });
+		const { routing, routed } = setup();
 		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: false, problem: { code: "no-session" } });
 	});
 });
@@ -334,6 +381,19 @@ describe("Auto", () => {
 	});
 });
 
+describe("a wait for the account the user keeps to", () => {
+	it("says so and offers another once that account is signed out", async () => {
+		const { routing, routed, state, subscriptions } = setup({ shared: { worker: gpt } });
+		subscriptions("mine", "other");
+		await routing.setAccount("openai", "mine");
+		noteHarnessAccountRefused("mine", "openai", Date.now() + HOUR);
+		void routing.prepare(routed, spawn("1", "worker"));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "refused" }, waits: true } }]));
+		state.accounts[0].signedIn = false;
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "signed-out" }, waits: false, options: [{ accountId: "other" }] } }]));
+	});
+});
+
 describe("the accounts Settings offers", () => {
 	it("include a provider's only account when it is paid, which subagents then keep to until Auto is back", async () => {
 		const { routing, routed, state } = setup({ shared: { worker: { accountId: "unpicked", model: BEDROCK, thinkingLevel: null, payment: "api", byProvider: true } } });
@@ -349,23 +409,6 @@ describe("the accounts Settings offers", () => {
 		void routing.prepare(routed, spawn("2", "worker"));
 		await settle();
 		expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "key" } } }]);
-	});
-});
-
-describe("a role nobody was chosen for", () => {
-	it("asks once per role however many subagents wait", async () => {
-		const { routing, routed } = setup();
-		for (const [id, role] of [["1", "worker"], ["2", "worker"], ["3", "worker"], ["4", "scout"], ["5", "scout"]] as const) void routing.prepare(routed, spawn(id, role));
-		await settle();
-		expect(routing.setup("chat-a").map(({ key, jobs }) => [key, jobs.map((job) => job.id)])).toEqual([["role:worker", ["1", "2", "3"]], ["role:scout", ["4", "5"]]]);
-	});
-
-	it("answers a double click once", async () => {
-		const { routing, routed } = setup();
-		const waiting = routing.prepare(routed, spawn("1", "worker"));
-		await settle();
-		await Promise.all([routing.answer("chat-a", [{ key: "role:worker", pick: gpt }], "shared"), routing.answer("chat-a", [{ key: "role:worker" }], "shared")]);
-		expect(await waiting).toMatchObject({ ok: true, route: { accountId: "gpt" } });
 	});
 });
 

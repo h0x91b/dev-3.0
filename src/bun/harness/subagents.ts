@@ -288,14 +288,14 @@ export function restartNotice(handle: string, details: SubagentDetails): string 
 	].join("\n\n");
 }
 
-/** What the parent runs on, for a role that inherits. A model with one level has none to choose, and runs at it anyway. */
+/** What the parent runs on, for a role that follows its chat. A model with one level has none to choose, and runs at it anyway. */
 export function subagentSessionOf({ provider, id }: { provider: string; id: string }, effort: string | undefined, levels: readonly string[], subscription: boolean): SubagentSession {
 	return { model: { provider, id }, thinkingLevel: levels.length > 1 && isHarnessThinkingLevel(effort) ? effort : null, payment: subscription ? "subscription" : "api" };
 }
 
 /** Where a child stands that no account may run by itself, wherever its parent reads of it. */
 const CHOOSING = "waiting for an account, not started";
-const WAITING_RULES = "It is not at work, and dev3 never uses an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If nobody is chosen for its role, it cannot start until the user chooses: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. For any other wait: it may end by itself once an account it may use can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
+const WAITING_RULES = "It is not at work, and dev3 never uses an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If the user must choose a model for it, it cannot start before: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. For any other wait: it may end by itself once an account it may use can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
 
 /** What tells a parent that its child waits for the user. `minutes`: how long it has, the second time. */
 export function subagentWaitsNotice(handle: string, label: string, { why, minutes }: { why?: string; minutes?: number }): string {

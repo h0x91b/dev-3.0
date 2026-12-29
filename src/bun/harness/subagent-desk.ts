@@ -505,7 +505,7 @@ export class SubagentDesk {
 		return { id: child.id, ...(route && !moved ? { route } : {}) };
 	}
 
-	/** Settles who runs the child, asking the user when nobody was chosen, and only then lets it wait for a slot. */
+	/** Settles who runs the child, asking the user where only they can say, and only then lets it wait for a slot. */
 	private async route(child: LiveChild): Promise<void> {
 		const { chat, routes, spawn } = child;
 		const prepared = await routes.prepare(spawn, child.settingUp.signal, (why) => this.onAsks(child, why));
@@ -927,9 +927,10 @@ export class SubagentDesk {
 		child.chat.changed();
 	}
 
-	/** The account Auto took turned away its very first request, so another subscription may do it from the start. */
+	/** Its very first request was turned away. Auto may take another subscription from the start; on its chat's account it waits for a limit to pass. */
 	private refusedAtStart(child: LiveChild, route: SubagentRoute, { outcome, failure }: HarnessTurnResult): boolean {
-		return outcome === "error" && !!route.auto && !child.stop && !child.run && !child.resumed && child.toolCalls === 0 && failure?.phase === "before-reply" && failure.session !== "aws-sso" && ACCOUNT_REFUSALS.has(failure.kind) && !child.refusedBy.includes(route.accountId);
+		const mayTryAgain = !!failure && (route.auto ? ACCOUNT_REFUSALS.has(failure.kind) : route.from === "session" && failure.kind === "usage-limit");
+		return outcome === "error" && mayTryAgain && !child.stop && !child.run && !child.resumed && child.toolCalls === 0 && failure?.phase === "before-reply" && failure.session !== "aws-sso" && !child.refusedBy.includes(route.accountId);
 	}
 
 	private commands(child: LiveChild) {

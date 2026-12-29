@@ -56,8 +56,21 @@ export interface SubagentAccount {
 	payment: RoutePayment;
 	pinned?: true;
 }
-/** By provider family (`providerFamily`): ChatGPT's two keys are one choice. */
+/** By provider family (`providerFamily`): ChatGPT's two keys are one choice. A `chatKeyOf` entry is no choice for the provider. */
 export type SubagentAccounts = Record<string, SubagentAccount>;
+
+/**
+ * Where "always" for a chat's own key is kept, beside the providers' accounts: it covers only roles that follow their
+ * chat. No provider has such a name, so an older dev3 keeps the entry, never acts on it, and asks.
+ */
+export const chatKeyOf = (provider: string, accountId: string): string => `session:${provider}:${accountId}`;
+
+/** A key every chat on it may also spend on the subagents that follow the chat. */
+export interface SubagentChatKey {
+	provider: string;
+	accountId: string;
+	label: string;
+}
 
 export interface SubagentAccountOption {
 	accountId: string;
@@ -75,7 +88,7 @@ export interface SubagentProvider {
 	before?: { accountId: string; label: string };
 }
 
-/** `inherit`: whatever the chat runs on when it calls the subagent. */
+/** `inherit`: whatever the chat runs on when it calls the subagent, as a role with nothing saved does. */
 export type SubagentRoleSelection = SubagentRolePick | "inherit";
 export type StoredRole = SubagentRoleChoice | "inherit";
 export type SubagentRoleChoices = Partial<Record<HarnessSubagentRole, StoredRole>>;
@@ -90,6 +103,8 @@ export interface SubagentRoleSettings {
 export interface SubagentRoleView extends SubagentRoleSettings {
 	/** Only providers with an account to choose. */
 	providers: SubagentProvider[];
+	/** Keys the user let subagents use for good, where they run as their chat does. */
+	chatKeys: SubagentChatKey[];
 }
 
 export type SubagentRoleScope = "shared" | "chat";
@@ -126,9 +141,10 @@ export interface ProblemAccount {
 	provider?: string;
 }
 
-/** A model the user can set instead; `paid`: only an API key would pay for it. */
+/** A model a signed-in account can run now; `paid`: only an API key would pay for it. */
 export interface UsableModel {
-	model: string;
+	model: HarnessModelRef;
+	name: string;
 	paid?: true;
 }
 
@@ -141,8 +157,8 @@ export type RouteProblem =
 	| ({ code: "refused" | "limit"; until?: number | null } & ProblemAccount)
 	| ({ code: "model" | "api-key"; model: string } & ProblemAccount)
 	| ({ code: "effort"; model: string; effort: HarnessThinkingLevel } & ProblemAccount)
-	/** `usable`, for a role that inherits: what the user's accounts can run now and that reads images. */
-	| { code: "images"; model: string; usable?: UsableModel[] }
+	/** `none`: it is the chat's model, and no signed-in account can run one that reads images now. */
+	| { code: "images"; model: string; none?: true }
 	/** It should inherit, and the dev3 that called it did not record the chat's settings. */
 	| { code: "no-session" }
 	| { code: "auto-none" | "auto-no-data" | "auto-excluded"; model: string }
@@ -151,9 +167,9 @@ export type RouteProblem =
 /** Why the user is asked for an account: Auto has none it may take, only a key would pay, or the one they keep to cannot work. `session`: the chat itself pays with that key, whatever else could. */
 export type AccountAsk = RouteProblem | ({ code: "key"; session?: true } & ProblemAccount);
 
-/** Subagents that wait for the user: for who does their role, for a provider's account, or for who replaces a failed one. */
+/** Subagents that wait for the user: for a model that reads images, for an account, or for who replaces a failed one. */
 export interface SubagentSetupItem {
-	/** `role:<role>`, `account:<provider>`, or `attempt:<failed subagent id>`. */
+	/** `role:vision`, `account:<provider>`, `session:<provider>:<account id>:<why>`, or `attempt:<failed subagent id>`. */
 	key: string;
 	role: HarnessSubagentRole;
 	/** A replacement for one of the user's own subagents. */
@@ -162,6 +178,8 @@ export interface SubagentSetupItem {
 	jobs: { id: string; label: string }[];
 	/** A one-time replacement: why the failed subagent's own route cannot be used, and what the picker starts on. */
 	replaces?: { problem: RouteProblem; current: SubagentRolePick | null };
+	/** The chat's `model` reads none: which of the `usable` ones Vision runs on from now on. */
+	images?: { model: string; usable: UsableModel[] };
 	/** Only an account is missing. */
 	account?: SubagentAccountQuestion;
 }
@@ -178,7 +196,7 @@ export interface SubagentAccountQuestion {
 /** One answer of the sheet; with neither a pick nor an account it cancels that item's jobs only. */
 export interface SubagentSetupAnswer {
 	key: string;
-	pick?: SubagentRoleSelection;
+	pick?: SubagentRolePick;
 	/** For an account item. */
 	accountId?: string;
 	/** The account is for these jobs alone and is saved nowhere. */
@@ -256,8 +274,8 @@ export function withRoleChoice(choices: SubagentRoleChoices, role: HarnessSubage
 	return choice ? { ...rest, [role]: choice } : rest;
 }
 
-/** The choice in force for `role` and the layer it comes from; null when the user must be asked. */
-export function roleChoice(settings: SubagentRoleSettings, role: HarnessSubagentRole): { choice: StoredRole; from: SubagentRoleScope } | null {
-	if (settings.chat[role]) return { choice: settings.chat[role], from: "chat" };
-	return settings.shared[role] ? { choice: settings.shared[role], from: "shared" } : null;
+/** The choice in force for `role` and the layer it comes from. With nothing saved it runs on what its chat runs on. */
+export function roleChoice({ shared, chat }: SubagentRoleSettings, role: HarnessSubagentRole): { choice: StoredRole; from: SubagentRoleScope } {
+	const own = chat[role];
+	return own ? { choice: own, from: "chat" } : { choice: shared[role] ?? "inherit", from: "shared" };
 }
