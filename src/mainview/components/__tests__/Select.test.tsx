@@ -241,4 +241,11 @@ it("keeps Enter on the same row when the options change under an open list", asy
 	rerender(list(["b", "c", "x", "d"]));
 	await user.keyboard("{Enter}");
 	expect(onChange).toHaveBeenCalledWith("d");
+	const searched = (values: string[]) => <Select id="moving" value="z" searchable options={values.map((value) => ({ value, label: value }))} onChange={onChange} />;
+	rerender(searched(["m1", "m2", "z"]));
+	await user.click(screen.getByRole("button"));
+	await user.keyboard("m{ArrowDown}");
+	rerender(searched(["m0", "m1", "m2", "z"]));
+	await user.keyboard("{Enter}");
+	expect(onChange).toHaveBeenLastCalledWith("m2");
 });

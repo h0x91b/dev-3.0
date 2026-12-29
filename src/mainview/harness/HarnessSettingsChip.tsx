@@ -19,7 +19,7 @@ import HarnessModelList from "./HarnessModelList";
 import { useHarnessSignIn } from "./use-harness-sign-in";
 import { ACCOUNT_SLOT, HarnessRouteList, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "./HarnessRoutes";
 import type { AccountModelList } from "./model-lists";
-import { accountChoices, acrossRegions, accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, modelsForSignIn, type ModelScope, type ModelEntry, type ModelRoute, onePerRegionModel, quickEntries, regionEntries, sameScope, scopeOf, supersededKeys, unroutedAccounts } from "./model-routes";
+import { accountChoices, accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, modelsForSignIn, type ModelScope, rowAcrossRegions, type ModelEntry, type ModelRoute, onePerRegionModel, quickEntries, regionEntries, sameScope, scopeOf, supersededKeys, unroutedAccounts } from "./model-routes";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { CoordinatorAutonomyMenu, CoordinatorAutonomyRow, useCoordinatorAutonomy } from "./CoordinatorAutonomy";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
@@ -217,7 +217,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	/** Under one account the pick is final. Across all of them only a model that a single one can run is. */
 	const finalRoute = (entry: ModelEntry): ModelRoute | null => {
 		if (scope) return entry.routes.find((route) => route.account.id === scope.accountId) ?? null;
-		const { routes } = acrossRegions(entries, entry);
+		const { routes } = rowAcrossRegions(entries, entry) ?? entry;
 		return routes.length === 1 && !lists.some((list) => list.account.signedIn && list.status === "loading") ? routes[0] : null;
 	};
 	const asks = (entry: ModelEntry) => finalRoute(entry) === null;
@@ -297,10 +297,9 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 		return [...list].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key));
 	};
 	// As the lists stand now; a typed model no list holds keeps the one route it was typed for.
-	const stepRegion = pendingPick && bedrockModelRegion(pendingPick.entry.option);
-	const listedStep = pendingPick && (entries.find((entry) => entry.key === pendingPick.entry.key) ?? null);
-	const stepEntry = listedStep && pendingPick?.from === "model" ? acrossRegions(entries, listedStep) : listedStep;
-	const spansRegions = !!stepEntry && stepEntry !== listedStep;
+	const stepEntry = pendingPick && (pendingPick.from === "model" ? rowAcrossRegions(entries, pendingPick.entry) : (entries.find((entry) => entry.key === pendingPick.entry.key) ?? null));
+	const spansRegions = new Set(stepEntry?.routes.map(({ option }) => bedrockModelRegion(option)?.geo)).size > 1;
+	const stepRegion = pendingPick && bedrockModelRegion((stepEntry ?? pendingPick.entry).option);
 	const typedRoute = pendingPick?.entry.routes.length === 1 && pendingPick.entry.typed ? pendingPick.entry.routes : [];
 	const stepRoutes = inOrder(stepEntry?.routes ?? typedRoute);
 	const lead = models?.find((model) => model.isDefault);
@@ -309,6 +308,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const accountDefault = !choice || !listsDefault || (models?.length && !lead)
 		? null
 		: {
+				inForce: showsCurrent && !choice.model,
 				label: lead ? t("harness.modelDefaultNamed", { model: lead.name || `${lead.provider}/${lead.id}` }) : t("harness.modelDefault"),
 				pick: () => {
 					onDefaultModel();
@@ -407,7 +407,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 					drillIn(
 						backFromRoute,
 						<div data-testid="harness-route-step">
-							<div className="popover-title !whitespace-normal" id={`${panelId}-route`}>{t("harness.routeChoose", { model: spansRegions ? stepEntry.label : stepRegion?.geo ? `${withoutRegionName(pendingPick.entry.label)} · ${bedrockGeoLabel(stepRegion.geo)}` : pendingPick.entry.label })}</div>
+							<div className="popover-title !whitespace-normal" id={`${panelId}-route`}>{t("harness.routeChoose", { model: spansRegions ? withoutRegionName(pendingPick.entry.label) : stepRegion?.geo ? `${withoutRegionName(pendingPick.entry.label)} · ${bedrockGeoLabel(stepRegion.geo)}` : pendingPick.entry.label })}</div>
 							{stepRoutes.length > 0 ? (
 								<HarnessRouteList
 									routes={stepRoutes}

@@ -11,7 +11,7 @@ import HarnessAccountName from "../harness/HarnessAccountName";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ACCOUNT_SLOT, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "../harness/HarnessRoutes";
 import { autoOffered, type LaunchProblem } from "../harness/launch-routes";
-import { accountChoices, accountOrdinal, type ModelEntry, type ModelRoute, type ModelScope, sameScope, unroutedAccounts, servesModels, usableRoutes } from "../harness/model-routes";
+import { accountChoices, accountOrdinal, type ModelEntry, type ModelRoute, type ModelScope, rowAcrossRegions, sameScope, unroutedAccounts, servesModels, usableRoutes } from "../harness/model-routes";
 import { type Dev3Launch, dev3LaunchProblem } from "../harness/use-dev3-launch";
 import { useAgentRateLimitsReport } from "../hooks/useAgentRateLimitsReport";
 import { useDialogPanelPosition } from "../utils/useDialogPanelPosition";
@@ -164,7 +164,7 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 					forDefault={forDefault}
 					onClose={close}
 					// A favorite left the account open: only the ones that run its model can answer.
-					asked={asking ?? (current.stored === UNPICKED_ACCOUNT_ID && entry && usableRoutes(entry).length > 0 ? entry : null)}
+					asked={asking ?? (current.stored === UNPICKED_ACCOUNT_ID && entry && usableRoutes(entry).length > 0 ? rowAcrossRegions(launch.entries, entry) : null)}
 					onAnswer={(picked) => {
 						close();
 						onAnswer(picked);
@@ -200,6 +200,7 @@ function AutoIdentity() {
 interface RowProps {
 	checked: boolean;
 	focusable: boolean;
+	autoFocus?: boolean;
 	onPick: () => void;
 	/** Whose it is, on the line of the radio mark. */
 	identity: ReactNode;
@@ -207,14 +208,14 @@ interface RowProps {
 	testId: string;
 }
 
-function AccountRow({ checked, focusable, onPick, identity, children, testId }: RowProps) {
+function AccountRow({ checked, focusable, autoFocus = focusable, onPick, identity, children, testId }: RowProps) {
 	return (
 		<button
 			type="button"
 			role="radio"
 			aria-checked={checked}
 			tabIndex={focusable ? 0 : -1}
-			data-overlay-autofocus={focusable ? "" : undefined}
+			data-overlay-autofocus={autoFocus ? "" : undefined}
 			data-testid={testId}
 			onClick={onPick}
 			className={`${ACCOUNT_CARD_CLASS} w-full py-1.5 text-start text-xs outline-none transition-colors hover:bg-overlay-hover focus-visible:bg-overlay-hover focus-visible:!-outline-offset-2 max-sm:min-h-[44px] ${checked ? "!border-accent/60 !bg-accent/10" : ""}`}
@@ -275,7 +276,8 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 			onClick={(e) => e.stopPropagation()}
 		>
 			<div className="shrink-0 border-b border-edge px-3 pb-2 pt-2.5">
-				<h3 id={titleId} className="text-sm font-semibold text-fg">{asked ? t("harness.routeChoose", { model: asked.label }) : t(forDefault ? "launch.accountActiveTitle" : "launch.accountForLaunchTitle")}</h3>
+				{/* An Enter still held down from the model row must not answer the question. */}
+				<h3 id={titleId} tabIndex={asked ? -1 : undefined} data-overlay-autofocus={asked ? "" : undefined} className="text-sm font-semibold text-fg outline-none">{asked ? t("harness.routeChoose", { model: asked.label }) : t(forDefault ? "launch.accountActiveTitle" : "launch.accountForLaunchTitle")}</h3>
 				<p className="mt-0.5 text-xs leading-snug text-fg-3 text-pretty">{t(forDefault ? "launch.dev3AccountDefaultSubtitle" : "launch.dev3AccountForLaunchSubtitle")}</p>
 			</div>
 			<div className="min-h-0 max-h-[min(28rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
@@ -306,6 +308,7 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 								testId="dev3-account-row"
 								checked={false}
 								focusable={index === 0}
+								autoFocus={false}
 								identity={<HarnessAccountIdentity account={account} signIns={signIn ? [signIn] : []} provider={option.provider} ordinal={accountOrdinal(accounts, account, option.provider)} />}
 								onPick={() => onAnswer(route)}
 							>

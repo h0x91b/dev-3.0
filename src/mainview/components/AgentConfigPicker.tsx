@@ -18,7 +18,7 @@ import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn,
 import { useAutoPreviews } from "../harness/auto-previews";
 import { effortLabelKey } from "../harness/effort-labels";
 import { autoModel, autoOffered, launchPick } from "../harness/launch-routes";
-import { acrossRegions, modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, onlyOnApiKey, regionEntries, sameScope, usableRoutes } from "../harness/model-routes";
+import { modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, onlyOnApiKey, regionEntries, rowAcrossRegions, sameScope, usableRoutes } from "../harness/model-routes";
 import { launchModelOf, useDev3Launch } from "../harness/use-dev3-launch";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
@@ -352,15 +352,14 @@ function AgentConfigPicker({
 	/** The Model field lists every account's models, from "All accounts" until it closes. */
 	const [browsingAll, setBrowsingAll] = useState(false);
 	const [modelListOpens, setModelListOpens] = useState(0);
-	/** Picked there, and more than one account can run it. */
 	const closeAsk = useCallback(() => setAsking(null), []);
+	/** Picked there, and more than one account can run it. */
 	const [asking, setAsking] = useState<{ entry: ModelEntry; presetId: string } | null>(null);
 	/** As the accounts stand now: one that answers late joins the question, one that is gone leaves it. */
 	const askedEntry = useMemo((): ModelEntry | null => {
 		if (!asking) return null;
-		const entry = launch.entries.find((candidate) => candidate.key === asking.entry.key);
 		// With nobody left, or all being read again, it stays the same question without an answer.
-		return entry ? acrossRegions(launch.entries, entry) : { ...asking.entry, routes: [] };
+		return rowAcrossRegions(launch.entries, asking.entry) ?? { ...asking.entry, routes: [] };
 	}, [asking, launch.entries]);
 	const modelRegions = isDev3 ? regionEntries(picksAccount ? launch.ownEntries : launch.entries, launch.entry) : [];
 	// dev3 favorites are listed under any agent, and name an account by its id.
@@ -671,6 +670,8 @@ function AgentConfigPicker({
 		// Its own account again changes nothing, unless the model does not run there as it stands.
 		const stands = sameScope(scope, launch.scope) && (!!launch.route || !launch.ownModels);
 		if (!stands) runOn(scope.accountId, dev3Preset, modelUnder(launch.lists, scope, launch.model));
+		// Shown only as the fallback until now: picked, it stays when that changes.
+		else if (accountId !== scope.accountId) (onAccountChange ?? onDefaultAccountChange)?.(scope.accountId);
 		openModels();
 	}
 	function pickAuto() {
@@ -716,7 +717,7 @@ function AgentConfigPicker({
 		const entry = model && launch.entries.find((candidate) => candidate.key === modelKey(model));
 		if (picksAccount && entry && nextId && (browsingAll || (!launch.scope && !isAutoAccountId(accountId)))) {
 			const presetId = parseLiveModelConfigId(nextId)?.presetId ?? nextId;
-			const routes = usableRoutes(acrossRegions(launch.entries, entry));
+			const routes = usableRoutes(rowAcrossRegions(launch.entries, entry) ?? entry);
 			if (routes.length === 1 && launch.settled) answerWith(routes[0], presetId);
 			else setAsking({ entry, presetId });
 		} else if (model && nextId && !picksAccount) applyDev3Model(parseLiveModelConfigId(nextId)?.presetId ?? nextId, model, agentId);

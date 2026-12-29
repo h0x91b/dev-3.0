@@ -32,7 +32,7 @@ interface HarnessModelListProps {
 	/** The chat's model; null while it runs its account's default. */
 	currentKey: string | null;
 	/** "Account default" of the chat's account; absent when it has none. */
-	accountDefault: { label: string; pick: () => void } | null;
+	accountDefault: { label: string; inForce: boolean; pick: () => void } | null;
 	asks: (entry: ModelEntry) => boolean;
 	/** Models of several accounts are listed: each that only an API key runs says so. */
 	marksApiKey: boolean;
@@ -59,7 +59,7 @@ function HarnessModelList({ entries, currentKey, accountDefault, asks, marksApiK
 	useEffect(() => overlayKit().scheduleReposition(), [entries, query]);
 
 	const listed: Row[] = [
-		...(accountDefault ? [{ key: "", label: accountDefault.label, refs: [], checked: currentKey === null, asks: false, pick: accountDefault.pick }] : []),
+		...(accountDefault ? [{ key: "", label: accountDefault.label, refs: [], checked: accountDefault.inForce, asks: false, pick: accountDefault.pick }] : []),
 		...entries.map((entry) => ({
 			key: entry.key,
 			label: entry.label,

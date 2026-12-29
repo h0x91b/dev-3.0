@@ -473,7 +473,7 @@ function Select({
 		seeding.current = false;
 	}, [open]);
 
-	function openList(index = selectedIndex === -1 ? 0 : selectedIndex) {
+	function openList(index = Math.max(unfilteredSelectedIndex, 0)) {
 		setQuery("");
 		setTyped(false);
 		setActiveIndex(index);
@@ -496,16 +496,20 @@ function Select({
 	// Value and options may still be on their way when the list opens: Enter must take the row that was highlighted, never its neighbour.
 	const rowKeys = rowOptions.map((o) => o.value).join("\n");
 	const seenValue = useRef(value);
+	const seenQuery = useRef(query);
 	useEffect(() => {
 		const moved = seenValue.current !== value;
+		const typing = seenQuery.current !== query;
 		seenValue.current = value;
-		if (!open || trimmed) return;
-		const kept = moved ? -1 : rowOptions.findIndex((o) => o.value === highlighted.current);
-		const next = kept >= 0 ? kept : selectedIndex;
+		seenQuery.current = query;
+		// Typing places the highlight itself, and a list that highlights nothing keeps to that.
+		if (!open || typing || (activeIndex < 0 && !moved && !trimmed)) return;
+		const kept = moved && !trimmed ? -1 : rowOptions.findIndex((o) => o.value === highlighted.current);
+		const next = kept >= 0 ? kept : trimmed ? typingActiveIndex(query) : selectedIndex;
 		setActiveIndex(next);
 		highlighted.current = rowOptions[next]?.value;
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- only when the value or the rows change under an open list
-	}, [value, rowKeys]);
+	}, [value, rowKeys, query]);
 	const wasOpen = useRef(false);
 	useEffect(() => {
 		if (wasOpen.current && !open) onClose?.();

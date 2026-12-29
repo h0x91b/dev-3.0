@@ -67,7 +67,8 @@ export function scopeOf(account: HarnessComposerAccount, provider: string | unde
 export function modelUnder(lists: readonly AccountModelList[], scope: ModelScope, model: HarnessModelRef | null): HarnessModelOption | null {
 	// As its own account, so a list that could not be confirmed still counts.
 	const listed = modelEntries(modelsForSignIn(lists, scope), { accountId: scope.accountId, model: null }).map(({ option }) => option);
-	const same = model && (listed.find((option) => modelKey(option) === modelKey(model)) ?? bedrockTwin({ id: bedrockModelRegion(model)?.base ?? model.id }, listed));
+	const bare = model && (bedrockModelRegion(model)?.base ?? model.id);
+	const same = model && bare && (listed.find((option) => modelKey(option) === modelKey(model)) ?? bedrockTwin({ id: bare }, listed) ?? (bare !== model.id ? listed.find(({ id }) => id === bare) : undefined));
 	if (same) return same;
 	const lead = listed.find((option) => option.isDefault);
 	if (lead) return lead;
@@ -166,12 +167,18 @@ export function regionEntries(entries: readonly ModelEntry[], entry: ModelEntry 
 	return same.length > 1 ? same : [];
 }
 
-/** A Bedrock row stands for its model in every region: with it come the accounts that list the model for another region only. */
-export function acrossRegions(entries: readonly ModelEntry[], entry: ModelEntry): ModelEntry {
+/**
+ * A picked row as the lists stand now, null when none has its model any more. A Bedrock row stands for the model in every
+ * region: with it come the accounts that list it for another region only, even once the row's own region is gone.
+ */
+export function rowAcrossRegions(entries: readonly ModelEntry[], row: ModelEntry): ModelEntry | null {
+	const base = bedrockModelRegion(row.option)?.base;
+	const entry = entries.find(({ key }) => key === row.key) ?? (base ? entries.find(({ option }) => bedrockModelRegion(option)?.base === base) : undefined);
+	if (!entry) return null;
 	const routes = [...entry.routes];
 	for (const region of regionEntries(entries, entry)) {
-		const accounts = new Set(routes.map(({ account }) => account.id));
-		routes.push(...region.entry.routes.filter(({ account }) => !accounts.has(account.id)));
+		const accounts = new Set(routes.filter(({ option }) => !option.unlisted).map(({ account }) => account.id));
+		routes.push(...region.entry.routes.filter(({ key, account }) => !accounts.has(account.id) && !routes.some((route) => route.key === key)));
 	}
 	return routes.length > entry.routes.length ? { ...entry, label: withoutRegionName(entry.label), routes } : entry;
 }

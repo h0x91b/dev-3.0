@@ -105,8 +105,12 @@ describe("Dev3AccountField", () => {
 
 	it("opens the picked account's models on the one it will run, so Enter keeps it", async () => {
 		const user = userEvent.setup();
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => accountId === "codex" ? [{ provider: "openai-codex", id: "gpt-7", name: "GPT-7" }, ...models.codex] : models[accountId]);
 		render(<Launch start={start({ accountId: "claude" })} />);
 		await settled();
+		// An earlier search leaves its text behind.
+		await user.click(screen.getByLabelText("Model"));
+		await user.keyboard("opus{Enter}");
 		await user.click(within(await openPanel(user)).getByText("other@example.test", { exact: false }));
 		expect(await screen.findByRole("option", { selected: true })).toHaveTextContent("GPT-6.2");
 		await user.keyboard("{Enter}");
@@ -119,7 +123,9 @@ describe("Dev3AccountField", () => {
 		await settled();
 		const browseAll = async () => user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
 		await browseAll();
-		await user.click(await screen.findByRole("option", { name: /GPT-6\.2/ }));
+		await screen.findByRole("option", { name: /GPT-6\.2/ });
+		// Still held down when the question opens, Enter must not answer it.
+		await user.keyboard("gpt{Enter>4/}");
 		expect(await screen.findByRole("dialog", { name: /Choose an account for GPT-6\.2/ })).toBeInTheDocument();
 		await user.keyboard("{Escape}");
 		expect(variant).toEqual(start({ accountId: "claude", harnessThinkingLevel: null }));
@@ -153,15 +159,20 @@ describe("Dev3AccountField", () => {
 	it("asks which account when each has the Bedrock model in another region", async () => {
 		const user = userEvent.setup();
 		const aws = (id: string, createdAt: number) => ({ id, label: id, createdAt, signIns: [signIn("amazon-bedrock", "api_key")] });
-		serveAccounts([codex, aws("one", 5), aws("two", 6)], "codex");
+		const three = [aws("two", 6), aws("three", 7)];
+		serveAccounts([codex, aws("one", 5), ...three], "codex");
 		const opusIn = (geo: string) => [{ ...OPUS, provider: "amazon-bedrock", id: `${geo}.anthropic.claude-opus-5-6` }];
-		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => accountId === "one" ? opusIn("us") : accountId === "two" ? opusIn("eu") : models.codex);
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => accountId === "one" ? opusIn("us") : accountId === "codex" ? models.codex : opusIn("eu"));
 		render(<Launch start={start({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" })} />);
-		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(3));
+		await settled();
 		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
 		await user.click(await screen.findByRole("option", { name: /Opus/ }));
 		expect(variant.accountId).toBe("codex");
-		await user.click((await screen.findAllByTestId("dev3-account-row"))[1]);
+		expect(await screen.findAllByTestId("dev3-account-row")).toHaveLength(3);
+		serveAccounts([codex, ...three], "codex");
+		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
+		await waitFor(() => expect(screen.getAllByTestId("dev3-account-row")).toHaveLength(2));
+		await user.click(screen.getAllByTestId("dev3-account-row")[0]);
 		expect(variant).toMatchObject({ accountId: "two", configId: "dev3-ask-changes|model=amazon-bedrock/eu.anthropic.claude-opus-5-6" });
 	});
 
@@ -259,5 +270,15 @@ describe("the account saved for new launches", () => {
 		await user.click(within(await openPanel(user)).getByText("other@example.test", { exact: false }));
 		expect(saved).toHaveBeenCalledWith("codex");
 		expect(variant.configId).toBe("dev3-ask-changes|model=openai-codex/gpt-6.2");
+	});
+
+	it("saves the account shown only as the fallback once it is picked, and leaves the model", async () => {
+		const user = userEvent.setup();
+		serveAccounts([claude, codex], "claude");
+		render(<Settings start={start()} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(2));
+		await user.click(within(await openPanel(user)).getByText("second@example.test", { exact: false }));
+		expect(saved).toHaveBeenCalledWith("claude");
+		expect(variant.configId).toBe(opusConfig);
 	});
 });

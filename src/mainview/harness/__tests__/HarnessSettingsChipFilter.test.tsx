@@ -117,3 +117,13 @@ it("moves to the only account that has the chat's model when its own list lacks 
 	await user.click(screen.getByRole("option", { selected: true }));
 	expect(saved).toEqual(["Other\namazon-bedrock/global.anthropic.claude-opus-5"]);
 });
+
+it("goes back to the account's default from another of its sign-ins", async () => {
+	const signIns = [{ provider, type: "api_key" as const }, { provider: "openai", type: "oauth" as const }];
+	const paris = list("Paris", "eu");
+	const { user, filter, saved } = await open({ ...paris, account: { ...paris.account, signIns }, models: [model("eu"), { provider: "openai", id: "gpt-6.2", name: "GPT-6.2", isDefault: true }] });
+	await filter();
+	await user.click(screen.getAllByRole("button", { name: /Paris/ })[1]);
+	await user.click(screen.getByRole("option", { name: /Account default/ }));
+	expect(saved).toEqual(["default"]);
+});
