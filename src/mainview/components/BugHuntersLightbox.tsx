@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { withoutDev3Agent } from "../../shared/dev3-agent";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import { api } from "../rpc";
@@ -68,7 +68,9 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 		}).catch(() => {});
 	}, []);
 
-	const trapRef = useFocusTrap<HTMLDivElement>();
+	// After a launch the next keys belong to the terminal, not to the button that opened this.
+	const spawnedRef = useRef(false);
+	const trapRef = useFocusTrap<HTMLDivElement>({ shouldRestoreFocus: () => !spawnedRef.current });
 	// A held Enter from the gesture that opened this must not launch agents.
 	useDialogKeyboardGuard(trapRef);
 	useEscapeKey(onClose);
@@ -113,6 +115,7 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 			for (let i = 0; i < result.spawned; i++) {
 				trackAgentLaunched(agents, agentId, configId);
 			}
+			spawnedRef.current = true;
 			onClose();
 		} catch (err) {
 			setError(String(err));

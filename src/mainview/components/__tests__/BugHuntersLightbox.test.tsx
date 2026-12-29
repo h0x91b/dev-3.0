@@ -117,13 +117,15 @@ describe("BugHuntersLightbox", () => {
 
 	it("does not launch on an Enter a control already handled, and does on a plain one right after opening", async () => {
 		vi.mocked(api.request.spawnBugHuntersInTask).mockResolvedValue({ spawned: 3 });
+		let close = () => {};
 		const ui = (open: boolean) => (
 			<I18nProvider>
 				<button type="button">Find bugs</button>
-				{open && <BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />}
+				{open && <BugHuntersLightbox task={task} project={project} onClose={() => close()} />}
 			</I18nProvider>
 		);
 		const { rerender } = render(ui(false));
+		close = () => rerender(ui(false));
 		// The button that opened the window has focus, as after a click in a browser.
 		screen.getByRole("button", { name: "Find bugs" }).focus();
 		rerender(ui(true));
@@ -132,7 +134,10 @@ describe("BugHuntersLightbox", () => {
 		pressHandledEnter();
 		expect(api.request.spawnBugHuntersInTask).not.toHaveBeenCalled();
 		await userEvent.keyboard("{Enter}");
-		await vi.waitFor(() => expect(api.request.spawnBugHuntersInTask).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(api.request.spawnBugHuntersInTask).toHaveBeenCalledTimes(1);
+		// Not back on the button: the next keys belong to the terminal, and an Enter must not reopen the window.
+		expect(document.body).toHaveFocus();
 	});
 
 	it("shows the backend's failure and stays open instead of pretending hunters started", async () => {
