@@ -145,6 +145,8 @@ interface Waiting {
 	session?: SessionRoute;
 	/** Whether its account can do it by now, or never will, so it no longer waits for what the card says. */
 	over?: () => Promise<boolean>;
+	/** The models that read images and can do this job. */
+	usable?: UsableModel[];
 }
 /** Hears that the subagent waits for the user, and why, in words for its parent. */
 type Asks = (why: string) => void;
@@ -232,7 +234,7 @@ export class SubagentRouting {
 	private readonly setups = new Map<string, { chat: RoutedChat; items: Setup[] }>();
 	/** Items the user cancelled, by chat: not asked about again until the user writes or chooses. */
 	private readonly declined = new Map<string, Set<string>>();
-	/** Numbers the cards beside another on the same: a key is never used again, so a late click finds nothing. */
+	/** Numbers the cards open beside another on the same, so no two share a key. */
 	private cards = 0;
 	private rechecks?: ReturnType<typeof setInterval>;
 
@@ -289,10 +291,14 @@ export class SubagentRouting {
 			let wanted: Wanted | null = null;
 			let once: SubagentAccountOption | undefined;
 			let open = false;
+			const tell: Asks = (why) => {
+				open = true;
+				asks?.(why);
+			};
 			const reserveAs = `subagent:${spawn.childId}`;
 			for (;;) {
 				if (!wanted) {
-					const next = await this.wanted(chat, spawn, signal, asks);
+					const next = await this.wanted(chat, spawn, signal, tell);
 					if (next === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(whoIs(spawn.role, spawn.own)) };
 					if (next === "stopped") return STOPPED;
 					if ("problem" in next) return this.unavailable(whoIs(spawn.role, spawn.own), next.problem);
@@ -322,10 +328,9 @@ export class SubagentRouting {
 					wanted = null;
 					continue;
 				}
-				const outcome = await this.ask(chat, about, spawn, signal, { asks, over, asked: open, why: problem.code === "key" ? (problem.session ? "this chat pays with an API key, and the user has not said whether it may too" : "only an API key could pay for it") : problemText(problem) });
+				const outcome = await this.ask(chat, about, spawn, signal, { asks: tell, over, asked: open, why: problem.code === "key" ? (problem.session ? "this chat pays with an API key, and the user has not said whether it may too" : "only an API key could pay for it") : problemText(problem) });
 				if (outcome === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(whoIs(spawn.role, spawn.own)) };
 				if (outcome === "stopped") return STOPPED;
-				open = true;
 				if (outcome !== "again" || !asked.session) once = undefined;
 				if (outcome === "again") wanted = wanted.picked ? wanted : null;
 				else if ("once" in outcome) once = outcome.once;
@@ -757,16 +762,11 @@ export class SubagentRouting {
 			const open = entry.items.filter((each) => each.about === about.key);
 			let item = open.find((each) => sameQuestion(each.account, about.account));
 			if (!item) entry.items.push((item = { ...about, about: about.key, ...(open.length ? { key: `${about.key}:${++this.cards}` } : {}), waiting: [] }));
-			else if (item.images && about.images) {
-				// What is picked must do for all of them, where a model does.
-				const { usable } = about.images;
-				const forAll = item.images.usable.filter((each) => usable.some(({ model }) => model.id === each.model.id && familyOf(model) === familyOf(each.model)));
-				if (forAll.length) item.images = { ...item.images, usable: forAll };
-			}
 			const joined = item;
 			const stop = () => {
 				joined.waiting = joined.waiting.filter((each) => each !== waiting);
 				if (joined.waiting.length === 0) entry.items = entry.items.filter((each) => each !== joined);
+				else offerForAll(joined);
 				this.changed(entry);
 				resolve("stopped");
 			};
@@ -776,6 +776,7 @@ export class SubagentRouting {
 				role: spawn.role,
 				...(spawn.session ? { session: spawn.session } : {}),
 				...(over ? { over } : {}),
+				...(about.images ? { usable: about.images.usable } : {}),
 				settle: (outcome) => {
 					signal?.removeEventListener("abort", stop);
 					resolve(outcome);
@@ -783,6 +784,7 @@ export class SubagentRouting {
 			};
 			signal?.addEventListener("abort", stop, { once: true });
 			joined.waiting.push(waiting);
+			offerForAll(joined);
 			log.info("A subagent waits for the user to choose who runs it", { chat: chat.id.slice(0, 8), key: joined.key.split(":")[0], why: joined.account?.why.code ?? joined.replaces?.problem.code ?? "images" });
 			asks?.(why);
 			this.changed(entry);
@@ -829,7 +831,8 @@ export class SubagentRouting {
 
 	private changed(entry: { chat: RoutedChat; items: Setup[] }): void {
 		const items = this.setup(entry.chat.id);
-		if (entry.items.length === 0) this.setups.delete(entry.chat.id);
+		// A question may have opened anew for this chat while an answer was saved.
+		if (entry.items.length === 0 && this.setups.get(entry.chat.id) === entry) this.setups.delete(entry.chat.id);
 		entry.chat.setupChanged(items);
 	}
 
@@ -902,6 +905,12 @@ export class SubagentRouting {
 	}
 }
 
+/** What is picked for Vision must do for every job on the card, where a model does; else for the first. */
+const offerForAll = (item: Setup): void => {
+	const [first = [], ...rest] = item.waiting.map(({ usable = [] }) => usable);
+	const forAll = first.filter(({ model }) => rest.every((usable) => usable.some((each) => each.model.id === model.id && familyOf(each.model) === familyOf(model))));
+	if (item.images) item.images = { ...item.images, usable: forAll.length ? forAll : first };
+};
 /** One card asks one thing: an answer to it never means more for one job than for another. */
 const sameQuestion = (a?: SubagentAccountQuestion, b?: SubagentAccountQuestion): boolean => {
 	const [one, two] = [a, b].map((each) => each && JSON.stringify([each.why.code, "accountId" in each.why && each.why.accountId, "model" in each.why && each.why.model, each.waits, each.options.map(({ accountId, payment }) => [accountId, payment])]));

@@ -277,11 +277,14 @@ describe("a role that runs on what its chat runs on", () => {
 		// Two jobs on one card: what is picked must do for both.
 		const other = setup();
 		Object.assign(other.state, { accounts: state.accounts, models: { ...state.models } });
+		const stop = new AbortController();
 		for (const asked of [undefined, { thinkingLevel: "max" }]) {
-			void other.routing.prepare(other.routed, spawn(asked ? "4" : "3", "vision", { session: gpt, asked }));
+			void other.routing.prepare(other.routed, spawn(asked ? "4" : "3", "vision", { session: gpt, asked }), asked && stop.signal);
 			await vi.waitFor(() => expect(other.routing.setup("chat-a")[0]?.jobs).toHaveLength(asked ? 2 : 1));
 		}
 		expect(other.routing.setup("chat-a")[0].images?.usable.map(({ name }) => name)).toEqual(["Deep"]);
+		stop.abort();
+		await vi.waitFor(() => expect(other.routing.setup("chat-a")[0].images?.usable.map(({ name }) => name)).toEqual(["Opus", "Deep"]));
 		state.models.deep = [];
 		expect(await routing.named(routed, call)).toMatchObject({ ok: false, error: expect.stringContaining('effort "max"') });
 	});
@@ -481,6 +484,27 @@ describe("a wait for the account the user keeps to", () => {
 			state.models.mine = [];
 			await vi.waitFor(() => expect(cardOf("c")?.account).toMatchObject({ why: { code: "model" }, waits: false }));
 			_resetUsageReadings();
+		}
+	});
+
+	it("still asks about the key of the Vision model just picked, while another chat is slow and after a no to another card", async () => {
+		const pixtral = { provider: "mistral", id: "p" };
+		const { routing, routed, state } = setup({ chat: { worker: { ...claude, model: pixtral } } });
+		state.accounts = [account("gpt", "openai"), account("key", "mistral", "api_key")];
+		state.models = { gpt: [terraOption], key: [{ ...pixtral, name: "Pixtral", images: true }] };
+		const slow: RoutedChat = { ...routed, id: "chat-b", setupChanged: () => {}, choices: () => new Promise((resolve) => setTimeout(() => resolve({}), 30)) };
+		const cards = () => routing.setup("chat-a").map(({ key }) => key);
+		for (const scope of ["shared", "chat"] as const) {
+			state.shared = {};
+			const job = routing.prepare(routed, spawn(scope, "vision", { session: gpt }));
+			if (scope === "shared") void routing.prepare(slow, spawn("b", "vision", { session: gpt }));
+			else void routing.prepare(routed, spawn("w", "worker"));
+			await vi.waitFor(() => expect([cards(), routing.setup("chat-b")]).toEqual(scope === "shared" ? [["role:vision"], [expect.anything()]] : [["role:vision", "account:mistral"], expect.anything()]));
+			if (scope === "chat") await routing.answer("chat-a", [{ key: "account:mistral" }], "chat");
+			await routing.answer("chat-a", [{ key: "role:vision", pick: { model: pixtral, thinkingLevel: null } }], scope);
+			await vi.waitFor(() => expect(cards()).toEqual(["account:mistral"]));
+			await routing.answer("chat-a", [{ key: "account:mistral", accountId: "key", once: true }], "shared");
+			expect(await job).toMatchObject({ ok: true, route: { accountId: "key" } });
 		}
 	});
 });
