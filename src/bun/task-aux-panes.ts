@@ -576,7 +576,7 @@ async function findTaskWindowByName(task: Task, name: string, socket: string): P
 }
 
 /** Give a window dev3 just created its sticky name, so the tab reads it instead of the host title. Best-effort. */
-async function nameCreatedWindow(paneId: string, name: string, socket: string): Promise<void> {
+export async function nameCreatedWindow(paneId: string, name: string, socket: string): Promise<void> {
 	if (!paneId) return;
 	try {
 		const row = await tmux.displayMessage(WINDOW_PANE_FORMAT, { target: paneId, socket });

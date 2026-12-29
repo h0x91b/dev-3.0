@@ -7,7 +7,7 @@
 
 import { ACTIVE_STATUSES, type Project, type Task } from "../../../shared/types";
 import { hasDev3Terminal, isDev3Variant, newUserTerminal } from "../../../shared/dev3-agent";
-import { listPaneIds } from "../../../shared/split-tree";
+import { listPaneIds, NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
 import { assertCanOpenUserTerminal } from "../../dev3-task-terminal";
 import { nativeShellLaunch, nativeTaskPaneLayout, nativeTaskPanesAlive, splitNativeTaskPane } from "../../native-task-panes";
 import { dev3ShellPromptEnv } from "../../shell-init";
@@ -18,6 +18,7 @@ import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import * as data from "../../data";
 import * as pty from "../../pty-server";
 import type { AuxPaneHandle } from "../../task-aux-panes";
+import type { TerminalLaunchSpec } from "../../task-terminal-backend";
 import { DEFAULT_TMUX_SOCKET, taskSessionName, tmux } from "../../tmux";
 import { getPushMessage, log } from "../shared-pure";
 import { setTmuxSessionPortEnv } from "./dev-servers";
@@ -97,17 +98,23 @@ async function openNativeShell(task: Task, projectId: string, cwd: string, env: 
 	await pty.createNativeTaskSession(task.id, projectId, cwd, nativeShellLaunch(cwd), { ...dev3ShellPromptEnv(cwd), ...env });
 }
 
-/** Start the dev3 task's session with the joining agent as its first and only pane. */
-export async function openDev3TerminalSession(project: Project, task: Task, worktreePath: string, tmuxCommand: string): Promise<AuxPaneHandle> {
+/** Start the session of a task a dev3 chat leads, with the joining agent as its first and only pane. */
+export async function openAgentTerminalSession(project: Project, task: Task, worktreePath: string, launch: { tmux: string; native: TerminalLaunchSpec }): Promise<AuxPaneHandle> {
 	const socket = socketOf(task);
+	const env = { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: worktreePath };
 	// A session that ended still sits in memory as dead; `-A` would attach to nothing.
 	if (pty.hasSession(task.id)) await pty.destroySessionAwaited(task.id, socket);
-	pty.createSession(task.id, project.id, worktreePath, tmuxCommand, { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: worktreePath }, socket);
+	if (openTerminalBackend(task) === "native") {
+		await pty.createNativeTaskSession(task.id, project.id, worktreePath, launch.native, { ...dev3ShellPromptEnv(worktreePath), ...env });
+		log.info("Opened a native terminal for a joining agent", { taskId: task.id.slice(0, 8) });
+		return { backend: "native", paneId: NATIVE_FIRST_PANE_ID };
+	}
+	pty.createSession(task.id, project.id, worktreePath, launch.tmux, env, socket);
 	await waitForTaskTmuxSession(task.id, socket);
 	await setTmuxSessionPortEnv(task.id, socket);
 	const [paneId] = await pty.listPaneIds(task.id, socket);
 	if (!paneId) throw new Error("the new terminal session has no pane");
-	log.info("Opened a dev3 task's terminal for a joining agent", { taskId: task.id.slice(0, 8), paneId });
+	log.info("Opened a terminal for a joining agent", { taskId: task.id.slice(0, 8), paneId });
 	return { backend: "tmux", paneId };
 }
 
