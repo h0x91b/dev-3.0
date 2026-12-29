@@ -6,6 +6,7 @@ import {
 	type AgentStatusHookEvent,
 } from "../../shared/agent-hooks";
 import { findApprovalHoldReply } from "../../shared/agent-stop-failure";
+import { answeredQuestionTitle, framedQuestionTitle } from "../../shared/codex-question-frame";
 import type { CliContext } from "../context";
 import { sendRequest } from "../socket-client";
 import { codexCallDigest } from "./codex-permission-wait";
@@ -38,15 +39,6 @@ interface CodexHookPayload {
 
 function questionFingerprint(title: string): string {
 	return createHash("sha256").update(title).digest("hex");
-}
-
-function framedQuestionTitle(title: string): string {
-	let prefix = "";
-	for (const character of title) {
-		if (Buffer.byteLength(prefix + character, "utf8") > 512) break;
-		prefix += character;
-	}
-	return prefix.replace(/[\r\n]/g, " ");
 }
 
 function parsePayload(rawInput: string): CodexHookPayload | null {
@@ -82,7 +74,7 @@ function parsePayload(rawInput: string): CodexHookPayload | null {
 		const approvalHold = parsed.hook_event_name === "Stop" && typeof parsed.last_assistant_message === "string"
 			? findApprovalHoldReply(parsed.last_assistant_message) : null;
 		const answeredTitle = parsed.hook_event_name === "UserPromptSubmit" && typeof parsed.prompt === "string"
-			? /^> ([^\n]*)\n\n/.exec(parsed.prompt)?.[1] : undefined;
+			? answeredQuestionTitle(parsed.prompt) : undefined;
 		return {
 			event: parsed.hook_event_name as AgentStatusHookEvent,
 			...(questionIds.length ? { questionIds } : {}),

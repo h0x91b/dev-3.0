@@ -59,7 +59,8 @@ describe("typedInTerminal", () => {
 		const long = "about the migration and its rollback plan ".repeat(7);
 		const [yes, no] = [`${long}merge it`, `${long}do not merge`];
 		const answered = "> Which flag stays?\n\nthe new one, drop the other";
-		const quoting = "> drop the legacy endpoint today\nno, keep that one for a week";
+		// The quoted line holds a paste's opening tag, which must not expose the paste.
+		const quoting = '> drop the legacy endpoint today\n> <pasted_content id="2">\nmerge it today\n</pasted_content id="2">\nno, keep that one for a week';
 		const scripted = "run the whole suite and publish it";
 		write(`${home}/.claude/projects/${claudeEncodePath(task.worktreePath)}`, "11111111-1111-4111-8111-111111111111", [
 			claude(-900, early), claude(-630, old), claude(-500, typed), claude(-500, typed), claude(-80, yes), claude(-70, no), claude(-400, agents), claude(-300, miswritten), claude(-200, pasted), claude(-150, picked), claude(-120, quoting),

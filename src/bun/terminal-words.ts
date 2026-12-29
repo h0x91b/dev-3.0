@@ -6,6 +6,7 @@
 import { homedir } from "node:os";
 import { isUserOrigin } from "../shared/agent-message-log";
 import { carriesDev3Message, submissionMatchesTypedText, terminalPromptPreview } from "../shared/agent-terminal-prompt";
+import { answeredQuestionTitle } from "../shared/codex-question-frame";
 import { isCodexInjectedUserText } from "../shared/conversation-parsers/codex";
 import { messagesToTask } from "./agent-message-log";
 import { isInteractiveCodexSession } from "./codex-resume-home";
@@ -21,9 +22,6 @@ const READ_BUDGET_BYTES = 64 * 1024 * 1024;
 const SAME_PROMPT_MS = 120_000;
 /** A leading tag with underscores or attributes too, such as Codex's menu pick; a paste is left to the pieces. */
 const TAGGED_RE = /^<(?!pasted_content\b)[a-z][\w-]*[\s>]/iu;
-
-/** Codex's frame for the answer to its own question: a menu answer under the agent's title, as `codex-hook.ts` reads it. */
-const QUESTION_ANSWER_RE = /^> [^\n]*\n\n/u;
 
 /** One typed message; `pieces`: its parts around pasted blocks and quoted lines. */
 export type TypedInTerminal = { id: string; at: string; pieces: string[] };
@@ -93,7 +91,8 @@ function codexMessages(transcript: string): HumanMessage[] {
 		const metadata = (payload.internal_chat_message_metadata_passthrough as Json | undefined)?.content_item_metadata;
 		if (Array.isArray(metadata) && !metadata.every((item: Json | null) => (item?.provenance as Json | undefined)?.type === "user")) continue;
 		const text = textOf(payload.content);
-		if (text !== null && !isCodexInjectedUserText(text) && !QUESTION_ANSWER_RE.test(text)) found.push({ at: Date.parse(String(record.timestamp)), text });
+		// An answer to Codex's own question is a menu pick under the agent's title.
+		if (text !== null && !isCodexInjectedUserText(text) && answeredQuestionTitle(text) === undefined) found.push({ at: Date.parse(String(record.timestamp)), text });
 	}
 	return found;
 }
@@ -101,10 +100,11 @@ function codexMessages(transcript: string): HumanMessage[] {
 /** The text outside pasted blocks and `>` quoted lines, each part alone; an unclosed block drops everything after it. */
 function typedPieces(text: string): string[] {
 	const pieces: string[] = [];
-	for (const part of text.split(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\b[^>]*>|^>.*$/mu)) {
+	// Blocks come out first: a quoted line must not take a block's opening tag with it.
+	for (const part of text.split(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\b[^>]*>/u)) {
 		const open = part.search(/<pasted_content\b/u);
-		const typed = (open < 0 ? part : part.slice(0, open)).trim();
-		if (typed) pieces.push(typed);
+		const typed = open < 0 ? part : part.slice(0, open);
+		pieces.push(...typed.split(/^>.*$/mu).map((piece) => piece.trim()).filter(Boolean));
 		if (open >= 0) break;
 	}
 	return pieces;
