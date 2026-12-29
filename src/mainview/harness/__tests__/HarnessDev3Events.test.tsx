@@ -49,7 +49,6 @@ function conversation(messages: HarnessTranscriptMessage[]): HarnessConversation
 		queue: { items: [], together: true, held: false, waitsFor: null },
 		questions: { open: [], settled: [] },
 		approval: null,
-		extensionFailure: null,
 		unsentTurn: null,
 		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake" }, thinkingLevel: null } },
 	};

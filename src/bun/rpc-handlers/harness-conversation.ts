@@ -1050,6 +1050,14 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		return conversations.contextChoices(project, task);
 	},
+	async hideHarnessExtensionFault(params: { projectId: string; taskId: string; extensionId: string }) {
+		const { project, task } = await harnessTask(params);
+		conversations.hideExtensionFault(project, task, String(params.extensionId));
+	},
+	async clearHarnessExtensionFaults(params: { projectId: string; taskId: string; extensionId: string }) {
+		const { project, task } = await harnessTask(params);
+		conversations.clearExtensionFaults(project, task, String(params.extensionId));
+	},
 	/** This chat only, and only from its next message on: no skill file, server list or other chat changes. */
 	async changeHarnessContext(params: { projectId: string; taskId: string; change: HarnessContextChange }) {
 		return inChoiceOrder(params, async () => {

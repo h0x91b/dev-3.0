@@ -345,18 +345,22 @@ export default function (pi) {
   `.require`, `?.require` or `["require"]` on `import.meta` / `module` (even in a comment), fails the load. Bundle
   what you need into it. This check is a lint for a dependency you forgot to bundle, not a sandbox: other syntax,
   a computed `import()`, `createRequire` or a child process still reach other code.
-- **Fails closed.** An agent part that cannot load (refused, changed, or throwing while it loads) fails the turn
-  before the model is asked anything. The conversation names the extension and offers **Disable ‹name›**, which
-  switches it off everywhere (it works from a remote browser too: only towards off), and keeps offering it after you
-  reopen the task. Settings → Extensions turns it back on. A part that loads but throws later does
-  not fail the turn: a throw in a `tool_call` handler fails that one call, and a throw in another handler, `turn_start`
-  for example, is reported nowhere.
+- **A fault never stops the chat.** A part that does not load (refused, changed, throwing, or not done in 30 s) is left out and the
+  turn runs without it. A hook that throws, takes over 30 s, or would remove the user's words or dev3's instructions is skipped; after
+  three such faults the extension is paused in that chat. The chat shows a warning with the name, the reason, **Try again**, **Turn
+  off everywhere** and **Dismiss**, which leaves it paused, and the agent is told too. An edited extension gets a new chance at once. A tool that throws is an ordinary tool
+  error, and one that runs long is never ended by dev3: the user has Abort and Stop.
+- **An extension that guards tool calls does not protect while it is not running.** The chat goes on without it, with the warning. One
+  call is still held back when its `tool_call` handler throws or hangs, until the third fault pauses the extension.
+- **Adding, not replacing.** `before_agent_start` must return the given `systemPrompt` with your text added. A `context` handler may
+  leave out old messages, but not the user's newest one, nor a call without its result.
+- **A tool dev3 cannot offer is left out alone:** a name dev3 or another extension uses, or a schema no provider takes.
 - **Run means what the card showed.** With "Ask before changing tools" on, a call whose tool or arguments a handler
   changed after the user pressed Run is not run, and the agent is told so. A `tool_call` handler may still block a call.
 - **What works.** Registering a tool, adding to the system prompt (`before_agent_start`), blocking a call (`tool_call`), changing a
   result (`tool_result`), a slash command the user types in full, and `appendEntry` to remember something in the
   conversation. `ctx.ui` does not: `confirm` answers no and a notice is never shown. A tool named `bash` is ignored, one named
-  `read` replaces dev3's, and two extensions with the same tool name fail the turn. Top-level variables start again every turn.
+  `read` replaces dev3's, and of two extensions with the same tool name only the first gets it. Top-level variables start again every turn.
   A subagent's turn loads the part too.
 - **Keys.** dev3 removes every variable that looks like a credential (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `AWS_*`, `ANTHROPIC_*` and
   alike) from the part's `process.env`; only the commands the agent runs get them. A script you run yourself still has them, so test once

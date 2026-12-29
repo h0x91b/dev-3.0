@@ -1,3 +1,5 @@
+import type { ChatExtensionFault } from "../../shared/extension-faults";
+import { ExtensionFaults } from "../harness/ExtensionFaults";
 import "../harness/conversation.css";
 import { type AnswerActions, AnswerActionsContext, answerOpening, AnswerTopics } from "../harness/AnswerTopics";
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
@@ -317,6 +319,7 @@ function withImageRows(rows: readonly MessageRow[], total: number): { rows: Mess
 }
 
 const NO_SUBAGENTS: readonly HarnessActiveSubagent[] = [];
+const NO_FAULTS: readonly ChatExtensionFault[] = [];
 const NO_ACCOUNTS: readonly HarnessComposerAccount[] = [];
 const NO_RESTARTS: readonly string[] = [];
 
@@ -918,70 +921,11 @@ function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 	const t = useT();
 	if (end.outcome === "settled") return null;
 	const error = failureText(t, end) ?? end.outcome;
-	const text = end.extension
-		? t("harness.extensionFailed", { name: end.extension.name, error })
-		: end.outcome === "aborted"
-			? t("harness.turnStopped")
-			: end.outcome === "refused"
-				? t("harness.turnRefused", { error })
-				: t("harness.turnFailed", { error });
+	const text = end.outcome === "aborted" ? t("harness.turnStopped") : end.outcome === "refused" ? t("harness.turnRefused", { error }) : t("harness.turnFailed", { error });
 	return (
-		<div className="flex flex-col items-start gap-1.5">
 			<p role={end.outcome === "aborted" ? "status" : "alert"} className={end.outcome === "aborted" ? "text-xs text-fg-muted" : "text-sm text-danger-strong [overflow-wrap:anywhere]"} data-testid="harness-turn-end">
 				{text}
 			</p>
-			{end.extension && <DisableExtension extension={end.extension} />}
-		</div>
-	);
-}
-
-/** A turn an agent extension failed: switching it off (everywhere, as it is enabled) lets the next turn run. */
-function DisableExtension({ extension }: { extension: { id: string; name: string } }) {
-	const t = useT();
-	const [state, setState] = useState<"idle" | "busy" | "done">("idle");
-	// Reopened after a Disable, a Remove or a change: the failure is still the newest turn's, but the part cannot load.
-	useEffect(() => {
-		let current = true;
-		api.request.listExtensions().then(
-			(overview) => {
-				const ext = overview.extensions.find((candidate) => candidate.id === extension.id);
-				if (current && (!overview.enabled || ext?.status !== "active")) setState((now) => (now === "idle" ? "done" : now));
-			},
-			() => {},
-		);
-		return () => {
-			current = false;
-		};
-	}, [extension.id]);
-	const disable = async () => {
-		setState("busy");
-		try {
-			await api.request.setExtensionEnabled({ id: extension.id, enabled: false });
-			setState("done");
-		} catch (error) {
-			setState("idle");
-			toast.error(t("harness.disableExtensionFailed", { name: extension.name, error: String((error as Error)?.message ?? error) }));
-		}
-	};
-	if (state === "done") {
-		return (
-			<p className="text-xs text-fg-muted" role="status" data-testid="harness-extension-disabled">
-				{t("harness.extensionDisabled", { name: extension.name })}
-			</p>
-		);
-	}
-	return (
-		<span className="dev3-ui">
-			<button
-				type="button"
-				disabled={state === "busy"}
-				onClick={() => void disable()}
-				className="text-xs"
-				data-testid="harness-disable-extension"
-			>
-				{t("harness.disableExtension", { name: extension.name })}
-			</button>
-		</span>
 	);
 }
 
@@ -1510,25 +1454,15 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	}, [paymentAsked, t]);
 
 	// The newest turn's end, still said after a reopen: one that never sent its prompt gives its window the text back
-	// (review 2595 W1), and one an agent extension failed keeps its Disable (review 2594 W4). Memoized: the composer's
+	// (review 2595 W1). Memoized: the composer's
 	// restore effect depends on it, and a stream of deltas must not re-run it (review 2595 D-N1).
 	const conversationNow = state.status === "ready" ? state.conversation : null;
 	const idle = conversationNow !== null && runningRunIdOf(conversationNow, live) === null;
 	const unsent = idle ? conversationNow.unsentTurn : null;
-	const failed = idle ? conversationNow.extensionFailure : null;
 	const shownEnd = useMemo((): HarnessTurnEnd | null => {
 		if (ended) return ended;
-		const lastRun = unsent ?? (failed ? { runId: failed.runId, outcome: "error", error: failed.error } : null);
-		if (!lastRun) return null;
-		const failedHere = failed && failed.runId === lastRun.runId ? failed : null;
-		return {
-			runId: lastRun.runId,
-			outcome: lastRun.outcome,
-			error: failedHere ? failedHere.error : lastRun.error,
-			...(unsent ? { notRun: true } : {}),
-			...(failedHere ? { extension: { id: failedHere.id, name: failedHere.name } } : {}),
-		};
-	}, [ended, unsent, failed]);
+		return unsent ? { runId: unsent.runId, outcome: unsent.outcome, error: unsent.error, notRun: true } : null;
+	}, [ended, unsent]);
 
 	// Each ended turn's reply as Markdown, keyed by its last message: joined once per transcript, not per streamed delta.
 	// A turn that began before the window is joined by the host from all of its messages, once copied.
@@ -1993,6 +1927,8 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				aside={aside}
 				onEmpty={focusComposer}
 			/>
+			{/* Between what waits for the user and what merely runs. */}
+			<ExtensionFaults projectId={projectId} taskId={taskId} faults={readyConversation?.extensionFaults ?? NO_FAULTS} onGone={focusComposer} />
 			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
 			<HarnessComposer
 				handoffPending={handoff?.state === "preparing"}
