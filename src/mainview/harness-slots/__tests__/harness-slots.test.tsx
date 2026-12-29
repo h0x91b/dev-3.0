@@ -15,7 +15,8 @@ import TaskDock from "../../task-panels/TaskDock";
 import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
 import { getTaskDock, openTaskPanel, resetTaskDocksForTests } from "../../task-panels/dock-store";
 import { BUILTIN_HARNESS_SLOTS_PLUGIN, openPanelCommandId } from "../panels";
-import type { HarnessPanelProps } from "../public";
+import type { HarnessCodeBlock, HarnessPanelProps } from "../public";
+import { type ReplyChat, ReplyChatContext } from "../reply";
 import { getHarnessMarkdownBlocksRegistry, getHarnessToolRenderersRegistry } from "../registry";
 import { ToolCardChain } from "../tool-renderers";
 
@@ -27,8 +28,9 @@ const request = vi.hoisted(() => ({
 	listExtensions: vi.fn(),
 	getExtensionSource: vi.fn(async ({ id }: { id: string }) => id),
 	getExtensionFailures: vi.fn(async () => ({})),
+	sendHarnessButtonReply: vi.fn(async (_params: { text: string }) => ({ sent: true })),
 }));
-vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
+vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
 
 const ids = { projectId: "p1", taskId: "t1" };
 const dev3Task = { id: "t1", projectId: "p1", title: "T", description: "T", status: "in-progress", agentId: "builtin-dev3" } as unknown as Task;
@@ -103,6 +105,54 @@ describe("harnessMarkdownBlocks", () => {
 		expect(errors).toHaveLength(5);
 		expect(String(errors[4])).toMatch(/"dev3" in languages/);
 		expect(getHarnessMarkdownBlocksRegistry().list()).toHaveLength(0);
+	});
+});
+
+describe("reply()", () => {
+	/** happy-dom marks no event as the user's own: this one is. */
+	function userClick(target: Element): void {
+		const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+		Object.defineProperty(event, "isTrusted", { value: true });
+		act(() => void target.dispatchEvent(event));
+	}
+
+	async function draw(blocked: ReplyChat["blocked"] = null, press: (block: HarnessCodeBlock) => void = (block) => void block.reply("this one")): Promise<Element> {
+		await contribute("harnessMarkdownBlocks", (ctx) => {
+			ctx.harnessMarkdownBlocks.register({
+				id: "x:pick",
+				languages: ["pick"],
+				render: (block) => {
+					void block.reply("while drawing");
+					return <button type="button" disabled={!block.canReply} onClick={() => press(block)}>Pick</button>;
+				},
+			});
+		});
+		render(<ReplyChatContext.Provider value={{ ...ids, blocked }}>{reply("```pick\na\n```")}</ReplyChatContext.Provider>);
+		return screen.findByText("Pick");
+	}
+
+	beforeEach(() => {
+		request.sendHarnessButtonReply.mockClear();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+	});
+
+	it("sends once for the user's own press, and never while drawing, from a script or later", async () => {
+		const later: (() => void)[] = [];
+		const button = await draw(null, (block) => {
+			void block.reply("this one");
+			void block.reply("and another");
+			later.push(() => void block.reply("on a timer"));
+		});
+		act(() => (button as HTMLElement).click());
+		expect(request.sendHarnessButtonReply).not.toHaveBeenCalled();
+		userClick(button);
+		later.forEach((run) => run());
+		await settle();
+		expect(request.sendHarnessButtonReply.mock.calls.map(([params]) => params)).toEqual([expect.objectContaining({ ...ids, itemId: "x:pick", text: "this one" })]);
+	});
+
+	it("tells the block when its chat takes nothing", async () => {
+		expect(await draw("asleep")).toBeDisabled();
 	});
 });
 

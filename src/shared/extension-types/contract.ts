@@ -1,9 +1,9 @@
 /**
- * Types of the dev3 extension API 1.4.0, printed by `dev3 extension types`. They describe what an
+ * Types of the dev3 extension API 1.5.0, printed by `dev3 extension types`. They describe what an
  * extension may use, and nothing else: a field that is not here is internal and may change at any time.
  *
  * Save it as `dev3-extension.d.ts`; plain JavaScript uses it in JSDoc: `@type {import("./dev3-extension").ExtensionPlugin}`.
- * Conversation slots need engines.dev3 "^1.3.0", commands "^1.2.0", an agent part "^1.4.0".
+ * Conversation slots need engines.dev3 "^1.3.0", commands "^1.2.0", an agent part "^1.4.0", `reply` and `mediaUrl` "^1.5.0".
  */
 
 /** Anything React can draw. Not React's own type, so this file needs no other package. */
@@ -207,6 +207,25 @@ export interface ConversationScope {
 	readonly locale: Locale;
 }
 
+/** What a block, a tool card and a panel may do in their chat (API 1.5.0). */
+export interface ConversationActions {
+	/**
+	 * Sends up to 4,000 characters to the agent and shows them in the chat as "Sent with <your extension>". Call it straight in
+	 * the handler of a click or key press, not after an `await`, on a timer or while drawing. One press sends once.
+	 * It never rejects, and dev3 tells the user why a message was not sent.
+	 */
+	readonly reply: (text: string) => Promise<ReplyResult>;
+	/** False while the chat takes nothing from an extension: disable your button. */
+	readonly canReply: boolean;
+	/** An address for a picture, sound or video in the task's worktree, by its relative path; `null` for anything else. */
+	readonly mediaUrl: (path: string) => Promise<string | null>;
+}
+
+export type ReplyResult =
+	| { readonly sent: true }
+	/** `closed`: read-only, finished, or no chat around the item. `too-many`: over 10 messages a minute. */
+	| { readonly sent: false; readonly reason: "not-pressed" | "bad-text" | "too-many" | "asleep" | "foreign-code" | "closed" | "offline" | "failed" };
+
 export interface MarkdownBlockRenderer {
 	id: string;
 	/** Fence languages, lower-case. */
@@ -216,7 +235,7 @@ export interface MarkdownBlockRenderer {
 	render(block: CodeBlock): Drawable;
 }
 
-export interface CodeBlock {
+export interface CodeBlock extends ConversationActions {
 	readonly code: string;
 	readonly language: string;
 	/** The rest of the fence line. */
@@ -237,7 +256,7 @@ export interface ToolRenderer {
 	render(call: ToolCall, next: () => Drawable): Drawable;
 }
 
-export interface ToolCall {
+export interface ToolCall extends ConversationActions {
 	readonly id: string;
 	readonly name: string;
 	readonly args: Readonly<Record<string, unknown>>;
@@ -262,7 +281,7 @@ export interface ConversationPanel {
 	component: Component<ConversationPanelProps>;
 }
 
-export interface ConversationPanelProps extends ConversationScope {
+export interface ConversationPanelProps extends ConversationScope, ConversationActions {
 	readonly messages: readonly ConversationMessage[];
 	/** A turn is running now. */
 	readonly running: boolean;

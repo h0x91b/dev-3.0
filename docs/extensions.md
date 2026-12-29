@@ -4,7 +4,8 @@ A dev3 **extension** adds board views (new ways of showing a project or space bo
 commands in the ⇧⌘P command palette, renderers and side panels for the conversation of a dev3 task, and tools for dev3
 Agent itself. An extension is a folder with a manifest and one or two files, with no build tooling required. Complete
 working examples live in [`examples/board-view-extension`](../examples/board-view-extension),
-[`examples/harness-extension`](../examples/harness-extension) and [`examples/agent-extension`](../examples/agent-extension).
+[`examples/harness-extension`](../examples/harness-extension), [`examples/pick-one-extension`](../examples/pick-one-extension)
+(buttons that answer the agent) and [`examples/agent-extension`](../examples/agent-extension).
 
 An extension only adds. It cannot hide or change dev3's own controls, and these places are closed to it today: task cards
 and their menu, the task header, the top bar and sidebar, Settings, the message box and Send, approvals and questions,
@@ -97,7 +98,7 @@ my-extension/
 | `name`, `publisher` | Shown in Settings and in the consent dialog (max 80 chars) |
 | `description` | Optional: what it does, in one or two sentences, in the words of the person who installs it. Shown on the extension's card in the folder picker. Longer than 280 chars is cut; it never makes a manifest invalid, and an older dev3 ignores it |
 | `version` | Semver, e.g. `1.2.0` |
-| `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.4.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. A manifest that declares `commands` must admit nothing older than `1.2.0` (e.g. `^1.2.0`), one that declares a `harness*` kind nothing older than `1.3.0`, and one with an `agent` part nothing older than `1.4.0`, or it is refused as invalid |
+| `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.5.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. A manifest that declares `commands` must admit nothing older than `1.2.0` (e.g. `^1.2.0`), one that declares a `harness*` kind nothing older than `1.3.0`, and one with an `agent` part nothing older than `1.4.0`, or it is refused as invalid. An extension that calls `reply` or `mediaUrl` should start at `1.5.0`: an older dev3 has neither |
 | `contributes.boardViews` | 0–16 views, each `{ id, label }`. The registered id must be `<extension id>:<view id>` |
 | `contributes.commands` | 0–32 palette commands, each `{ id }` (API 1.2.0). The registered id must be `<extension id>:<command id>` |
 | `contributes.harnessMarkdownBlocks`, `harnessToolRenderers`, `harnessPanels` | 0–16 items each, each `{ id }` (API 1.3.0); see [dev3 conversations](#dev3-conversations-api-130). The registered id must be `<extension id>:<item id>`. A manifest lists at least one contribution of any kind, or names an `agent` part |
@@ -253,6 +254,8 @@ export default {
   conversation, frozen, and whether a turn is running (also one that started after the panel opened). A panel that crashes closes its tab.
 - **`render` is a plain function, not a component.** Do not call hooks in it; return elements, including your own
   components (which may use hooks). It runs again on every update of a streaming reply.
+- **`reply`, `canReply` and `mediaUrl`** are on `block`, on `call` and in a panel's props: see
+  [Answering the agent](#answering-the-agent-api-150).
 - **What the slots never reach.** The composer and an unsent draft (a panel does see the messages already sent), the approval control, the answer to an `ask_user` question,
   secret prompts and the account and model pickers are dev3's alone; no slot renders them or receives them.
 - **Full trust, honestly.** These slots give you data, not a sandbox. Images in an agent reply load only on a click
@@ -261,6 +264,44 @@ export default {
   checks, and the agent's text may come from a web page it read. Prefer `block.Markdown` for anything that is
   Markdown, and never load a URL from the conversation on view.
 - The consent dialog says an extension with any of these kinds reads dev3 agent conversations.
+
+### Answering the agent (API 1.5.0)
+
+A button you draw can answer the agent. The whole example: [`examples/pick-one-extension`](../examples/pick-one-extension).
+
+```js
+h("button", { disabled: !block.canReply, onClick: () => block.reply("I take this one: Old wood (sounds/wood.mp3)") }, "I take this one")
+```
+
+- **`reply(text)`** sends the text to the agent of that chat at once. While the agent works, it reads the text at its next step, as it
+  would a message typed then; after a Stop it starts a new turn. The chat shows the exact text under "Sent with ‹your extension›".
+  An open approval still waits for the user first.
+- **Only on a real press.** Call it straight in the handler of a click or key press inside your item: not after an `await`, on a
+  timer, while drawing, or for `element.click()`. One press sends once, a held key too. The same text again within 5 seconds counts as the
+  same press.
+- **It resolves, never rejects**: `{ sent: true }` or `{ sent: false, reason }`. dev3 tells the user about every refusal but the first,
+  so a press never ends in silence.
+
+  | `reason` | When |
+  |---|---|
+  | `not-pressed` | Not in a press, or twice in one. Only your console says so |
+  | `bad-text` | Empty, or over 4,000 characters |
+  | `too-many` | Over 10 messages of your extension in this chat within a minute |
+  | `asleep` | The task is hibernated: the user wakes it first |
+  | `foreign-code` | The task holds someone else's code (a PR review) |
+  | `closed` | The task is finished, the chat is read-only (a newer dev3 owns it), or your item stands outside a chat |
+  | `offline` | A browser window without a connection to dev3 |
+  | `failed` | Anything else |
+- **`canReply`** is false while `asleep`, `foreign-code`, `closed` or `offline` holds; your item is drawn again when it changes. Disable the button then.
+- **An old block still works.** A press on a block far up in the history sends a new message now, at the end of the chat. So let the text say
+  what it is about: "Old wood for the door", not "the first one". Your component's state is gone after a reload, and the block looks unpressed again.
+- **It is a pick, not the user's word.** The agent is told that the user pressed a button of your extension and that the words are yours. It takes no
+  permission, approval or merge from them. `reply` never answers an `ask_user` question or an approval, and never touches what the user is typing.
+- **`mediaUrl(path)`** resolves to an address for a picture (up to 4 MB), sound or video in the task's worktree, by its relative path, or to `null`:
+  the files `<media>` shows, with its limits, at most 40 per item. Put paths into the block, not the data. An address does not outlive the window.
+- **A guard against mistakes, not against malice.** Your code runs in dev3's page with no sandbox, so an extension that means harm could go
+  around these checks. Install only code you trust.
+- `dev3 extension dev` takes the same calls with the same limits: the message joins the sample conversation and nobody answers.
 
 ## The agent part (API 1.4.0)
 

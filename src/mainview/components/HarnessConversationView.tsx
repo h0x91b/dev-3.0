@@ -8,6 +8,7 @@ import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, approvalHeading, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, type ToolState } from "../harness/HarnessBlocks";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
+import { replyBlocked, type ReplyChat, ReplyChatContext } from "../harness-slots/reply";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { ToolAbortRunContext } from "../harness/AbortToolButton";
 import { RestartedSubagentsContext } from "../harness/RestartSubagentButton";
@@ -87,7 +88,7 @@ import { CHAT_TEXT_ATTR } from "../harness/reply-selection";
 import { CHAT_SEARCH_ATTR } from "../harness/chat-search-highlight";
 import { ChatSearch, type OpenChatSearch } from "../harness/ChatSearch";
 import type { ReviewComment } from "../../shared/review";
-import { DEFAULT_PRIORITY, type SharedMediaLists } from "../../shared/types";
+import { DEFAULT_PRIORITY, type SharedMediaLists, type Task } from "../../shared/types";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
 import { type CoordinatorJob, JOB_ROLE } from "../../shared/coordinator-jobs";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
@@ -130,7 +131,7 @@ interface HarnessConversationViewProps {
 	/** The task's review comments: those on reply text are written and sent from this view. */
 	review?: ReviewComment[];
 	/** The task's own record: its Media, for the files replies show. */
-	task?: SharedMediaLists;
+	task?: SharedMediaLists & Partial<Pick<Task, "status">>;
 	/** The agent a chat's handoff summarizes, when the task has exactly one kind of agent. */
 	handoffSource?: string | null;
 	/** False while the view stays mounted out of sight; showing it again counts as entering it. */
@@ -200,6 +201,22 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	);
 }
 
+/** What the user sent by pressing a button that an extension drew: their pick, in the extension's words, so it says whose. */
+function ButtonReplyCard({ part, name, projectId, taskId }: { part: HarnessAgentMessagePart; name: string; projectId: string; taskId: string }) {
+	const t = useT();
+	const sentWith = t("harness.sentWith", { name });
+	return (
+		<article className={`${MESSAGE_CARD} border-accent bg-accent/[0.07]`} data-testid="harness-button-reply">
+			<h3 className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-accent-emphasis">
+				<HarnessIcon name="puzzle" className="size-3.5 shrink-0" />
+				<span className="sr-only">{t("harness.you")}.</span>
+				<span className="min-w-0 truncate" title={sentWith}>{sentWith}</span>
+			</h3>
+			<UserText text={part.body} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} className="mt-1 whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_SEARCH_ATTR]: "" }} />
+		</article>
+	);
+}
+
 /** What dev3 told the agent about one of its questions, where the agent read it: the user's answer, or that none came. */
 function QuestionNoticeCard({ part, projectId, taskId }: { part: HarnessQuestionPart; projectId: string; taskId: string }) {
 	const t = useT();
@@ -252,7 +269,7 @@ function SubagentWaitsRow({ part, projectId, taskId }: { part: HarnessSubagentWa
 type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessCommandPart | HarnessCommandsRunningPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessSubagentWaitsPart | Dev3Event;
 
 function rowGlyph(part: MessageRow): RowGlyph {
-	if (part.kind === "agent-message") return trafficSpeaker(part);
+	if (part.kind === "agent-message") return part.from.kind === "extension" ? "you" : trafficSpeaker(part);
 	if (part.kind === "question") return part.event === "answered" && (!part.by || part.by.words === "asked") ? "you" : "dev3";
 	if (part.kind === "subagent-restart") return "you";
 	if (part.kind === "subagent-waits" || part.kind === "commands-running") return "dev3";
@@ -353,8 +370,10 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 	return (
 		<>
 			{shown.map((part, index) => (
-				<StreamRow key={index} entries={entryId} at={index === 0 ? at : null} day={index === 0 && day} glyph={rowGlyph(part)} userWords={part.kind === "text" ? !!part.text || pasted.length > 0 || total > 0 : part.kind !== "subagent-restart" && rowGlyph(part) === "you"}>
-					{part.kind === "agent-message" ? (
+				<StreamRow key={index} entries={entryId} at={index === 0 ? at : null} day={index === 0 && day} glyph={rowGlyph(part)} userWords={part.kind === "text" ? !!part.text || pasted.length > 0 || total > 0 : part.kind !== "subagent-restart" && part.kind !== "agent-message" && rowGlyph(part) === "you"}>
+					{part.kind === "agent-message" && part.from.kind === "extension" ? (
+						<ButtonReplyCard part={part} name={part.from.label} projectId={projectId} taskId={taskId} />
+					) : part.kind === "agent-message" ? (
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "question" ? (
 						<QuestionNoticeCard part={part} projectId={projectId} taskId={taskId} />
@@ -1063,7 +1082,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	);
 }
 
-function TaskConversation({ projectId, taskId, completion, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topics = false }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, completion, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topics = false, task }: HarnessConversationViewProps) {
 	const t = useT();
 	const restartWait = useRestartWait();
 	// The first message on screen's page, set by the window below: what is read again starts there.
@@ -1547,6 +1566,9 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		},
 	}), [projectId, taskId, canRewrite, working, focusComposer, onSending, t]);
 
+	const replyBlock = replyBlocked(readyConversation, task, hibernated);
+	const replyChat = useMemo<ReplyChat>(() => ({ projectId, taskId, blocked: replyBlock, onSending }), [projectId, taskId, replyBlock, onSending]);
+
 	if (state.status === "loading") {
 		return (
 			<section data-testid="harness-conversation-view" className="flex h-full w-full items-center justify-center bg-base text-xs text-fg-muted" aria-busy="true">
@@ -1861,6 +1883,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 					<StepChoicesContext.Provider value={stepChoicesValue}>
 					<StoryPlaceContext.Provider value={storyPlace}>
 					<AnswerActionsContext.Provider value={answerActions}>
+					<ReplyChatContext.Provider value={replyChat}>
 					<OpenableTopics.Provider value={(topics && state.status === "ready" && state.conversation.discussions) || NO_DISCUSSIONS}>
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
@@ -1946,6 +1969,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 						</>
 					)}
 					</OpenableTopics.Provider>
+					</ReplyChatContext.Provider>
 					</AnswerActionsContext.Provider>
 					</StoryPlaceContext.Provider>
 					</StepChoicesContext.Provider>

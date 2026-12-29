@@ -648,7 +648,7 @@ name that differs from the id is rejected.
 | \`name\`, \`publisher\` | Required, max 80 chars. Shown in Settings and the consent dialog. Trust is bound to \`id\` + \`publisher\`: change the publisher and the user must consent again |
 | \`description\` | Optional, always write one: what it does for the user, in one or two plain sentences (cut at 280 chars). The folder picker shows it before the consent |
 | \`version\` | Semver, e.g. \`1.2.0\` |
-| \`engines.dev3\` | Semver range over the **extension API version** (\`1.4.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\` for views only; once you add commands it must admit nothing older than \`1.2.0\` (\`^1.2.0\`), with a \`harness*\` kind nothing older than \`1.3.0\` (\`^1.3.0\`), and with an \`agent\` part nothing older than \`1.4.0\` (\`^1.4.0\`), or install refuses it. A range the app does not satisfy leaves it installed but **Incompatible** and off |
+| \`engines.dev3\` | Semver range over the **extension API version** (\`1.5.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\` for views only; once you add commands it must admit nothing older than \`1.2.0\` (\`^1.2.0\`), with a \`harness*\` kind nothing older than \`1.3.0\` (\`^1.3.0\`), and with an \`agent\` part nothing older than \`1.4.0\` (\`^1.4.0\`), or install refuses it. A range the app does not satisfy leaves it installed but **Incompatible** and off |
 | \`contributes.boardViews\` | 0–16 views, each \`{ id, label }\`; view id \`a-z0-9-\`, label max 40 chars. The id you register at runtime is \`<extension id>:<view id>\` |
 | \`contributes.commands\` | 0–32 palette commands, each \`{ id }\` (API 1.2.0); the id you register is \`<extension id>:<command id>\` |
 | \`contributes.harnessMarkdownBlocks\` / \`harnessToolRenderers\` / \`harnessPanels\` | 0–16 items each, each \`{ id }\` (API 1.3.0); the id you register is \`<extension id>:<item id>\`. At least one contribution of any kind in total, or an \`agent\` part |
@@ -776,6 +776,17 @@ may use hooks). \`render\` runs again on every update of a streaming reply.
 | \`ctx.harnessToolRenderers\` | \`{ id, tools, order?, render(call, next) }\` | A tool call by name, in replies and approval records. \`call\`: \`{ id, name, args, state, output, isError, patch, tail, scope }\`. \`next()\` is the rest of the chain ending at dev3's card; \`null\`, a throw or a crash fall back to it. An element that draws nothing hides the call, so never return one. \`ask_user\`, \`offer_task_message\` and \`show_permission_requests\` are refused |
 | \`ctx.harnessPanels\` | \`{ id, title, order?, when?, component }\` | A dock tab opened by the ⇧⌘P command "Open ‹title›" (dev3 tasks with room for the dock). \`component\` gets \`{ projectId, taskId, locale, messages, running, close }\` |
 
+**A button that answers the agent (API 1.5.0).** \`block\`, \`call\` and a panel's props also carry \`reply\`, \`canReply\` and \`mediaUrl\`:
+\`h("button", { disabled: !block.canReply, onClick: () => block.reply("I take this one: Old wood") }, "I take this one")\`.
+
+- \`reply(text)\` goes to the agent at once (into its running turn), up to 4,000 characters, shown in the chat as "Sent with ‹extension›". Call it
+  straight in the click or key handler: after an \`await\`, on a timer or while drawing nothing is sent. It resolves to \`{ sent: true }\` or
+  \`{ sent: false, reason }\` (\`not-pressed\`, \`bad-text\`, \`too-many\` over 10 a minute, \`asleep\`, \`foreign-code\`, \`closed\`, \`offline\`, \`failed\`); dev3 shows the user why.
+- The same text within 5 seconds is one press. A block far up in the history still sends, now: let the text name what it is about.
+- The agent reads it as a pick in your extension's words, never as the user's: no permission, approval or answer to an open question.
+- \`mediaUrl("sounds/a.mp3")\` resolves to an address for a picture, sound or video in the task's worktree, else \`null\`. Put paths into the block, never the data.
+- The agent must know your fence: say so in the project's \`AGENTS.md\` or from an agent part (\`before_agent_start\`).
+
 \`\`\`js
 apply(ctx) {
   ctx.harnessToolRenderers.register({
@@ -799,7 +810,7 @@ apply(ctx) {
   "… N characters not shown …" between them; old messages of a long conversation keep far less. Never parse it as complete.
 - **A panel's \`messages\`**: \`{ id, at, role, … }\`, oldest first, only the newest ones of a long conversation. \`role: "user"\` has \`text\`;
   \`role: "assistant"\` has \`blocks\`, each \`{ kind: "text" | "thinking", text }\` or
-  \`{ kind: "tool", id, name, args, result?: { text, isError } }\`. Skip a role you do not know. A panel only reads.
+  \`{ kind: "tool", id, name, args, result?: { text, isError } }\`. Skip a role you do not know.
 - **Where cards are drawn**: in the replies of the main conversation. A subagent's steps, the inspector and a pending
   approval keep dev3's own card.
 - **The agent does not know your fence exists.** Tell it when to write one: from an agent part (section 3,
@@ -1042,7 +1053,7 @@ the conversation of the turn it broke, never here.
 |---|---|---|
 | "This folder is not a dev3 extension: …" on install | Manifest invalid; the message names the field | Fix it against the field table |
 | **Invalid**, "folder name … does not match id" | Folder under \`extensions/\` is named differently from \`id\` | Rename the folder to the id |
-| **Incompatible** | \`engines.dev3\` does not admit API \`1.4.0\` | Use \`^1.0.0\` (\`^1.2.0\` with commands, \`^1.3.0\` with a \`harness*\` kind, \`^1.4.0\` with an \`agent\` part) |
+| **Incompatible** | \`engines.dev3\` does not admit API \`1.5.0\` | Use \`^1.0.0\` (\`^1.2.0\` with commands, \`^1.3.0\` with a \`harness*\` kind, \`^1.4.0\` with an \`agent\` part, \`^1.5.0\` for \`reply\` or \`mediaUrl\`) |
 | **Not trusted**, "Added outside dev3" | Copied in by hand, never trusted | User: "Review and trust…" in Settings → Extensions |
 | **Not trusted**, "Code changed since you trusted it" | A file or the publisher differs from the recorded hash | User: "Review and trust…" or install again |
 | **Not trusted**, "dev3 now checks extension code — review once" | A trust record with no hash entry: trusted before hashes, or the entry is gone | User: "Review and trust…" once |

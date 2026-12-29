@@ -8,6 +8,8 @@ import type { UnsentSend } from "../../shared/unsent-text";
 import { takingUnsentText } from "../unsent-text-service";
 import { withdrawCompletionRequest } from "../agent-requests";
 import { noteLastWord } from "../task-last-word";
+import { answeringExtension, ButtonReplies } from "../button-replies";
+import { type ButtonReplyResult, buttonReplyText } from "../../shared/extension-reply";
 import { countOwnDecision, countPassage, countQuestion, countUserMessage } from "../attention-counts";
 import { homedir } from "node:os";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
@@ -626,6 +628,32 @@ export function drainAllHarnessInboxes(tasks: readonly Task[]): void {
 	}
 }
 
+const buttonReplies = new ButtonReplies();
+
+/**
+ * The user pressed a button an extension drew in this chat. Everything the page says is checked again here: which
+ * extension it is, whose code the task holds, the length and how often. The task's last word is the user's from now on,
+ * which only takes from the agent: it may not close the task before they saw what came of their pick.
+ */
+async function buttonReply(params: { projectId: string; taskId: string; itemId: string; text: string }): Promise<ButtonReplyResult> {
+	const refused = (reason: Extract<ButtonReplyResult, { sent: false }>["reason"]): ButtonReplyResult => ({ sent: false, reason });
+	const text = buttonReplyText(params.text);
+	if (!text) return refused("bad-text");
+	const extension = await answeringExtension(params.itemId);
+	if (!extension) return refused("failed");
+	const { project, task } = await harnessTask(params);
+	if (task.foreignCode) return refused("foreign-code");
+	if (task.hibernated) return refused("asleep");
+	const chatId = harnessChatId(task.id);
+	if (!harnessTaskTakesMessages(task) || (chatId && chatOf(task, chatId).handoff?.state === "preparing")) return refused("closed");
+	let open = true;
+	const pressed = await buttonReplies.press(task.id, extension.id, text, async () => {
+		open = conversations.buttonMessage(project, task, text, extension);
+		if (open) noteLastWord(harnessOwnerTaskId(task.id), "user");
+	});
+	return !pressed ? refused("too-many") : open ? { sent: true } : refused("closed");
+}
+
 /** A page size a caller may ask for, or undefined for none. */
 function pageSize(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isInteger(value) && value > 0 ? Math.min(value, MAX_WINDOW_MESSAGES) : undefined;
@@ -773,6 +801,9 @@ export const harnessConversationHandlers = {
 			countUserMessage(task, "dev3");
 			return queued;
 		}));
+	},
+	async sendHarnessButtonReply(params: { projectId: string; taskId: string; itemId: string; text: string; sendId?: string }) {
+		return trackDelivery(params, () => buttonReply(params));
 	},
 	async getHarnessDelivery(params: { projectId: string; taskId: string; sendId: string }) {
 		return deliveryOf(params);
