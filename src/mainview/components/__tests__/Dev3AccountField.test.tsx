@@ -163,6 +163,21 @@ describe("Dev3AccountField", () => {
 		expect(variant).toMatchObject({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
 	});
 
+	it("asks before the one other account takes over the launch's model while its own list could not be read", async () => {
+		const user = userEvent.setup();
+		serveAccounts([claude, billing], "claude");
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {
+			if (accountId === "claude") throw new Error("offline");
+			return [OPUS];
+		});
+		render(<Launch start={start({ accountId: "claude" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(2));
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
+		await user.click(await screen.findByRole("option", { name: /Opus/ }));
+		expect(variant.accountId).toBe("claude");
+		expect(await screen.findByRole("dialog", { name: /Choose an account for/ })).toBeInTheDocument();
+	});
+
 	it("keeps the model when Auto is picked again before the account that runs it answered", async () => {
 		const user = userEvent.setup();
 		serveAccounts([codex, { ...codex, id: "codex-2" }, claude], "claude");

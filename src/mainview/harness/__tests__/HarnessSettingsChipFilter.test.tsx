@@ -110,6 +110,15 @@ it("asks under All accounts when another account has the Bedrock model in anothe
 	expect(saved).toEqual(["Other\namazon-bedrock/us.anthropic.claude-opus-5"]);
 });
 
+it("asks before another account takes over the current model while the chat's own list could not be read", async () => {
+	const { user, filter, saved } = await open(list("Paris"), model("global"));
+	await filter();
+	await user.click(screen.getByRole("button", { name: /All accounts/ }));
+	await user.click(screen.getByRole("option", { selected: true }));
+	expect(saved).toEqual([]);
+	expect(within(screen.getByTestId("harness-route-step")).getAllByRole("radio")).toHaveLength(2);
+});
+
 it("moves to the only account that has the chat's model when its own list lacks it", async () => {
 	const { user, filter, saved } = await open({ ...list("Paris", "eu"), models: [{ provider, id: "eu.anthropic.claude-haiku-5", name: "Claude Haiku 5" }] }, model("global"));
 	await filter();

@@ -203,7 +203,13 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const currentRoute = currentEntry?.routes.find((route) => route.account.id === current?.accountId && route.option.provider === current?.model?.provider) ?? null;
 	const visibleLists = useMemo(() => scope ? modelsForSignIn(lists, scope) : lists, [lists, scope]);
 	const known = useMemo(() => modelEntries(visibleLists, current), [visibleLists, current]);
-	const entries = useMemo(() => (!currentEntry || !showsCurrent || known.some((entry) => entry.key === currentEntry.key) ? known : [currentEntry, ...known]), [known, currentEntry, showsCurrent]);
+	const entries = useMemo(() => {
+		if (!currentEntry || !showsCurrent) return known;
+		if (!known.some((entry) => entry.key === currentEntry.key)) return [currentEntry, ...known];
+		if (own?.status === "ready") return known;
+		// Its own list cannot say yet, so the chat's account stays a way to run the current model beside the ones that answered.
+		return known.map((entry) => entry.key === currentEntry.key && !entry.routes.some((route) => route.account.id === own?.account.id) ? { ...entry, routes: [...currentEntry.routes, ...entry.routes] } : entry);
+	}, [known, own, currentEntry, showsCurrent]);
 	const regions = useMemo(() => regionEntries(entries, currentEntry), [entries, currentEntry]);
 	const listedFor = scope?.accountId ?? account?.id ?? null;
 	const rows = useMemo(() => onePerRegionModel(entries, currentEntry, listedFor), [entries, currentEntry, listedFor]);

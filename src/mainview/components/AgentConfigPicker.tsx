@@ -720,7 +720,9 @@ function AgentConfigPicker({
 		if (picksAccount && entry && nextId && (browsingAll || (!launch.scope && !isAutoAccountId(accountId)))) {
 			const presetId = parseLiveModelConfigId(nextId)?.presetId ?? nextId;
 			const routes = usableRoutes(rowAcrossRegions(launch.entries, entry) ?? entry);
-			if (routes.length === 1 && launch.settled) answerWith(routes[0], presetId);
+			// The launch's own account may still run its model when its list could not be read: no other takes over unasked.
+			const ownUnread = ownList?.status === "failed" && entry.key === launch.entry?.key;
+			if (routes.length === 1 && launch.settled && !ownUnread) answerWith(routes[0], presetId);
 			else setAsking({ entry, presetId });
 		} else if (model && nextId && !picksAccount) applyDev3Model(parseLiveModelConfigId(nextId)?.presetId ?? nextId, model, agentId);
 		else emitSelection(agentId, nextId);
