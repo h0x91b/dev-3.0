@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import type { HarnessModelOption, HarnessUsage, HarnessUsageLimits } from "../../shared/harness-conversation";
-import { type AgentRateLimitSnapshot, headerPillWindows, RATE_LIMIT_WARN_PERCENT, worstSnapshotWindow } from "../../shared/rate-limits";
-import { CapturedAgeSuffix, LimitMiniBars, severityText, useWindowLabel, WindowBarRow } from "../components/rate-limit-ui";
+import { type AgentRateLimitSnapshot, headerPillWindows, isUnlimitedRateLimitSnapshot, RATE_LIMIT_WARN_PERCENT, worstSnapshotWindow } from "../../shared/rate-limits";
+import { AccountQuotaLines, CapturedAgeSuffix, LimitMiniBars, severityText, useWindowLabel } from "../components/rate-limit-ui";
 import { type TFunction, useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens, formatUsd } from "./composer-commands";
@@ -204,6 +204,16 @@ function TokenSplit({ t, usage }: { t: TFunction; usage: HarnessUsage }) {
 /** The account's limit windows beside the context: bars wherever they fit, figures in a wide row, the fullest one's from the warning point. */
 function LimitsGlance({ t, limits }: { t: TFunction; limits: AgentRateLimitSnapshot }) {
 	const labelOf = useWindowLabel();
+	if (isUnlimitedRateLimitSnapshot(limits)) {
+		return (
+			<span className="contents" data-testid="harness-meter-limits">
+				<span className="sr-only">{t("harness.accountLimits")}: {t("rateLimits.unlimited")}, </span>
+				<span className="hidden [@container(min-width:7rem)]:block"><LimitMiniBars windows={[null]} /></span>
+				<span aria-hidden="true" className="hidden whitespace-nowrap text-fg-3 [@container(min-width:35rem)]:inline">{t("rateLimits.unlimited")}</span>
+				<span aria-hidden="true" className="hidden h-3 w-px bg-edge [@container(min-width:7rem)]:block" />
+			</span>
+		);
+	}
 	const windows = headerPillWindows(limits);
 	const worst = worstSnapshotWindow({ ...limits, windows });
 	if (windows.length === 0) return null;
@@ -238,17 +248,16 @@ function LimitsGlance({ t, limits }: { t: TFunction; limits: AgentRateLimitSnaps
 
 /** The account's limit windows with their resets; they cover every chat and app on the subscription, not this session. */
 function LimitsSection({ t, limits }: { t: TFunction; limits: AgentRateLimitSnapshot }) {
-	const labelOf = useWindowLabel();
 	const now = Date.now();
 	return (
 		<section className="usage-popover-section flex flex-col gap-1.5 px-4 pb-3.5 pt-3 text-xs" aria-label={t("harness.accountLimits")} data-testid="harness-usage-account-limits">
 			<h3 className="font-normal text-fg-2">
 				{t("harness.accountLimits")}
-				<CapturedAgeSuffix capturedAt={limits.capturedAt} now={now} />
+				{isUnlimitedRateLimitSnapshot(limits) && <CapturedAgeSuffix capturedAt={limits.capturedAt} now={now} />}
 			</h3>
-			{headerPillWindows(limits).map((w) => (
-				<WindowBarRow key={w.id} label={labelOf(w)} usedPercent={w.usedPercent} resetsAt={w.resetsAt} expired={w.expired} now={now} />
-			))}
+			{isUnlimitedRateLimitSnapshot(limits) && <span className="text-success-strong">{t("rateLimits.unlimited")}</span>}
+			<AccountQuotaLines snap={limits} now={now} />
+			{limits.assumed && <span className="text-fg-3">{t("rateLimits.fromCodex")}</span>}
 		</section>
 	);
 }
