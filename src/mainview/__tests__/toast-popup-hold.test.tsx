@@ -79,17 +79,20 @@ describe("background toasts under a popup", () => {
 	it("keeps a corner toast in the corner while other results move over the popup", async () => {
 		const { rerender } = rtlRender(<Host>{modal}</Host>);
 		act(() => toast.success("Comment sent", { keepsCorner: true }));
+		act(() => toast.success("Second comment sent", { keepsCorner: true }));
+		const clearAll = screen.getByRole("button", { name: /clear all/i });
 		act(() => toast.error("Could not add the comment"));
 		await settle();
 		const nodes = () => [...document.querySelectorAll("[data-toast-id]")];
 		const before = nodes();
 		expect(screen.getByText("Comment sent").closest("[data-over-popup]")).toBeNull();
 		expect(screen.getByText("Could not add the comment").closest("[data-over-popup]")).not.toBeNull();
+		expect(screen.getByRole("button", { name: /clear all/i })).toBe(clearAll);
 
 		rerender(<Host />);
 		await settle();
 		expect(document.querySelector("[data-over-popup]")).toBeNull();
-		expect(nodes()).toHaveLength(2);
+		expect(nodes()).toHaveLength(3);
 		nodes().forEach((node, index) => expect(node).toBe(before[index]));
 	});
 

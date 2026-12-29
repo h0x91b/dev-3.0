@@ -17,7 +17,7 @@ import { heldBehindPrompt } from "../../shared/agent-prompt-delivery";
 import { api } from "../rpc";
 import { confirm } from "../confirm";
 import { toast } from "../toast";
-import { toastClearanceRef } from "../toast-clearance";
+import { useToastClearance } from "../toast-clearance";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
 import Tooltip from "./Tooltip";
@@ -2041,14 +2041,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 	const resolvedTheme = useResolvedTheme();
 	const toolbarRef = useRef<HTMLDivElement | null>(null);
 	// The toolbar also registers as chrome the toast stack starts below.
-	const setToolbarNode = useCallback((node: HTMLDivElement | null) => {
-		toolbarRef.current = node;
-		const release = toastClearanceRef(node);
-		return () => {
-			release?.();
-			toolbarRef.current = null;
-		};
-	}, []);
+	const setToolbarNode = useToastClearance(toolbarRef);
 	const scrollRegionRef = useRef<HTMLDivElement | null>(null);
 	const sectionsRootRef = useRef<HTMLDivElement | null>(null);
 	const scrollAnchorRef = useRef<ReturnType<typeof anchorScrollRegion> | null>(null);

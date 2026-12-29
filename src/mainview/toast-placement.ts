@@ -19,7 +19,7 @@ const STEP_PX = 8;
 const FIELD_WEIGHT = 8;
 
 const FIELD_SELECTOR = "textarea,select,input:not([type='hidden']),[contenteditable='true'],[role='textbox']";
-const CONTROL_SELECTOR = `${FIELD_SELECTOR},button,a[href],summary,[role='button'],[role='menuitem'],[role='option'],[role='tab'],[role='slider'],[role='switch']`;
+const CONTROL_SELECTOR = `${FIELD_SELECTOR},button,a[href],summary,[role='button'],[role='menuitem'],[role='option'],[role='tab'],[role='slider'],[role='switch'],[data-toast-id]`;
 
 function overlap(at: Box, obstacle: Obstacle): number {
 	const x = Math.min(at.left + at.width, obstacle.left + obstacle.width) - Math.max(at.left, obstacle.left);
@@ -62,11 +62,11 @@ export function placeToast(
 	return best;
 }
 
-/** Controls the user can reach now; whatever a popup's backdrop covers is not one. */
-function reachableControls(): Obstacle[] {
+/** Controls and toasts the user can reach now, bar what is inside `own`; a popup's backdrop hides the rest. */
+function reachableControls(own: HTMLElement): Obstacle[] {
 	const found: Obstacle[] = [];
 	for (const el of document.querySelectorAll(CONTROL_SELECTOR)) {
-		if (el.closest("[data-toast-stack]")) continue;
+		if (own.contains(el)) continue;
 		const rect = el.getBoundingClientRect();
 		const left = Math.max(0, rect.left);
 		const top = Math.max(0, rect.top);
@@ -74,7 +74,7 @@ function reachableControls(): Obstacle[] {
 		const height = Math.min(window.innerHeight, rect.bottom) - top;
 		if (width <= 0 || height <= 0) continue;
 		const hit = document.elementsFromPoint(left + width / 2, top + height / 2)
-			.find((node) => !node.closest("[data-toast-stack]"));
+			.find((node) => !own.contains(node));
 		if (hit && !el.contains(hit) && !hit.contains(el)) continue;
 		found.push({ left, top, width, height, field: el.matches(FIELD_SELECTOR) });
 	}
@@ -97,7 +97,7 @@ export function useToastPlacement(
 			next = placeToast(
 				{ width: stack.offsetWidth, height: stack.offsetHeight },
 				{ width: window.innerWidth, height: window.innerHeight },
-				reachableControls(),
+				reachableControls(stack),
 				spotRef.current,
 			);
 		}

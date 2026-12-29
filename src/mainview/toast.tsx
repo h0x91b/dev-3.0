@@ -461,13 +461,13 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 		pinnedRef.current = node;
 		setPinnedSlot(node);
 	}, []);
-	const transientRef = useRef<HTMLDivElement>(null);
+	const restRef = useRef<HTMLDivElement>(null);
 	const [popupOpen, setPopupOpen] = useState(false);
 	const [holding, setHolding] = useState(false);
 	const [pinnedFilled, setPinnedFilled] = useState(false);
 	const cornerToasts = toasts.filter(({ entry }) => entry.keepsCorner);
 	const restToasts = toasts.filter(({ entry }) => !entry.keepsCorner);
-	const placement = useToastPlacement(transientRef, popupOpen && restToasts.length > 0, toasts);
+	const placement = useToastPlacement(restRef, popupOpen && restToasts.length > 0, toasts);
 	tRef.current = t;
 	overflowHandlerRef.current = onTaskOverflow;
 	resolveOriginRef.current = resolveOrigin;
@@ -769,7 +769,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 	}, []);
 
 	// The slot outlives each replacing card, so the deck behind a burst settles in place
-	// instead of sliding in with every message. `order` keeps arrival order across the groups.
+	// instead of sliding in with every message. `order` keeps arrival order across the two places.
 	function renderSlot(view: RenderedToast) {
 		const { entry, paused, context, onClick, slotId, earlier, resumedMs } = view;
 		const covered = burstSize(earlier);
@@ -842,28 +842,20 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 				// The update prompt is news too: it steps aside, mounted, until the popup closes.
 				className={`flex flex-col gap-2.5 empty:hidden ${popupOpen ? "hidden" : ""}`}
 			/>
-			{/* Both groups always have their own wrapper, so a popup only restyles them and no card
-			    remounts. With no popup they are `contents` and the cards form one column. */}
+			{/* Corner cards sit in the column; the rest wrapper always exists and holds "Clear all", so
+			    neither ever changes parent. With no popup it is `contents`: one column, by `order`. */}
 			{toasts.length > 0 && (
 				<div className="flex flex-col gap-2.5">
-					{cornerToasts.length > 0 && (
-						<div key="corner" className={popupOpen ? "flex flex-col gap-2.5" : "contents"}>
-							{cornerToasts.map(renderSlot)}
-							{restToasts.length === 0 && clearAll}
-						</div>
-					)}
-					{restToasts.length > 0 && (
-						<div
-							key="rest"
-							ref={transientRef}
-							className={popupOpen ? `flex flex-col gap-2.5 ${placement ? "fixed" : ""}` : "contents"}
-							style={placement ? { left: placement.left, top: placement.top } : undefined}
-							data-over-popup={placement ? "true" : undefined}
-						>
-							{restToasts.map(renderSlot)}
-							{clearAll}
-						</div>
-					)}
+					{cornerToasts.map(renderSlot)}
+					<div
+						ref={restRef}
+						className={popupOpen ? `flex flex-col gap-2.5 ${placement ? "fixed" : ""}` : "contents"}
+						style={{ order: toasts.length, ...(placement && { left: placement.left, top: placement.top }) }}
+						data-over-popup={placement ? "true" : undefined}
+					>
+						{restToasts.map(renderSlot)}
+						{clearAll}
+					</div>
 				</div>
 			)}
 		</div>
