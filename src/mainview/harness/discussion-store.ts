@@ -200,9 +200,10 @@ function readMark(taskId: string, discussion: HarnessDiscussion): string | undef
 /** Whether the agent wrote in the thread since the user last saw it. */
 export function discussionUnread(taskId: string, discussion: HarnessDiscussion): boolean {
 	const to = readMark(taskId, discussion);
-	if (to !== undefined) return discussion.messages.some((message) => message.from === "agent" && message.at > to);
+	const news = (message: HarnessDiscussion["messages"][number]) => message.from === "agent" && !message.quiet;
+	if (to !== undefined) return discussion.messages.some((message) => news(message) && message.at > to);
 	// Read before the host kept marks: the count saved here then.
-	return discussion.messages.slice(all().get(replyKey(taskId, discussion.id))?.seen ?? 0).some((message) => message.from === "agent");
+	return discussion.messages.slice(all().get(replyKey(taskId, discussion.id))?.seen ?? 0).some(news);
 }
 
 const readers = new Set<() => void>();

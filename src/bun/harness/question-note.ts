@@ -20,8 +20,10 @@ export interface HarnessQuestionNote {
 	settle?: true;
 	/** Tasks' questions whose answer the user gave and no hand-over brought to the task yet. */
 	held?: { id: string; question: string; topicId: string }[];
-	/** Of a run that takes the user's own message: the open topics and the latest finished ones. */
+	/** The open topics and the latest finished ones. */
 	topics?: { open: NotedTopic[]; finished: NotedTopic[] };
+	/** The run takes no message of the user's: a list the model still reads is not told again. */
+	woken?: true;
 }
 
 export interface NotedTopic {
@@ -29,6 +31,8 @@ export interface NotedTopic {
 	name: string;
 	taskSeq?: number;
 	owed?: true;
+	/** The user's last words there, cut short: of a topic that waits for the agent. */
+	said?: string;
 	/** It holds something only the user can do. */
 	action?: true;
 }
@@ -37,7 +41,7 @@ const answeredOnly = "Only a dev3 message or result naming the id answers one, n
 const answeredOrSettled = `A dev3 message or result naming the id answers one. So do the user's own words here or in a topic that decide it: record them with ${SETTLE_QUESTION_TOOL}, quoted exactly. Never another agent or silence.`;
 
 function topicsText({ open, finished }: NonNullable<HarnessQuestionNote["topics"]>): string {
-	const list = (topics: NotedTopic[]) => topics.map((each) => `- ${each.id} "${each.name}"${each.taskSeq ? ` (task #${each.taskSeq})` : ""}${each.owed ? " (waits for you)" : ""}${each.action ? " (waits for the user's action)" : ""}`).join("\n");
+	const list = (topics: NotedTopic[]) => topics.map((each) => `- ${each.id} "${each.name}"${each.taskSeq ? ` (task #${each.taskSeq})` : ""}${each.owed ? " (waits for you)" : ""}${each.action ? " (waits for the user's action)" : ""}${each.said ? `, they wrote: ${JSON.stringify(each.said)}` : ""}`).join("\n");
 	return [
 		...(open.length ? [`[dev3] Open topics in the Topics panel:\n${list(open)}`] : []),
 		...(finished.length ? [`[dev3] Recently closed, write in one to reopen it:\n${list(finished)}`] : []),
@@ -60,13 +64,18 @@ export function questionNoteText(note: HarnessQuestionNote): string {
 	].join("\n\n");
 }
 
-/** Whether the model still reads the questions of `note`: each open one, with the same rule of what answers it, and no dismissal it has not heard of. */
-export function questionsNoted(note: HarnessQuestionNote, messages: readonly unknown[]): boolean {
-	if (note.dismissed.length) return false;
-	const told = (messages as { role?: string; customType?: string; content?: unknown }[]).flatMap(({ role, customType, content }) => {
+/** The text of each note the model still reads. */
+function toldNotes(messages: readonly unknown[]): string[] {
+	return (messages as { role?: string; customType?: string; content?: unknown }[]).flatMap(({ role, customType, content }) => {
 		if (role !== "custom" || customType !== QUESTION_NOTE_TYPE) return [];
 		return Array.isArray(content) ? content.map((block: { text?: unknown }) => String(block?.text ?? "")) : [String(content ?? "")];
 	});
+}
+
+/** Whether the model still reads the questions of `note`: each open one, with the same rule of what answers it, and no dismissal it has not heard of. */
+export function questionsNoted(note: HarnessQuestionNote, messages: readonly unknown[]): boolean {
+	if (note.dismissed.length) return false;
+	const told = toldNotes(messages);
 	return note.open.every(({ id, question }) => told.some((text) => text.includes(SETTLE_QUESTION_TOOL) === !!note.settle && text.includes(`- ${id}: ${quotedQuestion(question)}`)));
 }
 
@@ -77,9 +86,11 @@ export function questionNoteExtension(note: HarnessQuestionNote): ExtensionFacto
 		pi.on("before_agent_start", (_event, ctx) => {
 			if (sent) return undefined;
 			sent = true;
-			const noted = questionsNoted(note, ctx.sessionManager.buildSessionProjection().messages);
-			// The topics are told with every message of the user's, also while the questions need no second telling.
-			if (noted && !note.topics && !note.held) return undefined;
+			const { messages } = ctx.sessionManager.buildSessionProjection();
+			const noted = questionsNoted(note, messages);
+			// The topics are told with every message of the user's; a woken run repeats only a list that changed.
+			const listed = !note.topics || (note.woken && toldNotes(messages).some((text) => text.endsWith(topicsText(note.topics!))));
+			if (noted && listed && !note.held) return undefined;
 			return { message: { customType: QUESTION_NOTE_TYPE, content: questionNoteText(noted ? { ...note, open: [] } : note), display: false as const, details: { open: note.open.map((each) => each.id), dismissed: note.dismissed.map((each) => each.id) } } };
 		});
 	};

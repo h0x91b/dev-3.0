@@ -306,7 +306,8 @@ function eraseSession(file: string, plan: ErasePlan, ids: ReadonlySet<string>): 
 
 const WORDED = new Set(["discussion-opened", "discussion-message", "discussion-replied"]);
 
-function eraseRecords(dir: string, ids: ReadonlySet<string>): void {
+/** `replies`: entries that leave the session, whose copies filed in topics leave the ledger too. */
+function eraseRecords(dir: string, ids: ReadonlySet<string>, replies: ReadonlySet<string>): void {
 	overwriteLines(join(dir, INBOX_LOG_FILE), (line) => {
 		if (![...ids].some((id) => line.includes(id))) return null;
 		const record = parsed<InboxLogRecord>(line);
@@ -314,10 +315,13 @@ function eraseRecords(dir: string, ids: ReadonlySet<string>): void {
 		return JSON.stringify({ id: record.id, chars: 0, sha256: inboxTextHash(""), discussion: removedDiscussionPart(record.discussion.id), human: true } satisfies InboxLogRecord);
 	});
 	overwriteLines(join(dir, LEDGER_FILE), (line, partial) => {
-		if (![...ids].some((id) => line.includes(id))) return null;
+		if (![...ids, ...replies].some((id) => line.includes(id))) return null;
 		const record = parsed<LedgerRecord>(line);
 		// Another dev3 may be writing the last line right now; a torn one before it is nobody's.
 		if (!record) return partial ? null : "";
+		if ((record.type === "topic-opened" || record.type === "topic-heard" || record.type === "topic-post" || record.type === "discussion-replied") && replies.has(record.toolCallId)) {
+			return JSON.stringify({ type: "reply-filed", runId: record.runId, at: record.at } satisfies LedgerRecord);
+		}
 		if (!WORDED.has(record.type) || !("id" in record) || !ids.has(record.id)) return null;
 		return JSON.stringify({ type: "discussion-blank", at: record.at, id: record.id } satisfies LedgerRecord);
 	});
@@ -362,12 +366,12 @@ export function eraseDiscussions(dir: string, session: OpenSession, ids: readonl
 	eraseInMemory(session, plan);
 	const file = session.getSessionFile();
 	if (file) eraseSession(file, plan, threads);
-	finish(dir, source, threads);
+	finish(dir, source, threads, new Set([...plan].flatMap(([id, erasure]) => (erasure.kind === "drop" ? [`reply:${id}`] : []))));
 }
 
-function finish(dir: string, source: DiscussionSource, ids: ReadonlySet<string>): void {
+function finish(dir: string, source: DiscussionSource, ids: ReadonlySet<string>, replies: ReadonlySet<string> = new Set()): void {
 	removeInboxMessages(dir, [...noticesOf(ids, source)]);
-	eraseRecords(dir, ids);
+	eraseRecords(dir, ids, replies);
 	appendLedger(dir, { type: "discussions-erased", at: new Date().toISOString(), ids: [...ids] });
 }
 

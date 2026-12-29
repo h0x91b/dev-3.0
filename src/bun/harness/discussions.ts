@@ -102,6 +102,7 @@ const TOPIC_NAME_CHARS = 80;
 /** How many open and finished topics the run's opening note names, and how many open ones a `manage_topic` result lists. */
 const NOTED_TOPICS = 8;
 const NOTED_FINISHED_TOPICS = 5;
+const NOTED_WORDS_CHARS = 160;
 const LISTED_TOPICS = 12;
 
 /** No run goes on: what a read outside a turn is judged by. */
@@ -290,6 +291,8 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 	};
 	for (const [index, record] of records.entries()) {
 		recorded = record.at;
+		// A filed reply an edit took out of the chat is named among what it dropped (`filedRepliesAfter`).
+		if ("toolCallId" in record && dropped.has(record.toolCallId)) continue;
 		if (record.type === "run-start") {
 			if (unreached.has(record.runId)) continue;
 			const kept = (words: LedgerWords) => index > (requeued.get(words.id) ?? -1);
@@ -320,7 +323,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				say(id, { id: record.messageId, at: record.at, from: "agent", text: record.text, ...(next ? { next } : {}) } as AgentMessage);
 			}
 		} else if (record.type === "topic-post") {
-			say(record.id, { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}) } as AgentMessage);
+			say(record.id, { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage);
 		} else if (record.type === "topic-action") {
 			const id = resolve(record.id);
 			if (!threads.has(id)) continue;
@@ -393,7 +396,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				if (found.messages.some((each) => each.id === id)) continue;
 				const thread = writable(found.id);
 				for (const message of thread.messages) if (own(message) && record.answers.includes(message.id)) message.answered = true;
-				const reply = { id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}) } as AgentMessage;
+				const reply = { id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage;
 				thread.messages.push(reply);
 				thread.latest = latestOf(reply);
 				if (record.next === "none") {
@@ -755,9 +758,9 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
 		...turnFields(thread.id),
 		...(isBusy({ ...thread, messages }, context) ? { busy: true as const } : {}),
 		messages: messages.map((message, index) => {
-			const { id, at, from, text } = message;
+			const { id, at, from, text, quiet } = message;
 			const state = own(message) ? (message.answered ? {} : stateOf(message, context)) : fromChat(message) && !agentAfter(messages, index) ? answering(message) : {};
-			return { id, at, from, text, ...state };
+			return { id, at, from, text, ...(quiet ? { quiet } : {}), ...state };
 		}),
 	});
 	return { threads, view, finished, coordinator: turns.size > 0 };
@@ -1057,10 +1060,14 @@ export function newDiscussionId(records: readonly LedgerRecord[], random: () => 
 	}
 }
 
-/** What the run's opening note says of topics: the open ones and the latest finished ones; absent with neither. */
+/** What the run's opening note says of topics: the open ones, those waiting for the agent first, and the latest finished ones; absent with neither. */
 export function topicNote(records: readonly LedgerRecord[], dropped: ReadonlySet<string>): HarnessQuestionNote["topics"] {
 	const topics = listedTopics(records, IDLE).filter(({ thread }) => !dropped.has(thread.id));
-	const noted = ({ thread, name, turn }: (typeof topics)[number]): NotedTopic => ({ id: thread.id, name, ...(thread.taskSeq ? { taskSeq: thread.taskSeq } : {}), ...(turn === "agent" ? { owed: true as const } : turn === "user" && thread.action ? { action: true as const } : {}) });
+	const lastWords = (thread: DiscussionThread) => [...thread.messages].reverse().find((message) => message.from === "user")?.text.replace(/\s+/g, " ").trim();
+	const noted = ({ thread, name, turn }: (typeof topics)[number]): NotedTopic => {
+		const said = turn === "agent" ? lastWords(thread) : undefined;
+		return { id: thread.id, name, ...(thread.taskSeq ? { taskSeq: thread.taskSeq } : {}), ...(turn === "agent" ? { owed: true as const } : turn === "user" && thread.action ? { action: true as const } : {}), ...(said ? { said: cut(said, NOTED_WORDS_CHARS) } : {}) };
+	};
 	const open = openTopics(topics).slice(0, NOTED_TOPICS).map(noted);
 	const finished = topics.filter((topic) => topic.turn === "none").sort((a, b) => b.at.localeCompare(a.at)).slice(0, NOTED_FINISHED_TOPICS).map(noted);
 	return open.length || finished.length ? { open, finished } : undefined;

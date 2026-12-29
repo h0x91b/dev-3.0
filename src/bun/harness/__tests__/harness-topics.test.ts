@@ -435,11 +435,11 @@ describe("the run's note in a coordinator's chat", () => {
 		expect(questionNoteText({ open: [{ id: "q-1", question: "Which?" }], dismissed: [] })).toContain("never another message");
 	});
 
-	it("lists the open and the finished topics for a message of the user's, not for a run that only goes on", () => {
+	it("lists the open and the finished topics for every run, one that only goes on too", () => {
 		const records = [openedByAgent("d-1", 1, { title: "Release", text: "Out?", next: "user" }), openedByAgent("d-2", 2, { title: "Docs", text: "Done.", next: "none" })];
 		expect(turnQuestions(records, {}, [{ text: "Hi" }]).note?.topics).toEqual(listed);
 		const run = [...records, start("r1", 3, [words("w-1", "Hi")])];
-		expect(turnQuestions(run, { retry: { runId: "r1" }, goOn: {} as never }, []).note).toBeUndefined();
+		expect(turnQuestions(run, { retry: { runId: "r1" }, goOn: {} as never }, []).note?.topics).toEqual(listed);
 	});
 
 	it("lists them also when the open questions were told before", () => {

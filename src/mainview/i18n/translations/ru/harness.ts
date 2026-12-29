@@ -1557,7 +1557,7 @@ const harness = {
 	"topics.closeQuestion": "Закрыть без ответа",
 	"topics.closeConfirm": "Закрыть без ответа? Координатор узнает, что ответа не будет.",
 	"topics.keep": "Оставить",
-	"topics.closed": "Тема закрыта",
+	"topics.closed": "Тема закрыта: {topic}",
 	"topics.undo": "Вернуть",
 	"topics.closedRow": "Закрыто",
 	"topics.answeredRow": "Отвечено",

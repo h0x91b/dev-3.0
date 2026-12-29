@@ -1,7 +1,8 @@
 /**
  * The native `manage_topic` and `settle_question` tools, worker side, offered to a coordinator's primary conversation
  * only. A topic is one thread between the user and the coordinator; the host checks every call and stores it.
- * decisions/2026/12/24/coordinator-topics.md
+ * The same extension asks for the hidden line that files a run's final reply, when the reply has none that holds.
+ * decisions/2026/12/24/coordinator-topics.md, decisions/2026/12/27/topics-by-meaning.md
  */
 import { MAX_DISCUSSION_TEXT_CHARS, MAX_TOPIC_ACTION_CHARS, MAX_TOPIC_TITLE_CHARS, type TopicTurn } from "../../shared/harness-discussions";
 import { keepActive } from "./active-tools";
@@ -15,15 +16,22 @@ export const MANAGE_TOPIC_TOOL = "manage_topic";
 export const SETTLE_QUESTION_TOOL = "settle_question";
 export const MIN_SETTLE_QUOTE_CHARS = 2;
 export const MAX_SETTLE_IDS = 8;
+/** dev3's hidden request for a final reply's matter line. What answers it shows nowhere. */
+export const MATTER_ASK_TYPE = "dev3.matter-ask";
 /** The host reads and appends to one ledger: silence means it is broken. */
 export const TOPIC_CALL_TIMEOUT_MS = 30_000;
+
+/** `status`: a bare "done" or "started" in a topic. Stored as `none` and quiet, so an older dev3 reads it. */
+export type TopicNext = TopicTurn | "status";
+
+export const storedNext = (next: TopicNext): { next: TopicTurn; quiet?: true } => (next === "status" ? { next: "none", quiet: true } : { next });
 
 /** Whose turn it is after the agent's message, asked of both tools that write one in a topic. */
 export const NEXT_PARAMETER = {
 	type: "string",
-	enum: ["user", "agent", "none"],
-	description: "Whose turn it is in this matter now. user: they still have something to decide or do. agent: you owe the next word. none: the matter is settled, it goes to the Archive.",
-} as const satisfies { type: "string"; enum: readonly TopicTurn[]; description: string };
+	enum: ["user", "agent", "none", "status"],
+	description: 'Whose turn it is in this matter now. user: they still have something to decide or do. agent: you owe the next word. none: the matter is settled or this is the complete answer they asked for, it goes to the Archive. status: a bare "done" or "started", to the Archive and not marked new.',
+} as const satisfies { type: "string"; enum: readonly TopicNext[]; description: string };
 export const NEXT_GUIDELINE = 'Set next honestly. Answering a question in a topic does not settle it while their decision is open. Never "user" for a politeness, a report or "tell me if…"; a decision goes through ask_user.';
 
 /** The tool's `action`: something only the user can do. */
@@ -35,7 +43,9 @@ export interface TopicUserAction {
 
 /** A model's call as the host receives it: every field is checked there. */
 export type HarnessTopicCall =
-	| { action: "manage"; toolCallId: string; topicId?: string; title?: string; task?: number; mergeInto?: string; close?: boolean; quote?: string; text?: string; next?: TopicTurn; userAction?: TopicUserAction; event?: string }
+	| { action: "manage"; toolCallId: string; topicId?: string; title?: string; task?: number; mergeInto?: string; close?: boolean; quote?: string; text?: string; next?: TopicNext; userAction?: TopicUserAction; event?: string }
+	/** The run is about to end on `text`: the reply's text is the request for its line, empty when none is due. */
+	| { action: "reply-end"; toolCallId: string; text: string }
 	| { action: "settle"; toolCallId: string; questionIds: string[]; answer: string }
 	| { action: "decided"; toolCallId: string; decision: ReportedDecision }
 	| { action: "answer-task"; toolCallId: string; answer: TaskAnswer }
@@ -88,9 +98,22 @@ export function topicExtension(host: HarnessTopicHost): ExtensionFactory {
 		return { content: [{ type: "text" as const, text: reply.text }], details: {} };
 	};
 	return (pi) => {
+		let asked = false;
 		pi.on("before_agent_start", async () => {
 			keepActive(pi, MANAGE_TOPIC_TOOL, SETTLE_QUESTION_TOOL);
 			return undefined;
+		});
+		// One more step, once a run, for a final reply that does not say where it belongs.
+		pi.on("agent_before_settle", async (event) => {
+			const { contextMessages } = event.context;
+			const last = contextMessages[contextMessages.length - 1];
+			if (asked || event.outcome !== "completed" || last?.role !== "assistant" || (last.stopReason !== "stop" && last.stopReason !== "length")) return undefined;
+			if (last.content.some((block) => block.type === "toolCall")) return undefined;
+			const text = last.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+			const reply = await host({ action: "reply-end", toolCallId: "reply-end", text });
+			if (!reply.ok || !reply.text) return undefined;
+			asked = true;
+			return { entries: [...event.entries, { type: "custom_message" as const, customType: MATTER_ASK_TYPE, content: reply.text, display: false }], continue: true };
 		});
 		pi.registerTool({
 			name: MANAGE_TOPIC_TOOL,
@@ -100,11 +123,13 @@ export function topicExtension(host: HarnessTopicHost): ExtensionFactory {
 				"Start a topic of this chat's Topics panel, write in it, file the user's words into it, name, merge or close it. A topic is one matter between the user and you. The result names its id and the open topics.",
 			promptSnippet: "Open, continue or close a topic of the Topics panel",
 			promptGuidelines: [
-				"Most of the user's messages need no topic: answer in the chat. Open one only when your reply leaves something open that would be lost if the chat scrolled away: they have to decide or do something, or you owe them an answer later. Call manage_topic before your final reply.",
-				"One topic is one matter, not a message, a turn or a task. Another decision about the same task is another topic. For the same matter continue or reopen its topic.",
+				"The user may read only the Topics panel. Every matter that needs their attention is in a topic: a question, something they must do or decide, a problem, an answer you owe later, a result they waited for. Continue or reopen the matter's topic; start one when the matter is new.",
+				'End the final reply of every run with one hidden line, never mentioned: <!-- dev3-matter: d-1234abcd; user --> files the reply in that topic, <!-- dev3-matter: new "Short name"; none --> starts one, <!-- dev3-matter: note --> leaves it in the chat only. The second value is one of next. dev3 files the reply itself, so do not write it there with a tool too.',
+				"A result they waited for goes to the topic where it was promised, in whichever run it arrives, also one an agent, a subagent or a command woke.",
+				'"note" is your working note: what you started, what you wait for, agents\' traffic and progress. An answer to the user, a problem, or anything they must do or decide is never a note. A bare "done" or "started" is a note, or status inside a topic. Write no empty replies.',
+				"One topic is one matter, not a message, a turn or a task. Another decision about the same task is another topic. With several matters in one run, write each with manage_topic or reply_in_discussion before the final reply, whose line names one.",
 				"When a message bears on open topics, file its words there with quote and next: one call per topic, each with only the words about it.",
-				"Close a topic once its matter is settled, even if the work goes on: the task was created, the choice was made, the request was withdrawn.",
-				"Use text to bring news the user waits for into its topic. Never for agents' traffic or progress.",
+				"Close a topic once its matter is settled, even if the work goes on: the task was created, the choice was made, the request was withdrawn. It may go from In progress straight to the Archive (next none); it can be reopened.",
 				"An action only the user can take is a topic with action, plus event when task_watch shows one. Their words grant no real approval: say where to grant it. Close it when done or withdrawn, not when seen.",
 				"A dialog dev3 shows the user itself, such as confirming a completion or a start, or a dev3 Agent task's permission card, needs no topic, text there or question; what must be decided around it does: how to start a task, why it could not be completed. Terminal prompts need a topic; a finished task is no matter, a finished or idle agent no action.",
 				NEXT_GUIDELINE,

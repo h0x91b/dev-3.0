@@ -21,8 +21,12 @@ export interface HarnessAnswerTopic {
 	guess?: { previous?: KnowledgeLevel; /** The first record ever: it also explains the profile. */ first?: true };
 }
 
-/** An unclosed one ends with its line: a cut-off answer must not show it either. */
-const TOPIC_LINE = /<!--[ \t]*dev3-topics?[ \t]*:([^\n]*?)(?:-->|(?=\n)|$)/gi;
+/**
+ * A `dev3-topics:` line, or a coordinator's `dev3-matter:` one that says where its reply is filed. An unclosed one ends
+ * with its line: a cut-off answer must not show it either.
+ */
+const HIDDEN_LINE = /<!--[ \t]*dev3-(topics?|matter)[ \t]*:([^\n]*?)(?:-->|(?=\n)|$)/gi;
+const OPENINGS = ["<!--dev3-topics:", "<!--dev3-matter:"];
 const FENCE = /^ {0,3}(?:```|~~~)/gm;
 
 /** Whether the text up to `at` leaves a code fence or an inline code span open: there the line is only quoted. */
@@ -32,43 +36,48 @@ function insideCode(text: string, at: number): boolean {
 	return ((before.slice(before.lastIndexOf("\n") + 1).match(/`+/g)?.length ?? 0) % 2) === 1;
 }
 
-/** Where the text ends in the first characters of a topic line, or -1. */
+/** Where the text ends in the first characters of a hidden line, or -1. */
 function cutOffStart(text: string, streaming: boolean): number {
 	const at = text.lastIndexOf("<");
 	if (at < 0 || text.length - at > 40) return -1;
 	const tail = text.slice(at).replace(/[ \t]+/g, "").toLowerCase();
-	if (!"<!--dev3-topics:".startsWith(tail)) return -1;
+	if (!OPENINGS.some((opening) => opening.startsWith(tail))) return -1;
 	// A finished text may really end in "<": only what stands on a line of its own, or opens a comment, is ours.
 	const alone = /(?:^|\n)[ \t]*$/.test(text.slice(0, at));
 	return streaming || alone || tail.startsWith("<!--") ? at : -1;
 }
 
 /**
- * The text without its topic lines, and the names they held. `streaming`: more may come, so anything that could still
+ * The text without its hidden lines, and what they held. `streaming`: more may come, so anything that could still
  * become one is held back. As a streaming text grows, what it shows only ever grows too.
  */
-function cut(text: string, streaming: boolean): { text: string; names: string[] } {
-	if (!text.includes("<")) return { text, names: [] };
+function cut(text: string, streaming: boolean): { text: string; names: string[]; matters: string[] } {
 	const names: string[] = [];
+	const matters: string[] = [];
+	if (!text.includes("<")) return { text, names, matters };
 	let shown = "";
 	let from = 0;
-	for (const match of text.matchAll(TOPIC_LINE)) {
+	for (const match of text.matchAll(HIDDEN_LINE)) {
 		const end = match.index + match[0].length;
 		if (insideCode(text, match.index)) {
 			if (text.slice(end).trim()) continue;
 			// Last thing in an open fence: quoted if the fence goes on, else named by a model that never closed it.
-			if (streaming) return { text: shown + text.slice(from, match.index), names };
+			if (streaming) return { text: shown + text.slice(from, match.index), names, matters };
 		}
-		if (match[0].endsWith("-->")) names.push(...match[1].split(/[,;]/).map((name) => name.trim()).filter(Boolean));
+		const [line, kind, body] = match;
+		if (line.endsWith("-->")) {
+			if (kind.toLowerCase() === "matter") matters.push(body.trim());
+			else names.push(...body.split(/[,;]/).map((name) => name.trim()).filter(Boolean));
+		}
 		shown += text.slice(from, match.index);
 		from = end;
 	}
 	const rest = text.slice(from);
 	const open = cutOffStart(rest, streaming);
-	return { text: shown + (open < 0 ? rest : rest.slice(0, open)), names };
+	return { text: shown + (open < 0 ? rest : rest.slice(0, open)), names, matters };
 }
 
-/** A finished text without its topic line; one that has none comes back as it is. */
+/** A finished text without its hidden lines; one that has none comes back as it is. */
 export function withoutTopicLine(text: string): string {
 	const { text: shown } = cut(text, false);
 	return shown === text ? text : shown.trimEnd();
@@ -76,6 +85,21 @@ export function withoutTopicLine(text: string): string {
 
 /** The names a finished text's topic lines hold, as the model wrote them. */
 export const namedTopics = (text: string): string[] => cut(text, false).names;
+
+/** Where a reply's `dev3-matter:` line files it. `next` is as the model wrote it: the host checks it. */
+export type AnswerMatter = { kind: "note" } | { kind: "topic"; id: string; next: string } | { kind: "new"; title: string; next: string };
+
+/** What a finished text's last `dev3-matter:` line says; undefined with none, or one that cannot be read. */
+export function answerMatter(text: string): AnswerMatter | undefined {
+	const { matters } = cut(text, false);
+	const body = matters[matters.length - 1];
+	if (!body) return undefined;
+	if (/^note$/i.test(body)) return { kind: "note" };
+	const started = /^new\s+["“](.+)["”]\s*;\s*(\w+)$/i.exec(body);
+	if (started) return { kind: "new", title: started[1].replace(/\s+/g, " ").trim(), next: started[2].toLowerCase() };
+	const named = /^(d-[\w-]+)\s*;\s*(\w+)$/i.exec(body);
+	return named ? { kind: "topic", id: named[1], next: named[2].toLowerCase() } : undefined;
+}
 
 /** One text as it streams: takes the model's deltas and gives back the ones to show. */
 export class TopicLineFilter {

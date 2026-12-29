@@ -351,6 +351,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(question.droppedCommands?.length ? { droppedCommands: question.droppedCommands } : {}),
 			...(question.said?.length ? { said: question.said } : {}),
 			...(turn.topics ? { showsTopics: true as const } : {}),
+			...(turn.topics && !turn.task.foreignCode && !turn.compact ? { matters: true as const } : {}),
 			...(decision ? { decided: { ...decision, at: untold?.at ?? at, ...(clicked ? { clicked: true as const } : {}) } } : {}),
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),

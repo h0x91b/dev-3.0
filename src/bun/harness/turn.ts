@@ -89,7 +89,7 @@ import { decisionExtension } from "./decision-tool";
 import { taskQuestionExtension } from "./task-question-tool";
 import { ownTaskExtension } from "./own-task-tool";
 import { startJobExtension } from "./start-job-tool";
-import { type HarnessTopicHost, topicExtension } from "./topic-tool";
+import { type HarnessTopicHost, MATTER_ASK_TYPE, topicExtension } from "./topic-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
 import { contextPoints, type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
@@ -309,9 +309,18 @@ function refreshContext(session: AgentSession): void {
 	refresh.call(session);
 }
 
+/** The messages without dev3's request for a reply's matter line and what answered it, which end them. */
+function withoutMatterAsk<T extends object>(messages: T[]): T[] {
+	for (let at = messages.length - 1; at >= 0; at--) {
+		const { role, customType } = messages[at] as { role?: string; customType?: string };
+		if (role !== "assistant" && role !== "toolResult") return customType === MATTER_ASK_TYPE ? messages.slice(0, at) : messages;
+	}
+	return messages;
+}
+
 /** The last message's text; `assistantOnly` skips to the last assistant message (a parked batch ends on tool results). */
 function lastAssistantText(session: AgentSession, subagent?: { since: number; cut: boolean }): { text: string; stopReason?: string; topics?: string[] } {
-	const messages = session.messages as { role?: string; content?: unknown; stopReason?: string; timestamp?: number }[];
+	const messages = withoutMatterAsk(session.messages as { role?: string; content?: unknown; stopReason?: string; timestamp?: number }[]);
 	const replies = subagent && [...messages].reverse().filter((message) => message.role === "assistant" && (message.timestamp ?? 0) >= subagent.since);
 	const says = (message: { content?: unknown }) => Array.isArray(message.content) && (message.content as { type: string; text?: string }[]).some((block) => block.type === "text" && !!block.text?.trim());
 	// One cut short ends on a reply with no words: what it had said by then is all there is.
@@ -1408,6 +1417,8 @@ export function startHarnessTurn(
 				// "image size exceeds the limit of N" is no word about the context window.
 				if (session && !imageRefusal(reply.errorMessage)) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
+				// The reply is whole already: a request for its line that fails leaves the run as it ended.
+				if (session && withoutMatterAsk(session.messages).length < session.messages.length) providerError = undefined;
 				if (request.goOn && !providerError) retries.refill();
 				if (session && answerRefusal(session, reply)) {
 					// The run goes on without the image: this error blocks nothing.

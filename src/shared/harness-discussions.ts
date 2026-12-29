@@ -38,6 +38,8 @@ export interface HarnessDiscussionMessage {
 	at: string;
 	from: "user" | "agent";
 	text: string;
+	/** An agent's bare status: it does not count as unread. */
+	quiet?: true;
 	/** Only the user's, until the agent answered it. */
 	state?: HarnessDiscussionState;
 	/** Why its turn failed, when the turn said. */

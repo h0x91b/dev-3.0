@@ -38,13 +38,15 @@ import { OpenQuestion, QUOTE } from "./topic-question";
 
 /** A card shows everything from its third-last agent item on: an agent message or a settled question. */
 const TOPIC_SHOWN_AGENT_ITEMS = 3;
-const ANSWER_IN_TOAST_CHARS = 80;
+const TOAST_LINE_CHARS = 80;
+
+const inToast = (line: string) => (line.length > TOAST_LINE_CHARS ? `${line.slice(0, TOAST_LINE_CHARS - 1)}…` : line);
 
 /** What the user answered, in one short line: the picked options' own words, then theirs. */
 function answerLine(question: HarnessQuestion, choice: HarnessAnswerChoice): string {
 	const picks: HarnessQuestionPick[] = "picks" in choice ? choice.picks : [{ options: "option" in choice ? [choice.option] : [], text: choice.text }];
 	const line = plainRefs(picks.flatMap((pick, at) => [...pick.options.map((option) => (question.items?.[at]?.options ?? question.options)[option]), pick.text]).filter(Boolean).join(". ")).replace(/\s+/g, " ");
-	return line.length > ANSWER_IN_TOAST_CHARS ? `${line.slice(0, ANSWER_IN_TOAST_CHARS - 1)}…` : line;
+	return inToast(line);
 }
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
@@ -347,7 +349,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 		void run(async () => {
 			await moving("none", () => resolve(true));
 			putAway();
-			toast.success(t("topics.closed"), { taskId: owner, actions: [{ label: t("topics.undo"), onClick: undo }] });
+			toast.success(t("topics.closed", { topic: inToast(label) }), { taskId: owner, actions: [{ label: t("topics.undo"), onClick: undo }] });
 		});
 	};
 	const dismiss = () =>

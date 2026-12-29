@@ -178,6 +178,8 @@ export type LedgerRecord =
 			levels?: string[];
 			/** Questions an edit left behind on the old branch. */
 			droppedQuestions?: string[];
+			/** Its final reply is filed in a topic once it is over (`reply-filing.ts`). */
+			matters?: true;
 			/** The user's own messages this run took (a coordinator's chat only): what a topic quotes and a decision is read from. */
 			said?: LedgerWords[];
 			/** An older dev3's, each of which opened a topic. Read only. */
@@ -258,7 +260,7 @@ export type LedgerRecord =
 	/** An unanswered message goes again, under a new notice id. */
 	| { type: "discussion-notice"; at: string; id: string; messageId: string; notice: string }
 	/** The agent answered the messages `answers`, all of which it had read by then. */
-	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[]; next?: TopicTurn }
+	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[]; next?: TopicTurn; /** A bare status: it does not count as unread. */ quiet?: true }
 	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; /** Of a close; absent: the user's own. */ by?: "agent" | "dev3"; /** A reopen by the user's Undo. */ undo?: true; /** Of dev3's close: the request it saw end. */ event?: LedgerTopicEvent }
 	/** The user has seen the thread up to the message sent at `to`. */
 	| { type: "discussion-read"; at: string; id: string; to: string }
@@ -275,7 +277,9 @@ export type LedgerRecord =
 	/** An older dev3's: the chat reply of `runId`, copied into the topics whose messages it answers. Read only. */
 	| { type: "topic-said"; at: string; ids: string[]; runId: string; text: string; messageId: string }
 	/** The agent wrote in a topic on its own. */
-	| { type: "topic-post"; at: string; id: string; runId: string; toolCallId: string; text: string; next?: TopicTurn }
+	| { type: "topic-post"; at: string; id: string; runId: string; toolCallId: string; text: string; next?: TopicTurn; quiet?: true }
+	/** Run `runId`'s final reply is filed, or needed no filing (`reply-filing.ts`): never looked at again. */
+	| { type: "reply-filed"; runId: string; at: string }
 	/** An older dev3's: whose turn it is after the reply it was about to copy into the topic. Read only. */
 	| { type: "topic-next"; at: string; id: string; runId: string; next: TopicTurn }
 	/** The agent quoted `text` into topic `id` from the user's chat message `message`, one of a run's `said`. */

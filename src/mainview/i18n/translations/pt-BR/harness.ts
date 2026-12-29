@@ -1437,7 +1437,7 @@ const harness = {
 	"topics.closeQuestion": "Fechar sem responder",
 	"topics.closeConfirm": "Fechar sem responder? O coordenador saberá que não haverá resposta.",
 	"topics.keep": "Manter",
-	"topics.closed": "Tópico fechado",
+	"topics.closed": "Tópico fechado: {topic}",
 	"topics.undo": "Desfazer",
 	"topics.closedRow": "Fechado",
 	"topics.answeredRow": "Respondido",
