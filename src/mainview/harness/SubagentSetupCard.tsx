@@ -1,4 +1,4 @@
-import { type ButtonHTMLAttributes, type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { harnessProviderName } from "../../shared/harness-accounts";
 import type { RouteProblem, SubagentAccountQuestion, SubagentRolePick, SubagentSetupAnswer, SubagentSetupItem, UsableModel } from "../../shared/harness-subagent-roles";
 import { TaskRefText } from "../components/TaskRefText";
@@ -8,20 +8,21 @@ import { api } from "../rpc";
 import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, SUBAGENT_SETUP_DECISION } from "./DecisionDock";
 import { modelKey } from "./model-routes";
 import { ROLE_BUTTON } from "./role-buttons";
+import { SETUP_CONTROL, SetupChoice } from "./SetupChoice";
 import { SubagentAccountFacts, SubagentAccountSelect } from "./SubagentAccountSelect";
+import { KeepModel, movable, SubagentMove, useKeepEffect } from "./SubagentMove";
 import { ROLE_DESCRIPTION, ROLE_NAME, RouteProblemText, useSubagentRoles } from "./subagent-roles";
 import { SubagentRolePicker, suggestedPick } from "./SubagentRolePicker";
 import { TOUCH_TARGET } from "./touch-target";
 import { useDev3Launch } from "./use-dev3-launch";
 
-const CONTROL = `min-h-9 text-sm ${TOUCH_TARGET}`;
 const ITEM = "flex min-w-0 flex-col gap-2 border-t border-edge pt-3 first:border-t-0 first:pt-0";
 
 
 /**
  * Subagents that cannot start until the user decides: which model looks at images when the chat's cannot, one choice
  * however many wait on it, or which account may run them when Auto has none left. Cancel ends the wait of that item's subagents and nothing else. A
- * replacement for a failed subagent is asked for here too, and is never saved.
+ * replacement for a failed subagent is asked for here too. It, and a move to another model at a limit, is saved only when told to.
  */
 export function SubagentSetupCard({ projectId, taskId, items }: { projectId: string; taskId: string; items: SubagentSetupItem[] }) {
 	const t = useT();
@@ -31,6 +32,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	const providers = settings && settings !== "failed" ? settings.providers : undefined;
 	const [picks, setPicks] = useState<Record<string, SubagentRolePick | null>>({});
 	const [problems, setProblems] = useState<Record<string, RouteProblem>>({});
+	const [kept, setKept] = useState<Record<string, boolean>>({});
 	const [onlyChat, setOnlyChat] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [sending, setSending] = useState(false);
@@ -43,9 +45,10 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 		return !images || !pick || images.usable.some(({ model }) => modelKey(model) === modelKey(pick.model));
 	};
 	const pickOf = (item: SubagentSetupItem) => (item.key in picks && offered(item) ? picks[item.key] : (item.images ? firstUsable(item.images.usable) : item.replaces?.current ?? suggestedPick(item.role, launch)));
+	const clearProblem = (key: string) => setProblems(({ [key]: _changed, ...rest }) => rest);
 	const choose = (key: string, pick: SubagentRolePick | null) => {
 		setPicks((current) => ({ ...current, [key]: pick }));
-		setProblems(({ [key]: _changed, ...rest }) => rest);
+		clearProblem(key);
 	};
 	const ready = settings !== null && roles.every(pickOf);
 
@@ -64,7 +67,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 			setSending(false);
 		}
 	};
-	const start = () => void send(roles.map((item) => ({ key: item.key, pick: pickOf(item) as SubagentRolePick })));
+	const start = () => void send(roles.map((item) => ({ key: item.key, pick: pickOf(item) as SubagentRolePick, ...(item.keeps && kept[item.key] ? { keep: item.keeps.scope } : {}) })));
 	const jobs = (item: SubagentSetupItem) => (
 		<p className="break-words text-xs text-fg-2" data-testid="subagent-setup-jobs"><TaskRefText text={t.plural("subagentRoles.waiting", item.jobs.length, { jobs: item.jobs.map((job) => job.label).join(", ") })} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
 	);
@@ -73,6 +76,11 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 			{t.plural("subagentRoles.cancelJobs", item.jobs.length)}
 		</button>
 	);
+	const move = (item: SubagentSetupItem) => {
+		if (!item.moves) return null;
+		const entries = movable(launch.entries, item.moves);
+		return entries.length > 0 && <SubagentMove item={item} moves={item.moves} entries={entries} launch={launch} providers={settings && settings !== "failed" ? settings.providers : null} busy={sending} main={!item.account?.options.length} onChange={() => clearProblem(item.key)} onMove={(answer) => void send([{ key: item.key, ...answer }])} />;
+	};
 	const problem = (item: SubagentSetupItem) => problems[item.key] && (
 		<p role="alert" className="text-xs text-danger text-pretty" data-testid="subagent-setup-problem">
 			<RouteProblemText problem={problems[item.key]} />
@@ -88,7 +96,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 			<ul className="mt-1 flex flex-col gap-4">
 				{items.map((item) => item.account && (
 					<li key={item.key} className={ITEM} aria-labelledby={`${id}-${item.key}`} data-testid="subagent-setup-item" data-key={item.key}>
-						<AccountQuestion id={`${id}-${item.key}`} question={item.account} busy={sending} count={item.jobs.length} jobs={jobs(item)} onCancel={() => void send([{ key: item.key }])} onPick={(accountId, once) => void send([{ key: item.key, accountId, ...(once ? { once } : {}) }])} />
+						<AccountQuestion id={`${id}-${item.key}`} question={item.account} busy={sending} count={item.jobs.length} jobs={jobs(item)} move={move(item)} onCancel={() => void send([{ key: item.key }])} onPick={(accountId, once) => void send([{ key: item.key, accountId, ...(once ? { once } : {}) }])} />
 						{problem(item)}
 					</li>
 				))}
@@ -110,16 +118,20 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 											idPrefix={`${id}-${item.key}`}
 											value={pickOf(item)}
 											providers={providers}
-											onChange={(pick) => choose(item.key, pick)}
+											onChange={(pick) => {
+												const before = pickOf(item);
+												// Kept was said of the model shown then.
+												if (pick && before && modelKey(pick.model) !== modelKey(before.model)) setKept((current) => ({ ...current, [item.key]: false }));
+												choose(item.key, pick);
+											}}
 											usable={item.images?.usable}
 										/>
 										{cancel(item)}
 									</div>
-									{item.replaces && (
-										<p className="text-xs text-warning-strong text-pretty" data-testid="subagent-setup-reason">
-											<RouteProblemText problem={item.replaces.problem} /> {t("subagentRoles.replaceOnce")}
-										</p>
-									)}
+									{item.replaces && <>
+										<ReplaceReason item={item} problem={item.replaces.problem} kept={!!kept[item.key]} />
+										{item.keeps && <KeepModel keeps={item.keeps} checked={!!kept[item.key]} disabled={sending} onChange={(keep) => setKept((current) => ({ ...current, [item.key]: keep }))} />}
+									</>}
 									{problem(item)}
 								</li>
 							))}
@@ -130,7 +142,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 			{error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
 			{roles.length > 0 && (
 				<div className={`mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 ${DOCKED_ACTIONS}`}>
-					<button type="button" disabled={sending || !ready} onClick={start} className={`primary ${CONTROL}`} data-testid="subagent-setup-start">
+					<button type="button" disabled={sending || !ready} onClick={start} className={`primary ${SETUP_CONTROL}`} data-testid="subagent-setup-start">
 						{t.plural("subagentRoles.start", roles.reduce((count, item) => count + item.jobs.length, 0))}
 					</button>
 					{saves && (
@@ -148,20 +160,19 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 
 const firstUsable = ([first]: readonly UsableModel[]): (SubagentRolePick & { modelLabel: string }) | null => first ? { model: first.model, modelLabel: first.name, thinkingLevel: null } : null;
 
-/** A choice and, under it, what it does. */
-function Choice({ label, effect, primary, ...button }: { label: string; effect: string; primary?: boolean } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, "disabled" | "onClick" | "aria-describedby"> & { "data-testid": string }) {
+/** Why a failed subagent's own route cannot go on, and how long the pick for its replacement counts. */
+function ReplaceReason({ item, problem, kept }: { item: SubagentSetupItem; problem: RouteProblem; kept: boolean }) {
+	const t = useT();
+	const effect = useKeepEffect(item.keeps, kept);
 	return (
-		<button type="button" {...button} className={primary ? `primary ${CONTROL}` : ROLE_BUTTON}>
-			<span className="flex w-full min-w-0 flex-col text-left">
-				<span className="font-semibold">{label}</span>
-				<span className={`text-xs font-normal text-pretty ${primary ? "" : "text-fg-2"}`}>{effect}</span>
-			</span>
-		</button>
+		<p className="text-xs text-warning-strong text-pretty" data-testid="subagent-setup-reason">
+			<RouteProblemText problem={problem} /> {effect ?? t("subagentRoles.replaceOnce")}
+		</p>
 	);
 }
 
 /** Subagents no account may run by itself now: what they wait for, and who may do it instead, for this start or from now on. */
-function AccountQuestion({ id, question, busy, count, jobs, onCancel, onPick }: { id: string; question: SubagentAccountQuestion; busy: boolean; count: number; jobs: ReactNode; onCancel: () => void; onPick: (accountId: string, once: boolean) => void }) {
+function AccountQuestion({ id, question, busy, count, jobs, move, onCancel, onPick }: { id: string; question: SubagentAccountQuestion; busy: boolean; count: number; jobs: ReactNode; move?: ReactNode; onCancel: () => void; onPick: (accountId: string, once: boolean) => void }) {
 	const t = useT();
 	const { provider, why, options, waits } = question;
 	const [picked, setPicked] = useState<string | null>(null);
@@ -170,6 +181,7 @@ function AccountQuestion({ id, question, busy, count, jobs, onCancel, onPick }: 
 	const byKey = option?.payment === "api";
 	// Nothing to wait for: the choice itself comes first, the reason after it.
 	const asks = !waits && why.code !== "key";
+	const cancel = <SetupChoice disabled={busy} onClick={onCancel} aria-describedby={id} label={t.plural("subagentRoles.cancelJobs", count)} effect={t("subagentRoles.cancelEffect")} data-testid="subagent-setup-cancel" />;
 	return (
 		<>
 			<h4 id={id} className="text-sm font-semibold text-fg text-balance" data-testid="subagent-account-why">{asks ? t.plural("subagentRoles.askWhich", count, { provider: providerName }) : why.code === "key" ? t(why.session ? "subagentRoles.askSessionKey" : "subagentRoles.askKey", { provider: providerName }) : <RouteProblemText problem={why} />}</h4>
@@ -184,14 +196,18 @@ function AccountQuestion({ id, question, busy, count, jobs, onCancel, onPick }: 
 					<p id={`${id}-note`} className="text-xs text-fg-2 text-pretty">{t(byKey ? "subagentRoles.noteKey" : "subagentRoles.noteSubscription", { provider: providerName })}</p>
 				</div>
 			)}
-			<div className={option ? "mt-1 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))]" : "mt-1 flex"}>
+			{(option || !move) && <div className={option ? "mt-1 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))]" : "mt-1 flex"}>
 				{option && <>
 					{/* No main button where the answer costs money. */}
-					<Choice primary={!byKey} disabled={busy} onClick={() => onPick(option.accountId, true)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.onceKey" : "subagentRoles.justOnce")} effect={t(byKey ? "subagentRoles.onceKeyEffect" : "subagentRoles.onceEffect")} data-testid="subagent-account-once" />
-					<Choice disabled={busy} onClick={() => onPick(option.accountId, false)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.useKey" : "subagentRoles.useAccount")} effect={t("session" in why ? "subagentRoles.useSessionEffect" : "subagentRoles.useEffect", { provider: providerName })} data-testid="subagent-account-use" />
+					<SetupChoice primary={!byKey} disabled={busy} onClick={() => onPick(option.accountId, true)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.onceKey" : "subagentRoles.justOnce")} effect={t(byKey ? "subagentRoles.onceKeyEffect" : "subagentRoles.onceEffect")} data-testid="subagent-account-once" />
+					<SetupChoice disabled={busy} onClick={() => onPick(option.accountId, false)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.useKey" : "subagentRoles.useAccount")} effect={t("session" in why ? "subagentRoles.useSessionEffect" : "subagentRoles.useEffect", { provider: providerName })} data-testid="subagent-account-use" />
 				</>}
-				<Choice disabled={busy} onClick={onCancel} aria-describedby={id} label={t.plural("subagentRoles.cancelJobs", count)} effect={t("subagentRoles.cancelEffect")} data-testid="subagent-setup-cancel" />
-			</div>
+				{!move && cancel}
+			</div>}
+			{move && <>
+				{move}
+				<div className="flex border-t border-edge pt-3">{cancel}</div>
+			</>}
 		</>
 	);
 }
