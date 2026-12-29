@@ -76,6 +76,7 @@ import { installFilePathUnderlines, type FilePathUnderlinesHandle } from "./term
 import { installTerminalLinks, type TerminalLinksHandle } from "./terminal-links/host";
 import { installTouchLinkTap, type TouchLink } from "./terminal-touch-links";
 import TerminalLinkSheet from "./components/TerminalLinkSheet";
+import TerminalCopySheet from "./components/TerminalCopySheet";
 import { isRemote } from "./utils/platform";
 import { paneHighlightRect, type PaneRectPct } from "./utils/paneHighlight";
 import TerminalSearchBar, { type TerminalSearchBarHandle } from "./components/TerminalSearchBar";
@@ -364,6 +365,8 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 	// The link a touch user tapped — rendered as the Open / Copy sheet.
 	const [touchLink, setTouchLink] = useState<TouchLink | null>(null);
 	const [refHover, setRefHover] = useState<TerminalRefHover | null>(null);
+	// An OSC 52 payload the browser refused to write, offered for a tap-to-copy.
+	const [refusedCopy, setRefusedCopy] = useState<string | null>(null);
 	// The pane the search resolved to, and its %-rect over the terminal canvas —
 	// drawn as a frame so a multi-pane layout shows WHICH pane is being searched.
 	const [searchPaneId, setSearchPaneId] = useState<string | null>(null);
@@ -806,6 +809,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					"osc52 clipboard write result",
 					{ method, len: text.length },
 				);
+				setRefusedCopy(method === "failed" ? text : null);
 			});
 			if (selectionQuoteRef.current.claim(performance.now())) quoteSelection(text);
 		}
@@ -3023,6 +3027,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				/>
 			)}
 			<TerminalLinkSheet link={touchLink} onClose={() => setTouchLink(null)} taskId={taskId} />
+			<TerminalCopySheet text={refusedCopy} onClose={() => setRefusedCopy(null)} taskId={taskId} />
 			<TaskRefFloatingPreview hover={refHover} contextProjectId={projectId} />
 			{searchOpen && (
 				<TerminalSearchBar
