@@ -7,6 +7,6 @@ export const SUBAGENT_STATE = {
 	queued: "harnessSubagent.queued",
 	running: "harness.toolRunning",
 	approval: "harnessSubagent.needsApproval",
-	"aws-sign-in": "harness.awsSession",
+	"aws-sign-in": "harnessSubagent.awsSignIn",
 	stopping: "harnessSubagent.stopping",
 } as const satisfies Record<HarnessSubagentState, TranslationKey>;

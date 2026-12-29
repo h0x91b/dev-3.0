@@ -376,10 +376,8 @@ export function closeAwsSignIns(): void {
 
 async function awsSignInTarget(params: AwsSignInTarget) {
 	const { project, task } = await harnessTask(params);
-	const accountId = params.subagent === true
-		? conversations.subagentAwsSignInAccount(project, task, params.runId)
-		: conversations.awsSignInAccount(project, task, params.runId);
-	return { task, accountId };
+	if (params.subagent === true) return { task, accountId: null, ...conversations.subagentAwsSignInAccount(project, task, params.runId) };
+	return { task, accountId: conversations.awsSignInAccount(project, task, params.runId), endedAt: undefined };
 }
 
 let deps: ConversationDeps = defaultDeps;
@@ -1083,14 +1081,14 @@ export const harnessConversationHandlers = {
 		return { retried: await conversations.retry(project, task, params.runId, false, undefined, params.model) };
 	},
 	async getAwsSignIn(params: AwsSignInTarget): Promise<AwsSignInState | null> {
-		const { accountId } = await awsSignInTarget(params);
-		return accountId ? awsSignIns.state(accountId, params.runId) : null;
+		const { accountId, endedAt } = await awsSignInTarget(params);
+		return accountId ? awsSignIns.state(accountId, params.runId, endedAt) : null;
 	},
 	async startAwsSignIn({ onHost, ...target }: AwsSignInTarget & { onHost: boolean }): Promise<AwsSignInState | null> {
-		const { task, accountId } = await awsSignInTarget(target);
+		const { task, accountId, endedAt } = await awsSignInTarget(target);
 		if (!accountId || !harnessTaskTakesMessages(task)) return null;
-		await awsSignIns.start(target, accountId, onHost === true);
-		return awsSignIns.state(accountId, target.runId);
+		await awsSignIns.start(target, accountId, onHost === true, endedAt !== undefined);
+		return awsSignIns.state(accountId, target.runId, endedAt);
 	},
 	async cancelAwsSignIn(params: AwsSignInTarget): Promise<null> {
 		const { accountId } = await awsSignInTarget(params);

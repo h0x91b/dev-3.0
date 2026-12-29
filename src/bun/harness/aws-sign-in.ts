@@ -51,6 +51,8 @@ interface Login {
 	process?: LoginProcess;
 	/** The replies that waited for it when it failed, by run id. */
 	failedFor?: Set<string>;
+	/** Ended subagents it was started from, by run id. They keep it open, but nothing goes on for them. */
+	endedFor: Set<string>;
 }
 
 export class AwsSignIns {
@@ -82,10 +84,15 @@ export class AwsSignIns {
 		return { key: `${file}\n${login ? login.session : `profile ${name}`}`, login, configFile };
 	}
 
-	/** What the card of reply `runId` shows: a failure only where that reply waited for the sign-in that failed. */
-	state(accountId: string, runId: string): AwsSignInState | null {
-		const login = this.logins.get(this.target(accountId).key);
-		return login && (login.state.phase === "running" || login.failedFor?.has(runId)) ? login.state : null;
+	/**
+	 * What the card of reply `runId` shows: a failure only where that reply waited for the sign-in that failed.
+	 * `endedAt`: when it was a subagent that ended, which any later sign-in to its session serves.
+	 */
+	state(accountId: string, runId: string, endedAt?: number): AwsSignInState | null {
+		const { key } = this.target(accountId);
+		const login = this.logins.get(key);
+		if (login && (login.state.phase === "running" || login.failedFor?.has(runId))) return login.state;
+		return endedAt !== undefined && (this.signedInAt.get(key) ?? -Infinity) >= endedAt ? { phase: "signed-in" } : null;
 	}
 
 	/** A reply just ended on this. The sign-in opens by itself where the user is there to finish it, as in a terminal agent. */
@@ -113,29 +120,38 @@ export class AwsSignIns {
 		const id = waiterKey(target);
 		const key = this.waiting.get(id)?.key;
 		this.waiting.delete(id);
-		if (key === undefined || this.logins.get(key)?.state.phase !== "running" || [...this.waiting.values()].some((other) => other.key === key)) return;
+		const login = key === undefined ? undefined : this.logins.get(key);
+		if (key === undefined || login?.state.phase !== "running" || login.endedFor.size || [...this.waiting.values()].some((other) => other.key === key)) return;
 		this.stop(key);
 		this.deps.changed();
 	}
 
-	/** `onHost`: the page opens in this computer's browser. Otherwise AWS gives a link and a code that work on any device. */
-	async start(target: AwsSignInTarget, accountId: string, onHost: boolean): Promise<void> {
+	/**
+	 * `onHost`: the page opens in this computer's browser. Otherwise AWS gives a link and a code that work on any device.
+	 * `ended`: the target is a subagent that ended, so it is never on record as waiting.
+	 */
+	async start(target: AwsSignInTarget, accountId: string, onHost: boolean, ended = false): Promise<void> {
 		const { key, login, configFile } = this.target(accountId);
 		const taskId = target.taskId.slice(0, 8);
-		this.waiting.set(waiterKey(target), { target, key, accountId });
+		if (!ended) this.waiting.set(waiterKey(target), { target, key, accountId });
 		this.declined.delete(key);
+		// Asked for again: the last one no longer holds.
+		this.signedInAt.delete(key);
 		const running = this.logins.get(key);
+		const endedFor = new Set(running?.state.phase === "running" ? running.endedFor : []);
+		if (ended) endedFor.add(target.runId);
 		if (running?.state.phase === "running") {
+			running.endedFor = endedFor;
 			if (running.state.onHost === onHost) return;
 			this.stop(key);
 		}
-		const entry: Login = { state: { phase: "running", onHost } };
+		const entry: Login = { state: { phase: "running", onHost }, endedFor };
 		this.logins.set(key, entry);
 		this.deps.changed();
 		const fail = (error: AwsSignInError) => {
 			if (this.logins.get(key) !== entry) return;
 			entry.state = { phase: "failed", error };
-			entry.failedFor = new Set([...this.waiting.values()].filter((other) => other.key === key).map(({ target: { runId } }) => runId));
+			entry.failedFor = new Set([...entry.endedFor, ...[...this.waiting.values()].filter((other) => other.key === key).map(({ target: { runId } }) => runId)]);
 			// The other two open no page: trying again only says what is missing.
 			if (error === "failed" || error === "timeout") this.declined.add(key);
 			this.deps.changed();

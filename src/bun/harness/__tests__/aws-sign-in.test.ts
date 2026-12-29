@@ -105,6 +105,29 @@ describe("signing in to AWS for chats whose session ended", () => {
 		expect(started[0].killed).toBe(true);
 	});
 
+	it("tells an ended subagent that a sign-in worked, and never keeps a later one open for it", async () => {
+		const { host, started, resumed } = signIns();
+		const ended = { ...chat("a"), runId: "ended", subagent: true as const };
+		const live = { ...ended, runId: "live" };
+		const state = () => host.state("bedrock", ended.runId, endedAt);
+		const endedAt = Date.now();
+		await host.start(ended, "bedrock", true, true);
+		started[0].end(1);
+		await vi.waitFor(() => expect(state()).toEqual({ phase: "failed", error: "failed" }));
+		await host.start(live, "bedrock", true);
+		host.forget(live);
+		expect(started[1].killed).toBe(true);
+		// Its own running sign-in stays when somebody else's wait ends.
+		await host.start(ended, "bedrock", true, true);
+		await host.start(live, "bedrock", true);
+		host.forget(live);
+		expect(started[2].killed).toBe(false);
+		started[2].end(0);
+		await vi.waitFor(() => expect(state()).toEqual({ phase: "signed-in" }));
+		expect(host.state("bedrock", ended.runId, Date.now() + 1)).toBeNull();
+		expect(resumed).toEqual([]);
+	});
+
 	it("opens no window by itself for a chat that failed again, for nobody at the computer, or where dev3 has no browser", async () => {
 		const { host, started } = signIns();
 		await host.sessionEnded(chat("a"), "bedrock", true);

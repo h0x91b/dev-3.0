@@ -2432,7 +2432,7 @@ export class HarnessConversations {
 		});
 	}
 
-	subagentAwsSignInAccount(project: StorageProject & { id: string }, task: ConversationTask, runId: string): string | null {
+	subagentAwsSignInAccount(project: StorageProject & { id: string }, task: ConversationTask, runId: string): { accountId: string; endedAt?: number } | null {
 		return this.subagents.awsSignInAccount(this.subagentChat(project, task), runId);
 	}
 

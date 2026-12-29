@@ -239,12 +239,13 @@ export class SubagentDesk {
 		return this.of(key).length;
 	}
 
-	awsSignInAccount(chat: SubagentChat, id: string): string | null {
+	/** The account a child needs an AWS sign-in for; `endedAt` when the child is over and will not go on by itself. */
+	awsSignInAccount(chat: SubagentChat, id: string): { accountId: string; endedAt?: number } | null {
 		const child = this.of(chat.key).find((each) => each.id === id);
-		if (child) return child.state === "aws-sign-in" && !child.stop ? child.route?.accountId ?? null : null;
+		if (child) return child.state === "aws-sign-in" && !child.stop && child.route ? { accountId: child.route.accountId } : null;
 		// An already-ended child (including older cards) can sign in, but no result is replayed.
 		const record = subagentState(readLedger(chat.dir)).children.find((each) => each.id === id);
-		return record?.end?.details.failure?.session === "aws-sso" && !record.end.details.stopCause ? record.route?.accountId ?? null : null;
+		return record?.end?.details.failure?.session === "aws-sso" && !record.end.details.stopCause && record.route ? { accountId: record.route.accountId, endedAt: Date.parse(record.end.at) } : null;
 	}
 
 	resumeAwsSignIn(key: string, id: string, accountId: string, cwd: string, foreignCode?: boolean): boolean {

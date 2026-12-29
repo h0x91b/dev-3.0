@@ -45,7 +45,7 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 						<span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>
 						{route && <RouteSummary route={route} className="min-w-0 truncate text-fg-3 [@container(min-width:34rem)]:order-3 [@container(min-width:34rem)]:max-w-[45%] [@container(min-width:34rem)]:text-xs" />}
 						{route && <span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>}
-						<span className={`${state === "choosing" || state === "aws-sign-in" ? "min-w-0" : "shrink-0"} truncate [@container(min-width:34rem)]:order-4 [@container(min-width:34rem)]:text-xs ${STATE_TONE[state]}`} data-testid="harness-active-state">
+						<span className={`${state === "choosing" ? "min-w-0" : "shrink-0"} truncate [@container(min-width:34rem)]:order-4 [@container(min-width:34rem)]:text-xs ${STATE_TONE[state]}`} data-testid="harness-active-state">
 							{t(elsewhere ? "harnessSubagent.elsewhere" : SUBAGENT_STATE[state])}
 						</span>
 					</span>
