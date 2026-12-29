@@ -11,6 +11,7 @@ The account list is scoped to the selected model. A signed-in account with no si
 - A signed-out account offers **Sign in**.
 - A signed-in account with no sign-in for the model's provider offers **Connect a provider…**. Its note starts with the model the account can't run, then names both ways on: choose another model, or connect the provider. Leading with the missing sign-in read as a fault of the account.
 - An account with a Bedrock sign-in has no button: its note names the Bedrock equivalent, or says the model isn't in its list.
+- An account already signed in to the model's provider, but without the model in its list, has no button either: its note says the model isn't there.
 
 Both buttons open the same provider chooser. Settings → Accounts uses the same name for it on each account, and the dialog's title repeats it.
 
