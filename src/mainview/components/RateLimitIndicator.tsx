@@ -24,7 +24,7 @@ import {
 import type { Task } from "../../shared/types";
 import type { AgentAccountsState } from "../../shared/agent-accounts";
 import { AGENT_ACCOUNTS_CHANGED_EVENT, claudeLoginScope, useProjectClaudePin, usePinnedClaudeLogins } from "./AgentAccountIndicator";
-import { LimitMiniBars, resolveAccount, SOURCE_NAMES, useWindowLabel } from "./rate-limit-ui";
+import { LimitMiniBars, resolveAccount, SOURCE_NAMES, useNoGaugeText, useWindowLabel } from "./rate-limit-ui";
 import AgentUsagePanel from "./AgentUsagePanel";
 
 /** Panel width in px — wide enough for a "label · bar · % · reset" line. */
@@ -109,6 +109,7 @@ function RateLimitIndicator({
 	const pin = useProjectClaudePin(projectId, flyout.open);
 	const scope = claudeLoginScope(pin, accounts);
 	const labelOf = useWindowLabel();
+	const noGaugeText = useNoGaugeText();
 	const open = useOpenTaskUsage(task, report, accounts, pinnedLogins.find((login) => login.configDir === pin) ?? null);
 	const scoped: AgentRateLimitsReport | null = report
 		? { ...report, snapshots: scopeRateLimitSnapshots(report.snapshots, scope) }
@@ -121,7 +122,7 @@ function RateLimitIndicator({
 	// Opted-in Kimi providers with no reading anywhere still need the pill: it is
 	// the only way to the panel that says "no recent data". A keyless one never
 	// gets a reading, so it does not hold an empty pill up; Settings says why.
-	// A credits-only reading has nothing to draw either, so it counts as none.
+	// A credits-only reading has nothing to draw either: words stand in for the bars.
 	const reading = latestSnapshot && (latestSnapshot.windows.length > 0 || unlimited) ? latestSnapshot : null;
 	const anyReading = !!report && [...report.snapshots, ...(report.dev3Agent ?? [])].length > 0;
 	const noReading = !reading && ((open && anyReading) || (scoped?.usageProviders ?? []).some((p) => !p.missingKey));
@@ -138,9 +139,10 @@ function RateLimitIndicator({
 	// The colour still follows the fullest, so a red week cannot hide behind the hour.
 	const pillWindows = reading
 		? headerPillWindows(reading)
-		: [{ id: "none", usedPercent: 0, resetsAt: null, windowMinutes: null }];
+		: [{ id: "none", usedPercent: 0, resetsAt: null, windowMinutes: null, expired: true as const }];
+	const noGauge = noGaugeText(latestSnapshot, open?.payPerUse ?? false);
 	const ariaLabel = !reading || (!unlimited && !latestWindow)
-		? `${t("rateLimits.panelTitle")}: ${t("rateLimits.noRecentData")}`
+		? `${t("rateLimits.panelTitle")}: ${noGauge}`
 		: unlimited
 		? `${t("rateLimits.panelTitle")}: ${SOURCE_NAMES[reading.source] ?? reading.source} ${t("rateLimits.unlimited")}`
 		: `${t("rateLimits.panelTitle")}: ${SOURCE_NAMES[reading.source] ?? reading.source}${latestLabel ? ` ${latestLabel}` : ""} ${t("rateLimits.percentUsed", { percent })}${latestReset ? `, ${t("rateLimits.resetsIn", { time: latestReset })}` : ""}`;
@@ -162,6 +164,7 @@ function RateLimitIndicator({
 		<AgentUsagePanel
 			report={scoped}
 			accounts={accounts}
+			chat={open?.signIn && (!open.snap?.inTerminal || open.snap.assumed) ? open : null}
 			pinnedLogins={scope ? pinnedLogins.filter((login) => login.configDir === scope.configDir) : pinnedLogins}
 			projectPinned={!!scope?.configDir}
 			projectId={projectId}
@@ -196,9 +199,9 @@ function RateLimitIndicator({
 				    each filled to its own usage. An unlimited account renders one full
 				    success bar (matching the ∞ chip) instead of a fake 0%. In compact
 				    mode the bars ARE the whole pill. */}
-				<LimitMiniBars windows={unlimited ? [null] : pillWindows} />
+				{(reading || compact || !open?.payPerUse) && <LimitMiniBars windows={unlimited ? [null] : pillWindows} />}
 				{!compact && account && <span className="streamer-private max-w-[7rem] truncate text-micro" data-testid="rate-limit-account">{account}</span>}
-				{!compact && noReading && open && <span className="text-micro">{t("rateLimits.noRecentData")}</span>}
+				{!compact && noReading && open && <span className="whitespace-nowrap text-micro">{noGauge}</span>}
 				{!compact && !noReading && (
 					<span className="text-micro font-medium tabular-nums">
 						{unlimited ? (

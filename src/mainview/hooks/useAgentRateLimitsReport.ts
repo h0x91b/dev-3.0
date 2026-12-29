@@ -8,17 +8,23 @@ export function useAgentRateLimitsReport(enabled = true): AgentRateLimitsReport 
 	useEffect(() => {
 		if (!enabled) return;
 		// Inside the chain, so an RPC missing from a partial test mock is a caught rejection.
-		Promise.resolve()
+		const read = () => void Promise.resolve()
 			.then(() => api.request.getAgentRateLimits())
 			.then((next) => next && setReport(next))
 			.catch(() => {
 				// backend not ready - the first push fills it in
 			});
+		read();
 		function onUpdate(e: Event) {
 			setReport((e as CustomEvent).detail as AgentRateLimitsReport);
 		}
 		window.addEventListener("rpc:agentRateLimitsUpdated", onUpdate);
-		return () => window.removeEventListener("rpc:agentRateLimitsUpdated", onUpdate);
+		// Another sign-in can change whose limits an account shows: not left to the next poll.
+		window.addEventListener("dev3:agentAccountsChanged", read);
+		return () => {
+			window.removeEventListener("rpc:agentRateLimitsUpdated", onUpdate);
+			window.removeEventListener("dev3:agentAccountsChanged", read);
+		};
 	}, [enabled]);
 	return enabled ? report : null;
 }

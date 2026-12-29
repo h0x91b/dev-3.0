@@ -4,7 +4,8 @@ import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { signInOf } from "../../shared/harness-account-label";
-import { findDev3AgentLimits } from "../../shared/rate-limits";
+import { isSubscriptionSignIn } from "../../shared/harness-accounts";
+import { findDev3AgentLimits, hasReportedLimits } from "../../shared/rate-limits";
 import { type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import { useT, type TFunction, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
@@ -1211,10 +1212,10 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const payerTeam = paying?.team?.kind === "team" ? (paying.team.name ?? null) : null;
 	const payerName = paying?.email ?? payer?.label ?? null;
 	const payerId = choice?.accountId;
-	useEffect(() => noteChatAccount(taskId, payerId && paysAt ? { accountId: payerId, provider: paysAt, team: payerTeam, name: payerName } : null), [taskId, payerId, paysAt, payerTeam, payerName]);
-	/** Only Claude's are shown here, so a chat whose next turn runs another provider shows none. */
-	const claudeLimits = (nextModel ?? choice?.model)?.provider === "anthropic" ? findDev3AgentLimits(limitsReport, choice?.accountId, "anthropic") : null;
-	const accountLimits = claudeLimits?.windows.length ? claudeLimits : null;
+	const payPerUse = !!paying && !isSubscriptionSignIn(paying.provider, paying.type);
+	useEffect(() => noteChatAccount(taskId, payerId && paysAt ? { accountId: payerId, provider: paysAt, team: payerTeam, name: payerName, payPerUse } : null), [taskId, payerId, paysAt, payerTeam, payerName, payPerUse]);
+	const knownLimits = payPerUse ? null : findDev3AgentLimits(limitsReport, payerId, paysAt);
+	const accountLimits = knownLimits && hasReportedLimits(knownLimits) ? knownLimits : null;
 	const chosenModel = useMemo(() => withBudget(nextModel, composer.contextBudgets), [nextModel, composer.contextBudgets]);
 	// A turn that found its provider takes less than the listed window: the list says so from then on, so it is read again.
 	const ranWindow = chosenModel?.chatgptAstra && usage?.model?.id === chosenModel.id ? usage.limits?.window : undefined;
