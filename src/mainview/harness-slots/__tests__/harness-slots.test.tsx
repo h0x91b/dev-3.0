@@ -1,5 +1,5 @@
 // dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Context, Fiber } from "cordis";
 import type { HarnessConversation, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { Project, Task } from "../../../shared/types";
@@ -164,7 +164,7 @@ describe("reply()", () => {
 			ctx.harnessMarkdownBlocks.register({
 				id: "x:pick",
 				languages: ["pick"],
-				render: (block) => <button type="button" disabled={!block.canReply} onClick={() => void Promise.all([block.reply("this one"), block.mediaUrl("shots/door.png")])}>Pick</button>,
+				render: (block) => <><button type="button" disabled={!block.canReply} onClick={() => void Promise.all([block.reply("this one"), block.mediaUrl("shots/door.png")])}>Pick</button><input type="checkbox" /></>,
 			});
 		});
 		const at = "2026-12-29T10:00:00.000Z";
@@ -180,6 +180,12 @@ describe("reply()", () => {
 		await settle();
 		expect(request.sendHarnessButtonReply.mock.calls.map(([params]) => params)).toEqual([expect.objectContaining({ ...ids, itemId: "x:pick", text: "this one" })]);
 		expect(request.readHarnessImage).toHaveBeenCalledWith({ ...ids, src: "shots/door.png" });
+		// The next keys belong to the block, not to the card's reply field.
+		const checkbox = screen.getByRole("checkbox");
+		checkbox.focus();
+		fireEvent.click(checkbox, { detail: 1 });
+		await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+		expect(checkbox).toHaveFocus();
 		view.rerender(panel({ hibernated: true }));
 		expect(button).toBeDisabled();
 	});
