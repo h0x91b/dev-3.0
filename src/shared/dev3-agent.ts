@@ -30,14 +30,19 @@ export function hasExternalAgents(task: ExternalAgentsTask | null | undefined): 
 	return isDev3Variant(task) && !!task?.sessionState?.panes?.some((pane) => !!pane.paneId && !pane.parked);
 }
 
-type UserTerminalTask = { agentId?: string | null; userTerminal?: UserTerminal | null };
+type UserTerminalTask = { agentId?: string | null; primaryChatId?: string | null; userTerminal?: UserTerminal | null };
 
-/** The user opened a plain shell of their own in a dev3 task. No agent lives there, so nothing about agents may ask this. */
-export function hasUserTerminal(task: UserTerminalTask | null | undefined): boolean {
-	return isDev3Variant(task) && !!task?.userTerminal;
+/** A dev3 conversation leads the task: it began on dev3's own harness, or a chat took over from its terminal agent. */
+export function isChatLed(task: { agentId?: string | null; primaryChatId?: string | null } | null | undefined): boolean {
+	return isDev3Variant(task) || !!task?.primaryChatId;
 }
 
-/** A dev3 task has a terminal to show, reattach or clean up, whoever opened it. */
+/** The user opened a plain shell of their own beside the chat that leads the task. No agent lives there, so nothing about agents may ask this. */
+export function hasUserTerminal(task: UserTerminalTask | null | undefined): boolean {
+	return isChatLed(task) && !!task?.userTerminal;
+}
+
+/** A terminal beside a chat that leads the task, opened by an agent that joined a dev3 task or by the user. */
 export function hasDev3Terminal(task: (ExternalAgentsTask & UserTerminalTask) | null | undefined): boolean {
 	return hasExternalAgents(task) || hasUserTerminal(task);
 }

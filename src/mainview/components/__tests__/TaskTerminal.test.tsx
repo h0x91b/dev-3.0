@@ -125,7 +125,7 @@ function renderTerminal(
 		projects?: Project[];
 		dispatch?: React.Dispatch<AppAction>;
 		navigate?: (route: Route) => void;
-		secondary?: { reopened: boolean; onEnded: () => void };
+		secondary?: { onEnded: () => void };
 	},
 ) {
 	const tasks = opts?.tasks ?? [makeTask()];
@@ -429,20 +429,14 @@ describe("TaskTerminal", () => {
 	});
 
 	describe("A terminal a chat took over", () => {
-		it("offers to resume a reopened terminal's stored conversation, launching nothing until the user picks", async () => {
-			const user = userEvent.setup();
+		it("hands an ended session back to the chat and launches nothing", async () => {
 			const onEnded = vi.fn();
-			const sessionState = { panes: [{ agentCmd: "claude", sessionId: "sid-1", agentId: "builtin-claude", configId: null }] };
 			mockedApi.request.getPtyUrl.mockResolvedValue({ ended: true });
-			mockedApi.request.resumeTask.mockResolvedValue("ws://localhost/pty?session=t1");
-			await act(async () => { renderTerminal({ tasks: [makeTask({ sessionState })], secondary: { reopened: true, onEnded } }); });
-			await screen.findByTestId("terminal-recovery-screen");
-			expect(onEnded).not.toHaveBeenCalled();
-			expect(mockedApi.request.getPtyUrl).toHaveBeenCalledExactlyOnceWith({ taskId: "t1" });
+			await act(async () => { renderTerminal({ secondary: { onEnded } }); });
+			await waitFor(() => expect(onEnded).toHaveBeenCalled());
+			expect(screen.queryByTestId("terminal-recovery-screen")).toBeNull();
 			expect(mockedApi.request.resumeTask).not.toHaveBeenCalled();
 			expect(mockedApi.request.restartTask).not.toHaveBeenCalled();
-			await user.click(screen.getByRole("button", { name: "Resume Session" }));
-			expect(mockedApi.request.resumeTask).toHaveBeenCalledTimes(1);
 		});
 	});
 

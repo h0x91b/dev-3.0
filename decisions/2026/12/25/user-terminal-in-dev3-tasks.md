@@ -1,5 +1,7 @@
 # The user's own terminal in a dev3 task
 
+> Since 2026-12-29 a task whose dev3 chat took over from a terminal agent has it too: `decisions/2026/12/29/no-tab-row-for-one-chat.md`.
+
 ## Context
 
 A dev3 Agent task had a terminal only while a terminal agent that joined it ran there. A user who wanted to try what the chat wrote had to open another app. The mockups compared a header button, a tab row that is always visible, and a terminal in the side dock; the user chose the button.
