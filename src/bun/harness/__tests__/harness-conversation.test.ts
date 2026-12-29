@@ -1751,7 +1751,7 @@ it("hands an extension button's message to the running turn as nobody's word", a
 	const { conversations } = service({
 		hasTopics: () => true,
 		subagentRoutes: { userSpoke } as never,
-		turnContext: async () => ({ startsJobs: true }),
+		turnContext: async () => ({ startsJobs: true, topics: true }),
 		startJob: async (_ids, { job }) => (started.push(job), { ok: true, text: "" }),
 	});
 	await conversations.send(project, { ...task, configId: DEV3_MODE_NEVER_ASK }, "Make three sounds");
