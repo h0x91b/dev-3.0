@@ -926,8 +926,9 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 		log.warn("Main agent never started — relaunching fresh instead of resuming", { taskId: task.id.slice(0, 8), sessionId: task.launchFailure?.sessionId });
 		targets[0] = { sessionId: null, mode: "fresh-session" };
 	}
-	// Extras never started on tmux: the latest conversation may be another pane's, and a CLI that cannot resume has none saved.
-	const withoutConversation = taskTerminalBackendIdentity(task) !== "tmux" ? [] : targets.flatMap((target, i) => (i > 0 && (target.mode === "agent-latest" || (target.mode === "fresh" && !panes[i].sessionId)) ? [i] : []));
+	// Not started on tmux: with no saved id "latest" may be another pane's conversation (a CLI that cannot resume
+	// would only start over), and `agent-latest` despite a saved id means that conversation was not found.
+	const withoutConversation = taskTerminalBackendIdentity(task) !== "tmux" ? [] : targets.flatMap((target, i) => (i > 0 && (!panes[i].sessionId || target.mode === "agent-latest") ? [i] : []));
 	const accountOverride = opts.accountId;
 	// Re-picking the account a pane already runs on is not a switch.
 	const switchesAccount = (pane: PaneSessionEntry, i: number) =>
@@ -993,7 +994,8 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	if (replacesTerminal) {
 		// Pane-exit reconciliation must not discard the conversations while the old terminal dies.
 		const priorState = task.sessionState;
-		task.sessionState = { panes: panes.map((pane, i) => ({ ...pane, sessionId: targets[i].sessionId, paneId: null, parked: true })) };
+		// An extra with no target keeps its saved id: it may stay parked, unstarted.
+		task.sessionState = { panes: panes.map((pane, i) => ({ ...pane, sessionId: i > 0 ? targets[i].sessionId ?? pane.sessionId : targets[i].sessionId, paneId: null, parked: true })) };
 		await data.updateTask(project, task.id, { sessionState: task.sessionState });
 		try {
 			await tearDownTaskTerminal(task);
@@ -1030,14 +1032,20 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	reports[0].status = "resumed";
 	if (mainFreshSessionId) reports[0].sessionId = mainFreshSessionId;
 	const backend = taskTerminalBackendIdentity(task);
+	const dropped = withoutConversation.filter((i) => !panes[i].sessionId);
+	// Both rewrites match the ids stored now: a replaced terminal stored its own.
+	if (dropped.length) await dropExtraPanes(project, task, task.sessionState?.panes ?? panes, dropped);
+	const restored = await restoreExtraPanes({ project, resolvedProject, task, worktreePath: task.worktreePath, panes, targets, codexHomes, reports, accountOverride, switchesAccount, skip: new Set(withoutConversation) });
 	for (const i of withoutConversation) {
 		log.warn("Extra agent not resumed: it has no conversation to resume", { taskId: task.id.slice(0, 8), paneIndex: i });
-		reports[i].detail = "It has no conversation to resume, so it was not started and is no longer saved.";
+		reports[i].detail = dropped.includes(i)
+			? "It has no conversation to resume, so it was not started and is no longer saved."
+			: "Its saved conversation was not found, so it was not started. It stays saved.";
 	}
-	// A replaced terminal stored the target ids, so the entries to drop are matched on those.
-	if (withoutConversation.length) await dropExtraPanes(project, task, task.sessionState?.panes ?? panes, withoutConversation);
-	const restored = await restoreExtraPanes({ project, resolvedProject, task, worktreePath: task.worktreePath, panes, targets, codexHomes, reports, accountOverride, switchesAccount, skip: new Set(withoutConversation) });
-	if (withoutConversation.length) await notifyFewerExtras(project, task, { total: panes.length - 1, restored, dropped: withoutConversation.length, stuck: null });
+	// Left unparked with no pane, a saved extra would be deleted, or handed a shell, by the next pane exit.
+	const unstarted = backend === "tmux" ? reports.flatMap((report, i) => (i > 0 && report.status !== "resumed" && !dropped.includes(i) ? [i] : [])) : [];
+	if (unstarted.length) await parkExtraPanes(project, task, task.sessionState?.panes ?? panes, unstarted);
+	if (withoutConversation.length) await notifyFewerExtras(project, task, { total: panes.length - 1, restored, dropped: dropped.length, stuck: null });
 
 	await markTerminalAttached(project, task);
 	await clearAgentExited(project, task);

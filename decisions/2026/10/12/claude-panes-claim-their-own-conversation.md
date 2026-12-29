@@ -2,7 +2,7 @@
 
 > Superseded in part on 2026-12-01 by `decisions/2026/12/01/claude-reopen-resumes-recorded-conversation.md`: the main pane adopts an orphan only in a folder the task owns, never in a project folder other tasks share.
 
-> Superseded in part on 2026-12-29 by `decisions/2026/12/29/closed-agent-panes-stay-closed.md`: an extra pane without a conversation id is dropped, not resumed on the harness's latest, and `requireSessionIds` judges the main pane only.
+> Superseded in part on 2026-12-29 by `decisions/2026/12/29/closed-agent-panes-stay-closed.md`: an extra pane without a conversation id is dropped, not started fresh or resumed on the harness's latest, and `requireSessionIds` judges the main pane only.
 
 ## Context
 

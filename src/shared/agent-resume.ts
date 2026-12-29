@@ -11,6 +11,7 @@ import type { AgentFamily } from "./types";
  *   another pane, so it reopens on a new id of its own rather than duplicating one (#1950).
  *   Also the main pane whose first launch never created a conversation: it starts on a new id
  *   with the original task prompt, since there is nothing to resume.
+ *   An extra with no saved conversation id is reported so but not started (tmux).
  * - `fresh`: the harness cannot resume at all, so the pane starts over from the task
  *   description; an extra with no saved conversation id is not started (tmux).
  */

@@ -214,6 +214,9 @@ it("Resume starts no extra without a conversation id, so two panes never open on
 	const panes = [claudeMain, agyExtra, { ...agyExtra, sessionId: null }, { ...codexExtra, sessionId: null }, cannotResume];
 	saved = panes;
 	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
+	// A transcript folder exists, so a pane with no id of its own is told to start on a new conversation.
+	vi.mocked(resolveResumableSessionIds).mockImplementation(((_wt: string, asked: Array<{ sessionId: string | null }>) =>
+		asked.map((p) => ({ sessionId: p.sessionId, substituted: false, startFresh: !p.sessionId, verified: true }))) as never);
 	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
 
 	const outcome = await resumeTaskSession("t1", { requireSessionIds: true, refuseFresh: true });
@@ -222,6 +225,25 @@ it("Resume starts no extra without a conversation id, so two panes never open on
 	expect(savedPanes().map((pane) => pane.sessionId)).toEqual([S1, S3]);
 	expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { status: "resumed" }, { status: "skipped" }, { status: "skipped" }, { status: "skipped" }] } });
 	expect(pushCliAttention).toHaveBeenCalledTimes(1);
+});
+
+it("Resume parks an extra it could not start, so a later pane exit keeps its conversation", async () => {
+	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
+	const legacy: PaneSessionEntry = { main: false, agentCmd: "agy", agentId: null, configId: null, sessionId: "s-legacy" };
+	const panes = [claudeMain, codexExtra, legacy].map((pane, i) => ({ ...pane, paneId: `%${i}` }));
+	saved = panes;
+	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
+	// The legacy extra's transcript is gone and it has no agent to start fresh with.
+	vi.mocked(resolveResumableSessionIds).mockImplementation(((_wt: string, asked: Array<{ sessionId: string | null }>) =>
+		asked.map((p) => (p.sessionId === "s-legacy"
+			? { sessionId: null, substituted: true, startFresh: true, verified: false }
+			: { sessionId: p.sessionId, substituted: false, startFresh: false, verified: true }))) as never);
+	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
+	vi.mocked(agents.resolveCommandForAgent).mockRejectedValueOnce(new Error("Agent not found"));
+
+	await resumeTaskSession("t1");
+
+	expect(savedPanes().slice(1).map((pane) => [pane.sessionId, pane.paneId, pane.parked])).toEqual([[S2, null, true], ["s-legacy", null, true]]);
 });
 
 describe("reopened extras that can never be resumed are dropped, the others stay saved", () => {
