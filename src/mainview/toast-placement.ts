@@ -75,9 +75,11 @@ function reachableObstacles(own: HTMLElement): Obstacle[] {
 		const width = Math.min(window.innerWidth, rect.right) - left;
 		const height = Math.min(window.innerHeight, rect.bottom) - top;
 		if (width <= 0 || height <= 0) continue;
-		const hit = document.elementsFromPoint(left + width / 2, top + height / 2)
-			.find((node) => !own.contains(node));
-		if (!el.matches(TOAST_SLOT_SELECTOR) && hit && !el.contains(hit) && !hit.contains(el)) continue;
+		if (!el.matches(TOAST_SLOT_SELECTOR)) {
+			const hit = document.elementsFromPoint(left + width / 2, top + height / 2)
+				.find((node) => !own.contains(node));
+			if (hit && !el.contains(hit) && !hit.contains(el)) continue;
+		}
 		found.push({ left, top, width, height, field: el.matches(FIELD_SELECTOR) });
 	}
 	return found;
