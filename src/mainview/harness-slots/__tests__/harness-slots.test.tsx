@@ -2,8 +2,9 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import type { Context, Fiber } from "cordis";
 import type { HarnessConversation, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
-import type { Task } from "../../../shared/types";
+import type { Project, Task } from "../../../shared/types";
 import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
+import { _resetTopicStore, setCoordinatorQuestions } from "../../harness/topic-store";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
 import { applyBuiltinPlugins, getPluginsSnapshot, resetPluginsForTests, setExtensionImporterForTests, startPlugins, syncPlugins } from "../../plugins/runtime";
@@ -13,6 +14,7 @@ import { availableCommands } from "../../commands/available";
 import { resolveCommandTitle } from "../../commands/public";
 import TaskDock from "../../task-panels/TaskDock";
 import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
+import { TopicsPanel } from "../../task-panels/topics-panel";
 import { getTaskDock, openTaskPanel, resetTaskDocksForTests } from "../../task-panels/dock-store";
 import { BUILTIN_HARNESS_SLOTS_PLUGIN, openPanelCommandId } from "../panels";
 import type { HarnessCodeBlock, HarnessPanelProps } from "../public";
@@ -22,7 +24,7 @@ import { ToolCardChain } from "../tool-renderers";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
-	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
+	readHarnessImage: vi.fn(async (_params: object) => ({ dataUrl: null })),
 	reportExtensionFailure: vi.fn(async () => {}),
 	reportExtensionLoaded: vi.fn(async () => {}),
 	listExtensions: vi.fn(),
@@ -153,6 +155,33 @@ describe("reply()", () => {
 
 	it("tells the block when its chat takes nothing", async () => {
 		expect(await draw("asleep")).toBeDisabled();
+	});
+
+	it("works from a Topics card in the coordinator's own chat, and not once that sleeps", async () => {
+		await contribute("harnessMarkdownBlocks", (ctx) => {
+			ctx.harnessMarkdownBlocks.register({
+				id: "x:pick",
+				languages: ["pick"],
+				render: (block) => <button type="button" disabled={!block.canReply} onClick={() => void Promise.all([block.reply("this one"), block.mediaUrl("shots/door.png")])}>Pick</button>,
+			});
+		});
+		const at = "2026-12-29T10:00:00.000Z";
+		request.getHarnessConversation.mockResolvedValue({ ...conversation([]), discussions: [{ id: "t-1", startedBy: "agent", at, title: "Door", turn: "user", turnAt: at, messages: [{ id: "m1", at, from: "agent", text: "```pick\na\n```" }] }] });
+		setCoordinatorQuestions("topics");
+		const panel = (over: Partial<Task> = {}) => {
+			const task = { ...dev3Task, taskType: "coordinator", ...over } as Task;
+			return <I18nProvider><TopicsPanel ctx={{} as Context} taskId="t1" task={task} project={{ id: "p1" } as Project} tasks={[task]} presentation="docked" close={() => {}} /></I18nProvider>;
+		};
+		const view = render(panel());
+		const button = await screen.findByText("Pick");
+		userClick(button);
+		await settle();
+		expect(request.sendHarnessButtonReply.mock.calls.map(([params]) => params)).toEqual([expect.objectContaining({ ...ids, itemId: "x:pick", text: "this one" })]);
+		expect(request.readHarnessImage).toHaveBeenCalledWith({ ...ids, src: "shots/door.png" });
+		view.rerender(panel({ hibernated: true }));
+		expect(button).toBeDisabled();
+		view.unmount();
+		_resetTopicStore();
 	});
 });
 
