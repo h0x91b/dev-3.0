@@ -174,6 +174,15 @@ describe("Dev3AccountField", () => {
 		expect(variant).toMatchObject({ accountId: "both", configId: opusConfig });
 	});
 
+	it("names every sign-in while nothing says which one the account's default pays with", async () => {
+		serveAccounts([mixed], "mixed");
+		rpc.listHarnessModels.mockRejectedValue(new Error("offline"));
+		render(<Launch start={start({ accountId: "mixed", configId: "dev3-ask-changes" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalled());
+		await act(async () => {});
+		expect(await screen.findByTestId("dev3-account-name")).toHaveTextContent(/gpt@example\.test.*claude@example\.test/);
+	});
+
 	it("asks before the one other account takes over the launch's model while its own list could not be read", async () => {
 		const user = userEvent.setup();
 		serveAccounts([claude, billing], "claude");

@@ -312,7 +312,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const stepRoutes = inOrder(stepEntry?.routes ?? typedRoute);
 	const lead = models?.find((model) => model.isDefault);
 	// An account whose models are known but hold no default has nothing to go back to.
-	const listsDefault = scope ? scope.accountId === choice?.accountId && (lead ? lead.provider === scope.provider : sameScope(scope, ownScope)) : !ownScope;
+	const listsDefault = scope ? scope.accountId === choice?.accountId && (lead ? lead.provider === scope.provider : sameScope(scope, ownScope) && (!choice.model || own?.account.signIns?.length === 1)) : !ownScope;
 	const accountDefault = !choice || !listsDefault || (models?.length && !lead)
 		? null
 		: {
@@ -344,11 +344,13 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const scopedAccount = scope ? accounts.find((item) => item.id === scope.accountId) : undefined;
 	const scopedSignIn = scope && scopedAccount?.signIns?.find((signIn) => signIn.provider === scope.provider && signIn.type === scope.type);
 	const accountProblem = account?.status === "removed" ? t("harness.accountRowRemoved") : account?.status === "not-harness" ? t("harness.accountRowForeign") : account?.status === "signed-out" ? t("harness.accountRowSignedOut") : null;
+	// With no model and an unread list, which sign-in pays is a guess: the account goes by all of them.
+	const unsure = !browsed && !current?.model && !models;
 	const listedAccount = browsed === "all" ? t("harness.allAccounts")
 		: scope ? (scopedAccount && scopedSignIn ? (
 			<>
-				<HarnessAccountIdentity account={scopedAccount} signIns={[scopedSignIn]} provider={scope.provider} ordinal={accountOrdinal(accounts, scopedAccount, scope.provider)} />
-				{view === "main" && <HarnessAccountLimits report={limits} accountId={scopedAccount.id} signIn={scopedSignIn} />}
+				<HarnessAccountIdentity account={scopedAccount} signIns={unsure ? (scopedAccount.signIns ?? []) : [scopedSignIn]} provider={unsure ? undefined : scope.provider} ordinal={accountOrdinal(accounts, scopedAccount, unsure ? null : scope.provider)} />
+				{view === "main" && (!unsure || scopedAccount.signIns?.length === 1) && <HarnessAccountLimits report={limits} accountId={scopedAccount.id} signIn={scopedSignIn} />}
 			</>
 		) : t("harness.accountUnavailable"))
 		: account?.label != null ? <HarnessAccountIdentity account={{ ...account, label: account.label }} signIns={account.signIns ?? []} /> : t("launch.dev3AccountChoose");

@@ -107,7 +107,8 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 	const faulty = !!problem && problem !== "checking" && problem !== "no-account";
 	const modelName = entry?.label ?? launch.model?.id ?? "";
 	const signIns = current.account?.signIns ?? [];
-	const wanted = route?.option.provider ?? launch.model?.provider ?? launch.scope?.provider;
+	// With no model and an unread list, which sign-in pays is a guess: the account goes by all of them.
+	const wanted = route?.option.provider ?? launch.model?.provider ?? (launch.ownModels ? launch.scope?.provider : undefined);
 	const serving = wanted ? signInOf(signIns, wanted) : null;
 	// With no sign-in for the model's provider, the account goes by the ones it has.
 	const provider = serving || signIns.length === 0 ? wanted : undefined;

@@ -159,7 +159,16 @@ it("offers no account default under another sign-in while nothing says which one
 	const paris = list("Paris");
 	const signIns = [{ provider, type: "api_key" as const }, { provider: "openai", type: "oauth" as const }];
 	const { user, filter } = await open({ ...paris, account: { ...paris.account, signIns } });
-	await filter();
-	await user.click(screen.getAllByRole("button", { name: /Paris/ })[1]);
-	expect(screen.queryByRole("option", { name: /Account default/ })).toBeNull();
+	for (const row of [0, 1]) {
+		await filter();
+		await user.click(screen.getAllByRole("button", { name: /Paris/ })[row]);
+		expect(screen.queryByRole("option", { name: /Account default/ })).toBeNull();
+	}
+});
+
+it("names every sign-in of the chat's account while nothing says which one its default pays with", async () => {
+	const paris = list("Paris");
+	const signIns = [{ provider, type: "api_key" as const }, { provider: "openai", type: "oauth" as const }];
+	await open({ ...paris, account: { ...paris.account, signIns } }, null);
+	expect(screen.getByTestId("harness-account-button")).toHaveTextContent(/Bedrock.*ChatGPT/);
 });
