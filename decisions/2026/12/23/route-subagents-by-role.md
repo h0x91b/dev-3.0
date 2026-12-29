@@ -5,6 +5,9 @@
 > Auto. The account follows from the model's provider. "The parent names a role and nothing else" and "Auto" below no
 > longer hold; the rest does.
 
+> **Superseded in part** by [subagent-roles-inherit-the-session](../27/subagent-roles-inherit-the-session.md): a role
+> nobody chose is no longer asked about. It runs on what its chat runs on.
+
 > **Added to** by [own-subagent-kinds](../24/own-subagent-kinds.md): `role` may also name one of the user's own
 > subagents. It runs as one of these three roles, so what a role may do still holds.
 
