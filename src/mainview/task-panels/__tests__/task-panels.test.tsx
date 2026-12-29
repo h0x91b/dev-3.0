@@ -49,7 +49,7 @@ describe("dock store", () => {
 	it("opens behind the active tab unless asked to activate, and closes back to the remembered pick", () => {
 		openTaskPanel("t1", "ext:a");
 		openTaskPanel("t1", "ext:b", { activate: false });
-		expect(getTaskDock("t1")).toEqual({ open: ["ext:a", "ext:b"], active: "ext:a", floating: [] });
+		expect(getTaskDock("t1")).toEqual({ open: ["ext:a", "ext:b"], recent: ["ext:a", "ext:b"], active: "ext:a", floating: [] });
 		openTaskPanel("t1", "ext:c");
 		expect(getTaskDock("t1").active).toBe("ext:c");
 		activateTaskPanel("t1", "ext:b");
@@ -57,7 +57,7 @@ describe("dock store", () => {
 		expect(getTaskDock("t1").active).toBe("ext:b");
 		closeTaskPanel("t1", "ext:a");
 		closeTaskPanel("t1", "ext:b");
-		expect(getTaskDock("t1")).toEqual({ open: [], active: null, floating: [] });
+		expect(getTaskDock("t1")).toEqual({ open: [], recent: [], active: null, floating: [] });
 	});
 
 	it("remembers the picked tab per task across a reload of the docks", async () => {

@@ -22,7 +22,7 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 			name: TASK_PANELS_BUILTIN_ID,
 			inject: ["taskPanels"],
 			apply(pluginCtx: Context) {
-				// A dev3 task's overview, pinned first: it has no ✕ and opens with the task.
+				// A dev3 task's overview, first: it has no ✕ and opens with the task.
 				pluginCtx.taskPanels.register({
 					id: SESSION_PANEL_ID,
 					order: -10,
@@ -30,10 +30,10 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					component: SessionPanel,
 					closable: false,
 					openable: isDev3Variant,
-					pinned: true,
+					arrangeable: true,
 					badge: { count: decisionCount, subscribe: subscribeDecisionCounts, label: (t, count) => t.plural("sessionPanel.waitingBadge", count) },
 				});
-				// What the newest turn put in the model's context, right after Session; Session keeps the pinned column.
+				// What the newest turn put in the model's context, right after Session.
 				pluginCtx.taskPanels.register({
 					id: CONTEXT_PANEL_ID,
 					order: -5,
@@ -41,6 +41,7 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					component: ContextPanel,
 					closable: false,
 					openable: isDev3Variant,
+					arrangeable: true,
 				});
 				// A coordinator's threads with the user, right after Context.
 				pluginCtx.taskPanels.register({
@@ -50,6 +51,7 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					component: TopicsPanel,
 					closable: false,
 					openable: coordinatorTopics,
+					arrangeable: true,
 					badge: {
 						count: topicCount,
 						subscribe: subscribeDecisionCounts,

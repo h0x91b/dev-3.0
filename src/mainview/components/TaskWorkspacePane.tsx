@@ -20,6 +20,7 @@ import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { useContainerWidth } from "../hooks/useContainerWidth";
 import TaskDock from "../task-panels/TaskDock";
+import { useTabShown } from "../task-panels/dock-layout";
 import { closeTaskPanel, openTaskPanel } from "../task-panels/dock-store";
 import { useTaskRunsWatch } from "../task-panels/task-runs";
 import { SESSION_PANEL_ID } from "../task-panels/session-panel";
@@ -152,10 +153,11 @@ function TaskWorkspacePane({
 	useTaskRunsWatch(taskId, projectId, standalone && !!task?.worktreePath && !isNarrow && !immersive);
 
 	// A coordinator's chat adds its Topics tab, which takes its questions off the dock above the composer.
-	// A phone viewport and fullscreen show no task dock, so there they stay above the composer.
+	// A phone viewport, fullscreen and a hidden tab show none, so there they stay above the composer.
 	useCoordinatorQuestions();
 	const coordinator = coordinatorTopics(task, conversationKey);
-	const topics = coordinator && !isNarrow && !immersive;
+	const topicsTabShown = useTabShown(conversationKey, TOPICS_PANEL_ID);
+	const topics = coordinator && topicsTabShown && !isNarrow && !immersive;
 	useEffect(() => {
 		if (!harness) return;
 		// Its tab is in front until the user picks another one here.

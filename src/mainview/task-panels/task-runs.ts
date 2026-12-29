@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { Dev3RunKind, Dev3RunView } from "../../shared/dev3-task-runs";
 import { api } from "../rpc";
-import { bringTaskPanelForward, getTaskDock, onTaskPanelPick, openTaskPanelBehind, sendTaskPanelBack, taskCanDock } from "./dock-store";
+import { bringTaskPanelForward, getTaskDock, isFrontTab, onTaskPanelPick, openTaskPanelBehind, sendTaskPanelBack, taskCanDock } from "./dock-store";
 
 export const OUTPUT_PANEL_ID = "builtin:output";
 
@@ -114,7 +114,7 @@ function followServers(taskId: string, runs: readonly Dev3RunView[]): void {
 	const news = failed[failed.length - 1] ?? (before === "hidden" ? undefined : started[started.length - 1]);
 	let view = news ? "shown" : before;
 	const dock = getTaskDock(taskId);
-	const inFront = dock.active === OUTPUT_PANEL_ID;
+	const inFront = isFrontTab(taskId, OUTPUT_PANEL_ID);
 	if (live.length > 0 && view === "shown" && (news || !dock.open.includes(OUTPUT_PANEL_ID))) {
 		const selected = selectedByTask.get(taskId);
 		// A log being read is never swapped for another one; that of a server that ended is done with.

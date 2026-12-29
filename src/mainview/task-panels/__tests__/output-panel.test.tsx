@@ -4,8 +4,7 @@ import type { Dev3RunView } from "../../../shared/dev3-task-runs";
 import { I18nProvider } from "../../i18n";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { CONTEXT_PANEL_ID } from "../context-panel";
-import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, getTaskDock, openTaskPanel, resolveActiveTab, setTaskDockSeat } from "../dock-store";
+import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, getTaskDock, openTaskPanel, setTaskDockSeat } from "../dock-store";
 import { OUTPUT_PANEL_ID, showTaskRunOutput } from "../output-panel";
 import { SESSION_PANEL_ID } from "../session-panel";
 import { hideServerLog, refreshTaskRuns } from "../task-runs";
@@ -109,29 +108,24 @@ describe("output panel", () => {
 	});
 
 	it.each([
-		["Output was the last pick", SESSION_PANEL_ID, false, false],
-		["Session is pinned beside it", CONTEXT_PANEL_ID, true, false],
-		["Session is pinned and the log was hidden", CONTEXT_PANEL_ID, true, true],
-	])("opens behind the panel the user types in: %s", async (_case, typedIn, pinned, hidden) => {
+		["Output was the last pick", false],
+		["the log was hidden", true],
+	])("opens behind the panel the user types in: %s", async (_case, hidden) => {
 		const body = document.body.appendChild(document.createElement("div"));
 		body.setAttribute(DOCK_BODY_ATTR, "t1");
 		const field = body.appendChild(document.createElement("textarea"));
 		openTaskPanel("t1", SESSION_PANEL_ID);
-		if (pinned) openTaskPanel("t1", CONTEXT_PANEL_ID, { activate: false });
-		else {
-			openTaskPanel("t1", OUTPUT_PANEL_ID, { reveal: true });
-			closeTaskPanel("t1", OUTPUT_PANEL_ID);
-		}
-		setTaskDockSeat("t1", {}, body, { dockable: true, pinned: pinned ? { panelId: SESSION_PANEL_ID, element: document.createElement("div") } : null });
+		openTaskPanel("t1", OUTPUT_PANEL_ID, { reveal: true });
+		closeTaskPanel("t1", OUTPUT_PANEL_ID);
+		setTaskDockSeat("t1", {}, { right: body }, { dockable: true });
 		if (hidden) hideServerLog("t1");
 		field.focus();
 
 		vi.mocked(api.request.listDev3Runs).mockResolvedValue([run({ kind: "dev-server", name: "web", running: true })]);
 		await refreshTaskRuns("t1", "p1");
 		const { active, open } = getTaskDock("t1");
-		const onScreen = resolveActiveTab("t1", open.filter((id) => !pinned || id !== SESSION_PANEL_ID), active);
 		body.remove();
 		expect(open).toContain(OUTPUT_PANEL_ID);
-		expect(onScreen).toBe(typedIn);
+		expect(active).toBe(SESSION_PANEL_ID);
 	});
 });

@@ -1,5 +1,6 @@
 import { createContext, useSyncExternalStore } from "react";
-import { closeTaskPanel, getTaskDock, getTaskDocks, isTaskDockAway, isTaskDockDrawer, openTaskPanel, replaceTaskPanel, requestTaskDockTabFocus, setTaskDockDrawerReturn, subscribeTaskDocks, taskCanDock } from "../task-panels/dock-store";
+import { taskPanelSide } from "../task-panels/dock-layout";
+import { closeTaskPanel, getTaskDock, getTaskDocks, isFrontTab, isTaskDockAway, isTaskDockDrawer, openTaskPanel, replaceTaskPanel, requestTaskDockTabFocus, setTaskDockDrawerReturn, subscribeTaskDocks, taskCanDock } from "../task-panels/dock-store";
 import type { SubagentCardProps } from "./SubagentCard";
 
 /**
@@ -145,19 +146,21 @@ export function useItemTabsAvailable(taskId: string): boolean {
 	return useSyncExternalStore(subscribeAvailability, () => itemTabsAvailable(taskId));
 }
 
+/** The panel is the front tab of its side, and that side is on screen for the user. */
+function inSight(taskId: string, panelId: string): boolean {
+	return isFrontTab(taskId, panelId) && !isTaskDockAway(taskId, taskPanelSide(panelId));
+}
+
 /** The item's tab is the one in front of a dock the user can see: its row shows as selected. */
 export function useItemInFront(taskId: string, panelId: string): boolean {
-	return useSyncExternalStore(subscribeTaskDocks, () => {
-		const dock = getTaskDock(taskId);
-		return dock.active === panelId && dock.open.includes(panelId) && !isTaskDockAway(taskId);
-	});
+	return useSyncExternalStore(subscribeTaskDocks, () => inSight(taskId, panelId));
 }
 
 /** The item tab in front of a dock the user can see, or null when another tab is, or the dock is away. */
 export function useFrontItem(taskId: string): string | null {
 	return useSyncExternalStore(subscribeTaskDocks, () => {
-		const dock = getTaskDock(taskId);
-		return dock.active && isItemPanelId(dock.active) && dock.open.includes(dock.active) && !isTaskDockAway(taskId) ? dock.active : null;
+		const newest = getTaskDock(taskId).recent.find(isItemPanelId);
+		return newest && inSight(taskId, newest) ? newest : null;
 	});
 }
 
