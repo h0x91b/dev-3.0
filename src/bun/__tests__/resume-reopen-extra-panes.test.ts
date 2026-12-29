@@ -78,7 +78,7 @@ vi.mock("../task-aux-panes", () => ({ openTaskPaneInNamedWindow: vi.fn(async () 
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
 vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), nativeTaskPanesAlive: vi.fn(), stopNativeTaskPanes: vi.fn() }));
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
-vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn(), taskLeftWithIdleShells: vi.fn(async () => false) }));
+vi.mock("../scheduled-message-author", () => ({ agentPaneLiveness: vi.fn(), taskMainAgentLiveness: vi.fn(), taskLeftWithIdleShells: vi.fn(async () => false) }));
 vi.mock("../extra-agent-split", () => ({
 	splitExtraAgentPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
 	giveWindowRoom: vi.fn(async () => restoreWindowSizing),
@@ -123,6 +123,7 @@ import { beginSetupRestore, cancelSetupRestore } from "../rpc-handlers/tmux-pty/
 import { tmux } from "../tmux";
 import { stopOpenCodeServer } from "../opencode-server";
 import { launchTaskPty } from "../rpc-handlers/tmux-pty/task-launch";
+import { agentPaneLiveness, taskMainAgentLiveness } from "../scheduled-message-author";
 import { findTaskAcrossProjects } from "../rpc-handlers/tmux-pty/task-state";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
@@ -265,16 +266,63 @@ it("Resume asked not to start over refuses for an extra whose CLI cannot resume 
 	expect(launchTaskPty).not.toHaveBeenCalled();
 });
 
-describe("reopened extras that can never be resumed are dropped, the others stay saved", () => {
+it("keep-alive leaves the terminal alone while an extra it would not start again still runs", async () => {
+	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
+	const panes: PaneSessionEntry[] = [{ ...claudeMain, paneId: "%1" }, { ...agyExtra, sessionId: null, paneId: "%2" }];
+	saved = panes;
+	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
+	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
+	vi.mocked(taskMainAgentLiveness).mockResolvedValue("exited");
+	vi.mocked(agentPaneLiveness).mockResolvedValue("alive");
+
+	await expect(resumeTaskSession("t1", { restart: "if-exited" })).rejects.toMatchObject({ reason: "session-id-unknown" });
+	// A probe that proves nothing leaves the terminal alone too, without giving up for good.
+	vi.mocked(agentPaneLiveness).mockResolvedValue("unknown");
+	await expect(resumeTaskSession("t1", { restart: "if-exited" })).resolves.toMatchObject({ kind: "already-running" });
+	expect(tmux.killSession).not.toHaveBeenCalled();
+	expect(launchTaskPty).not.toHaveBeenCalled();
+	expect(savedPanes()).toEqual(panes);
+
+	vi.mocked(agentPaneLiveness).mockResolvedValue("exited");
+	vi.mocked(tmux.killSession).mockImplementationOnce((async () => { vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false); }) as never);
+	vi.mocked(launchTaskPty).mockImplementationOnce(async () => {
+		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
+		return undefined;
+	});
+	await expect(resumeTaskSession("t1", { restart: "if-exited" })).resolves.toMatchObject({ kind: "resumed" });
+});
+
+it("a restart is not refused over a parked extra it cannot resume: there is no pane to stop", async () => {
+	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
+	const lost: PaneSessionEntry = { main: false, agentCmd: "agy", agentId: null, configId: null, sessionId: "s-lost", parked: true };
+	const panes: PaneSessionEntry[] = [{ ...claudeMain, paneId: "%1" }, lost];
+	saved = panes;
+	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
+	vi.mocked(resolveResumableSessionIds).mockImplementation(((_wt: string, asked: Array<{ sessionId: string | null }>) =>
+		asked.map((p) => (p.sessionId === "s-lost"
+			? { sessionId: null, substituted: true, startFresh: true, verified: false }
+			: { sessionId: p.sessionId, substituted: false, startFresh: false, verified: true }))) as never);
+	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
+	vi.mocked(tmux.killSession).mockImplementationOnce((async () => { vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false); }) as never);
+	vi.mocked(launchTaskPty).mockImplementationOnce(async () => {
+		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
+		return undefined;
+	});
+
+	await expect(resumeTaskSession("t1", { restart: "always" })).resolves.toMatchObject({ kind: "resumed", result: { panes: [{ status: "resumed" }, { status: "skipped" }] } });
+});
+
+describe("reopened extras with no conversation to come back to are dropped, the others stay saved", () => {
 	const lostAgyId = () => vi.mocked(resolveResumableSessionIds).mockImplementation(((_wt: string, panes: Array<{ sessionId: string | null }>) =>
 		panes.map((p, i) => ({ sessionId: i === 2 ? null : p.sessionId, substituted: false, startFresh: false, verified: i !== 2 }))) as never);
 
-	it("an extra with no known conversation id is removed from the stored list while the other one comes back unparked", async () => {
+	it("an extra of a deleted agent stays parked with its saved id, and one with no id is removed", async () => {
 		lostAgyId();
-		await reopenExtras([claudeMain, codexExtra, { ...agyExtra, sessionId: null }]);
-		expect(savedPanes().map((pane) => [pane.agentId, pane.paneId, pane.parked])).toEqual([["builtin-claude", null, undefined], ["builtin-codex", "%2", undefined]]);
+		const orphan: PaneSessionEntry = { ...agyExtra, agentId: "deleted-agent", sessionId: "s-orphan" };
+		await reopenExtras([claudeMain, codexExtra, { ...orphan, sessionId: null }, orphan]);
+		expect(savedPanes().map((pane) => [pane.agentId, pane.paneId, pane.parked])).toEqual([["builtin-claude", null, undefined], ["builtin-codex", "%2", undefined], ["deleted-agent", null, true]]);
 		// Nothing is left that could make a later restart refuse for want of an id.
-		expect(savedPanes().slice(1).every((pane) => !!pane.sessionId)).toBe(true);
+		expect(savedPanes().slice(1).map((pane) => pane.sessionId)).toEqual([S2, "s-orphan"]);
 	});
 
 	it("an ambiguous or account-mismatch refusal, like a plain store error, keeps the Codex extra parked", async () => {
@@ -292,7 +340,7 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 		await reopenExtras([claudeMain, agyExtra, legacyExtra]);
 		expect(savedPanes().slice(1)).toMatchObject([{ agentId: "builtin-agy", paneId: null, parked: true }, { agentId: null, paneId: null, parked: true }]);
 		expect(splitExtraAgentPane).not.toHaveBeenCalled();
-		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Restored 0 of 2 extra agents: the agent list could not be read. Resume Session brings back the saved ones.");
+		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Restored 0 of 2 extra agents: the agent list could not be read. The saved ones stay on the task; Resume Session tries them again.");
 	});
 });
 

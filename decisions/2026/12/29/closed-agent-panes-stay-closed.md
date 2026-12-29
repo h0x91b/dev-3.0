@@ -12,11 +12,15 @@ Separately, a saved extra agent with no conversation id was resumed on "the late
 
 An open pane is what counts, not a running process: an agent that crashed leaves its pane open and is still restored.
 
-When no agent pane is left, only the main entry and the pane that just exited are parked, so their conversations can be resumed; with no pane named and no main entry, a sole removed agent is parked. An entry that never got a pane was not closed, so it is parked too. While other panes are still live, every other removed agent was closed on its own and is dropped.
+When no agent pane is left, only the main entry and the pane that just exited are parked, so their conversations can be resumed; with no pane named and no main entry, every removed agent is parked: an agent that comes back once is better than a task with nothing to resume. An entry that never got a pane was not closed, so it is parked too. While other panes are still live, every other removed agent was closed on its own and is dropped.
+
+A pane the user moved to another tmux session is not closed: when a recorded pane is missing from the task's session, the whole server is listed first. Closing the main pane while exactly one agent stays open makes that agent the task's main agent, the same as the app's own Close pane.
 
 It changes nothing when the pane listing is empty or fails: a silent tmux must not detach live agents. An entry with no pane id yet is mid-launch and is left alone.
 
-A resume no longer starts an extra agent with no saved conversation id, whatever its CLI, with or without `--allow-agent-latest`; it drops the entry and raises a badge, as a reopen does. Such an extra no longer refuses the whole `dev3 agent resume`, so that flag concerns the main agent only. On tmux, an extra with a saved id whose CLI cannot resume still refuses it; the native backend starts no extra, so none refuses there. A restart the user asks for stops live agents, so it refuses in both cases; the keep-alive watchdog does not. An extra that could not be started, including one whose saved conversation was not found, is parked, so a later pane exit cannot remove it.
+A resume no longer starts an extra agent with no saved conversation id, whatever its CLI, with or without `--allow-agent-latest`; it drops the entry and raises a badge, as a reopen does. Such an extra no longer refuses the whole `dev3 agent resume`, so that flag concerns the main agent only. On tmux, an extra with a saved id whose CLI cannot resume still refuses it; the native backend starts no extra, so none refuses there. A restart the user asks for stops live agents, so it refuses in both cases, except for a parked extra: it has no pane to stop. The keep-alive watchdog restarts on the main agent's exit, so on tmux it refuses too while an extra it would not start again is still running, and tries later when it cannot tell. An extra that could not be started, including one whose saved conversation was not found, is parked, so a later pane exit cannot remove it.
+
+A reopen follows the same rule as a resume: an extra it does not restore is dropped only when it has no saved conversation id. With one it stays parked, whether its agent record is gone, its CLI cannot resume or the conversation was not found. The exception is a `none` verdict of the Codex selector: with nothing to resume, a parked entry would make the selector refuse every later Resume of the whole task.
 
 ## Risks
 

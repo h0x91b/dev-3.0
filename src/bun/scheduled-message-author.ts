@@ -445,7 +445,7 @@ function relaunchedAgentPid(task: Task, paneId: string, table: ProcessTable, roo
 }
 
 /**
- * The task's MAIN agent, seen through the shell that outlives it (`keepShell`).
+ * A pane's agent, seen through the shell that outlives it (`keepShell`).
  * `exited` is proof, not absence of evidence: the pane's launch script has been
  * replaced by the interactive shell it hands over to only after the agent ends,
  * and that shell runs no agent the user started again by hand.
@@ -454,9 +454,9 @@ function relaunchedAgentPid(task: Task, paneId: string, table: ProcessTable, roo
  * script still running, Windows (no `ps`) — is `unknown`, because the watchdog
  * tears the terminal down on `exited`.
  */
-export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTable): Promise<MainAgentLiveness> {
+export async function agentPaneLiveness(task: Task, recordedPaneId: string | null | undefined, sharedTable?: ProcessTable): Promise<MainAgentLiveness> {
 	if (process.platform === "win32") return "unknown";
-	const paneId = task.sessionState?.panes?.[0]?.paneId?.trim();
+	const paneId = recordedPaneId?.trim();
 	if (!paneId) return "unknown";
 	const root = await paneRoot(task, paneId);
 	if (!root) return "unknown";
@@ -467,6 +467,11 @@ export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTab
 		return relaunched === null ? "exited" : relaunched === "starting" ? "unknown" : "alive";
 	}
 	return launchedAgentPid(task, paneId, table, root.rootPid, "include-relaunched") ? "alive" : "unknown";
+}
+
+/** {@link agentPaneLiveness} of the task's MAIN agent. */
+export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTable): Promise<MainAgentLiveness> {
+	return agentPaneLiveness(task, task.sessionState?.panes?.[0]?.paneId, sharedTable);
 }
 
 /**

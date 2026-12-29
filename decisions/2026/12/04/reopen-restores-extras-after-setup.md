@@ -1,5 +1,7 @@
 # Reopen restores the saved extra agents once setup is over
 
+> Superseded in part on 2026-12-29 by `decisions/2026/12/29/closed-agent-panes-stay-closed.md`: an extra with a saved conversation id is not dropped when it cannot be restored (agent deleted, CLI cannot resume, conversation not found); it stays parked.
+
 ## Context
 
 `task.agentId` names the card's agent, which is the last extra agent spawned into the task, so reopening a task on it brought back the wrong agent and none of the others. With a project setup script the launch also opens a setup pane, and an extra agent split beside that open pane breaks the column layout.

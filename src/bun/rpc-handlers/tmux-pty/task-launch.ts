@@ -31,7 +31,7 @@ import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
 import { CLAUDE_NO_ARTIFACTS_SETTINGS_PATH, CLAUDE_STATUSLINE_SETTINGS_PATH } from "../../rate-limit-monitor";
 import { quoteIfUnsafe } from "../../../shared/agent-adapters/shell";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
-import { tmux, DEFAULT_TMUX_SOCKET, TmuxError, taskSessionName } from "../../tmux";
+import { tmux, DEFAULT_TMUX_SOCKET, PANE_ID_FORMAT, TmuxError, taskSessionName } from "../../tmux";
 import { markAgentPane } from "../../agent-prompt";
 import { noteDev3TypedPrompt } from "../../agent-typed-prompt-claims";
 import { launchRunScriptPath, retryAgentScriptPath, setupAgentScriptPath } from "../../launch-script-paths";
@@ -1483,8 +1483,8 @@ async function inTaskWindows(candidates: string[], recorded: PaneSessionEntry[],
  *    unmatched, assign it (the setup pane exited, leaving the real agent).
  * 3. If no live panes remain and null-paneId entries exist, remove them too.
  * 4. If no non-parked, non-hunter entry is left, park removed entries (paneId null, keeping
- *    sessionId) so Resume continues them: all when no pane is left, else the main, the exited one
- *    and any that never got a pane (no main, none named: a sole one). The rest and hunters drop.
+ *    sessionId) so Resume continues them: all when no pane is left or none is named and there is no
+ *    main; else the main, the exited one and any that never got a pane. The rest and hunters drop.
  * 5. If the task-level agent belonged to a removed pane, put the surviving main
  *    pane's agent back on the task and push the update to the renderer.
  */
@@ -1531,9 +1531,19 @@ async function reconcileSavedAgents(taskId: string, exitedPaneId: string | null)
 		const socket = found.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
 		const livePaneIds = new Set(await pty.listPaneIds(taskId, socket));
 		if (!exitedPaneId && !livePaneIds.size) return;
+		// A pane the user moved to another tmux session is not closed: only a server-wide listing shows it.
+		const elsewhere = new Set<string>();
+		if (seen.some((p) => p.paneId && p.paneId !== exitedPaneId && !livePaneIds.has(p.paneId))) {
+			try {
+				for (const row of await tmux.listPanes(PANE_ID_FORMAT, { scope: "server", socket })) elsewhere.add(row.paneId);
+			} catch (error) {
+				log.warn("Could not list every pane of the tmux server", { taskId: taskId.slice(0, 8), error: String(error) });
+				if (!exitedPaneId) return;
+			}
+		}
 		for (const pane of seen) {
 			// Closed: the named pane, and any that a non-empty listing no longer shows.
-			if (!pane.paneId || (pane.paneId !== exitedPaneId && (!livePaneIds.size || livePaneIds.has(pane.paneId)))) continue;
+			if (!pane.paneId || (pane.paneId !== exitedPaneId && (!livePaneIds.size || livePaneIds.has(pane.paneId) || elsewhere.has(pane.paneId)))) continue;
 			// The named pane was forgotten on entry, before the task lookup.
 			if (pane.paneId !== exitedPaneId) forgetPaneExitState(taskId, pane.paneId);
 			if (!pane.sessionId) continue;
@@ -1553,7 +1563,7 @@ async function reconcileSavedAgents(taskId: string, exitedPaneId: string | null)
 			// Parked entries belong to no live pane (a saved conversation): never adopted, never dropped.
 			// Step 1: remove entries with a known paneId that is no longer alive. An id first stored after the
 			// live panes were listed belongs to a pane born since, so it stays — unless it is the pane that just exited.
-			let surviving = panes.filter(p => p.parked || !p.paneId || livePaneIds.has(p.paneId) || (p.paneId !== exitedPaneId && !seenPaneIds.has(p.paneId)));
+			let surviving = panes.filter(p => p.parked || !p.paneId || livePaneIds.has(p.paneId) || (p.paneId !== exitedPaneId && (elsewhere.has(p.paneId) || !seenPaneIds.has(p.paneId))));
 
 			// Step 2: try to assign paneId to null entries via 1:1 matching
 			const matchedIds = new Set(surviving.filter(p => p.paneId).map(p => p.paneId!));
@@ -1581,11 +1591,11 @@ async function reconcileSavedAgents(taskId: string, exitedPaneId: string | null)
 			// With no pane named, an entry still waiting for its pane is not an agent that is left.
 			if (!dev3 && !surviving.some(p => !p.parked && !p.hunter && !p.columnAgent && (exitedPaneId || p.paneId))) {
 				const kept = new Set(surviving);
-				const gone = panes.filter(p => !kept.has(p) && !p.hunter && !p.columnAgent);
 				const main = findMainPaneEntry(panes);
-				// While panes are still live, any other removed agent that had a pane was closed on its own.
-				const parks = (p: (typeof panes)[number]) => !p.paneId || !livePaneIds.size || p === main || (exitedPaneId ? p.paneId === exitedPaneId : !main && gone.length === 1);
-				surviving = panes.flatMap(p => kept.has(p) ? [p] : gone.includes(p) && parks(p) ? [{ ...p, paneId: null, parked: true }] : []);
+				// While panes are still live, any other removed agent that had a pane was closed on its own. With
+				// no pane named and no main, all are kept: an agent that comes back beats nothing to resume.
+				const parks = (p: (typeof panes)[number]) => !p.paneId || !livePaneIds.size || p === main || (exitedPaneId ? p.paneId === exitedPaneId : !main);
+				surviving = panes.flatMap(p => kept.has(p) ? [p] : !p.hunter && !p.columnAgent && parks(p) ? [{ ...p, paneId: null, parked: true }] : []);
 			}
 
 			// Its session outlives the last agent only through a shell someone left there: that is the user's terminal now.
