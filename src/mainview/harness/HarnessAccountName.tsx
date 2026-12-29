@@ -71,4 +71,11 @@ export function StoredAccountName({ accountId, stored, provider }: { accountId?:
 	return <HarnessAccountName account={account ?? { label: stored }} provider={provider} />;
 }
 
+/** The same name as plain text, for a native tooltip that cannot mask parts of itself. */
+export function useStoredAccountText(accountId: string | null | undefined, stored: string, provider?: string | null): string {
+	const t = useT();
+	const account = useContext(HarnessAccountsContext).find((each) => each.id === accountId);
+	return harnessAccountText(t, account ?? { label: stored }, provider);
+}
+
 export const RunAccountName = ({ run }: { run: HarnessRunAccount }) => <StoredAccountName accountId={run.accountId} stored={run.label} provider={run.provider} />;

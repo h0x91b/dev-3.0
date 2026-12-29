@@ -43,6 +43,9 @@ const HEAD: Readonly<Record<HarnessLaterRule, string>> = {
 };
 const HELD_NOTE = "Nothing in this call ran. dev3 holds the first one of this kind in a chat so that you read its rules before you act. If they allow it, make the same call again: it goes straight through. If they do not, leave it.";
 
+/** A call held for its rules: the card shows it as not run, not as a failure. */
+export const isRulesHold = (text: string): boolean => text.startsWith("[dev3 rules: ") && text.endsWith(HELD_NOTE);
+
 /** Commands that only show or look for the words after them. */
 const PRINTS: ReadonlySet<string> = new Set(["echo", "printf", "which", "type", "man", "grep", "rg"]);
 
