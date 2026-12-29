@@ -1800,7 +1800,7 @@ COMMAND_INDEX.set("space", COMMAND_INDEX.get("spaces") as CommandHelp);
  * `cli-command-specs.test.ts` fails when main.ts grows a command missing from both.
  */
 const UNLISTED_COMMANDS = [
-	"live", "show-image", "epics", "hook", "statusline", "local", "remote", "gui", "update",
+	"live", "mesh", "show-image", "epics", "hook", "statusline", "local", "remote", "gui", "update",
 	PANE_RUN_VERB, DEV_SERVER_LOG_SINK_VERB, EXTENSION_DEV_VERB,
 ];
 

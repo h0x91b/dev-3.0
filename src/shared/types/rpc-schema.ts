@@ -1,6 +1,7 @@
 import type { ChatExtension } from "../chat-extension";
 import type { HarnessImageGenView } from "../image-gen";
 import type { AttentionWords } from "../attention-reasons";
+import type { MeshUserAction, MeshView } from "../mesh";
 import type { AnswerLevelEdit, KnowledgeLevel, UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AgentLossNotice } from "../agent-loss";
@@ -348,6 +349,19 @@ export type AppRPCSchema = {
 			setAnswerLevel: {
 				params: { projectId: string; taskId: string; edit: AnswerLevelEdit; written?: KnowledgeLevel };
 				response: UserProfile;
+			};
+			/** Null while the closed beta is locked. */
+			getMesh: {
+				params: Record<string, never>;
+				response: MeshView | null;
+			};
+			meshAct: {
+				params: { action: MeshUserAction; value?: string; deviceId?: string };
+				response: { result: string | null };
+			};
+			meshPing: {
+				params: { deviceId: string };
+				response: { latencyMs: number | null };
 			};
 			editUserProfile: {
 				params: { edit: UserProfileEdit };
@@ -3274,6 +3288,7 @@ export type AppRPCSchema = {
 			reloadWindow: Record<string, never>;
 			epicsUpdated: { file: EpicsFile };
 			userProfileUpdated: { profile: UserProfile };
+			meshUpdated: { mesh: MeshView };
 			/** An agent changed a knowledge level: one notification per change. */
 			userProfileNotice: UserProfileNotice;
 			taskSound: { status: TaskSoundStatus; taskId: string };

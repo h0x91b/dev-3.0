@@ -138,6 +138,11 @@ jobs:
           echo "=== ./artifacts/ ==="
           ls -lhR ./artifacts/ 2>/dev/null || echo "(empty)"
 
+      # The sidecar as it ships, on a private DHT of this runner.
+      - name: Prove the mesh sidecar
+        if: inputs.channel == 'canary'
+        run: bun scripts/smoke-mesh.ts
+
       # THE STEP THAT MAKES THIS PUBLISHABLE AT ALL, and it has no `continue-on-error`.
       # It extracts the very archive published below, launches the desktop executable, waits for
       # the ready marker and proves the whole process tree dies. A Windows build that never
