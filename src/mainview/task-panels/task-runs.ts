@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { Dev3RunKind, Dev3RunView } from "../../shared/dev3-task-runs";
 import { api } from "../rpc";
-import { bringTaskPanelForward, getTaskDock, onTaskPanelPick, openTaskPanel, sendTaskPanelBack, taskCanDock } from "./dock-store";
+import { bringTaskPanelForward, getTaskDock, onTaskPanelPick, openTaskPanelBehind, sendTaskPanelBack, taskCanDock } from "./dock-store";
 
 export const OUTPUT_PANEL_ID = "builtin:output";
 
@@ -122,7 +122,7 @@ function followServers(taskId: string, runs: readonly Dev3RunView[]): void {
 		if (!reading) selectTaskRun(taskId, news ?? live[live.length - 1]);
 		if (!bringTaskPanelForward(taskId, OUTPUT_PANEL_ID)) view = "away";
 	}
-	if (live.length > 0 && !getTaskDock(taskId).open.includes(OUTPUT_PANEL_ID)) openTaskPanel(taskId, OUTPUT_PANEL_ID, { activate: false });
+	if (live.length > 0) openTaskPanelBehind(taskId, OUTPUT_PANEL_ID);
 	const next = Object.fromEntries(live.map((run) => [run.name, { startedAt: run.startedAt, failed: runFailed(run) }]));
 	// A server between the two halves of a restart is not up for a moment: what was seen of it stays.
 	const merged = { ...seen, ...next };
