@@ -1,9 +1,9 @@
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import type { ChatExtension } from "../shared/chat-extension";
 import type { Task } from "../shared/types";
 import * as data from "./data";
-import { getExtensionsOverview, inspectExtensionFolder } from "./extensions";
+import { getExtensionsOverview, inspectExtension } from "./extensions";
 
 const isForeign = (task: Pick<Task, "foreignCode" | "taskType">): boolean => task.foreignCode === true || task.taskType === "pr-review";
 
@@ -34,10 +34,11 @@ export async function chatExtension(task: Pick<Task, "foreignCode" | "taskType" 
 	if (typeof path !== "string" || !path.trim() || path.includes("\0") || /^[\\/]{2}/.test(path.trim())) return { state: "unusable", reason: "path" };
 	const asked = isAbsolute(path.trim()) ? path.trim() : task.worktreePath ? join(task.worktreePath, path.trim()) : null;
 	const folder = asked && (await realpath(asked).catch(() => null));
-	if (!folder) return { state: "unusable", reason: "missing" };
+	// A folder only: whose checkout a zip came from cannot be told, so none is offered here.
+	if (!folder || !(await stat(folder)).isDirectory()) return { state: "unusable", reason: "missing" };
 	if (await isForeignCheckout(folder)) return { state: "foreign" };
 	try {
-		const inspection = await inspectExtensionFolder(folder);
+		const inspection = await inspectExtension({ path: folder });
 		const present = (await getExtensionsOverview()).extensions.find(({ id }) => id === inspection.manifest.id);
 		if (present && present.codeHash === inspection.codeHash && inspection.alreadyTrusted) return { state: "installed", inspection, off: present.status === "disabled" };
 		return { state: "offered", inspection, ...(present ? { replaces: present.manifest?.version ?? null } : {}) };

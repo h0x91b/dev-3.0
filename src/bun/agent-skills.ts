@@ -997,13 +997,16 @@ every right dev3 has.
   dev3 draws a card with the extension's name, the full path and **Review and install…**, which opens the consent dialog without the folder
   picker. The card also says when this code is installed already, when it is an update, and what is wrong with a bad folder. dev3 offers no
   install on someone else's code. Do not add your own description of what the button does.
-- **In a terminal**, or when the card cannot be used: Settings → Extensions → **Install from folder…** → open the folder → **Review and install…**.
+- **In a terminal**, or when the card cannot be used: Settings → Extensions → **Install from folder or zip…** → open it → **Review and install…**, or
+  drop the folder or zip on that page.
 
 Then they read the consent dialog and press **Trust and install**. dev3 validates the manifest, copies it and every file it names (\`index.js\`, \`agent.js\`) into
 \`~/.dev3.0/extensions/<id>/\`, and records trust in \`~/.dev3.0/extensions-state.json\` plus the SHA-256 of each of those files in
 \`~/.dev3.0/extensions-trust-hashes.json\`. Then switch the board to
 the view: the view switcher in the board's filter row, \`V\` then \`1\`–\`9\`, or View → Board View.
 
+- **To share it, make a zip**: \`zip -r my-view.zip my-view -x '*/node_modules/*' '*/.git/*'\` from the parent folder. One extension per zip, the manifest at the
+  top or in its one folder; at most 10 MB, 500 files, 50 MB unpacked; no links, no password. dev3 copies only the files the manifest names.
 - Installing works only in the **desktop app**. A remote/browser session (\`dev3 remote\`) runs views that are
   already trusted but cannot install, trust or enable anything; that is enforced on the host, not by a hidden
   button.
@@ -1583,7 +1586,7 @@ Charts and Mermaid diagrams in ${OWN_AGENT_NAME} replies are already built in. T
 - **Kept for dev3 on purpose:** the message box, approvals, answers to the agent's questions, secret prompts, and the account and model pickers.
 - That list is what dev3 supports, not a fence: extension code could reach further, and that breaks without warning. For something here, suggest a feature request or a contribution to dev3, and offer the nearest supported option.
 
-**Trust comes first.** An extension is **not sandboxed**: it can do anything dev3 can, and an agent part can also read ${OWN_AGENT_NAME}'s credentials and run commands without asking, whatever the chat's Permissions say. So an agent may write one, but the user installs it: Settings → Extensions → **Install from folder…** → read the dialog → **Trust and install**, in the desktop app only. A ${OWN_AGENT_NAME} shortens this to one card in its reply, \`<extension path="/absolute/folder" />\` in a \`dev3\` block, whose button opens that dialog. Never edit dev3's trust files for them. Any code change turns it **Not trusted** until reviewed again. A remote browser runs what is already trusted and can only switch things off.
+**Trust comes first.** An extension is **not sandboxed**: it can do anything dev3 can, and an agent part can also read ${OWN_AGENT_NAME}'s credentials and run commands without asking, whatever the chat's Permissions say. So an agent may write one, but the user installs it: Settings → Extensions → **Install from folder or zip…**, or a drop on that page → read the dialog → **Trust and install**, in the desktop app only. A ${OWN_AGENT_NAME} shortens this to one card in its reply, \`<extension path="/absolute/folder" />\` in a \`dev3\` block, whose button opens that dialog. Never edit dev3's trust files for them. Any code change turns it **Not trusted** until reviewed again. A remote browser runs what is already trusted and can only switch things off.
 
 **Check that it works.** Its row in Settings → Extensions should say **Active**, with no red error under it; an agent can ask the same with \`dev3 extension status\`. Then look where it lives: the board's view switcher, ⇧⌘P, ⇧⌘P → "Open …" on a ${OWN_AGENT_NAME} task for a panel, a new message for an agent part. If it broke dev3: turn off **Third-party extensions** there, or start dev3 with \`DEV3_EXTENSIONS=off\`.
 

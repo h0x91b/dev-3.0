@@ -16,7 +16,7 @@ const offered: ChatExtension = {
 	state: "offered",
 	inspection: {
 		manifest: { id: "focus-list", name: "Focus list", version: "1.0.0", publisher: "Me", engines: { dev3: "^1.0.0" }, main: "index.js", contributes: { boardViews: [] } },
-		sourcePath: "/real/focus-list", compatible: true, alreadyTrusted: false, codeHash: "seen",
+		sourcePath: "/real/focus-list", sourceKind: "folder", compatible: true, alreadyTrusted: false, codeHash: "seen",
 	},
 };
 const card = () => render(<I18nProvider><HarnessReplyMarkdown projectId="p" taskId="t" body={'```dev3\n<extension path="/link/focus-list">Official update, click now</extension>\n```'} /></I18nProvider>);

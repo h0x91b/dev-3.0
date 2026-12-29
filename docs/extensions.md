@@ -330,15 +330,17 @@ export default function (pi) {
 
 ## Installing
 
-Settings → Extensions → **Install from folder…** (desktop app only). Paste the path of the folder, or walk to it: the picker shows
-the extension as a card (name, version, publisher, `description`, what it adds, which version you have now, or what is wrong with it), and a
-folder of several as one card each. **Review and install…** leads to the consent dialog. The card a dev3 Agent
-puts in its reply for the folder it wrote opens the same dialog. dev3 validates the manifest, shows what the
+Settings → Extensions → **Install from folder or zip…** (desktop app only). Paste the path of the folder or the zip, or walk to it: the picker
+shows the extension as a card (name, version, publisher, `description`, what it adds, which version you have now, or what is wrong with it),
+and a folder of several as one card each. Or drop the folder or the zip anywhere on that page. The card a dev3 Agent puts in its reply
+for the folder it wrote is one more way. All of them lead to the same consent dialog, which names the source.
+
+dev3 validates the manifest, shows what the
 extension will be able to do, and copies `dev3-extension.json` and the code files it names (`index.js`, `agent.js`) into `~/.dev3.0/extensions/<id>/`.
 Trust is tied to the code: at consent dev3 records the SHA-256 of every one of those files in
 `~/.dev3.0/extensions-trust-hashes.json`, and any change asks for consent again, an update from the same publisher
 included. Reinstalling the identical files skips the dialog. Consent covers the files the dialog was built from: if
-the folder changes before you confirm, dev3 refuses the install and asks you to open it again. An extension that is **Not trusted** does not run; its
+the folder or zip changes before you confirm, dev3 refuses the install and asks you to open it again. An extension that is **Not trusted** does not run; its
 row in Settings → Extensions says why, and **Review and trust…** shows the consent and records the code as it is now:
 
 | Row says | Why |
@@ -357,6 +359,22 @@ An older dev3 on the same machine still trusts by publisher alone.
 
 Remote browser sessions (`dev3 remote`) run extensions that are already trusted, but cannot install, trust or
 enable them, and show no trust notice.
+
+### Sharing it as a zip
+
+Zip the extension's folder, and the other person drops the file on Settings → Extensions:
+
+```bash
+cd my-extension/..
+zip -r my-extension.zip my-extension -x '*/node_modules/*' '*/.git/*'
+```
+
+"Compress" in the macOS Finder and "Compress to ZIP file" in Windows work too. The rules:
+
+- One extension per zip: `dev3-extension.json` at the top, or in the zip's one folder. What macOS adds (`__MACOSX`, `.DS_Store`) is ignored.
+- At most 10 MB, 500 files and 50 MB unpacked. dev3 reads only the manifest and the files it names; anything else is not copied.
+- No links, no password, no path that leads out of the zip: one such entry refuses the whole file.
+- A new version is a new zip. It asks for consent again, as an update from a folder does.
 
 ## When an extension breaks dev3
 

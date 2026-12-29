@@ -8,7 +8,7 @@ vi.mock("../file-lock", () => ({ withFileLock: async <T>(_path: string, fn: () =
 vi.mock("../data", () => ({ loadProjects: async () => [{ id: "p" }], loadVirtualProjects: async () => [], loadTasksUnfiltered: async () => board.tasks }));
 
 import { chatExtension } from "../chat-extension";
-import { installExtensionFromFolder } from "../extensions";
+import { installExtension } from "../extensions";
 
 const OWN = `${DEV3_HOME}-own`;
 const REVIEW = `${DEV3_HOME}-review`;
@@ -50,7 +50,7 @@ describe("the folder a chat offers as an extension", () => {
 		const offer = await chatExtension(own, `${OWN}/ext`);
 		expect(existsSync(`${DEV3_HOME}/extensions`)).toBe(false);
 		if (offer.state !== "offered") throw new Error(offer.state);
-		await installExtensionFromFolder(offer.inspection.sourcePath, true, offer.inspection.codeHash);
+		await installExtension({ path: offer.inspection.sourcePath }, true, offer.inspection.codeHash);
 		expect(await chatExtension(own, `${OWN}/ext`)).toMatchObject({ state: "installed", off: false });
 		write(`${OWN}/ext`, "export default { changed: true };");
 		expect(await chatExtension(own, `${OWN}/ext`)).toMatchObject({ state: "offered", replaces: "1.0.0", inspection: { alreadyTrusted: false } });

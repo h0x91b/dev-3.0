@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { DEV3_AGENT } from "../../shared/dev3-agent";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 import { contributesToHarness, EXTENSION_API_VERSION, type ExtensionManifest } from "../../shared/extensions";
 import type { FolderEntry, FolderExtension, FolderListing } from "../../shared/types";
 import { emptyFolderText } from "../folder-picker";
@@ -11,7 +11,7 @@ const PRESS = "transition-[color,background-color,border-color,transform] durati
 /** What the manifest says the extension brings. Its code is never run to find out. */
 function whatItAdds(manifest: ExtensionManifest, t: TFunction): { glyph: string; title: string; detail?: string }[] {
 	const { boardViews, commands = [] } = manifest.contributes;
-	const agent = DEV3_AGENT.name;
+	const agent = OWN_AGENT_NAME;
 	return [
 		...(manifest.agent ? [{ glyph: NF.wrench, title: t("extensions.card.agentTitle", { agent }), detail: t("extensions.card.agentBody", { agent }) }] : []),
 		...(boardViews.length > 0 ? [{ glyph: NF.columns, title: t.plural("extensions.card.views", boardViews.length), detail: boardViews.map((view) => view.label).join(", ") }] : []),
@@ -133,7 +133,7 @@ function Folders({ title, folders, onOpen }: { title: ReactNode; folders: Folder
 				{folders.map((folder) => (
 					<li key={folder.path}>
 						<button type="button" onClick={() => onOpen(folder.path)} className="flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1 text-start text-sm-plus text-fg-2 hover:bg-overlay-hover hover:text-fg">
-							<FolderGlyph open={false} />
+							{folder.isDir ? <FolderGlyph open={false} /> : <Glyph glyph={NF.archive} size="1rem" className="text-fg-3" />}
 							<span className="min-w-0 flex-1 truncate">{folder.name}</span>
 							<Glyph glyph={NF.chevronRight} size="0.65rem" className="text-fg-muted" />
 						</button>
@@ -167,7 +167,9 @@ export default function ExtensionBrowser({ listing, filterText, onOpen, onPick }
 	const own = listing.extension;
 	const found = own ? [] : entries.flatMap((entry) => (entry.extension ? [{ entry, extension: entry.extension }] : []))
 		.sort((a, b) => Number(!a.extension.manifest) - Number(!b.extension.manifest));
+	// Ordinary folders, and zips: which of those holds an extension is known once it is opened.
 	const folders = entries.filter((entry) => own || !entry.extension);
+	const isZip = /\.zip$/i.test(listing.path);
 	const heading = (text: string) => <h3 className="text-xs font-medium text-fg-3">{text}</h3>;
 
 	let body: ReactNode;
@@ -200,9 +202,9 @@ export default function ExtensionBrowser({ listing, filterText, onOpen, onPick }
 					<p className="text-sm text-fg-2">{t("folderPicker.noMatches", { query: filterText })}</p>
 				) : (
 					<>
-						<p className="text-sm font-medium text-fg">{t("extensions.card.noneTitle")}</p>
+						<p className="text-sm font-medium text-fg">{t(isZip ? "extensions.card.noneInZip" : "extensions.card.noneTitle")}</p>
 						<p className="max-w-[24rem] text-xs text-fg-3">{t("extensions.card.noneBody")}</p>
-						<p className="text-xs text-fg-muted">{emptyFolderText(listing, t)}</p>
+						{!isZip && <p className="text-xs text-fg-muted">{emptyFolderText(listing, t)}</p>}
 					</>
 				)}
 			</div>

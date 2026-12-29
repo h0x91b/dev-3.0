@@ -19,6 +19,7 @@ export const NF = {
 	close: "\uF00D",          // nf-fa-times
 	loading: "\uF1CE",        // nf-fa-circle_o_notch (spinning)
 	file: "\uF016",           // nf-fa-file_o
+	archive: "\uF1C6",        // nf-fa-file_archive_o
 	eye: "\uF06E",            // nf-fa-eye
 	eyeSlash: "\uF070",       // nf-fa-eye_slash
 	puzzle: "\uF12E",         // nf-fa-puzzle_piece
