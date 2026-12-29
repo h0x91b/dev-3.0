@@ -1,5 +1,5 @@
 import { dev3Start } from "../shared/coordinator-launch";
-import { DEV3_AGENT, DEV3_LAUNCH_OFF_ERROR, isDev3Variant, isUnstartedTask, parseDev3ConfigId, storedDev3Config } from "../shared/dev3-agent";
+import { DEV3_AGENT, DEV3_LAUNCH_OFF_ERROR, DEV3_MODE_ASK_CHANGES, dev3ConfigId, isDev3Variant, isUnstartedTask, parseDev3ConfigId, storedDev3Config } from "../shared/dev3-agent";
 import { modelOnAccount, type HarnessModelRef } from "../shared/harness-conversation";
 import { isCoordinatorTask, type LaunchVariant, type Task } from "../shared/types";
 import { accountModels } from "./coordinator-dev3-readiness";
@@ -46,4 +46,13 @@ export async function dev3LaunchSuggestion(configId: string | null | undefined, 
 	}
 	const start = dev3Start(await loadSettings(), { coordinator: isCoordinatorTask(target), foreignCode: target.foreignCode });
 	return { agentId: DEV3_AGENT.id, configId: configId ?? storedDev3Config(target) ?? start.configId };
+}
+
+/**
+ * The dev3 run a waiting task follows, on that run's real mode and model. Throws the reason it cannot start: another agent
+ * never takes over by itself. Someone else's code starts in Ask: nobody picked a looser mode for this task.
+ */
+export async function dev3FollowUp(prereq: SuggestionTarget, inherited: LaunchVariant, task: SuggestionTarget): Promise<LaunchVariant> {
+	const { configId } = await dev3LaunchSuggestion(storedDev3Config(prereq), task);
+	return { ...inherited, configId: task.foreignCode ? dev3ConfigId(DEV3_MODE_ASK_CHANGES, parseDev3ConfigId(configId)?.model ?? null) : configId };
 }
