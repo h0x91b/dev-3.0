@@ -9,13 +9,13 @@ The chat stopped following a running reply although the reader had scrolled down
 ## Decision
 In `src/mainview/harness/transcript-scroll.ts`:
 
-- A move up is the reader's if a wheel, touch or key pointed up within 400 ms, their pointer is down on the scrollbar, or the end was not written for 250 ms. Otherwise, while following, the end is written again.
-- Reaching an end the view had within 300 ms is reaching the end. Wheel, touch and keys check it too: at the stop no scroll event comes.
-- Selected text in the transcript and a discussion the reader started or opened hold the view. It follows again once nothing holds it, if it followed before or the reader got to the end meanwhile and did not scroll up since. "Latest" drops every hold.
-- A jump lets go for good. A scroll dev3 makes outside the hook announces itself (`leaveBottom`), or it would be taken for WebKit's and undone.
+- A move up is the reader's if a wheel, touch or key pointed up within 400 ms, their pointer is on the scrollbar or left it less than 400 ms ago, or the end was not written for 250 ms. Otherwise, while following, the end is written again.
+- Reaching the end, or passing an end the view had within 300 ms, is reaching the end. Wheel, touch and keys check it too: at the stop no scroll event comes. Earlier ends are forgotten when the reader turns up or the rows move under the view.
+- Scroll keys are read from the window (`isKeyInChat`): after a click on plain chat text the focus is not in the transcript.
+- Selected text in the transcript and every discussion card the reader started or opened hold the view, each card on its own. It follows again once nothing holds it, if it followed before or the reader got to the end meanwhile and did not scroll up since. Scrolling to the end drops the discussion holds; "Latest" drops every hold. A card already open when the chat loads does not hold.
+- A jump lasts until the reader scrolls or presses "Latest": neither a position near the end nor content that fits brings the bottom back. An upward scroll dev3 makes outside the hook announces itself (`leaveBottom`), or it would be taken for WebKit's and undone.
 
 ## Risks
 - While a reply streams, a move up from a source that sends none of those inputs (a middle-button autoscroll, focus moved by Tab) is undone.
-- A scrollbar drag whose release the page never hears keeps counting as pressed until the next pointer release.
-- A discussion hold is one flag: putting one card away releases it even if another card is still open.
+- A scrollbar press whose release the page never hears counts until the next wheel, touch, scroll key or press inside the transcript.
 - New code that scrolls the transcript upward must call `leaveBottom` or go through `centre`.

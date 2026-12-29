@@ -58,9 +58,9 @@ function chat() {
 	const floor = document.createElement("div");
 	const newerEdge = document.createElement("div");
 	newerEdge.setAttribute("data-page-edge", "newer");
-	const extent = (from: number, newer: number): ChatExtent => ({ held: 140 - from, hasOlder: from > 0, hasNewer: newer > 0, older: from, newer });
-	const hook = renderHook(({ from, to, newer, live }) => {
-		const scroll = useTranscriptScroll({ messages: `${from}:${to}`, newest: "m139", live, tools: null, ended: null, textScale: 1, extent: extent(from, newer), onMove: () => {} });
+	const extent = (from: number, to: number, newer: number, older = from): ChatExtent => ({ held: to - from, hasOlder: from > 0, hasNewer: newer > 0, older, newer });
+	const hook = renderHook(({ from, to, newer, live, older }: { from: number; to: number; newer: number; live: number; older?: number }) => {
+		const scroll = useTranscriptScroll({ messages: `${from}:${to}`, newest: `m${to - 1}`, live, tools: null, ended: null, textScale: 1, extent: extent(from, to, newer, older), onMove: () => {} });
 		if (!scroll.scrollRef.current) {
 			(scroll.scrollRef as { current: HTMLDivElement | null }).current = scroller;
 			(scroll.floorRef as { current: HTMLDivElement | null }).current = floor;
@@ -88,6 +88,8 @@ function chat() {
 			hook.rerender({ from: 100, to: 140, newer: count, live: 0 });
 		},
 		text: (from: number) => hook.rerender({ from, to: 140, newer: 0, live: 1 }),
+		/** The host says how many older messages there are. */
+		older: (count: number) => hook.rerender({ from: 100, to: 140, newer: 0, live: 0, older: count }),
 		/** New rows land at the newest end. */
 		grow: (to: number) => {
 			draw(100, to);
@@ -101,8 +103,8 @@ function chat() {
 			range.selectNodeContents(row(id));
 			selection.addRange(range);
 		}),
-		hold: () => act(() => hook.result.current.hold()),
-		release: () => act(() => hook.result.current.release()),
+		hold: (id: string) => act(() => hook.result.current.hold(id)),
+		release: (id: string) => act(() => hook.result.current.release(id)),
 		centre: (id: string) => act(() => hook.result.current.centre(row(id))),
 		following: () => hook.result.current.isFollowing(),
 		rest: () => act(() => hook.result.current.rest(false)),
@@ -200,11 +202,11 @@ describe("useTranscriptScroll", () => {
 	it("stays held by a discussion after the selection it started from is cleared, until release", () => {
 		const view = chat();
 		view.select("m139");
-		view.hold();
+		view.hold("a");
 		view.select(null);
 		view.grow(141);
 		expect(view.left()).toBe(ROW);
-		view.release();
+		view.release("a");
 		expect(view.left()).toBe(0);
 		expect(view.following()).toBe(true);
 	});
@@ -216,6 +218,50 @@ describe("useTranscriptScroll", () => {
 		expect(view.following()).toBe(false);
 		view.wheel(30);
 		expect(view.following()).toBe(true);
+	});
+
+	it("is not pulled back by new text after a jump that lands near the end", () => {
+		const view = chat();
+		view.centre("m139");
+		// The rest of a smooth scroll.
+		view.flick(-30);
+		view.text(100);
+		expect(view.left()).toBe(30);
+		expect(view.following()).toBe(false);
+	});
+
+	it("does not go to the end on one wheel down in the history after the room above was put right", () => {
+		const view = chat();
+		view.wheel(-300);
+		view.flick(-300);
+		view.older(1_000);
+		act(() => void vi.advanceTimersByTime(2_000));
+		view.wheel(100);
+		view.flick(100);
+		expect(view.left()).toBe(200);
+	});
+
+	it("stays held by one discussion card while another is put away", () => {
+		const view = chat();
+		view.hold("a");
+		view.hold("b");
+		view.release("b");
+		view.grow(141);
+		expect(view.left()).toBe(ROW);
+		view.release("a");
+		expect(view.left()).toBe(0);
+	});
+
+	it("does not owe the bottom to a reader whose held view something else took to the end", () => {
+		const view = chat();
+		view.wheel(-30);
+		view.flick(-30);
+		view.hold("a");
+		// A card scrolled into view, not the reader.
+		view.flick(30);
+		view.rest();
+		view.release("a");
+		expect(view.following()).toBe(false);
 	});
 
 	it("tops the room up only when it runs low or is far off, and takes it away at the chat's start", () => {

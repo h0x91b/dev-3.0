@@ -19,6 +19,7 @@ import { joinSubagents } from "../harness/subagent-live";
 import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
+import { isKeyInChat } from "../harness/key-in-chat";
 import { WaitingLine, waitingCardText } from "../harness/WaitingLine";
 import { decideTaskApproval, useTaskApprovals } from "../harness/task-approvals";
 import { registerCardReveal, useSeenCards, useWaitingCards } from "../harness/waiting-cards";
@@ -1167,7 +1168,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		onPageMove(direction);
 	}, [onPageMove]);
 	const extent = { held: paging.window?.messages.length ?? 0, hasOlder, hasNewer, older: paging.window?.older ?? null, newer: paging.window?.newer ?? 0 };
-	const { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, onPointerDown, jumpToLatest, rest, hold, release, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
+	const { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, jumpToLatest, rest, hold, release, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
 	const shownSteps = useMemo(() => new Set<string>(), [taskId]);
 	// `stuck` renews it: a run that waited while the reader was in the history rolls once they are back at the end.
 	const storyPlace = useMemo<StoryPlace>(() => ({ following: isFollowing, shown: shownSteps }), [isFollowing, shownSteps, stuck]);
@@ -1193,7 +1194,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	useEffect(() => registerCardReveal(taskId, showWaitingCard), [taskId, showWaitingCard]);
 	const revealAnchor = useCallback(async (anchor: HarnessDiscussionAnchor) => {
 		if (!chatSession) return;
-		await paging.nav.reveal({ sessionId: chatSession, entryId: anchor.entryId }, { target: () => { const stream = view.current?.stream(); return (stream && anchorRanges(anchor, stream)[0]) ?? null; } });
+		return paging.nav.reveal({ sessionId: chatSession, entryId: anchor.entryId }, { target: () => { const stream = view.current?.stream(); return (stream && anchorRanges(anchor, stream)[0]) ?? null; } });
 	}, [chatSession, paging.nav]);
 	// The Topics tab scrolls this chat to where a topic began, and marks the message for a moment.
 	useEffect(() => {
@@ -1226,6 +1227,14 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	const clickedInside = useRef(false);
 	// Out of sight, the page and its keys belong to the terminal.
 	if (shown === false) clickedInside.current = false;
+	// Not on the scroller: after a click on plain chat text the focus is on the page.
+	useEffect(() => {
+		const onKey = (e: globalThis.KeyboardEvent) => {
+			if (isKeyInChat(e, viewRef.current, clickedInside.current)) onScrollKey(e);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [onScrollKey]);
 	useEffect(() => {
 		const onPointer = (e: globalThis.PointerEvent) => {
 			clickedInside.current = !!viewRef.current?.contains(e.target as Node | null);
@@ -1852,7 +1861,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				{announcement}
 			</p>
 			<div className="harness-chat-view relative min-h-0 flex-1">
-				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onKeyDown={onKeyDown} onPointerDown={onPointerDown} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onPointerDown={onPointerDown} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
 					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
