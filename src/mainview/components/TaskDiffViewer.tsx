@@ -36,6 +36,7 @@ import { ReviewComposer } from "../review/ReviewComposer";
 import { ReviewOwner, useReviewDraft } from "../review/review-drafts";
 import { ReviewThreadView } from "../review/ReviewThreadView";
 import { byConversation, useReviewSend } from "../review/useReviewSend";
+import { claimSends, releaseSends, useInFlightSends } from "../review/in-flight-sends";
 import { useTaskReview } from "../review/useTaskReview";
 import { dropLegacyReview, pruneLegacyReviews, readLegacyReview } from "../review/legacy-storage";
 import { PrConversationBlock } from "./pr-review/PrConversationBlock";
@@ -2091,9 +2092,9 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 	const importLegacyReview = review.importMany;
 	const [copiedReviewXml, setCopiedReviewXml] = useState(false);
 	const [reviewSendState, setReviewSendState] = useState<"sending" | "sent" | undefined>();
-	// In-flight per-comment sends. The "sent" half of the state is not here: it
+	// In-flight sends, shared by the page. The "sent" half of the state is not here: it
 	// lives on the comment itself (`sentAt`) so it survives reload with the review.
-	const [sendingCommentIds, setSendingCommentIds] = useState<Record<string, boolean>>({});
+	const sendingCommentIds = useInFlightSends();
 	const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
 	// GitHub PR review layer (read-only). Fetched once per diff open when the
 	// task carries a sticky PR; the refresh button re-fetches with force. The
@@ -2610,27 +2611,22 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 	}
 
 	function sendCommentEntry(entry: InlineReviewExportEntry) {
-		setSendingCommentIds((current) => ({ ...current, [entry.id]: true }));
+		if (claimSends([entry]).length === 0) return;
 		api.request.sendAgentMessageNow({ taskId: task.id, projectId: project.id, text: buildInlineReviewXml([entry]), conversation: entry.conversation })
 			.then((result) => {
 				// Marked, never deleted: a resolved RPC proves the keys were handed
 				// over, not that the agent ingested them, so the text must survive.
-				review.markSent([entry.id]);
+				const marked = review.markSent([{ id: entry.id, body: entry.comment }]);
 				// Held behind the agent's open prompt: the host's toast says so instead.
 				if (!heldBehindPrompt(result)) toast.success(result?.spilledPath
 					? t("infoPanel.diffReviewSendCommentSuccessFile", { path: result.spilledPath })
 					: t("infoPanel.diffReviewSendCommentSuccess"), { taskId: task.id, keepsCorner: true });
+				return marked;
 			})
 			.catch((err) => {
 				toast.error(t("infoPanel.diffReviewSendCommentFailed", { error: String(err) }), { taskId: task.id });
 			})
-			.finally(() => {
-				setSendingCommentIds((current) => {
-					const next = { ...current };
-					delete next[entry.id];
-					return next;
-				});
-			});
+			.finally(() => releaseSends([entry]));
 	}
 
 	/**
@@ -2700,10 +2696,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 
 	function sendInlineCommentToAgent(commentId: string) {
 		const entry = reviewExportEntries.find((item) => item.id === commentId);
-		if (!entry || sendingCommentIds[commentId]) {
-			return;
-		}
-		sendCommentEntry(entry);
+		if (entry) sendCommentEntry(entry);
 	}
 
 	function handleCopyReviewXml() {
@@ -2715,17 +2708,22 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 	}
 
 	function handleSendReviewToAgent() {
-		if (pendingReviewExportEntries.length === 0) {
+		const entries = claimSends(pendingReviewExportEntries);
+		if (entries.length === 0) {
 			return;
 		}
 		setReviewSendState("sending");
-		Promise.all(byConversation(pendingReviewExportEntries).map(async (part) => {
-			const result = await api.request.sendAgentMessageNow({ taskId: task.id, projectId: project.id, text: buildInlineReviewXml(part), conversation: part[0].conversation });
-			const sentIds = part.filter((entry) => entry.origin === "local").map((entry) => entry.id);
+		Promise.all(byConversation(entries).map(async (part) => {
+			const result = await api.request.sendAgentMessageNow({ taskId: task.id, projectId: project.id, text: buildInlineReviewXml(part), conversation: part[0].conversation })
+				.catch((err) => {
+					releaseSends(part);
+					throw err;
+				});
+			const sent = part.filter((entry) => entry.origin === "local").map((entry) => ({ id: entry.id, body: entry.comment }));
 			// Sent comments are marked, never destroyed. A resolved RPC only means
 			// the keys reached the terminal — the agent's TUI can still drop them —
 			// so wiping here silently ate reviews that never arrived.
-			void review.markSent(sentIds);
+			void review.markSent(sent).finally(() => releaseSends(part));
 			return result;
 		}))
 			.then((results) => {
@@ -4080,7 +4078,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 														<button
 															type="button"
 															onClick={handleSendReviewToAgent}
-															disabled={pendingReviewExportEntries.length === 0 || reviewSendState === "sending"}
+															disabled={pendingReviewExportEntries.every((entry) => sendingCommentIds[entry.id]) || reviewSendState === "sending"}
 															data-testid="review-send-button"
 															className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md border px-2 text-micro font-semibold transition-colors ${
 																reviewSendState === "sent"

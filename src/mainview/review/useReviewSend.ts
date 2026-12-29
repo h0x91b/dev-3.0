@@ -4,6 +4,7 @@ import { heldBehindPrompt } from "../../shared/agent-prompt-delivery";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { useT } from "../i18n";
+import { claimSends, releaseSends, useInFlightSends } from "./in-flight-sends";
 import type { TaskReviewApi } from "./useTaskReview";
 
 /** Items grouped by the chat they are for, in order. */
@@ -20,17 +21,14 @@ export function byConversation<T extends { conversation?: string }>(items: reado
  */
 export function useReviewSend(taskId: string, projectId: string | undefined, review: TaskReviewApi) {
 	const t = useT();
-	const [sendingCommentIds, setSendingCommentIds] = useState<Record<string, boolean>>({});
+	const sendingCommentIds = useInFlightSends();
 	const [batchSending, setBatchSending] = useState(false);
-	// The state above re-renders the buttons; these refs refuse a second click that lands before the re-render.
-	const inFlight = useRef(new Set<string>());
+	// The state re-renders the button; the ref refuses a second click that lands before the re-render.
 	const batchInFlight = useRef(false);
 
-	const sendComments = useCallback((comments: ReviewComment[], onDone?: () => void) => {
-		if (!projectId || comments.length === 0) {
-			onDone?.();
-			return;
-		}
+	const sendComments = useCallback(async (wanted: ReviewComment[]) => {
+		if (!projectId) return;
+		const comments = claimSends(wanted);
 		// Each chat gets its own comments: a batch may hold some on pictures two chats showed.
 		const send = (part: ReviewComment[]) => api.request.sendAgentMessageNow({
 			taskId,
@@ -45,37 +43,29 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 			...(part[0].conversation && { conversation: part[0].conversation }),
 		})
 			.then((result) => {
-				review.markSent(part.map((comment) => comment.id));
+				const marked = review.markSent(part);
 				// Held behind the agent's open prompt: the host's toast says so instead.
 				if (!heldBehindPrompt(result)) toast.success(result?.spilledPath
 					? t("infoPanel.diffReviewSendCommentSuccessFile", { path: result.spilledPath })
 					: t("infoPanel.diffReviewSendCommentSuccess"), { taskId });
+				return marked;
 			})
 			.catch((err) => {
 				toast.error(t("infoPanel.diffReviewSendCommentFailed", { error: String(err) }), { taskId });
-			});
-		void Promise.all(byConversation(comments).map(send)).finally(() => onDone?.());
+			})
+			.finally(() => releaseSends(part));
+		await Promise.all(byConversation(comments).map(send));
 	}, [projectId, review, t, taskId]);
 
 	const sendOne = useCallback((comment: ReviewComment) => {
-		if (inFlight.current.has(comment.id)) return;
-		inFlight.current.add(comment.id);
-		setSendingCommentIds((ids) => ({ ...ids, [comment.id]: true }));
-		sendComments([comment], () => {
-			inFlight.current.delete(comment.id);
-			setSendingCommentIds((ids) => {
-				const next = { ...ids };
-				delete next[comment.id];
-				return next;
-			});
-		});
+		void sendComments([comment]);
 	}, [sendComments]);
 
 	const sendAll = useCallback((comments: ReviewComment[]) => {
 		if (batchInFlight.current || comments.length === 0) return;
 		batchInFlight.current = true;
 		setBatchSending(true);
-		sendComments(comments, () => {
+		void sendComments(comments).finally(() => {
 			batchInFlight.current = false;
 			setBatchSending(false);
 		});
@@ -122,5 +112,5 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 		}
 	}, [projectId, review, t, taskId]);
 
-	return { sendComments, sendOne, sendAll, sendReply, sendingCommentIds, batchSending };
+	return { sendOne, sendAll, sendReply, sendingCommentIds, batchSending };
 }

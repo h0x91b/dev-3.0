@@ -123,7 +123,7 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 
 	const unsent = review.comments.filter((comment) => isChatComment(comment) && !comment.sentAt && !comment.resolvedAt);
 	const batch = unsent.filter((comment) => !send.sendingCommentIds[comment.id]);
-	const anySending = Object.keys(send.sendingCommentIds).length > 0;
+	const anySending = batch.length < unsent.length;
 
 	const dock = pending !== null || unsent.length > 0 ? (
 		<section
@@ -136,7 +136,7 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 				<div className="flex items-center gap-2 border-b border-edge px-3 py-2">
 					<h2 className="text-micro font-semibold uppercase tracking-wider text-fg-muted">{t("harness.replyCommentsTitle")}</h2>
 					{unsent.length > 0 && <span data-testid="reply-comments-count" className="font-mono text-micro text-fg-3">{unsent.length}</span>}
-					{batch.length > 0 && (
+					{(batch.length > 0 || send.batchSending) && (
 						<button
 							type="button"
 							data-testid="reply-comments-send-all"
