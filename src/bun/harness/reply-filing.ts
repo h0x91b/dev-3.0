@@ -100,6 +100,9 @@ export function matterAsk(records: readonly LedgerRecord[], text: string, cutSho
 		: null;
 }
 
+/** The line in the model's answer to dev3's question, whatever it wrote around it. */
+const askedLine = (answer = "") => /<!--[ \t]*dev3-matter[ \t]*:[^\n]*?-->/i.exec(answer)?.[0] ?? "";
+
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : text);
 const firstLine = (text: string) => cut((text.split("\n").find((line) => /[\p{L}\p{N}]/u.test(line)) ?? text).replace(/^[\s#>*-]+|[*`]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "").trim(), 80);
 
@@ -124,7 +127,7 @@ export function replyRecords(records: readonly LedgerRecord[], runId: string, re
 	if (current.some((record) => record.type === "reply-filed" && record.entryId === reply.entryId)) return [];
 	const byTool = written.filter((record) => record.runId === runId && !record.toolCallId.startsWith("reply:") && record.text?.trim() === whole);
 
-	let filing = [answerMatter(reply.text, reply.cut), answerMatter(reply.answer ?? "")].map((said) => checkedMatter(records, said)).find((each) => !("refused" in each)) as Filing | undefined;
+	let filing = [answerMatter(reply.text, reply.cut), answerMatter(askedLine(reply.answer))].map((said) => checkedMatter(records, said)).find((each) => !("refused" in each)) as Filing | undefined;
 	// What an earlier attempt wrote before its write failed: not again.
 	const attempted = current.filter((record) => "toolCallId" in record && record.toolCallId === toolCallId);
 	// Without a usable line it gets a topic of dev3's own: a needless one is better than a lost reply.

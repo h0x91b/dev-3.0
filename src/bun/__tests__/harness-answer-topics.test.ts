@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ANSWER_TOPICS_RULE, answerMatter, namedTopics, withoutTopicLine } from "../../shared/harness-answer-topics";
+import { ANSWER_TOPICS_RULE, answerMatter, namedTopics, TopicLineFilter, withoutTopicLine } from "../../shared/harness-answer-topics";
 import { applyProfileEdit, emptyUserProfile, holdsProfileRecords, PROFILE_SECTION_LIMIT, profilePromptSection, type UserProfile } from "../../shared/user-profile";
 
 const LINE = "<!-- dev3-topics: Backend, SQL -->";
@@ -29,6 +29,14 @@ describe("a reply's matter line", () => {
 		expect(answerMatter(`${ANSWER}\n${note}\n${LINE}`)).toEqual({ kind: "note" });
 		expect(answerMatter(`Progress.\n${note}\nThe build failed.`)).toBeUndefined();
 		expect(answerMatter(`Write:\n\`\`\`\`\n\`\`\`html\n${note}\n\`\`\`\n\`\`\`\``)).toBeUndefined();
+	});
+});
+
+describe("a reply as it streams", () => {
+	it("never shows a hidden line whose end is still to come", () => {
+		const filter = new TopicLineFilter();
+		const deltas = ["Reply <!-- dev3-matter: note -->\n", "<!", "-- dev3-topics: Backend -->"];
+		expect(deltas.map((delta) => filter.add(delta)).join("") + filter.end()).toBe("Reply \n");
 	});
 });
 

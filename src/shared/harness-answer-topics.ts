@@ -78,7 +78,10 @@ function cut(text: string, streaming: boolean, cutShort?: boolean): { text: stri
 			const lead = /[^\n]*$/.exec(shown + text.slice(from, match.index))?.[0] ?? "";
 			const alone = /^ {0,3}$/.test(lead);
 			// Only one that ends the text files the reply. Alone on its line it is hidden anyway; else, or in indented code, it is quoted.
-			const last = !text.slice(end).replace(HIDDEN_LINE, "").trim();
+			const after = text.slice(end).replace(HIDDEN_LINE, "");
+			// While it streams, a half-written hidden line may still follow.
+			const next = streaming ? cutOffStart(after, true) : -1;
+			const last = !(next < 0 ? after : after.slice(0, next)).trim();
 			if (!alone && (!lead.trim() || !last)) continue;
 			if (!alone && streaming) return { text: shown + text.slice(from, match.index), names, matters };
 			if (last && line.endsWith("-->")) matters.push(body.trim());
