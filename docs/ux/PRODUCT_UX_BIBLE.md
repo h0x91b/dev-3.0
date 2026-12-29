@@ -50,6 +50,8 @@ Litmus test when shipping a feature: *"does this produce something countable a d
 - How much a coordinator may settle is the person's setting. Nothing else moves it: not past answers, not silence.
 - Saving attention never costs control: no answer is never consent.
 
+What a coordinator's user must know without reading the chat has one place, "While you were away": never a second strip, badge or notification for it (`decisions/2026/12/29/while-you-were-away.md`).
+
 Question priority, "Decided for you", the autonomy switches and a child's question going to its coordinator first are built. What is settled, proposed and rejected: `decisions/2026/12/27/human-attention-is-the-scarcest-resource.md`.
 
 ## 2. Product overview

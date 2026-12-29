@@ -373,6 +373,11 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, discussions, finishedTopics } } : current));
 				return;
 			}
+			if (event.kind === "away") {
+				const { away } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, away } } : current));
+				return;
+			}
 			// And subagents: they outlive the turn that started them.
 			if (event.kind === "subagents") {
 				const { subagents } = event;

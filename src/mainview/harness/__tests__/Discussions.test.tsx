@@ -16,7 +16,7 @@ import { resetDecisionCounts, topicCount, unreadAnswerTopics } from "../decision
 import { _resetDiscussionStore, keepReplyDraft } from "../discussion-store";
 import { _resetPickDrafts } from "../question-answer";
 import { forgetReplyCommentDrafts } from "../ReplyComments";
-import { _resetTopicStore, setCoordinatorQuestions, wantedTopic } from "../topic-store";
+import { _resetTopicStore, setCoordinatorQuestions } from "../topic-store";
 import { HARNESS_EVENT } from "../useHarnessConversation";
 
 const request = vi.hoisted(() => new Proxy({} as Record<string, ReturnType<typeof vi.fn>>, { get: (made, name: string) => (made[name] ??= vi.fn(async () => undefined)) }));
@@ -449,22 +449,16 @@ describe("a coordinator's chat", () => {
 		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", text: "After the release", draft: expect.anything() }));
 	});
 
-	it("announces a late answer apart from what waits, opens the newest, and drops it once read or with topics off", async () => {
+	it("counts a late answer apart from what waits, and drops it once read in another window", async () => {
 		const late = (id: string, minute: number): HarnessDiscussion => {
 			const said = `2026-12-27T10:0${minute}:00.000Z`;
 			return { id, at: said, turn: "none", startedBy: "chat", messages: [{ id: `${id}-m`, at: said, from: "agent", text: "Merged" }] };
 		};
 		const [older, newer] = [late("d-2", 1), late("d-3", 2)];
 		await show({ discussions: [older, newer] }, { topics: true });
-		const line = await screen.findByTestId("topics-news");
-		expect([topicCount("t1"), unreadAnswerTopics("t1")]).toEqual([0, ["d-3", "d-2"]]);
-		fireEvent.click(within(line).getByTestId("topics-open-answer"));
-		expect(wantedTopic("t1")).toBe("d-3");
-		// Read in another window.
+		await waitFor(() => expect([topicCount("t1"), unreadAnswerTopics("t1")]).toEqual([0, ["d-3", "d-2"]]));
 		push({ kind: "discussions", discussions: [older, { ...newer, readTo: newer.at }] });
 		expect(unreadAnswerTopics("t1")).toEqual(["d-2"]);
-		act(() => setCoordinatorQuestions("chat"));
-		expect(screen.queryByTestId("topics-news")).toBeNull();
 	});
 
 	it("asks above the composer and in Topics when set to both, and one answer closes both", async () => {

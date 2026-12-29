@@ -1,39 +1,24 @@
 import { useSyncExternalStore } from "react";
 import { useT } from "../i18n";
-import { HARNESS_COLUMN } from "./column";
-import { subscribeDecisionCounts, topicCount, unreadAnswerTopics } from "./decision-count";
+import { subscribeDecisionCounts, topicCount } from "./decision-count";
 import { HarnessIcon } from "./HarnessIcon";
-import { openTopic, openTopicList, subscribeTopics, topicsOnScreen } from "./topic-store";
+import { openTopicList, subscribeTopics, topicsOnScreen } from "./topic-store";
 import { TOUCH_TARGET } from "./touch-target";
 
-/** A line each above a coordinator's composer while its Topics tab is not on screen: topics waiting, unread answers.
- * `asks`: the questions show in Topics alone, so what waits is said here. */
-export function TopicsWaiting({ taskId, asks }: { taskId: string; asks: boolean }) {
-	const t = useT();
+/** How many topics wait for the user while their tab is not on screen; 0 while it is. */
+export function useTopicsWaiting(taskId: string): number {
 	const shown = useSyncExternalStore(subscribeTopics, () => topicsOnScreen(taskId));
 	const count = useSyncExternalStore(subscribeDecisionCounts, () => topicCount(taskId));
-	const unread = useSyncExternalStore(subscribeDecisionCounts, () => unreadAnswerTopics(taskId));
-	if (shown) return null;
-	return (
-		<>
-			{asks && count > 0 && <Line testId="topics-waiting" icon="bell" tone="text-warning-strong" text={t.plural("topics.badge", count)} action={t("topics.openTopics")} actionTestId="topics-open" onAction={() => openTopicList(taskId)} />}
-			{unread.length > 0 && (
-				<Line testId="topics-news" icon="message-square-text" tone="text-accent-emphasis" text={unread.length === 1 ? t("topics.oneNewAnswer") : t.plural("topics.newAnswers", unread.length)} action={t("topics.openAnswer")} actionTestId="topics-open-answer" onAction={() => openTopic(taskId, unread[0])} />
-			)}
-		</>
-	);
+	return shown ? 0 : count;
 }
 
-function Line({ testId, icon, tone, text, action, actionTestId, onAction }: { testId: string; icon: "bell" | "message-square-text"; tone: string; text: string; action: string; actionTestId: string; onAction: () => void }) {
+/** The bar's chip for questions that show in Topics alone: it opens that tab. */
+export function TopicsWaiting({ taskId, count }: { taskId: string; count: number }) {
+	const t = useT();
 	return (
-		<div className={`${HARNESS_COLUMN} flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 pt-2`} data-testid={testId} data-chat-edge="line">
-			<p className={`flex min-w-0 flex-1 items-center gap-2 text-sm-plus font-semibold ${tone}`}>
-				<HarnessIcon name={icon} className="size-3.5 shrink-0" />
-				<span>{text}</span>
-			</p>
-			<button type="button" onClick={onAction} className={`min-h-8 rounded-lg px-2.5 text-xs font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${TOUCH_TARGET}`} data-testid={actionTestId}>
-				{action}
-			</button>
-		</div>
+		<button type="button" onClick={() => openTopicList(taskId)} title={t("topics.openTopics")} data-testid="topics-waiting" className={`${TOUCH_TARGET} flex w-fit shrink-0 items-center gap-1.5 rounded-full border border-warning/60 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning-strong transition-colors hover:bg-warning/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}>
+			<HarnessIcon name="bell" className="size-3.5 shrink-0" />
+			{t.plural("topics.badge", count)}
+		</button>
 	);
 }

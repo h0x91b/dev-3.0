@@ -89,6 +89,7 @@ import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, hostBash } from "./background-bash";
 import { decisionExtension } from "./decision-tool";
+import { newsExtension } from "./news-tool";
 import { taskQuestionExtension } from "./task-question-tool";
 import { ownTaskExtension } from "./own-task-tool";
 import { startJobExtension } from "./start-job-tool";
@@ -1100,7 +1101,7 @@ export function startHarnessTurn(
 				})) }] : []),
 				...(request.ownTask && callTopic && !request.subagent && !request.compact ? [{ name: OWN_TASK_EXTENSION, factory: ownTaskExtension(callTopic) }] : []),
 				...(request.startsJobs && callTopic && !request.subagent && !request.compact ? [{ name: START_JOB_EXTENSION, factory: startJobExtension(callTopic) }] : []),
-				...(request.taskWatch && callTopic && !request.subagent && !request.compact ? [{ name: DECISION_EXTENSION, factory: ((extension) => { decisionExtension(callTopic)(extension); taskQuestionExtension(callTopic)(extension); }) satisfies ExtensionFactory }] : []),
+				...(request.taskWatch && callTopic && !request.subagent && !request.compact ? [{ name: DECISION_EXTENSION, factory: ((extension) => { decisionExtension(callTopic)(extension); newsExtension(callTopic)(extension); taskQuestionExtension(callTopic)(extension); }) satisfies ExtensionFactory }] : []),
 				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
 				...(request.imageGen && generateImage && (!request.subagent || request.subagent.role === "worker") && !request.foreignCode && !request.compact
 					? [{ name: IMAGE_GEN_EXTENSION, factory: imageGenExtension(generateImage, (bytes, mimeType) => pi.resizeImage(bytes, mimeType), (tool) => aborts.wrap(tool as never) as typeof tool) }]

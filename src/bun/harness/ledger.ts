@@ -7,6 +7,7 @@ import { type ChatExtensionFault, countsToPause, EXTENSION_FAULTS_TO_PAUSE, paus
 import type { ExtensionFault } from "./extension-guard";
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import type { DecisionKind } from "../../shared/coordinator-autonomy";
+import type { AwayNewsKind } from "../../shared/harness-away";
 import type { TaskPriority } from "../../shared/types/task-priority";
 import type { KnowledgeLevel } from "../../shared/user-profile";
 import type { OwnSubagentRef, SubagentRoute } from "../../shared/harness-subagent-roles";
@@ -338,8 +339,12 @@ export type LedgerRecord =
 	| { type: "words-used"; at: string; questionId: string; quotedFrom: string; text: string }
 	/** The coordinator settled this itself instead of asking. The task's title is kept: the task may be gone later. */
 	| { type: "decision-made"; runId: string; at: string; id: string; toolCallId: string; question: string; options: string[]; chosen: number; recommended?: number; why: string; kinds: DecisionKind[]; /** The switches in force then. */ setting: { on: DecisionKind[]; board?: true }; task?: { seq: number; title: string } }
-	/** The user saw every decision up to and including `through`. */
+	/** An older dev3's: the user saw every decision up to and including `through`. Read only. */
 	| { type: "decisions-seen"; at: string; through: string }
+	/** The agent marked something the user must know (`news-tool.ts`). */
+	| { type: "news-reported"; runId: string; at: string; id: string; toolCallId: string; kind: AwayNewsKind; text: string; task?: number; pr?: number; topicId?: string }
+	/** The user saw these entries of "While you were away" (`away.ts`), or the agent put another in their place. */
+	| { type: "away-seen"; at: string; ids: string[] }
 	/** The user asked the agent, in a message of theirs, to undo it. */
 	| { type: "decision-undo"; at: string; id: string }
 	/** `notice` identifies what the agent must be told; the first record that settles a question wins. */

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAutoClock } from "../../../../test-auto-clock";
 import { wrapReminderMessage } from "../../../shared/agent-message-envelope";
-import { type HarnessComposerAccount, type HarnessConversationEvent } from "../../../shared/harness-conversation";
+import { type HarnessComposerAccount, type HarnessConversationEvent, type HarnessOwnDecision } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import { buildReviewPrompt } from "../../../shared/review";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
@@ -1794,20 +1794,19 @@ describe("a coordinator's topics", () => {
 		expect(await decide("Split it?", 99)).toMatchObject({ ok: false });
 		expect(await decide("Blue or green?", 4, ["details", "look"])).toMatchObject({ ok: false, error: expect.stringContaining("the user decides look") });
 		expect(await decide("Split it?")).toMatchObject({ ok: true });
-		const [made] = conversations.ownDecisions(project, task);
+		const [{ decision: made }] = (await conversations.awayList(project, task)).entries as { decision: HarnessOwnDecision }[];
 		expect(made).toMatchObject({ question: "Split it?", options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", kinds: ["course"], setting: { on: ["details", "course"], board: true }, task: { seq: 4, title: "Ship the fix" } });
 
 		const undos = await Promise.all([1, 2].map(() => conversations.undoDecision(project, task, made.id, "Undo it, please")));
 		expect(undos).toEqual([{ asked: true }, { asked: false }]);
 		expect(steered.map(({ text }) => text)).toEqual(["Undo it, please"]);
 		takeSteer(steered[0].id);
-		conversations.seeDecisions(project, task, made.id);
+		conversations.seeAway(project, task, [made.id]);
 		release();
 		await ended(1);
 
 		await conversations.restart(project, task, "again");
-		expect((await conversations.conversation(project, task)).questions.decided).toEqual({ unseen: [], unseenCount: 0, total: 1, undoAsked: 1 });
-		expect(conversations.ownDecisions(project, task)).toHaveLength(1);
+		expect((await conversations.conversation(project, task)).away).toEqual({ unseen: [], unseenCount: 0, total: 1, undoAsked: 1 });
 
 		const plain = service(deps());
 		await vi.waitFor(() => expect(requests.length).toBeGreaterThan(1));
@@ -1816,6 +1815,68 @@ describe("a coordinator's topics", () => {
 		await plain.conversations.send(project, task, "more");
 		expect(await decide("Rename it?")).toMatchObject({ ok: false });
 		release();
+	});
+
+	it("lists news once, holds it to five unseen, and loses none to a replacement, a late answer or a restart", async () => {
+		const { conversations } = service({ turnContext: async () => ({ topics: true, taskWatch: { call: async () => ({}) } }) as never, hasTopics: () => true, boardTask: async ({ seq }: { seq: number }) => (seq === 4 ? { seq, title: "Ship" } : null) }, undefined, null, { endMessage: reply });
+		await conversations.send(project, task, "work");
+		let calls = 0;
+		const tell = (text: string, over: object = {}, toolCallId = `n${++calls}`) => topicTo({ action: "news", toolCallId, news: { kind: "bad", text, ...over } });
+		const unseen = async () => (await conversations.conversation(project, task)).away?.unseen.map((entry) => ("text" in entry ? entry.text : "")) ?? [];
+		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", text: "It is out.", next: "none" });
+		const topicId = /d-[0-9a-f]+/.exec((opened as { text: string }).text)![0];
+		expect(await unseen()).toEqual(["Release: It is out."]);
+
+		expect(await tell("The release is out", { topicId, task: 4 }, "same")).toMatchObject({ ok: true });
+		await tell("The release is out", { topicId, task: 4 }, "same");
+		expect(await tell("the release  is out")).toMatchObject({ ok: false });
+		expect(await tell("No such task", { task: 9 })).toMatchObject({ ok: false });
+		// The news tells of the topic's answer, so that is no second line.
+		expect(await unseen()).toEqual(["The release is out"]);
+		for (const text of ["two", "three", "four", "five"]) await tell(text);
+		const full = await tell("six");
+		expect(full).toMatchObject({ ok: false, error: expect.stringContaining("): two") });
+		const two = /(news-\w+) \(bad\): two/.exec((full as { error: string }).error)![1];
+		expect(await tell("six", { replaces: two })).toMatchObject({ ok: true });
+		expect((await unseen()).sort()).toEqual(["The release is out", "five", "four", "six", "three"]);
+
+		const { entries } = await conversations.awayList(project, task);
+		expect(entries.find((entry) => entry.id === two)).toMatchObject({ seen: true });
+		const shown = entries.filter((entry) => !entry.seen).map((entry) => entry.id);
+		await tell("seven", { replaces: entries.find((entry) => "text" in entry && entry.text === "six")!.id });
+		conversations.seeAway(project, task, [...shown, "news-unknown"]);
+		// What came after the list was read stays, and the covered answer does not come back.
+		expect(await unseen()).toEqual(["seven"]);
+		release();
+		await ended(1);
+		await conversations.restart(project, task, "again");
+		expect(await unseen()).toEqual(["seven"]);
+		await vi.waitFor(() => expect(requests.length).toBeGreaterThan(1));
+		release();
+		await ended(2);
+	});
+
+	it("keeps an answer that came after its news, and brings none back after a merge", async () => {
+		const { conversations } = service({ turnContext: async () => ({ topics: true, taskWatch: { call: async () => ({}) } }) as never, hasTopics: () => true }, undefined, null, { endMessage: reply });
+		await conversations.send(project, task, "work");
+		const unseen = async () => (await conversations.conversation(project, task)).away?.unseen ?? [];
+		const topic = async (title: string) => /d-[0-9a-f]+/.exec(((await topicTo({ action: "manage", toolCallId: title, title, text: `${title} is done.`, next: "none" })) as { text: string }).text)![0];
+		const build = await topic("Build");
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await topicTo({ action: "news", toolCallId: "n1", news: { kind: "bad", text: "The build broke", topicId: build } });
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await topicTo({ action: "manage", toolCallId: "later", topicId: build, text: "It has to be redone.", next: "none" });
+		expect((await unseen()).map((entry) => entry.kind).sort()).toEqual(["answer", "bad"]);
+		conversations.seeAway(project, task, (await unseen()).map((entry) => entry.id));
+
+		const docs = await topic("Docs");
+		const { at } = (await unseen())[0];
+		await conversations.readDiscussion(project, task, docs, at, 0);
+		expect(pushes.filter((push) => push.kind === "away").slice(-1)[0]).toMatchObject({ away: { unseen: [], unseenCount: 0 } });
+		await topicTo({ action: "manage", toolCallId: "merge", topicId: build, mergeInto: docs });
+		expect(await unseen()).toEqual([]);
+		release();
+		await ended(1);
 	});
 
 	it("opens no topic for a chat message and copies no reply, and keeps the user's words", async () => {

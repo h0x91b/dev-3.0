@@ -75,7 +75,7 @@ export function decisionExtension(host: HarnessTopicHost): ExtensionFactory {
 			name: REPORT_DECISION_TOOL,
 			label: "Report your own decision",
 			exposure: "model-only",
-			description: "Record a decision you made yourself instead of asking the user. It shows in this chat's \"Decided for you\" list and stays in its history. It informs the user; it is not their approval.",
+			description: "Record a decision you made yourself instead of asking the user. It shows in this chat's \"While you were away\" list and stays in its history. It informs the user; it is not their approval.",
 			promptSnippet: "Record a decision you made instead of asking the user",
 			promptGuidelines: [
 				"Settled yourself what a task asked you, or what you would otherwise have asked the user? Call report_decision at once, one call for each. Not for routine steps nobody would ask about.",

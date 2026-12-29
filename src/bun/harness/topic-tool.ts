@@ -8,6 +8,7 @@ import { MAX_DISCUSSION_TEXT_CHARS, MAX_TOPIC_ACTION_CHARS, MAX_TOPIC_TITLE_CHAR
 import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 import { keepActive } from "./active-tools";
 import type { ReportedDecision } from "./decision-tool";
+import type { ReportedNews } from "./news-tool";
 import type { OwnTaskDetails } from "./own-task-tool";
 import type { JobOrder } from "./start-job-tool";
 import type { TaskAnswer } from "./task-question-tool";
@@ -50,6 +51,7 @@ export type HarnessTopicCall =
 	| { action: "reply-line"; answer: string }
 	| { action: "settle"; toolCallId: string; questionIds: string[]; answer: string }
 	| { action: "decided"; toolCallId: string; decision: ReportedDecision }
+	| { action: "news"; toolCallId: string; news: ReportedNews }
 	| { action: "answer-task"; toolCallId: string; answer: TaskAnswer }
 	| { action: "describe"; toolCallId: string; details: OwnTaskDetails }
 	| { action: "start-job"; toolCallId: string; order: JobOrder };
