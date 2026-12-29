@@ -8,6 +8,7 @@
 // `OWNS_HELP` below).
 
 import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES, MAX_SCHEDULED_MESSAGE_LENGTH, MAX_SHARED_MEDIA_BYTES, formatMediaCap } from "../shared/types";
+import { DEV3_AGENT, DEV3_MODE_NEVER_ASK } from "../shared/dev3-agent";
 import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../shared/agent-message-subject";
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
@@ -97,7 +98,11 @@ const COMMANDS: CommandHelp[] = [
 				name: "list",
 				usage: "dev3 agent list [--json]",
 				summary: "List agent IDs and their configuration/preset IDs.",
-				details: ["Use these exact IDs with agent spawn; --json adds each preset's model and effort."],
+				details: [
+					"Use these exact IDs with agent spawn, task create and task move; --json adds each preset's model and effort.",
+					`${DEV3_AGENT.id} (${DEV3_AGENT.name}) is listed while it is on. It runs whole tasks, so agent spawn refuses it.`,
+					`Its presets are modes. To name a model too: --config "${DEV3_MODE_NEVER_ASK}|model=<provider>/<model id>".`,
+				],
 			},
 			{
 				name: "aws-profiles",
