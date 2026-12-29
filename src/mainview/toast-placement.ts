@@ -19,7 +19,9 @@ const STEP_PX = 8;
 const FIELD_WEIGHT = 8;
 
 const FIELD_SELECTOR = "textarea,select,input:not([type='hidden']),[contenteditable='true'],[role='textbox']";
-const CONTROL_SELECTOR = `${FIELD_SELECTOR},button,a[href],summary,[role='button'],[role='menuitem'],[role='option'],[role='tab'],[role='slider'],[role='switch'],[data-toast-id]`;
+const CONTROL_SELECTOR = `${FIELD_SELECTOR},button,a[href],summary,[role='button'],[role='menuitem'],[role='option'],[role='tab'],[role='slider'],[role='switch']`;
+/** The still box around a toast card: the card itself slides in from outside the window. */
+const TOAST_SLOT_SELECTOR = "[data-toast-slot]";
 
 function overlap(at: Box, obstacle: Obstacle): number {
 	const x = Math.min(at.left + at.width, obstacle.left + obstacle.width) - Math.max(at.left, obstacle.left);
@@ -63,9 +65,9 @@ export function placeToast(
 }
 
 /** Controls and toasts the user can reach now, bar what is inside `own`; a popup's backdrop hides the rest. */
-function reachableControls(own: HTMLElement): Obstacle[] {
+function reachableObstacles(own: HTMLElement): Obstacle[] {
 	const found: Obstacle[] = [];
-	for (const el of document.querySelectorAll(CONTROL_SELECTOR)) {
+	for (const el of document.querySelectorAll(`${CONTROL_SELECTOR},${TOAST_SLOT_SELECTOR}`)) {
 		if (own.contains(el)) continue;
 		const rect = el.getBoundingClientRect();
 		const left = Math.max(0, rect.left);
@@ -75,7 +77,7 @@ function reachableControls(own: HTMLElement): Obstacle[] {
 		if (width <= 0 || height <= 0) continue;
 		const hit = document.elementsFromPoint(left + width / 2, top + height / 2)
 			.find((node) => !own.contains(node));
-		if (hit && !el.contains(hit) && !hit.contains(el)) continue;
+		if (!el.matches(TOAST_SLOT_SELECTOR) && hit && !el.contains(hit) && !hit.contains(el)) continue;
 		found.push({ left, top, width, height, field: el.matches(FIELD_SELECTOR) });
 	}
 	return found;
@@ -97,7 +99,7 @@ export function useToastPlacement(
 			next = placeToast(
 				{ width: stack.offsetWidth, height: stack.offsetHeight },
 				{ width: window.innerWidth, height: window.innerHeight },
-				reachableControls(stack),
+				reachableObstacles(stack),
 				spotRef.current,
 			);
 		}

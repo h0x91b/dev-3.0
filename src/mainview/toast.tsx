@@ -774,7 +774,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 		const { entry, paused, context, onClick, slotId, earlier, resumedMs } = view;
 		const covered = burstSize(earlier);
 		return (
-			<div key={slotId} className="relative isolate" style={{ order: toasts.indexOf(view) }}>
+			<div key={slotId} data-toast-slot="" className="relative isolate" style={{ order: toasts.indexOf(view) }}>
 				{covered > 0 && <ToastDeck depth={Math.min(covered, narrow ? 1 : 2)} covered={covered} />}
 				<ToastCard
 					key={entry.id}
