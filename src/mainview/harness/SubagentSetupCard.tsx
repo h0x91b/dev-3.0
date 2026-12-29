@@ -1,6 +1,6 @@
 import { type ButtonHTMLAttributes, type ReactNode, useId, useRef, useState } from "react";
 import { harnessProviderName } from "../../shared/harness-accounts";
-import type { RouteProblem, SubagentAccountQuestion, SubagentProvider, SubagentRolePick, SubagentSetupAnswer, SubagentSetupItem } from "../../shared/harness-subagent-roles";
+import type { RouteProblem, SubagentAccountQuestion, SubagentProvider, SubagentRoleSelection, SubagentSetupAnswer, SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { TaskRefText } from "../components/TaskRefText";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useT } from "../i18n";
@@ -29,7 +29,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	const { settings } = useSubagentRoles({ projectId, taskId });
 	const launch = useDev3Launch(true, { configId: null });
 	const providers = settings && settings !== "failed" ? settings.providers : NO_PROVIDERS;
-	const [picks, setPicks] = useState<Record<string, SubagentRolePick | null>>({});
+	const [picks, setPicks] = useState<Record<string, SubagentRoleSelection | null>>({});
 	const [problems, setProblems] = useState<Record<string, RouteProblem>>({});
 	const [onlyChat, setOnlyChat] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -38,6 +38,10 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	const roles = items.filter((item) => !item.account);
 	const saves = roles.some((item) => !item.replaces);
 	const pickOf = (item: SubagentSetupItem) => (item.key in picks ? picks[item.key] : (item.replaces?.current ?? suggestedPick(item.role, launch)));
+	const choose = (key: string, pick: SubagentRoleSelection | null) => {
+		setPicks((current) => ({ ...current, [key]: pick }));
+		setProblems(({ [key]: _changed, ...rest }) => rest);
+	};
 	const ready = settings !== null && roles.every(pickOf);
 
 	const send = async (answers: SubagentSetupAnswer[]) => {
@@ -55,7 +59,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 			setSending(false);
 		}
 	};
-	const start = () => void send(roles.map((item) => ({ key: item.key, pick: pickOf(item) as SubagentRolePick })));
+	const start = () => void send(roles.map((item) => ({ key: item.key, pick: pickOf(item) as SubagentRoleSelection })));
 	const jobs = (item: SubagentSetupItem) => (
 		<p className="break-words text-xs text-fg-2" data-testid="subagent-setup-jobs"><TaskRefText text={t.plural("subagentRoles.waiting", item.jobs.length, { jobs: item.jobs.map((job) => job.label).join(", ") })} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
 	);
@@ -101,10 +105,8 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 											idPrefix={`${id}-${item.key}`}
 											value={pickOf(item)}
 											providers={providers}
-											onChange={(pick) => {
-												setPicks((current) => ({ ...current, [item.key]: pick }));
-												setProblems(({ [item.key]: _changed, ...rest }) => rest);
-											}}
+											onChange={(pick) => choose(item.key, pick)}
+											onInherit={item.replaces ? undefined : () => choose(item.key, "inherit")}
 										/>
 										{cancel(item)}
 									</div>
@@ -163,7 +165,7 @@ function AccountQuestion({ id, question, busy, count, jobs, onCancel, onPick }: 
 	const asks = !waits && why.code !== "key";
 	return (
 		<>
-			<h4 id={id} className="text-sm font-semibold text-fg text-balance" data-testid="subagent-account-why">{asks ? t.plural("subagentRoles.askWhich", count, { provider: providerName }) : why.code === "key" ? t("subagentRoles.askKey", { provider: providerName }) : <RouteProblemText problem={why} />}</h4>
+			<h4 id={id} className="text-sm font-semibold text-fg text-balance" data-testid="subagent-account-why">{asks ? t.plural("subagentRoles.askWhich", count, { provider: providerName }) : why.code === "key" ? t(why.session ? "subagentRoles.askSessionKey" : "subagentRoles.askKey", { provider: providerName }) : <RouteProblemText problem={why} />}</h4>
 			<p className="text-xs text-fg-2 text-pretty">{t.plural("subagentRoles.askIntro", count)} {asks && <RouteProblemText problem={why} />}{waits && t.plural(option ? "subagentRoles.askWaitsOrChoose" : "subagentRoles.askWaits", count)}</p>
 			{jobs}
 			{option && (

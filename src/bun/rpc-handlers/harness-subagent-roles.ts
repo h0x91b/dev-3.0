@@ -6,7 +6,7 @@ import {
 	parseRolePick,
 	roleChoice,
 	type RouteProblem,
-	type SubagentRolePick,
+	type SubagentRoleSelection,
 	type SubagentRoleScope,
 	type SubagentRoleView,
 	type SubagentSetupAnswer,
@@ -105,15 +105,15 @@ export const harnessSubagentRoleHandlers = {
 		assertEnabled();
 		return settingsOf(chatIds(params));
 	},
-	async setHarnessSubagentRole(params: Partial<ChatIds> & { scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRolePick | null }): Promise<{ settings: SubagentRoleView } | { problem: RouteProblem }> {
+	async setHarnessSubagentRole(params: Partial<ChatIds> & { scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRoleSelection | null }): Promise<{ settings: SubagentRoleView } | { problem: RouteProblem }> {
 		assertEnabled();
 		const ids = chatIds(params);
 		const { scope, role } = params;
-		const pick = params.pick === null ? null : parseRolePick(params.pick);
+		const pick = params.pick === null ? null : params.pick === "inherit" ? "inherit" : parseRolePick(params.pick);
 		if (!isScope(scope) || !isSubagentRole(role) || (params.pick !== null && !pick) || (scope === "chat" && !ids)) throw new Error("Name the role, where to keep it, and a model");
 		try {
 			const before = roleChoice(await settingsOf(ids), role)?.choice;
-			const choice = pick && await subagentRouting.choiceFrom(pick, role, before);
+			const choice = pick === "inherit" ? pick : pick && await subagentRouting.choiceFrom(pick, role, before === "inherit" ? undefined : before);
 			if (scope === "shared") {
 				await subagentRouting.setSharedRole(role, choice);
 				return { settings: await settingsOf(ids) };
@@ -143,7 +143,7 @@ export const harnessSubagentRoleHandlers = {
 		const { task } = await harnessTask(params);
 		if (!Array.isArray(params.answers) || !isScope(params.scope)) throw new Error("An answer names each role's choice and where to keep it");
 		const answers = params.answers.map((answer): SubagentSetupAnswer => {
-			const pick = answer?.pick === undefined ? undefined : parseRolePick(answer.pick);
+			const pick = answer?.pick === undefined ? undefined : answer.pick === "inherit" ? "inherit" : parseRolePick(answer.pick);
 			const { key, accountId, once } = answer ?? {};
 			if (typeof key !== "string" || pick === null || (accountId !== undefined && (typeof accountId !== "string" || !accountId))) throw new Error("An answer names a model, an account, or neither to cancel");
 			return { key, ...(pick ? { pick } : {}), ...(accountId ? { accountId } : {}), ...(once === true ? { once } : {}) };

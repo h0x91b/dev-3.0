@@ -52,6 +52,13 @@ afterEach(() => {
 });
 
 describe("who does a subagent role", () => {
+	it("keeps Inherit for each role, for every chat or one, beside the others' choices", async () => {
+		for (const role of ["worker", "scout", "vision"] as const) await rpc.setHarnessSubagentRole({ scope: "shared", role, pick: "inherit" });
+		await rpc.setHarnessSubagentRole({ ...main, scope: "chat", role: "vision", pick: "inherit" });
+		expect(await rpc.setHarnessSubagentRole({ scope: "shared", role: "worker", pick: null })).toMatchObject({ settings: { shared: { scout: "inherit", vision: "inherit" } } });
+		expect(await rpc.getHarnessSubagentRoles(main)).toMatchObject({ shared: { scout: "inherit", vision: "inherit" }, chat: { vision: "inherit" } });
+	});
+
 	describe("with several accounts", () => {
 		const signIns = (type: "oauth" | "api_key") => [{ provider: "openai", type }];
 		const accounts = [

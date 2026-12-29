@@ -96,7 +96,14 @@ function routeProblemText(t: TFunction, locale: string, problem: RouteProblem): 
 		case "model": return named(t("subagentRoles.problemModel", { account, model: problem.model }));
 		case "api-key": return named(t("subagentRoles.problemApiKey", { account, model: problem.model }));
 		case "effort": return named(t("subagentRoles.problemEffort", { account, model: problem.model, effort: t(effortLabelKey(problem.effort)) }));
-		case "images": return t("subagentRoles.problemImages", { model: problem.model });
+		case "no-session": return t("subagentRoles.problemNoSession");
+		case "images": {
+			const { model, usable } = problem;
+			if (!usable) return t("subagentRoles.problemImages", { model });
+			if (!usable.length) return t("subagentRoles.problemImagesNone", { model });
+			const models = new Intl.ListFormat(locale, { type: "disjunction" }).format(usable.map((each) => (each.paid ? t("subagentRoles.paidModel", { model: each.model }) : each.model)));
+			return t("subagentRoles.problemImagesSuggest", { model, models });
+		}
 		case "auto-none": return t("subagentRoles.problemAutoNone", { model: problem.model });
 		case "auto-excluded": return t("subagentRoles.problemAutoExcluded", { model: problem.model });
 		case "auto-no-data": return t("subagentRoles.problemAutoNoData", { model: problem.model });

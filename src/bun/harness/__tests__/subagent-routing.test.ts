@@ -31,7 +31,7 @@ const used = (short: number, weekly = 10, age = 0): HarnessUsageReading => ({
 });
 
 /** On the launch's real Auto, over the accounts, models and readings of `state`. */
-function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoices } = {}) {
+function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoices; recheckMs?: number } = {}) {
 	const state = {
 		accounts: [account("claude", "anthropic"), account("gpt", "openai")],
 		models: { claude: [opusOption], gpt: [terraOption] } as Record<string, HarnessModelOption[]>,
@@ -55,7 +55,7 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 		},
 		chosenAccounts: () => state.chosen,
 		saveAccounts: async (change) => (state.chosen = { ...state.chosen, ...change }),
-		recheckMs: 5,
+		recheckMs: options.recheckMs ?? 5,
 		limits: {
 			out: harnessAccountOut, noteRefused: noteHarnessAccountRefused, release: releaseHarnessAutoReservation,
 			auto: (request, reserveAs) => (reserveAs === null ? previewHarnessAutoAccount(request) : pickHarnessAutoAccount({ ...request, reservationKey: reserveAs })),
@@ -87,6 +87,139 @@ const gpt = { accountId: "gpt", model: TERRA, thinkingLevel: "high" as const, pa
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 beforeEach(() => _resetUsageReadings());
 afterEach(() => _setHarnessAutoDeps({}));
+
+describe("a role inherits the running session", () => {
+	it("asks before charging Bedrock, then runs Opus 5.6 Medium on the parent's profile only", async () => {
+		const { routing, routed, state, chat } = setup();
+		const model = { provider: "amazon-bedrock", id: "us.anthropic.claude-opus-5-6" };
+		const session = { accountId: "west", model, payment: "api", thinkingLevel: "medium" };
+		for (const id of ["east", "west"]) {
+			state.accounts.push(account(id, model.provider, "api_key"));
+			state.models[id] = [{ ...model, name: "Opus 5.6", thinkingLevels: ["medium", "high"] }];
+		}
+		state.chosen[model.provider] = { accountId: "east", payment: "api", pinned: true };
+		const work = routing.prepare(routed, spawn("1", "scout", { session }));
+		await vi.waitFor(() => expect(routing.setup(routed.id)[0]?.key).toBe("role:scout"));
+		await routing.answer(routed.id, [{ key: "role:scout", pick: "inherit" }], "chat");
+		await vi.waitFor(() => expect(routing.setup(routed.id)[0]?.account?.options.map((o) => o.accountId)).toEqual(["west"]));
+		const [{ key }] = routing.setup(routed.id);
+		expect(chat.choices).toEqual({ scout: "inherit" });
+		await routing.answer(routed.id, [{ key, accountId: "west", once: true }], "chat");
+		const prepared = await work;
+		expect(prepared).toMatchObject({ ok: true, route: { ...session, from: "session" } });
+		if (!prepared.ok) throw new Error(prepared.message);
+		await routing.open(prepared.route, "scout", "set", routed.id);
+		expect(state.opened).toEqual([["west", "set"]]);
+		expect(state.chosen[model.provider].accountId).toBe("east");
+	});
+
+	it("ignores a different OpenAI pin and refuses an alias or a key after queuing", async () => {
+		const { routing, routed, state, subscriptions } = setup({ shared: { worker: "inherit" } });
+		subscriptions("other", "gpt");
+		state.chosen.openai = { accountId: "other", payment: "subscription", pinned: true };
+		state.chatAccount = "other";
+		const prepared = await routing.prepare(routed, spawn("1", "worker", { session: gpt }));
+		expect(prepared).toMatchObject({ ok: true, route: { ...gpt, from: "session" } });
+		if (!prepared.ok) throw new Error(prepared.message);
+		state.accounts[1] = account("gpt", "openai-codex");
+		state.models.gpt = [{ ...terraOption, provider: "openai-codex" }];
+		expect(await routing.open(prepared.route, "worker", "set", routed.id)).toMatchObject({ ok: false, routeAgain: false });
+		state.accounts[1] = account("gpt", "openai", "api_key");
+		state.models.gpt = [terraOption];
+		expect(await routing.check(prepared.route, "worker")).toMatchObject({ ok: false });
+		expect(state.opened).toEqual([]);
+	});
+
+	const KEY = { ...gpt, payment: "api" as const };
+	const all = { worker: "inherit", scout: "inherit", vision: "inherit" } as const;
+	const asks = ({ routing }: ReturnType<typeof setup>) => vi.waitFor(() => {
+		const [item] = routing.setup("chat-a");
+		expect(item).toBeDefined();
+		return item;
+	});
+
+	it("waits out a limit on the same account, and does not ask twice for the same payment", async () => {
+		const made = setup({ shared: all });
+		made.state.accounts = [account("gpt", "openai", "api_key"), account("room", "openai")];
+		made.state.models.room = [terraOption];
+		const work = made.routing.prepare(made.routed, spawn("1", "worker", { session: KEY }));
+		const paid = await asks(made);
+		expect(paid.account?.why).toMatchObject({ code: "key", session: true });
+		noteHarnessAccountRefused("gpt", "openai", Date.now() + HOUR);
+		await made.routing.answer("chat-a", [{ key: paid.key, accountId: "gpt", once: true }], "shared");
+		await vi.waitFor(() => expect(made.routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "refused" }, options: [], waits: true } }]));
+		_resetUsageReadings();
+		const prepared = await work;
+		expect(prepared).toMatchObject({ ok: true, route: { ...KEY, from: "session" } });
+		if (!prepared.ok) return;
+		noteHarnessAccountRefused("gpt", "openai", Date.now() + HOUR);
+		expect(await made.routing.open(prepared.route, "worker", "set", "chat-a")).toMatchObject({ ok: false, routeAgain: true });
+		const again = made.routing.prepare(made.routed, spawn("1", "worker", { session: KEY, queued: prepared.route }));
+		expect((await asks(made)).account).toMatchObject({ waits: true, options: [] });
+		_resetUsageReadings();
+		expect(await again).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "api" } });
+	});
+
+	it("starts at once when Settings keeps the provider to that key, or gives the role another model", async () => {
+		const made = setup({ shared: all, recheckMs: 60_000 });
+		made.state.accounts[1] = account("gpt", "openai", "api_key");
+		const kept = made.routing.prepare(made.routed, spawn("1", "worker", { session: KEY }));
+		await asks(made);
+		await made.routing.setAccount("openai", "gpt");
+		expect(await kept).toMatchObject({ ok: true, route: { accountId: "gpt" } });
+		made.state.chosen = {};
+		const changed = made.routing.prepare(made.routed, spawn("2", "worker", { session: KEY }));
+		await asks(made);
+		await made.routing.setSharedRole("worker", claude);
+		expect(await changed).toMatchObject({ ok: true, route: { accountId: "claude", from: "shared" } });
+		made.state.shared = all;
+		noteHarnessAccountRefused("gpt", "openai", Date.now() + HOUR);
+		const late = made.routing.prepare(made.routed, spawn("3", "worker", { session: KEY, queued: { ...KEY, accountLabel: "g", modelLabel: "Terra", from: "session" } }));
+		await asks(made);
+		await made.routing.setSharedRole("worker", claude);
+		expect(await late).toMatchObject({ ok: true, route: { accountId: "claude", from: "shared" } });
+	});
+
+	it("runs what the parent runs, though its list no longer offers the model", async () => {
+		const { routing, routed, state } = setup({ shared: all });
+		state.models.gpt = [{ ...terraOption, unlisted: true }];
+		expect(await routing.prepare(routed, spawn("1", "worker", { session: gpt }))).toMatchObject({ ok: true, route: gpt });
+	});
+
+	it("refuses an effort the session model lacks before anything starts", async () => {
+		const { routing, routed, state } = setup({ shared: all });
+		expect(await routing.named(routed, { role: "scout", effort: "max", session: gpt })).toMatchObject({ ok: false, error: expect.stringContaining("low, high") });
+		Object.defineProperty(state.models, "gpt", { get: () => { throw new Error("worker gone"); } });
+		expect(await routing.named(routed, { role: "scout", effort: "high", session: gpt })).toMatchObject({ ok: true });
+	});
+
+	it("starts no Vision on a model without images, and suggests only what an account can run now", async () => {
+		const made = setup({ shared: { worker: "inherit" } });
+		const { routing, routed, state } = made;
+		const models = (id: string, name: string, provider: string): HarnessModelOption => ({ provider, id, name, images: true });
+		state.accounts.push(account("spent", "google"), { ...account("out", "xai"), signedIn: false }, account("key", "mistral", "api_key"));
+		Object.assign(state.models, { claude: [opusOption, ...["Sonnet", "Haiku", "Fable"].map((name) => models(name, name, "anthropic"))], spent: [models("s", "Spent", "google")], out: [models("o", "Out", "xai")], key: [models("p", "Pixtral", "mistral")] });
+		noteHarnessAccountRefused("spent", "google", Date.now() + HOUR);
+		const problem = { code: "images", model: "Terra", usable: [{ model: "Opus" }, { model: "Pixtral", paid: true }, { model: "Sonnet" }] };
+		const picking = routing.prepare(routed, spawn("1", "vision", { session: gpt }));
+		await asks(made);
+		expect((await routing.answer("chat-a", [{ key: "role:vision", pick: "inherit" }], "shared")).problems).toEqual({ "role:vision": problem });
+		expect(state.shared.vision).toBeUndefined();
+		await routing.answer("chat-a", [{ key: "role:vision" }], "shared");
+		await picking;
+		state.shared = all;
+		const refused = await routing.prepare(routed, spawn("2", "vision", { session: gpt }));
+		expect(refused).toMatchObject({ ok: false, problem });
+		state.models = { gpt: [terraOption] };
+		expect(await routing.prepare(routed, spawn("3", "vision", { session: gpt }))).toMatchObject({ ok: false, problem: { usable: [] } });
+		expect(state.opened).toEqual([]);
+	});
+
+	it("says why a job an older dev3 held cannot inherit", async () => {
+		const { routing, routed } = setup({ shared: all });
+		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: false, problem: { code: "no-session" } });
+	});
+});
 
 describe("a role with a choice", () => {
 	it("asks before the work of the subscription it keeps to is paid by API key", async () => {
@@ -254,7 +387,7 @@ describe("a restarted subagent", () => {
 		expect(routing.setup("chat-a")).toMatchObject([{ key: "attempt:1", replaces: { problem: { code: "refused" }, current: { model: TERRA } } }]);
 		await routing.answer("chat-a", [{ key: "attempt:1", pick: claude }], "shared");
 		expect(await waiting).toMatchObject({ ok: true, route: { accountId: "claude", from: "attempt" } });
-		expect([state.shared.worker?.accountId, chat.choices]).toEqual(["gpt", {}]);
+		expect([state.shared.worker, chat.choices]).toEqual([gpt, {}]);
 	});
 
 	const refusal = (kind: HarnessProviderFailure["kind"], rest = {}): HarnessProviderFailure => ({ kind, provider: "openai-codex", credential: "oauth", phase: "before-reply", ...rest });
@@ -281,7 +414,7 @@ describe("a restarted subagent", () => {
 		const accountId = ids[ids.length - 1];
 		await routing.answer("chat-a", [{ key: "account:amazon-bedrock", accountId, once: true }], "shared");
 		expect(await waiting).toMatchObject({ ok: true, route: { accountId, model: BEDROCK, payment: "api", from: "attempt" } });
-		expect([state.shared.worker?.model, state.chosen]).toEqual([TERRA, {}]);
+		expect([state.shared.worker, state.chosen]).toMatchObject([{ model: TERRA }, {}]);
 	});
 
 	it("asks again before the account paid for one start pays for the next restart, until the user keeps to it", async () => {

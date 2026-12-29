@@ -65,7 +65,7 @@ export interface SubagentDeskDeps {
 /** Who runs one chat's children (`subagent-routing.ts`), with the extensions of the turn that started them. */
 export interface SubagentRoutes {
 	/** Checks the model and effort a call names; the error is for its agent, and nothing has started. */
-	named: (call: { role: HarnessSubagentRole; own?: SubagentKind; model?: string; effort?: HarnessThinkingLevel }) => Promise<{ ok: true; asked?: SubagentCallChoice } | { ok: false; error: string }>;
+	named: (call: { role: HarnessSubagentRole; own?: SubagentKind; model?: string; effort?: HarnessThinkingLevel; session?: SubagentSpawn["session"] }) => Promise<{ ok: true; asked?: SubagentCallChoice } | { ok: false; error: string }>;
 	/** `asks` hears that the user must choose first, and why, in words for the agent. */
 	prepare: (spawn: SubagentSpawn, signal: AbortSignal, asks: (why: string) => void) => Promise<PreparedSubagent>;
 	open: (route: SubagentRoute, role: HarnessSubagentRole, own?: OwnSubagentRef) => Promise<OpenedRoute>;
@@ -280,7 +280,7 @@ export class SubagentDesk {
 	 * Records the child and answers at once. The record is written first, so a child that ends before the agent reads
 	 * this answer already has the id its result names.
 	 */
-	launch(chat: SubagentChat, parent: HarnessTurnRequest, call: Omit<HarnessSubagentCall, "params"> & { params: SubagentParams }, routes: SubagentRoutes, asked?: SubagentCallChoice, kind?: SubagentKind): HarnessSubagentReply {
+	launch(chat: SubagentChat, parent: HarnessTurnRequest, call: Omit<HarnessSubagentCall, "params"> & { params: SubagentParams; accountId?: string }, routes: SubagentRoutes, asked?: SubagentCallChoice, kind?: SubagentKind): HarnessSubagentReply {
 		const live = this.of(chat.key);
 		if (live.length >= this.limits.outstanding) {
 			return { ok: false, error: `not started: ${live.length} subagents already run or wait. Start more once some have ended` };
@@ -299,7 +299,7 @@ export class SubagentDesk {
 			const child = this.child({
 				chat, id: request.runId, runId: parent.runId, toolCallId: call.toolCallId, handle: subagentHandle(request.runId), label, role: params.role, ...(own ? { own } : {}),
 				task: params.task, taskTruncated: params.taskTruncated === true, startedAt: new Date(this.deps.now()).toISOString(), request, wallMs: subagentWallMs(params.timeoutMinutes, this.limits), routes, lease, approvals,
-				spawn: { childId: request.runId, label, role: params.role, ...(kind ? { own: { id: kind.id, name: kind.name, choice: kind.choice } } : {}), ...(params.images?.length ? { images: params.images } : {}), ...(asked ? { asked } : {}), ...(replaced ? { replaces: replaced } : {}) },
+				spawn: { childId: request.runId, label, role: params.role, ...(call.session && call.accountId ? { session: { ...call.session, accountId: call.accountId } } : {}), ...(kind ? { own: { id: kind.id, name: kind.name, choice: kind.choice } } : {}), ...(params.images?.length ? { images: params.images } : {}), ...(asked ? { asked } : {}), ...(replaced ? { replaces: replaced } : {}) },
 			});
 			const { id, runId, toolCallId, handle, role } = child;
 			if (kind) keepStartedKind(chat.dir, request.sessionId, kind);

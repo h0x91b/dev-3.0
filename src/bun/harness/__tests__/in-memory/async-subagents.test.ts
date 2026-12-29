@@ -20,6 +20,7 @@ describe("subagents beside their parent (H13a)", { retry: 0 }, () => {
 		follow: { ended: unknown[]; answers: string[]; wrote: unknown[]; same: boolean; turns: number[]; half: string };
 		"follow-asks": unknown;
 		choosing: unknown;
+		inherit: unknown;
 		restart: unknown;
 		foreign: unknown;
 	}
@@ -87,6 +88,10 @@ describe("subagents beside their parent (H13a)", { retry: 0 }, () => {
 
 	it("lets no message stand in for the user's permission, and goes on with it once nobody answered", () => {
 		expect(out()["follow-asks"]).toEqual({ ran: false, ended: [{ goesOn: true, notRun: 1, answer: expect.any(String) }, { notRun: 0, answer: "done without it" }] });
+	});
+
+	it("hands a subagent the account and model of the turn that calls it, not the ones the chat moved to meanwhile", () => {
+		expect(out().inherit).toEqual({ seen: [{ accountId: "contract", model: { provider: "fake", id: "fake-bash" }, thinkingLevel: null, payment: "api" }], moved: "second" });
 	});
 
 	it("tells an agent whose subagent waits for the user's choice, wakes it when that lasts, and lets it stop the wait", () => {

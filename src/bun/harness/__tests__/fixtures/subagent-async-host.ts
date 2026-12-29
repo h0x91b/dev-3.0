@@ -18,7 +18,7 @@ import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
 import type { SubagentDeskLimits, SubagentRoutes } from "../../subagent-desk";
 import { findHarnessSessionFile } from "../../transcript";
-import { fixedRoutes } from "./fixed-routes";
+import { FIXED_ROUTE, fixedRoutes } from "./fixed-routes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { pooledWorkers } from "./pooled-workers";
 
@@ -110,7 +110,7 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 	const dir = harnessTaskDataDir(dev3Home, project, id);
 	const deps: ConversationDeps = {
 		restartGate: gate, dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }, { id: "second", label: "Second", signedIn: true }], activeId: null }),
 		defaultModel: () => model,
 		account: async (accountId) => ({ id: accountId, agentDir }),
 		worker: workers.place,
@@ -123,6 +123,7 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 			if (idle) board.push(idle);
 		},
 		liveTask: async ({ taskId }) => (taskId === id ? task : null),
+		saveChoice: async (_, { accountId, accountLabel }, configId) => Object.assign(task, { accountId, accountLabel, configId: configId(task) }),
 		saveMode: async (_, change) => Object.assign(task, change(task)),
 		...(options.turnContext ? { turnContext: options.turnContext } : {}),
 		...(options.limits ? { subagentLimits: options.limits } : {}),
@@ -370,6 +371,23 @@ const live: Record<string, () => Promise<unknown>> = {
 			answers: parts.map((part) => part.answer), wrote: parts.map((part) => part.messages),
 			same: again.handle === first.handle && again.sessionId === first.sessionId, turns: [await own(first.id), await own(again.id)], half: readFileSync(join(worktree, "half.txt"), "utf8"),
 		};
+	},
+
+	/** The user moves the chat to another account and model while its turn runs: what that turn calls inherits what it runs on. */
+	async inherit() {
+		const seen: unknown[] = [];
+		const it = chat("inherit", {
+			parent: async (step) => {
+				if (step > 0) return { text: "done" };
+				await it.conversations.setAccount(project, it.task, "second", { provider: "fake", id: "fake-reasoning" }, null);
+				return spawn("inherit", ["a"]);
+			},
+			child: () => ({ text: "answer a" }),
+		}, { prepare: async ({ session }) => (seen.push(session), { ok: true, route: { ...FIXED_ROUTE, ...session, from: "session" }, images: [] }) });
+		await it.send();
+		await until("the child ended", () => it.records().some((record) => record.type === "subagent-ended"));
+		await it.idle(2);
+		return { seen, moved: it.task.accountId };
 	},
 
 	/** Nobody chose who runs the child: its parent reads so at once, is woken when that lasts, and stops it. */

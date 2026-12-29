@@ -60,7 +60,7 @@ import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { claudeUserDir, readClaudeProjectInstructions, readClaudeUserInstructions, scopedRuleText } from "./claude-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions, type TrustedExtensionRef } from "./trusted-extensions";
-import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
+import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension, subagentSessionOf } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
 import { discussionCleanup, removedDiscussionsOf } from "./discussion-cleanup";
@@ -1061,7 +1061,11 @@ export function startHarnessTurn(
 							{
 								name: SUBAGENT_EXTENSION,
 								factory: subagentExtension({
-									launch: (call) => launch(call).finally(quiet.hold()),
+									launch: (call) => {
+										const model = session?.model;
+										if (model) call.session = subagentSessionOf(model, session?.thinkingLevel, pi.getSupportedThinkingLevels(model), subscriptions.has(model.provider));
+										return launch(call).finally(quiet.hold());
+									},
 									parentSessionFile: () => sessionFile,
 								}),
 							},

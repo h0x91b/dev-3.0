@@ -1,7 +1,8 @@
 import { useId, useRef, useState } from "react";
 import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { harnessProviderName } from "../../shared/harness-accounts";
-import { type RouteProblem, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
+import type { HarnessModelOption } from "../../shared/harness-conversation";
+import { type RouteProblem, type SubagentRoleSelection, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { HarnessAccountsContext, StoredAccountName } from "./HarnessAccountName";
@@ -10,7 +11,7 @@ import { ROLE_BUTTON } from "./role-buttons";
 import { OwnSubagents } from "./OwnSubagents";
 import { SubagentAccountSelect } from "./SubagentAccountSelect";
 import { type ChatIds, ROLE_DESCRIPTION, ROLE_NAME, RouteProblemText, useSubagentRoles } from "./subagent-roles";
-import { SubagentRolePicker } from "./SubagentRolePicker";
+import { canDo, SubagentRolePicker } from "./SubagentRolePicker";
 import { useDev3Launch } from "./use-dev3-launch";
 import { useHarnessAccounts } from "./use-harness-accounts";
 
@@ -19,9 +20,9 @@ const LINE = "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2";
 
 /**
  * Every role's model and effort: the ones all chats share, or with `ids` one chat's own over them. A pick is saved at
- * once. The shared list also says, for a provider with several accounts or a paid one, whether Auto takes one or which one they keep to.
+ * once; `chatModel` is what that chat runs on, when known. The shared list also says, for a provider with several accounts or a paid one, whether Auto takes one or which one they keep to.
  */
-export function SubagentRoleList({ ids }: { ids: ChatIds }) {
+export function SubagentRoleList({ ids, chatModel }: { ids: ChatIds; chatModel?: HarnessModelOption | null }) {
 	const t = useT();
 	const id = useId();
 	const accounts = useHarnessAccounts(true)?.accounts ?? [];
@@ -67,7 +68,9 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 				{SUBAGENT_ROLES.map((role) => {
 					const choice = (ids ? chat : shared)[role] ?? null;
 					const inherited = ids ? shared[role] : undefined;
-					const inheritedName = inherited && (inherited.modelLabel ?? inherited.model.id);
+					const inheritedName = inherited === "inherit" ? t("subagentRoles.session") : inherited && (inherited.modelLabel ?? inherited.model.id);
+					const choose = (pick: SubagentRoleSelection | null) => void save(`role-${role}`, () => api.request.setHarnessSubagentRole({ ...(ids ?? {}), scope: ids ? "chat" : "shared", role, pick }));
+					const blind = role === "vision" && (choice ?? inherited) === "inherit" && chatModel && !chatModel.images ? chatModel.name : null;
 					return (
 						<li key={role} className={ROW} data-testid={`subagent-role-${role}`}>
 							<div role="group" aria-labelledby={`${id}-${role}`} className={LINE}>
@@ -82,9 +85,11 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 									value={choice}
 									none={inheritedName ? t("subagentRoles.inherit", { model: inheritedName }) : t("subagentRoles.rowNone")}
 									providers={settings.providers}
-									onChange={(pick) => void save(`role-${role}`, () => api.request.setHarnessSubagentRole({ ...(ids ?? {}), scope: ids ? "chat" : "shared", role, pick }))}
+									onChange={choose}
+									onInherit={() => choose("inherit")}
 								/>
 							</div>
+							{blind && launch.settled && <p className="text-xs text-warning-strong text-pretty" data-testid="subagent-vision-blind">{t(launch.entries.some((entry) => canDo(role, entry)) ? "subagentRoles.sessionBlind" : "subagentRoles.sessionBlindNone", { model: blind })}</p>}
 							{problem(`role-${role}`)}
 						</li>
 					);

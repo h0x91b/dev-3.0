@@ -11,7 +11,7 @@ import type { Dev3Launch } from "./use-dev3-launch";
 const NOBODY = "";
 const DEFAULT_EFFORT = "default";
 
-const canDo = (role: HarnessSubagentRole, entry: ModelEntry) => role !== "vision" || entry.routes.some((route) => route.option.images);
+export const canDo = (role: HarnessSubagentRole, entry: ModelEntry) => role !== "vision" || entry.routes.some((route) => route.option.images);
 
 /** What the first question for a role starts on: the default account's own default model, or null while no list came. */
 export function suggestedPick(role: HarnessSubagentRole, { entries, current }: Dev3Launch): SubagentRolePick | null {
@@ -26,7 +26,9 @@ interface SubagentRolePickerProps {
 	launch: Dev3Launch;
 	role: HarnessSubagentRole;
 	/** `modelLabel` names a model no account lists now. */
-	value: (SubagentRolePick & { modelLabel?: string }) | null;
+	value: (SubagentRolePick & { modelLabel?: string }) | "inherit" | null;
+	/** Without it the role cannot be left to the chat's own settings here. */
+	onInherit?: () => void;
 	onChange: (pick: SubagentRolePick | null) => void;
 	idPrefix: string;
 	/** The row that takes the choice back; without it the field starts empty and cannot be emptied again. */
@@ -36,7 +38,7 @@ interface SubagentRolePickerProps {
 }
 
 /** One role's model and effort. The account is the provider's, chosen elsewhere. */
-export function SubagentRolePicker({ launch, role, value, onChange, idPrefix, none, providers }: SubagentRolePickerProps) {
+export function SubagentRolePicker({ launch, role, value: selection, onChange, onInherit, idPrefix, none, providers }: SubagentRolePickerProps) {
 	const t = useT();
 	const able = launch.entries.filter((entry) => canDo(role, entry));
 	/** The model as the provider's own account runs it, else on a subscription. */
@@ -44,14 +46,16 @@ export function SubagentRolePicker({ launch, role, value, onChange, idPrefix, no
 		const chosen = providers.find((each) => each.provider === providerFamily(entry.option.provider))?.chosen;
 		return (entry.routes.find((route) => route.account.id === chosen) ?? entry.routes.find((route) => route.billing === "subscription"))?.option ?? entry.option;
 	};
-	const key = value ? modelKey(value.model) : NOBODY;
+	const value = selection === "inherit" ? null : selection;
+	const key = selection === "inherit" ? selection : value ? modelKey(value.model) : NOBODY;
 	const picked = able.find((entry) => entry.key === key);
 	const levels = picked ? (optionOf(picked).thinkingLevels ?? []).filter(isHarnessThinkingLevel) : [];
 	const { thinkingLevel = null } = value ?? {};
 	const shownLevels: (HarnessThinkingLevel | null)[] = [null, ...levels, ...(thinkingLevel && !levels.includes(thinkingLevel) ? [thinkingLevel] : [])];
 	const pickModel = (next: string) => {
+		if (next === "inherit") return onInherit?.();
 		const entry = able.find((each) => each.key === next);
-		if (!entry) return next === NOBODY && value ? onChange(null) : undefined;
+		if (!entry) return next === NOBODY && selection ? onChange(null) : undefined;
 		const { provider, id, thinkingLevels } = optionOf(entry);
 		onChange({ model: { provider, id }, thinkingLevel: thinkingLevel && thinkingLevels?.includes(thinkingLevel) ? thinkingLevel : null });
 	};
@@ -65,6 +69,7 @@ export function SubagentRolePicker({ launch, role, value, onChange, idPrefix, no
 					placeholder={t("harness.modelChoose")}
 					options={[
 						...(none ? [{ value: NOBODY, label: none }] : []),
+						...(onInherit ? [{ value: "inherit", label: t("subagentRoles.session") }] : []),
 						...able.map((entry) => ({ value: entry.key, label: entry.hint && entry.hint !== entry.section ? `${entry.label} · ${entry.hint}` : entry.label, section: entry.section })),
 						...(value && !picked ? [{ value: key, label: value.modelLabel ?? value.model.id }] : []),
 					]}
@@ -76,6 +81,7 @@ export function SubagentRolePicker({ launch, role, value, onChange, idPrefix, no
 					emptyLabel={t("launch.modelNoMatch")}
 					triggerClassName={`min-h-9 ${TOUCH_TARGET}`}
 				/>
+				{selection === "inherit" && <p className="mt-1 text-xs text-fg-2 text-pretty">{t("subagentRoles.sessionHint")}{role === "vision" && ` ${t("subagentRoles.sessionVision")}`}</p>}
 			</div>
 			{value && shownLevels.length > 1 && (
 				<div className="min-w-0 flex-1 basis-32">

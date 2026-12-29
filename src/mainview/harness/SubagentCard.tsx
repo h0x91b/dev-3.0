@@ -505,7 +505,7 @@ export const SubagentCard = memo(function SubagentCard(props: SubagentCardProps)
 			</button>
 			{restartable && (
 				<div className="flex min-w-0 flex-wrap items-center justify-end gap-2 px-3 pb-2.5 max-sm:gap-[12px]" data-testid="harness-subagent-failure">
-					<div className="line-clamp-3 min-w-0 flex-1 basis-48"><SubagentFailure view={view} /></div>
+					<div className={`min-w-0 flex-1 basis-48 ${view.problem ? "" : "line-clamp-3"}`}><SubagentFailure view={view} /></div>
 					{view.summary?.failure?.session === "aws-sso" && <SubagentAwsSignIn projectId={projectId} taskId={taskId} runId={subagentId} />}
 					<RestartSubagentButton projectId={projectId} taskId={taskId} subagentId={subagentId} label={view.label} />
 				</div>
