@@ -28,7 +28,7 @@ vi.mock("../spawn", async () => {
 	return createSpawnMock();
 });
 
-import { removeWorktree, createWorktree, _resetFetchState, _setWorktreeAddRetryPolicy, getDefaultBranch, recoverStaleInitializingWorktrees, taskDir, lockTaskWorktree, TASK_WORKTREE_LOCK_REASON } from "../git";
+import { removeWorktree, createWorktree, leftOutFolders, _resetFetchState, _setWorktreeAddRetryPolicy, getDefaultBranch, recoverStaleInitializingWorktrees, taskDir, lockTaskWorktree, TASK_WORKTREE_LOCK_REASON } from "../git";
 import { createTestRepo, cleanup, makeTaskCommits, g, spawnedCommands, setSpawnOverride, type TestRepo } from "./git-test-helpers";
 
 // ─── Shared factories ────────────────────────────────────────────────────────
@@ -746,7 +746,55 @@ describe("getDefaultBranch", () => {
 	});
 });
 
-// ─── applySparseCheckout ─────────────────────────────────────────────────────
+// ─── Worktree File Filter ────────────────────────────────────────────────────
+
+describe("a worktree made with the file filter", () => {
+	let repo: TestRepo;
+	const options = { filterRulesAt: async () => ({ cone: true, patterns: [".dev3", "apps/web"] }) };
+
+	beforeEach(() => {
+		_resetFetchState();
+		repo = createTestRepo();
+		for (const file of ["apps/web/a.ts", "apps/api/b.ts", "big/data.txt"]) {
+			mkdirSync(join(repo.local, file, ".."), { recursive: true });
+			writeFileSync(join(repo.local, file), "1\n");
+		}
+		g("git add . && git commit -q -m folders && git push -q origin main && git branch feature && git push -q origin feature:remote-only", repo.local);
+	});
+	afterEach(() => cleanup(repo));
+
+	it.each([
+		["a new branch", undefined, undefined],
+		["an existing branch", "feature", undefined],
+		["a branch only the remote has", "origin/remote-only", undefined],
+		["a branch checked out elsewhere", "main", undefined],
+		["a variant", "feature", "feature-v1"],
+	])("never writes the other folders and never commits them away: %s", async (_, existing, variant) => {
+		// Every file git writes goes through this filter, so its log is what reached the disk.
+		const log = join(repo.dir, "written.log");
+		g(`git config filter.log.smudge "echo %f >> '${log.replaceAll("\\", "/")}'; cat"`, repo.local);
+		writeFileSync(join(repo.local, ".git", "info", "attributes"), "* filter=log\n");
+		g("git fetch -q", repo.local);
+
+		const { worktreePath: wt } = await createWorktree(makeProject(repo.local), makeTask(), existing, variant, options);
+
+		expect(readFileSync(log, "utf-8").trim().split("\n").sort()).toEqual(["app.ts", "apps/web/a.ts"]);
+		expect(g("git status --porcelain", wt)).toBe("");
+		expect(g("git worktree list --porcelain", repo.local)).toContain(`locked ${TASK_WORKTREE_LOCK_REASON}`);
+		expect(await leftOutFolders(wt)).toContain("not deleted: big, apps/api.");
+
+		// The agent works while main changes the folder this worktree does not have.
+		writeFileSync(join(wt, "apps/web/a.ts"), "2\n");
+		g("git add -A && git commit -q -m work", wt);
+		expect(g("git show --name-status --format= HEAD", wt).trim()).toBe("M\tapps/web/a.ts");
+		writeFileSync(join(repo.local, "big/data.txt"), "2\n");
+		g("git commit -q -am data", repo.local);
+		g("git rebase -q main", wt);
+		expect(g("git diff --name-status main HEAD", wt).trim()).toBe("M\tapps/web/a.ts");
+		expect(g("git status --porcelain", wt)).toBe("");
+		expect(existsSync(join(wt, "big"))).toBe(false);
+	});
+});
 
 // ─── open task worktree lock (h0x91b/dev-3.0#2552) ──────────────────────────
 

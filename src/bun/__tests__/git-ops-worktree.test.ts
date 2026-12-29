@@ -39,6 +39,17 @@ describe("Operations worktree", () => {
 		expect(g("git worktree list", repo.local)).toContain(wtPath);
 	});
 
+	it("makes a checkout that was cut off half way again, instead of taking it for a finished one", async () => {
+		mkdirSync(join(wtPath, ".."), { recursive: true });
+		g(`git worktree add -q --no-checkout --lock --reason initializing -b dev3/task-abcdef12 "${wtPath}" main`, repo.local);
+
+		await createOpsWorktree(repo.local, task, wtPath, "main", { filterRulesAt: async () => ({ cone: true, patterns: ["src"] }) });
+
+		expect(existsSync(join(wtPath, "app.ts"))).toBe(true);
+		expect(g("git status --porcelain", wtPath)).toBe("");
+		expect(g("git worktree list --porcelain", repo.local)).not.toContain("locked");
+	});
+
 	it("isWorktreeDirtyOrUnknown: clean is false; an edit, an untracked file (even with status.showUntrackedFiles=no) and an unreadable status are true", async () => {
 		await createOpsWorktree(repo.local, task, wtPath, "main");
 		g("git config status.showUntrackedFiles no", repo.local);

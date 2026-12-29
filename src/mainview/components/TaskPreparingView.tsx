@@ -16,7 +16,6 @@ export const PREPARING_STAGE_LABELS = {
 	"resolving-config": "task.preparingStage.resolvingConfig",
 	"fetching-origin": "task.preparingStage.fetchingOrigin",
 	"creating-worktree": "task.preparingStage.creatingWorktree",
-	"applying-sparse-checkout": "task.preparingStage.applyingSparseCheckout",
 	"cloning-shared-paths": "task.preparingStage.cloningSharedPaths",
 	"running-setup": "task.preparingStage.runningSetup",
 	"launching-pty": "task.preparingStage.launchingPty",
@@ -24,7 +23,8 @@ export const PREPARING_STAGE_LABELS = {
 
 /** What a preparing task says: a start that a restart cut off says that it goes on. */
 export function preparingLabels(task: Task, t: ReturnType<typeof useT>): { title: string; stage: string } {
-	const stage = t(PREPARING_STAGE_LABELS[task.preparingStage ?? "resolving-config"]);
+	// Another dev3 version on this board may store a step this one does not have.
+	const stage = t(PREPARING_STAGE_LABELS[task.preparingStage ?? "resolving-config"] ?? PREPARING_STAGE_LABELS["creating-worktree"]);
 	const tries = task.pendingStart?.tries ?? 1;
 	if (tries < 2) return { title: t("task.preparing"), stage };
 	return { title: t("task.startingAgain"), stage: t("task.startingAgainStage", { stage, n: String(tries), total: String(MAX_START_TRIES) }) };
