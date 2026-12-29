@@ -21,7 +21,7 @@ import { RecordedAnswerNote } from "../harness/RecordedAnswerNote";
 import { answering, answerKey, answerWords, forgetPicks, type HarnessAnswerChoice, hasAnswer, sheetChoice, usePickDrafts } from "../harness/question-answer";
 import { DeliveryUnknownError, sendOnce } from "../harness/send-delivery";
 import { clockDated } from "../harness/StreamRow";
-import { TOUCH_TARGET } from "../harness/touch-target";
+import { HIT_ICON, ROUND_HIT_TARGET, TOUCH_TARGET } from "../harness/touch-target";
 import { revealTopicEntry, type TopicView } from "../harness/topic-store";
 import { useReadWhenSeen } from "../harness/useReadWhenSeen";
 import { UserText } from "../harness/UserText";
@@ -34,7 +34,7 @@ import { pressedByTouch } from "../utils/last-press";
 import { isTouchPrimary } from "../utils/platform";
 import { isTaskDockDrawer, setTaskDockDrawerOpen } from "./dock-store";
 import { showConversation } from "./session-panel";
-import { OpenQuestion, QUOTE } from "./topic-question";
+import { ANSWER_ROW, OpenQuestion, QUOTE } from "./topic-question";
 
 /** A card shows everything from its third-last agent item on: an agent message or a settled question. */
 const TOPIC_SHOWN_AGENT_ITEMS = 3;
@@ -501,7 +501,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 						/>
 					))}
 					{replies && (
-						<div className="flex items-end justify-end gap-2" data-topic-reply="">
+						<div className={`relative ${ANSWER_ROW}`} data-topic-reply="">
 							{hasWordsField && <textarea
 								ref={field}
 								rows={1}
@@ -512,24 +512,31 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 								onKeyDown={onKeyDown}
 								aria-label={t("topics.replyLabel", { name: label })}
 								placeholder={t(open.some((question) => question.options.length > 0 || question.items?.some((item) => item.options.length > 0)) ? "topics.ownWords" : "topics.replyPlaceholder")}
-								className={`min-h-[38px] min-w-0 flex-1 resize-none rounded-lg border-0 bg-base px-2.5 py-[7px] ${ANSWER_FIELD_TYPE} text-fg !outline-none ring-1 ring-edge placeholder:text-fg-3 focus:ring-2 focus:ring-accent ${TOUCH_TARGET}`}
+								className={`!min-h-0 min-w-0 flex-1 !resize-none !pe-12 ${ANSWER_FIELD_TYPE}`}
 								data-own-size=""
 								data-testid="topic-field"
 							/>}
-							<button
-								type="button"
-								// Focus stays in the field: the list holds that in place while the reply arrives.
-								onMouseDown={(event) => event.preventDefault()}
-								onClick={() => {
-									if (!pressedByTouch()) field.current?.focus({ preventScroll: true });
-									send();
-								}}
-								disabled={!ready}
-								aria-busy={sending}
-								aria-describedby={unfinished.map(countId).join(" ") || undefined}
-								className={`min-h-[38px] shrink-0 rounded-lg border px-3 text-sm-plus font-semibold transition-colors ${ready ? "border-transparent bg-accent-fill text-white hover:bg-accent-fill-hover" : "border-edge text-fg-muted"} ${TOUCH_TARGET} ${FOCUS}`} data-testid="topic-send">
-								{t("topics.reply")}
-							</button>
+							{/* Over the field, whose end padding keeps the words clear of it. */}
+							<span className={hasWordsField ? "absolute bottom-1 end-1" : "ms-auto"}>
+								<button
+									type="button"
+									// Focus stays in the field: the list holds that in place while the reply arrives.
+									onMouseDown={(event) => event.preventDefault()}
+									onClick={() => {
+										if (!pressedByTouch()) field.current?.focus({ preventScroll: true });
+										send();
+									}}
+									disabled={!ready}
+									aria-busy={sending}
+									aria-describedby={unfinished.map(countId).join(" ") || undefined}
+									aria-label={t("topics.reply")}
+									title={t("topics.reply")}
+									className={`primary flex size-8 items-center justify-center !rounded-full !p-0 ${ROUND_HIT_TARGET}`}
+									data-testid="topic-send"
+								>
+									<HarnessIcon name="send-horizontal" className={`size-4 ${HIT_ICON}`} />
+								</button>
+							</span>
 						</div>
 					)}
 					{error && <p role="alert" className="whitespace-pre-line text-danger-strong [overflow-wrap:anywhere]">{error}</p>}
