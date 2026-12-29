@@ -1,5 +1,7 @@
 # dev3 Agent's background commands belong to dev3, not to the turn
 
+> Superseded in part on 2026-12-29 by [short-background-commands-cost-no-call](../29/short-background-commands-cost-no-call.md): `background: true` waits 10 s before it answers with a handle, and ends that come close together wake an idle agent once.
+>
 > Superseded in part by [long-commands-move-to-the-background](../26/long-commands-move-to-the-background.md): a call that takes long does move by itself now, a subagent's too, and every `bash` call runs in this thread.
 >
 > Superseded in part by [update-waits-ten-minutes-for-commands](../26/update-waits-ten-minutes-for-commands.md): an automatic update waits 10 minutes, not 2, and the chats work on meanwhile.

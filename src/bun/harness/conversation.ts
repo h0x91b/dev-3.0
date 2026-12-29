@@ -89,6 +89,7 @@ import { carriedNotices, readSubagentAnswer, type SubagentNotice, subagentNotice
 import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, type SubagentMessage, subagentNotice, subagentSpend, subagentWaitsNotice } from "./subagents";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandChat, CommandDesk, type CommandDeskDeps } from "./command-desk";
+import { EndCollector } from "./end-collector";
 import { commandNotice, commandPart, commandsStartedAfter, commandState, readCommandOutput, runningNotice } from "./command-state";
 import { ToolProgress } from "./tool-progress";
 import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
@@ -794,6 +795,8 @@ export interface ConversationDeps {
 	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean }) => void;
 	/** Overrides of how background commands run, for tests. */
 	commands?: Omit<CommandDeskDeps, "now">;
+	/** How long the ends of work beside an idle agent are collected; `END_WINDOW_MS` when omitted. */
+	endWindowMs?: number;
 	/** Overrides of the subagents' own limits, for tests. */
 	subagentLimits?: Partial<SubagentDeskLimits>;
 	/** This computer's network addresses, for the long retry; its own by default. */
@@ -915,6 +918,7 @@ export class HarnessConversations {
 	private readonly heldChecks = new Map<string, () => void>();
 	private readonly subagents: SubagentDesk;
 	private readonly commands: CommandDesk;
+	private readonly ends: EndCollector;
 	/** The chats dev3 goes on with by itself later, each with a `retry-wait` in its ledger. */
 	private readonly longRetries: LongRetryClock;
 	/** The roles whose subagents wait for the user's choice, by chat. */
@@ -923,6 +927,7 @@ export class HarnessConversations {
 	constructor(private deps: ConversationDeps) {
 		this.longRetries = new LongRetryClock({ addresses: deps.networkAddresses });
 		this.subagents = new SubagentDesk({ push: (event) => this.deps.push(event), now: () => this.deps.now?.() ?? Date.now(), liveConfirmMs: () => this.liveConfirmMs, usageSink: deps.usageSink, limits: deps.subagentLimits });
+		this.ends = new EndCollector(deps.endWindowMs);
 		this.commands = new CommandDesk({ now: () => this.deps.now?.() ?? Date.now(), ...deps.commands });
 		this.desk = new QuestionDesk({ clock: deps.questionClock ?? realQuestionClock, idleSeconds: deps.userIdleSeconds });
 		// One may wait for the user to say who does its role, for as long as they like: that is no work to wait for.
@@ -2400,15 +2405,21 @@ export class HarnessConversations {
 			changed: () => this.pushSubagents(project, task),
 			confirm: (approval) => this.onSubagentConfirm(project, task, approval),
 			waits: (again) => this.onSubagentWaits(project, task, again),
-			ended: async () => {
-				await this.deliverNotices(project, task);
-				this.settleCard(project, task);
-			},
+			ended: () => this.workEnded(project, task),
 			subscription: this.subscription(task),
 			...(this.deps.imageGen && task.worktreePath ? { imageGen: this.deps.imageGen({ projectId: project.id, taskId: task.id }), worktreePath: task.worktreePath } : {}),
 			...(this.deps.terminal ? { terminal: this.deps.terminal({ projectId: project.id, taskId: task.id }) } : {}),
 			commands: this.subagentCommands(project, task),
 		};
+	}
+
+	/** Work beside the turns ended, or the card waits for it no longer: the agent hears of it, an idle one of several at once. */
+	private workEnded(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		const more = !this.turns.has(task.id) && this.commands.finite(task.id) + this.subagents.count(task.id) > 0;
+		return this.ends.ended(task.id, more, async () => {
+			await this.deliverNotices(project, task);
+			this.settleCard(project, task);
+		});
 	}
 
 	/** Whether the task goes on with no turn of its own: what runs beside it wakes the agent. */
@@ -2570,11 +2581,8 @@ export class HarnessConversations {
 			dir: this.dir(project, task.id),
 			lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)),
 			changed: () => this.pushCommands(project, task),
-			ended: async () => {
-				await this.deliverNotices(project, task);
-				this.settleCard(project, task);
-			},
-			released: () => this.settleCard(project, task),
+			ended: () => this.workEnded(project, task),
+			released: () => void this.workEnded(project, task),
 			remind: () => void this.remindOfCommands(project, task),
 			userWaits: () => userWaits(this.turns.get(task.id)),
 		};
@@ -2627,10 +2635,10 @@ export class HarnessConversations {
 		const chat = this.commandChat(project, task);
 		if (call.action === "look") return this.commands.look(chat, call);
 		const ending = entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id);
-		if (ending || (call.action !== "run" && call.action !== "start")) return this.endCall(task.id, call);
-		if (call.action === "run") return this.commands.run(chat, runId, call, !entry.running.has(call.toolCallId));
-		if (!entry.running.has(call.toolCallId)) return { ok: false, error: "not started: call bash with background: true directly, not from a script" };
-		return this.commands.start(chat, runId, call);
+		if (ending || call.action !== "run") return this.endCall(task.id, call);
+		const fromScript = !entry.running.has(call.toolCallId);
+		if (call.background && fromScript) return { ok: false, error: "not started: call bash with background: true directly, not from a script" };
+		return this.commands.run(chat, runId, call, fromScript);
 	}
 
 	/** The user's Stop of background command `commandId`, or of every one. With no turn running nobody is woken for it. */
@@ -3616,9 +3624,10 @@ export class HarnessConversations {
 			const minutes = again && Math.max(1, Math.round(((this.deps.now?.() ?? Date.now()) - asks.since) / 60_000));
 			return [{ notice, kind: "subagent-waits", part: { kind: "subagent-waits", subagentId: id, handle, label: visibleSummary(label), ...(again ? { again } : {}) }, text: () => subagentWaitsNotice(handle, label, { why: asks.why, ...(minutes ? { minutes } : {}) }) }];
 		});
-		const commands = commandState(readLedger(dir)).notices.map((command): AgentNotice => ({
+		// What still runs is said once, with the last of them.
+		const commands = commandState(readLedger(dir)).notices.map((command, i, all): AgentNotice => ({
 			notice: command.end.notice, kind: "command", quiet: command.end.quiet, part: commandPart(dir, command),
-			text: () => commandNotice(command, readCommandOutput(dir, command.id), commandState(readLedger(dir)).commands.filter((each) => !each.end)),
+			text: () => commandNotice(command, readCommandOutput(dir, command.id), i < all.length - 1 ? [] : commandState(readLedger(dir)).commands.filter((each) => !each.end)),
 		}));
 		const due = this.commands.reminder(task.id);
 		const reminders = due && !toldNotices(currentConversation(readLedger(dir))).has(due.notice)

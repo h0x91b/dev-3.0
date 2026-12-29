@@ -55,6 +55,20 @@ it("asks before the start as for any command, and starts nothing the user refuse
 	expect(out.approve).toEqual({ before: [], summary: "bash in the background: yes", atSecond: ["yes"], ran: ["yes"] });
 });
 
+it("answers a short one in its call, wakes the agent once for ends that come close together, and loses none in a restart", () => {
+	expect(out.together).toEqual({
+		quick: 4, results: 5,
+		early: { runs: 1, moves: ["started", "ended+"] },
+		windowed: { calls: 3, stored: ["one: exit code 0", "two: exit code 0", "three: exit code 0"], moves: ["started", "ended+", "started", "ended+"] },
+		atOnce: true,
+		afterRestart: { waits: 1, runs: 2, stored: ["first", "still"] },
+	});
+});
+
+it("keeps a PR notice out of a held call and its turn, and tells a collected end and the notice once each", () => {
+	expect(out.noticed).toEqual({ held: true, taken: ["", "tool,tool", "notice 1", "one: exit code 0", "notice 2"], runs: 4, stored: ["one: exit code 0"], active: ["still:running"] });
+});
+
 describe("a bash call that takes long", () => {
 	it("goes on in the background as the same command, beside its siblings, and its end comes once", () => {
 		expect(out.moves).toMatchObject({ others: 1, beside: { active: ["long:running"], stopped: [] }, started: 2, stored: ["long: exit code 7"], runs: 2, active: [] });
