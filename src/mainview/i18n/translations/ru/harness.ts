@@ -1139,7 +1139,7 @@ const harness = {
 	"harnessAccounts.effectiveAccount": "Модели с окном поменьше сжимаются раньше, чтобы осталось место для ответа: {models}.",
 	"harnessAccounts.limitsLoadFailed": "Не удалось прочитать лимиты контекста: {error}",
 	"harnessAccounts.limitsSaveFailed": "Не удалось сохранить лимиты контекста: {error}",
-	"harnessAccounts.connectProviderFor": "Подключить провайдера к аккаунту «{label}»…",
+	"harnessAccounts.connectProviderFor": "Подключить провайдера к аккаунту {label}…",
 	"harnessAccounts.signOut": "Выйти",
 	"harnessAccounts.signOutOf": "Выйти из {provider}",
 	"harnessAccounts.signOutTitle": "Выйти из {provider}?",

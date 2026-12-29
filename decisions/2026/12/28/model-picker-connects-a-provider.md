@@ -6,12 +6,13 @@ The account list is scoped to the selected model. A signed-in account with no si
 
 ## Decision
 
-`HarnessUnroutedNotes`, shared by chat and launch, keeps a button on both kinds of account, with a different name for each:
+`HarnessUnroutedNotes`, shared by chat and launch, names the action by what the account lacks:
 
 - A signed-out account offers **Sign in**.
-- A signed-in account with no sign-in for the model's provider offers **Connect a provider…**. Its note names the missing provider and both ways on: connect it, or choose a model the account offers. A known Bedrock equivalent names that model instead.
+- A signed-in account with no sign-in for the model's provider offers **Connect a provider…**. Its note names the missing provider and both ways on: connect it, or choose a model the account offers.
+- An account with a Bedrock sign-in has no button: its note names the Bedrock equivalent, or says the model isn't in its list.
 
-Both open the same provider chooser. Settings → Accounts uses the same name for it on each account, and the dialog's title repeats it.
+Both buttons open the same provider chooser. Settings → Accounts uses the same name for it on each account, and the dialog's title repeats it.
 
 ## Alternatives considered
 
