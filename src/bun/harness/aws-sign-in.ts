@@ -101,6 +101,8 @@ export class AwsSignIns {
 		const id = waiterKey(target);
 		const waiting = { target, key, accountId };
 		this.waiting.set(id, waiting);
+		// Past the time a late failure takes, the last sign-in is over too: no card may still call it good.
+		if (!this.justSignedIn(accountId) && this.signedInAt.delete(key)) this.deps.changed();
 		// A reply that went on and failed the same way must not open one window after another.
 		if (again || this.declined.has(key) || !this.deps.hasBrowser()) return;
 		const idle = await this.deps.userIdleSeconds();

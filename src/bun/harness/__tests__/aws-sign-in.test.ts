@@ -126,6 +126,11 @@ describe("signing in to AWS for chats whose session ended", () => {
 		await vi.waitFor(() => expect(state()).toEqual({ phase: "signed-in" }));
 		expect(host.state("bedrock", ended.runId, Date.now() + 1)).toBeNull();
 		expect(resumed).toEqual([]);
+		// The session ran out again hours later, with nobody there to open a page for.
+		const later = vi.spyOn(Date, "now").mockReturnValue(endedAt + 8 * 3_600_000);
+		await host.sessionEnded(live, "bedrock", true);
+		later.mockRestore();
+		expect(state()).toBeNull();
 	});
 
 	it("opens no window by itself for a chat that failed again, for nobody at the computer, or where dev3 has no browser", async () => {
