@@ -127,10 +127,11 @@ interface Options {
 	runner?: ScriptedRunner;
 	workers?: Workers;
 	/** How long a call waits for its command, and while the user's message waits. */
-	limits?: { foregroundLimitMs: number; userWaitMs: number };
+	limits?: { foregroundLimitMs?: number; userWaitMs?: number; holdMs?: number };
+	endWindowMs?: number;
 }
 
-function chat(id: string, script: Script, { ask, running, updateWaitMs, silenceMs, reminderMs, runner = new ScriptedRunner(), workers: own = workers, limits }: Options = {}) {
+function chat(id: string, script: Script, { ask, running, updateWaitMs, silenceMs, reminderMs, runner = new ScriptedRunner(), workers: own = workers, limits, endWindowMs = 0 }: Options = {}) {
 	scripts.set(id, script);
 	const task = { id, worktreePath: worktree, foreignCode: false, projectTrusted: true, accountId: "contract", accountLabel: "Contract", configId: dev3ConfigId(ask ? DEV3_MODE_ASK_CHANGES : DEV3_MODE_NEVER_ASK, model) };
 	const gate = new RestartGate();
@@ -155,7 +156,7 @@ function chat(id: string, script: Script, { ask, running, updateWaitMs, silenceM
 		liveTask: async ({ taskId }) => (taskId === id ? task : null),
 		saveMode: async (_, change) => Object.assign(task, change(task)),
 		subagentRoutes: { chat: () => fixedRoutes(async () => own.place({ chat: id })), userSpoke: () => {} },
-		commands: { runner, ...limits, ...(running ? { running } : {}), ...(updateWaitMs !== undefined ? { updateWaitMs } : {}), ...(silenceMs !== undefined ? { silenceMs } : {}), ...(reminderMs !== undefined ? { reminderMs } : {}) },
+		endWindowMs, commands: { runner, holdMs: 0, serviceHoldMs: 0, ...limits, ...(running ? { running } : {}), ...(updateWaitMs !== undefined ? { updateWaitMs } : {}), ...(silenceMs !== undefined ? { silenceMs } : {}), ...(reminderMs !== undefined ? { reminderMs } : {}) },
 	};
 	const conversations = new HarnessConversations(deps);
 	const records = () => (existsSync(dir) ? readLedger(dir) : []);
@@ -349,6 +350,73 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await it.quiet(2);
 		await settle();
 		return { long: seen.find((text) => text.startsWith("Still running")), others: seen.filter((text) => !text.startsWith("Still running")).length, beside, started: it.runner.specs.length, stored: it.stored(), runs: it.ends(), active: await it.active() };
+	},
+
+	/** Short ones end in their call, of a turn that stood still for them; ends close together wake once, none is lost when dev3 goes meanwhile. */
+	async together() {
+		let calls = 0;
+		let results: string[] = [];
+		const it = chat("together", (step, messages) => {
+			calls++;
+			if (step === 1) results = messages.filter((message) => message.role === "tool").map((message) => message.text);
+			return step === 0 ? background("quick", "one", "two", "three", "last") : { text: `have ${heard(messages).length}` };
+		}, { limits: { holdMs: 300 }, endWindowMs: 500 });
+		await it.send();
+		await until("all run", () => it.runner.running.length === 5);
+		it.runner.end("quick", { exitCode: 0 });
+		await it.quiet(1);
+		for (const command of ["one", "two", "three"]) it.runner.end(command);
+		await Bun.sleep(100);
+		const early = { runs: it.ends(), moves: it.moves() };
+		await it.quiet(2);
+		const windowed = { calls, stored: it.stored(), moves: it.moves() };
+		// Nothing else runs: nothing to wait for.
+		const since = performance.now();
+		it.runner.end("last");
+		await it.quiet(3);
+		const atOnce = performance.now() - since < 450;
+
+		const gone = chat("together-gone", (step, messages) => (step === 0 ? background("first", "still") : { text: `have ${heard(messages).length}` }), { endWindowMs: 60_000 });
+		await gone.send();
+		await gone.quiet(1);
+		gone.runner.end("first");
+		await until("its end is on record", () => gone.count("command-ended") === 1);
+		await settle();
+		const waits = gone.ends();
+		const ledger = join(gone.dir, "runs.jsonl");
+		writeFileSync(ledger, readFileSync(ledger, "utf8").replace(/("type":"command-started".*?"instance":")[^"]*/g, "$1gone"));
+		const next = new HarnessConversations({ ...gone.deps, restartGate: new RestartGate(), commands: { runner: new ScriptedRunner() } });
+		await next.recoverAtBoot(project, gone.task);
+		await next.drain(project, gone.task, { quiet: true });
+		await gone.quiet(2);
+		await settle();
+		return { quick: results.filter((text) => text.startsWith("Running in the background")).length, results: results.length, early, windowed, atOnce, afterRestart: { waits, runs: gone.ends(), stored: gone.stored().map((each) => each.split(":")[0]).sort() } };
+	},
+
+	/** A PR notice neither ends a hold nor enters its turn; in the window it takes the collected end along, and nothing is told twice. */
+	async noticed() {
+		const taken: string[] = [];
+		const seen = (messages: Message[]) => {
+			const fresh = messages.slice(messages.map((message) => message.role).lastIndexOf("assistant") + 1);
+			taken.push(fresh.flatMap(({ role, text }) => (role === "tool" ? ["tool"] : [...heard([{ role, text }]), ...(text.match(/notice \d/g) ?? [])])).join());
+		};
+		const it = chat("noticed", (step, messages) => {
+			seen(messages);
+			return step === 0 ? background("one", "still") : { text: "ok" };
+		}, { limits: { holdMs: 400 }, endWindowMs: 600 });
+		const notice = (n: number) => it.conversations.enqueue(project, it.task, `notice ${n}`, { afterTurn: { about: `pr-${n}` } });
+		await it.send();
+		await until("both are held", () => it.runner.running.length === 2);
+		notice(1);
+		await Bun.sleep(100);
+		const held = it.runner.moved.length === 0;
+		await it.quiet(2);
+		it.runner.end("one");
+		await until("its end is on record", () => it.count("command-ended") === 1);
+		notice(2);
+		await it.quiet(4);
+		await Bun.sleep(700);
+		return { held, taken, runs: it.ends(), stored: it.stored(), active: await it.active() };
 	},
 
 	/** The user's message does not wait for a long call; another agent's does. */

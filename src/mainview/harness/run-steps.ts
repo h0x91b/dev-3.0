@@ -49,7 +49,7 @@ export function callKind({ name, args, result }: Pick<CallFacts, "name" | "args"
 	if (name === "read") return "read";
 	if (name === "grep" || name === "find" || name === "ls") return "search";
 	if (name !== "bash") return "other";
-	return args.background === true || result?.background === true ? "background" : bashKind(str(args.command));
+	return (result ? result.background : args.background) === true ? "background" : bashKind(str(args.command));
 }
 
 /** The kind that names a step of several calls: what changed something first, plain reading last. */
