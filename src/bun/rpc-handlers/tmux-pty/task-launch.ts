@@ -1483,8 +1483,8 @@ async function inTaskWindows(candidates: string[], recorded: PaneSessionEntry[],
  *    unmatched, assign it (the setup pane exited, leaving the real agent).
  * 3. If no live panes remain and null-paneId entries exist, remove them too.
  * 4. If no non-parked, non-hunter entry is left, park removed entries (paneId null, keeping
- *    sessionId) so Resume continues them: all of them when no pane is left, else the main and the
- *    exited one (neither: a sole removed agent). The rest are dropped, and so are bug hunters.
+ *    sessionId) so Resume continues them: all when no pane is left, else the main, the exited one
+ *    and any that never got a pane (no main, none named: a sole one). The rest and hunters drop.
  * 5. If the task-level agent belonged to a removed pane, put the surviving main
  *    pane's agent back on the task and push the update to the renderer.
  */
@@ -1532,10 +1532,10 @@ async function reconcileSavedAgents(taskId: string, exitedPaneId: string | null)
 		const livePaneIds = new Set(await pty.listPaneIds(taskId, socket));
 		if (!exitedPaneId && !livePaneIds.size) return;
 		for (const pane of seen) {
-			const closed = exitedPaneId ? pane.paneId === exitedPaneId : !!pane.paneId && !livePaneIds.has(pane.paneId);
-			if (!closed) continue;
-			// A named exit was forgotten on entry, before the task lookup.
-			if (!exitedPaneId) forgetPaneExitState(taskId, pane.paneId!);
+			// Closed: the named pane, and any that a non-empty listing no longer shows.
+			if (!pane.paneId || (pane.paneId !== exitedPaneId && (!livePaneIds.size || livePaneIds.has(pane.paneId)))) continue;
+			// The named pane was forgotten on entry, before the task lookup.
+			if (pane.paneId !== exitedPaneId) forgetPaneExitState(taskId, pane.paneId);
 			if (!pane.sessionId) continue;
 			try { await stopOpenCodeServer(taskId, pane.sessionId); }
 			catch (error) { log.warn("Could not stop OpenCode after its tmux pane exited", { taskId: taskId.slice(0, 8), error: String(error) }); }
@@ -1583,8 +1583,8 @@ async function reconcileSavedAgents(taskId: string, exitedPaneId: string | null)
 				const kept = new Set(surviving);
 				const gone = panes.filter(p => !kept.has(p) && !p.hunter && !p.columnAgent);
 				const main = findMainPaneEntry(panes);
-				// While panes are still live, any other removed agent was closed on its own.
-				const parks = (p: (typeof panes)[number]) => !livePaneIds.size || p === main || (exitedPaneId ? p.paneId === exitedPaneId : !main && gone.length === 1);
+				// While panes are still live, any other removed agent that had a pane was closed on its own.
+				const parks = (p: (typeof panes)[number]) => !p.paneId || !livePaneIds.size || p === main || (exitedPaneId ? p.paneId === exitedPaneId : !main && gone.length === 1);
 				surviving = panes.flatMap(p => kept.has(p) ? [p] : gone.includes(p) && parks(p) ? [{ ...p, paneId: null, parked: true }] : []);
 			}
 

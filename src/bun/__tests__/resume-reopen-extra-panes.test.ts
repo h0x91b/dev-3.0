@@ -210,20 +210,17 @@ describe("reopen restores the extra agents", () => {
 
 it("Resume starts no extra without a conversation id, so two panes never open one conversation", async () => {
 	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
-	const panes = [claudeMain, agyExtra, { ...agyExtra, sessionId: null }, { ...codexExtra, sessionId: null }];
+	const cannotResume: PaneSessionEntry = { main: false, agentCmd: "my-cli", agentId: null, configId: null, sessionId: "s-custom" };
+	const panes = [claudeMain, agyExtra, { ...agyExtra, sessionId: null }, { ...codexExtra, sessionId: null }, cannotResume];
 	saved = panes;
-	// Like the real selector, which cannot choose for a Codex pane with nothing saved.
-	vi.mocked(chooseTaskCodexConversations).mockImplementation((async (_p: unknown, _t: unknown, asked: PaneSessionEntry[]) => {
-		if (asked.some((pane) => pane.agentCmd === "codex" && !pane.sessionId)) throw new Error("Cannot resume Codex: no conversation");
-		return new Map();
-	}) as never);
+	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
 	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
 
-	const outcome = await resumeTaskSession("t1", { requireSessionIds: true });
+	const outcome = await resumeTaskSession("t1", { requireSessionIds: true, refuseFresh: true });
 
 	expect(launchedSessionIds()).toEqual([S3]);
 	expect(savedPanes().map((pane) => pane.sessionId)).toEqual([S1, S3]);
-	expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { status: "resumed" }, { status: "skipped" }, { status: "skipped" }] } });
+	expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { status: "resumed" }, { status: "skipped" }, { status: "skipped" }, { status: "skipped" }] } });
 	expect(pushCliAttention).toHaveBeenCalledTimes(1);
 });
 

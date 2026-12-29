@@ -8,7 +8,7 @@ vi.mock("../rpc-handlers/tmux-pty", () => {
 	class ResumeUnavailableError extends Error {
 		constructor(readonly reason: string, message: string, readonly panes?: unknown[]) { super(message); }
 	}
-	return { ResumeUnavailableError, assertResumeAccountUsable: vi.fn(), resumeTaskSession: vi.fn(), sessionStateOrLostCodexPane: vi.fn(), taskTerminalInUse: vi.fn() };
+	return { ResumeUnavailableError, assertResumeAccountUsable: vi.fn(), forgetClosedAgentPanes: vi.fn(), resumeTaskSession: vi.fn(), sessionStateOrLostCodexPane: vi.fn(), taskTerminalInUse: vi.fn() };
 });
 import { resumeCliAgent } from "../cli-agent-resume";
 import { getTask } from "../data";

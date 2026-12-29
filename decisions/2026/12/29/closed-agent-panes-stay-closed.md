@@ -12,11 +12,11 @@ Separately, a saved extra agent with no conversation id was resumed on "the late
 
 An open pane is what counts, not a running process: an agent that crashed leaves its pane open and is still restored.
 
-When no agent pane is left, only the main entry and the pane that just exited are parked, so their conversations can be resumed; with no pane named and no main entry, a sole removed agent is parked. While other panes are still live, every other removed agent was closed on its own and is dropped.
+When no agent pane is left, only the main entry and the pane that just exited are parked, so their conversations can be resumed; with no pane named and no main entry, a sole removed agent is parked. An entry that never got a pane was not closed, so it is parked too. While other panes are still live, every other removed agent was closed on its own and is dropped.
 
 It changes nothing when the pane listing is empty or fails: a silent tmux must not detach live agents. An entry with no pane id yet is mid-launch and is left alone.
 
-A resume no longer starts an extra agent without a conversation id, with or without `--allow-agent-latest`; it drops the entry and raises a badge, as a reopen does. Such an extra no longer refuses the whole `dev3 agent resume`. The flag now concerns the main agent only.
+A resume no longer starts an extra agent with nothing to resume (no conversation id, or a CLI that cannot resume), with or without `--allow-agent-latest`; it drops the entry and raises a badge, as a reopen does. Such an extra no longer refuses the whole `dev3 agent resume`, so both that flag and the start-over refusal concern the main agent only. A restart stops a live terminal, so it still refuses.
 
 ## Risks
 

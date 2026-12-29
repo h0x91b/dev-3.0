@@ -61,7 +61,8 @@ export class CodexSelectionRefusal extends Error {
 /**
  * Choose the conversation of every Codex pane in `panes` (indices into it),
  * from one snapshot, and claim the choices on the task before anything launches.
- * Throws the refusal reason when any pane cannot be chosen safely.
+ * Throws the refusal reason when a pane being resumed cannot be chosen safely. An extra
+ * without an id is not started: nothing is chosen for it, but it counts as a possible owner.
  *
  * Only for relaunching EVERY pane passed: all are treated as not live. So it
  * refuses `automatic-recovery`, which may run beside live panes: that caller uses
@@ -91,8 +92,8 @@ export async function chooseTaskCodexConversations(
 	const selections = await selectCodexConversations({
 		intent,
 		scanWorktree: scanWorktree(project, task),
-		// Every pane here is being relaunched, so none of them is live.
-		panes: codexIndices.map((index) => ({ sessionId: panes[index].sessionId, accountId: panes[index].accountId, live: false, resumeNow: true })),
+		// None of these panes is live: each is relaunched, except an extra without an id.
+		panes: codexIndices.map((index) => ({ sessionId: panes[index].sessionId, accountId: panes[index].accountId, live: false, resumeNow: index === 0 || !!panes[index].sessionId })),
 		runBoundary: {
 			lifecycleStartedAt: task.lifecycleStartedAt,
 			worktreeBirthMs: await folderBirthMs(task.worktreePath),

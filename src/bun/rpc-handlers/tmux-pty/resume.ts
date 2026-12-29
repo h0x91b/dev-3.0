@@ -192,7 +192,7 @@ export interface ResumeTaskOptions {
 	refuseLive?: boolean;
 	/** Refuse when the main pane has no conversation id and would fall back to the harness's own latest. Extras without one are never started. */
 	requireSessionIds?: boolean;
-	/** Refuse when any pane runs a harness that cannot resume and would start over from the description. */
+	/** Refuse when the main pane runs a harness that cannot resume and would start over from the description. Such extras are never started. */
 	refuseFresh?: boolean;
 	/** Resume every Claude pane on this account instead of its saved one; null is the system login. */
 	accountId?: string | null;
@@ -904,10 +904,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	// Every Codex pane is chosen from one snapshot; a pane that cannot be chosen safely
 	// refuses the whole resume. The choice is claimed only after every other refusal below.
 	const panesBeforeChoices = [...panes];
-	// An extra without a conversation id is not started, so it must not be able to refuse the resume.
-	const choosable = panes.flatMap((pane, i) => (i === 0 || pane.sessionId ? [i] : []));
-	const chosen = await chooseTaskCodexConversations(resolvedProject, task, choosable.map((i) => panes[i]), "explicit-resume", { persist: false });
-	const codexChoices = new Map([...chosen].map(([i, choice]) => [choosable[i], choice]));
+	const codexChoices = await chooseTaskCodexConversations(resolvedProject, task, panes, "explicit-resume", { persist: false });
 	const codexHomes = new Map<number, string>();
 	for (const [index, choice] of codexChoices) {
 		panes[index] = { ...panes[index], sessionId: choice.sessionId };
@@ -962,10 +959,10 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	)) {
 		throw new ResumeUnavailableError("session-id-unknown", "Cannot restart: every agent needs its own saved, resumable conversation. Nothing was stopped.", reports);
 	}
-	if (opts.refuseFresh && targets.some((target) => target.mode === "fresh")) {
+	if (opts.refuseFresh && targets[0].mode === "fresh") {
 		throw new ResumeUnavailableError(
 			"harness-cannot-resume",
-			"A saved pane runs an agent CLI dev3 cannot resume, so it would start over from the task description. Use Resume Session or Start Fresh in the app if that is what you want.",
+			"The main agent runs an agent CLI dev3 cannot resume, so it would start over from the task description. Use Resume Session or Start Fresh in the app if that is what you want.",
 			reports,
 		);
 	}
@@ -1031,11 +1028,11 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	reports[0].status = "resumed";
 	if (mainFreshSessionId) reports[0].sessionId = mainFreshSessionId;
 	const backend = taskTerminalBackendIdentity(task);
-	// An extra without a conversation id would open the latest one, which another pane may already have open.
-	const withoutConversation = backend === "tmux" ? targets.flatMap((target, i) => (i > 0 && target.mode === "agent-latest" ? [i] : [])) : [];
+	// An extra with nothing to resume would open the latest conversation, which another pane may have open, or start over.
+	const withoutConversation = backend === "tmux" ? targets.flatMap((target, i) => (i > 0 && (target.mode === "agent-latest" || target.mode === "fresh") ? [i] : [])) : [];
 	for (const i of withoutConversation) {
-		log.warn("Extra agent not resumed: its conversation id is not known", { taskId: task.id.slice(0, 8), paneIndex: i });
-		reports[i].detail = "Its conversation id is not known, so it was not started and is no longer saved.";
+		log.warn("Extra agent not resumed: it has no conversation to resume", { taskId: task.id.slice(0, 8), paneIndex: i });
+		reports[i].detail = "It has no conversation to resume, so it was not started and is no longer saved.";
 	}
 	// A replaced terminal stored the target ids, so the entries to drop are matched on those.
 	if (withoutConversation.length) await dropExtraPanes(project, task, task.sessionState?.panes ?? panes, withoutConversation);

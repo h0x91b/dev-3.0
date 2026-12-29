@@ -188,7 +188,7 @@ describe("a refused resume changes nothing saved", () => {
 	it("leaves a mixed Claude/Codex task's saved panes byte-identical when the Claude history cannot be read", async () => {
 		const chosenId = "00000000-0000-4000-8000-0000c0de1083";
 		const real = await vi.importActual<typeof import("../codex-task-selection")>("../codex-task-selection");
-		const task = arrange({ sessionState: { panes: [mainPane, extraPane] } });
+		const task = arrange({ sessionState: { panes: [mainPane, { ...extraPane, sessionId: null }] } });
 		// The row on disk is not the in-memory task object the resume rewrites.
 		let persisted: Task = structuredClone(task);
 		// The in-memory board the real claim writes to, like the tasks file.

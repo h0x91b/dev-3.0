@@ -91,5 +91,15 @@ describe("chooseTaskCodexConversations", () => {
 		await expect(chooseTaskCodexConversations(project, t, snapshot, "explicit-resume", { persist: true })).rejects.toThrow(/changed while/);
 		expect(store.get("t1")!.sessionState!.panes[0].sessionId).toBe(OTHER);
 	});
+
+	it("chooses nothing for an extra without a saved id, yet counts it as a possible owner", async () => {
+		conversation(join(home, ".codex"), ID);
+		const bound = [codexPane({ sessionId: ID }), codexPane()];
+		const choices = await chooseTaskCodexConversations(project, task(bound), bound, "explicit-resume", { persist: false });
+		expect([...choices.keys()]).toEqual([0]);
+
+		const unbound = [codexPane(), codexPane()];
+		await expect(chooseTaskCodexConversations(project, task(unbound), unbound, "explicit-resume", { persist: false })).rejects.toThrow(/more than one pane/);
+	});
 });
 
