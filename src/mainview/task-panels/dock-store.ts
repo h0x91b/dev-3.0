@@ -183,6 +183,16 @@ export function bringTaskPanelForward(taskId: string, panelId: string): boolean 
 	return true;
 }
 
+/** Opens a panel's tab without the user asking, behind the one on screen, whatever they picked last. */
+export function openTaskPanelBehind(taskId: string, panelId: string): void {
+	const dock = getTaskDock(taskId);
+	if (dock.open.includes(panelId)) return;
+	// The stored front can be the pinned panel, which has its own column; the new tab must not win over the one on screen.
+	const pinned = getTaskDockPinnedSeat(taskId)?.panelId;
+	const active = resolveActiveTab(taskId, dockedPanelIds(dock).filter((id) => id !== pinned), dock.active);
+	setDock(taskId, { ...dock, open: [...dock.open, panelId], active: active ?? panelId });
+}
+
 /** Takes a panel out of the front: the tab it covered comes back, else the user's last pick, else the first one open. */
 export function sendTaskPanelBack(taskId: string, panelId: string): void {
 	const dock = getTaskDock(taskId);
