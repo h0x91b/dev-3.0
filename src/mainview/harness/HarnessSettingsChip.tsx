@@ -464,6 +464,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 							empty={t((scope ? visibleLists[0]?.status === "failed" : modelsFailed) ? "harness.modelsFailed" : visibleLists.some((list) => list.account.signedIn && list.status === "loading") ? "harness.modelsLoading" : "harness.noModels")}
 						>
 							<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(visibleLists, null)} />
+							{scopedAccount && <button type="button" className={`!text-xs !text-accent ${POPOVER_TOUCH_TARGET}`} onClick={() => signIn.open(scopedAccount)} data-testid="harness-connect-provider">{t("harnessAccounts.connectProvider")}</button>}
 						</HarnessModelList></>,
 					)
 				) : (

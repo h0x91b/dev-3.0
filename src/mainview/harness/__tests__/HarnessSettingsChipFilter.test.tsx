@@ -12,6 +12,8 @@ const list = (id: string, ...regions: string[]): AccountModelList => ({
 	status: regions.length ? "ready" : "failed",
 	models: regions.length ? regions.map(model) : null,
 });
+const openSignIn = vi.hoisted(() => vi.fn());
+vi.mock("../use-harness-sign-in", () => ({ useHarnessSignIn: () => ({ open: openSignIn, modal: null }) }));
 afterEach(cleanup);
 
 async function open(first = list("Paris", "eu"), chosen: ReturnType<typeof model> | null = model("eu")) {
@@ -87,4 +89,12 @@ it("does not pin a chat on the account default when its own model is clicked und
 	await user.click(screen.getByRole("button", { name: /Paris/ }));
 	await user.click(screen.getByRole("option", { selected: true }));
 	expect(saved).toEqual([]);
+});
+
+it("connects a provider to the account whose models are listed, not to the chat's own", async () => {
+	const { user, filter } = await open();
+	await filter();
+	await user.click(screen.getByRole("button", { name: /Other/ }));
+	await user.click(screen.getByTestId("harness-connect-provider"));
+	expect(openSignIn).toHaveBeenCalledWith(expect.objectContaining({ id: "Other" }));
 });

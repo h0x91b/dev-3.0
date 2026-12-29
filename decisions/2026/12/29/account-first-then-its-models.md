@@ -1,6 +1,6 @@
 # dev3 Agent picks the account first, then one of its models
 
-Supersedes `decisions/2026/12/23/chat-model-first-picker.md` and the picker part of `decisions/2026/12/23/dev3-auto-account-by-usage.md` on the order of the two picks. Extends `decisions/2026/12/28/chat-model-sign-in-filter.md`.
+Supersedes `decisions/2026/12/23/chat-model-first-picker.md` and the picker part of `decisions/2026/12/23/dev3-auto-account-by-usage.md` on the order of the two picks. Extends `decisions/2026/12/28/chat-model-sign-in-filter.md` and moves the button of `decisions/2026/12/28/model-picker-connects-a-provider.md`.
 
 ## Context
 
@@ -13,7 +13,7 @@ The picker was model first because people had to guess which account had a model
 - **All accounts** answers the guessing problem: one more entry in the account list, with every model. The pick is final when one account can run it; dev3 asks when several can, or while a list is still loading. In the launch window it opens the Model list and is never stored: closing the list changes nothing.
 - **Auto** stays an entry of the launch window's account list. It lists the models a subscription can run.
 - A newly picked account in the launch window keeps the model if it has it (a Bedrock account under its own name for it), else takes the account's default, and its Model list opens on that model at once, the same for every account pick: a changed model is seen, and closing the list keeps it. With no default the user picks. In the chat nothing is saved until a model is picked.
-- Accounts that lack a model are not listed with a reason any more: under one account the question does not come up.
+- Accounts that lack a model are not listed with a reason any more: under one account the question does not come up. **Connect a provider…** stays, under the models of the account it adds to, in both pickers.
 
 ## Risks
 

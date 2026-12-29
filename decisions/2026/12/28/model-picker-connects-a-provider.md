@@ -1,5 +1,7 @@
 # The model picker offers to connect a provider, not to sign in again
 
+> **Superseded in part on 2026-12-29** by [account-first-then-its-models](../29/account-first-then-its-models.md): the button now stands under the models of the account it adds to; the notes about accounts that lack a model are gone.
+
 ## Context
 
 The account list is scoped to the selected model. A signed-in account with no sign-in for that model's provider showed a button named Add sign-in, which read as if the existing sign-in were missing or broken. Signing in to the same provider again did not make the account serve the model.
