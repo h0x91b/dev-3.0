@@ -1648,7 +1648,7 @@ footer {
     <p class="dl-other">All systems:
       <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-macos-arm64-dev-3.0.dmg">Mac (Apple&nbsp;Silicon)</a> &middot;
       <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-macos-x64-dev-3.0.dmg">Mac (Intel)</a> &middot;
-      <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip">Windows</a> &middot;
+      <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/dev3-setup.exe">Windows</a> &middot;
       <a href="#install-linux">Linux</a>
     </p>
   </div>
@@ -2377,13 +2377,14 @@ dev3 remote</code>
         <p class="install-card-note" style="margin-bottom:12px">
           <strong style="color:var(--text-2)">Windows support is brand new and may still be rough.</strong>
           x64 only. Download
-          <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip">stable-win-x64-dev-3.0.zip</a>
-          (<span data-release-size="stable-win-x64-dev-3.0.zip">229&nbsp;MB</span>), extract it, run <code style="font-family:var(--font-mono);font-size:0.95em">bin\launcher.exe</code>.
+          <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/dev3-setup.exe">dev3-setup.exe</a>
+          (<span data-release-size="dev3-setup.exe">179&nbsp;MB</span>) and run it. Later you find dev3 in Start.
+          No installation wanted? Take <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip">the zip</a>.
         </p>
         <p class="install-card-note">
-          It is attached to every release, and unsigned at this time, so the first launch needs
+          Both are attached to every release, and unsigned at this time, so the first launch needs
           two clicks past a SmartScreen warning.
-          Full steps: <a href="https://github.com/h0x91b/dev-3.0/blob/main/docs/install.md#windows--zip-download" target="_blank" rel="noopener">install guide</a>.
+          Full steps: <a href="https://github.com/h0x91b/dev-3.0/blob/main/docs/install.md#windows" target="_blank" rel="noopener">install guide</a>.
         </p>
       </div>
     </div>
@@ -2893,7 +2894,7 @@ dev3 remote</code>
   const next = {
     // A browser cannot tell the two kinds of Mac apart, so both are offered.
     mac: 'Not sure which Mac? Open the Apple menu, then About This Mac: “Chip: Apple M…” means Apple Silicon. Next: open the file, drag dev-3.0 to Applications and start it.',
-    windows: 'Next: extract the zip and run bin\\launcher.exe. Windows warns about an unknown publisher: choose More info, then Run anyway.',
+    windows: 'Next: open the file. Windows warns about an unknown publisher: choose More info, Run anyway, then Install.',
     linux: 'Next: run the commands in a terminal and open the link they print.',
     handheld: 'dev-3.0 installs on a computer: Mac, Windows or Linux.',
   };
@@ -2927,7 +2928,7 @@ dev3 remote</code>
       toFile(intel, 'Download for Mac', files + 'stable-macos-x64-dev-3.0.dmg', 'Intel');
       main.after(intel);
     } else if (system === 'windows') {
-      toFile(main, 'Download for Windows', files + 'stable-win-x64-dev-3.0.zip');
+      toFile(main, 'Download for Windows', files + 'dev3-setup.exe');
     } else if (system === 'linux') {
       toFile(main, 'Install on Linux', '#install-linux');
     } else {

@@ -61,15 +61,15 @@ For a desktop GUI on Linux instead of the browser UI: `dev3 gui` (lazily downloa
 
 ## 2c. Windows (x64)
 
-Tell the user this up front: **Windows support is brand new and may still be rough.** There is no installer and no package manager — one zip, attached to every tagged release, that the user extracts and runs. It is unsigned at this time (that may change in the future), so the first launch goes through a Microsoft Defender SmartScreen warning that the user has to click past (expand the details, then choose to run it anyway). Do not tell the user the app will keep itself up to date — automatic updating is not proven on Windows, and the first observed attempt hung. Ask before downloading.
+Tell the user this up front: **Windows support is brand new and may still be rough.** There is no package manager — one installer, attached to every tagged release. It needs no administrator rights. It is unsigned at this time (that may change in the future), so the first launch goes through a Microsoft Defender SmartScreen warning that the user has to click past (expand the details, then choose to run it anyway). Do not tell the user the app will keep itself up to date — automatic updating is not proven on Windows, and the first observed attempt hung. Ask before downloading.
 
 ```powershell
-$zip = "$env:TEMP\dev-3.0.zip"
-Invoke-WebRequest -Uri "https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip" -OutFile $zip
-Expand-Archive -Path $zip -DestinationPath "$env:LOCALAPPDATA\dev-3.0" -Force
+$setup = "$env:TEMP\dev3-setup.exe"
+Invoke-WebRequest -Uri "https://github.com/h0x91b/dev-3.0/releases/latest/download/dev3-setup.exe" -OutFile $setup
+Start-Process $setup
 ```
 
-The release page shows the current download size. Then the user launches `bin\launcher.exe` from the extracted folder themselves. `git` must be on `PATH`; there is no tmux and no WSL involved — task terminals use the native backend over PowerShell. The `dev3` CLI ships inside the bundle at `Resources\app\cli\dev3.exe`; there is no standalone Windows CLI tarball, so `dev3 --version` will not work from a bare shell unless the user points at that path.
+The release page shows the current download size. The user presses **Install**, and dev3 opens. Later it is in Start as `dev3`. `git` must be on `PATH`; there is no tmux and no WSL involved — task terminals use the native backend over PowerShell. The `dev3` CLI ships inside the app at `%LOCALAPPDATA%\dev3.electrobun.dev\stable\app\Resources\app\cli\dev3.exe`; there is no standalone Windows CLI tarball, so `dev3 --version` will not work from a bare shell unless the user points at that path.
 
 ## 3. Verify
 

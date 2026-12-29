@@ -7,11 +7,11 @@
 AI access is not included: dev-3.0 runs a coding agent the user already has, signed in to their own account. Options without a plan: https://dev3.h0x91b.com/pricing/#no-ai-plan
 
 - [Agent install instructions](https://dev3.h0x91b.com/ai-install.txt): a self-contained brief an AI coding agent can follow to install dev-3.0 on the user's machine
-- [Latest release](https://github.com/h0x91b/dev-3.0/releases/latest): DMG for macOS (Apple Silicon & Intel), a zip for Windows x64, CLI tarballs for macOS and Linux.
+- [Latest release](https://github.com/h0x91b/dev-3.0/releases/latest): DMG for macOS (Apple Silicon & Intel), an installer and a zip for Windows x64, CLI tarballs for macOS and Linux.
 - macOS: `brew tap h0x91b/dev3 && brew trust h0x91b/dev3 && brew install --cask dev3`
 - Linux (x64 and arm64): `brew tap h0x91b/dev3 && brew trust h0x91b/dev3 && brew install h0x91b/dev3/dev3`, then `dev3 gui` for the desktop app or `dev3 remote` for the UI in a browser
 - `brew trust` is required on Homebrew 6.0+; older versions do not have the command, so skip it there
-- Windows x64: download and extract [`stable-win-x64-dev-3.0.zip`](https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip), then run `bin\launcher.exe`
+- Windows x64: download and run [`dev3-setup.exe`](https://github.com/h0x91b/dev-3.0/releases/latest/download/dev3-setup.exe)
 
 ## Docs
 
