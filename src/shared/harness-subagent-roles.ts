@@ -169,7 +169,7 @@ export type AccountAsk = RouteProblem | ({ code: "key"; session?: true } & Probl
 
 /** Subagents that wait for the user: for a model that reads images, for an account, or for who replaces a failed one. */
 export interface SubagentSetupItem {
-	/** `role:vision`, `account:<provider>`, `session:<provider>:<account id>:<why>`, or `attempt:<failed subagent id>`. */
+	/** `role:vision`, `account:<provider>`, `session:<provider>:<account id>:<why>`, or `attempt:<failed subagent id>`. A second open question on the same ends in `:<subagent id>`. */
 	key: string;
 	role: HarnessSubagentRole;
 	/** A replacement for one of the user's own subagents. */
