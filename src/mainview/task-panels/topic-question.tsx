@@ -12,8 +12,8 @@ import { TOUCH_TARGET } from "../harness/touch-target";
 import { useT } from "../i18n";
 
 export const QUOTE = "whitespace-pre-wrap border-s-[3px] border-role-agent py-1 ps-3 font-mono text-chat [overflow-wrap:anywhere]";
-/** A row of the kit around an answer field: 40 px at one line, 44 px on touch, the same for a question and the reply. */
-export const ANSWER_ROW = "dev3-ui flex sm:[@media(pointer:fine)]:[&_textarea]:!py-[7px]";
+/** A row of the kit around an answer field, the same for a question and the reply: one line is never lower than Send with its margins, at any zoom or text size. */
+export const ANSWER_ROW = "dev3-ui flex [&_textarea]:!min-h-[max(2.5rem,44px)] sm:[@media(pointer:fine)]:[&_textarea]:!min-h-10 sm:[@media(pointer:fine)]:[&_textarea]:!py-[0.4375rem]";
 // Drawn here: with no color-scheme set, a native control is a white box in the dark theme.
 const CONTROL = "size-4 shrink-0 appearance-none border border-fg-3 bg-transparent transition-colors";
 const RADIO = `${CONTROL} rounded-full checked:border-[5px] checked:border-accent`;

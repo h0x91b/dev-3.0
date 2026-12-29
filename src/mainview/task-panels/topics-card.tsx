@@ -512,12 +512,12 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 								onKeyDown={onKeyDown}
 								aria-label={t("topics.replyLabel", { name: label })}
 								placeholder={t(open.some((question) => question.options.length > 0 || question.items?.some((item) => item.options.length > 0)) ? "topics.ownWords" : "topics.replyPlaceholder")}
-								className={`!min-h-0 min-w-0 flex-1 !resize-none !pe-12 ${ANSWER_FIELD_TYPE}`}
+								className={`!max-h-[200px] min-w-0 flex-1 !resize-none !pe-[max(3rem,48px)] ${ANSWER_FIELD_TYPE} [&::-webkit-scrollbar-track]:mb-[max(2.5rem,44px)]`}
 								data-own-size=""
 								data-testid="topic-field"
 							/>}
-							{/* Over the field, whose end padding keeps the words clear of it. */}
-							<span className={hasWordsField ? "absolute bottom-1 end-1" : "ms-auto"}>
+							{/* Over the field, whose end padding keeps the words clear of it; on touch the button is in px, and so are both. */}
+							<span className={hasWordsField ? "absolute bottom-[max(0.25rem,4px)] end-[max(0.25rem,4px)]" : "ms-auto"}>
 								<button
 									type="button"
 									// Focus stays in the field: the list holds that in place while the reply arrives.
