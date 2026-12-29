@@ -14,6 +14,8 @@ beforeEach(() => {
 	});
 });
 afterEach(() => {
+	document.getSelection()?.removeAllRanges();
+	document.body.replaceChildren();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
@@ -25,6 +27,8 @@ function chat() {
 	const edge = document.createElement("div");
 	edge.setAttribute("data-page-edge", "older");
 	scroller.append(edge, stream);
+	// A selection needs rows that are in the document.
+	document.body.append(scroller);
 	const px = (value: string) => Number.parseFloat(value) || 0;
 	const room = () => px(edge.style.height) + px(edge.style.marginBlockStart);
 	let top = 0;
@@ -55,16 +59,17 @@ function chat() {
 	const newerEdge = document.createElement("div");
 	newerEdge.setAttribute("data-page-edge", "newer");
 	const extent = (from: number, newer: number): ChatExtent => ({ held: 140 - from, hasOlder: from > 0, hasNewer: newer > 0, older: from, newer });
-	const hook = renderHook(({ from, newer, live }) => {
-		const scroll = useTranscriptScroll({ messages: from, newest: "m139", live, tools: null, ended: null, textScale: 1, extent: extent(from, newer), onMove: () => {} });
+	const hook = renderHook(({ from, to, newer, live }) => {
+		const scroll = useTranscriptScroll({ messages: `${from}:${to}`, newest: "m139", live, tools: null, ended: null, textScale: 1, extent: extent(from, newer), onMove: () => {} });
 		if (!scroll.scrollRef.current) {
 			(scroll.scrollRef as { current: HTMLDivElement | null }).current = scroller;
 			(scroll.floorRef as { current: HTMLDivElement | null }).current = floor;
 			scroll.contentRef(stream);
 		}
 		return scroll;
-	}, { initialProps: { from: 100, newer: 0, live: 0 } });
+	}, { initialProps: { from: 100, to: 140, newer: 0, live: 0 } });
 	written.length = 0;
+	const row = (id: string) => stream.querySelector(`[data-entry-id="${id}"]`)!;
 	return {
 		written,
 		room,
@@ -74,27 +79,45 @@ function chat() {
 		}),
 		page: (from: number) => {
 			draw(from, 140);
-			hook.rerender({ from, newer: 0, live: 0 });
+			hook.rerender({ from, to: 140, newer: 0, live: 0 });
 		},
 		/** Rows at the newest end were let go, or are all back. */
 		newer: (count: number) => {
 			if (count > 0) scroller.append(newerEdge);
 			else newerEdge.remove();
-			hook.rerender({ from: 100, newer: count, live: 0 });
+			hook.rerender({ from: 100, to: 140, newer: count, live: 0 });
 		},
-		text: (from: number) => hook.rerender({ from, newer: 0, live: 1 }),
+		text: (from: number) => hook.rerender({ from, to: 140, newer: 0, live: 1 }),
+		/** New rows land at the newest end. */
+		grow: (to: number) => {
+			draw(100, to);
+			hook.rerender({ from: 100, to, newer: 0, live: 0 });
+		},
+		select: (id: string | null) => act(() => {
+			const selection = document.getSelection()!;
+			selection.removeAllRanges();
+			if (!id) return;
+			const range = document.createRange();
+			range.selectNodeContents(row(id));
+			selection.addRange(range);
+		}),
+		hold: () => act(() => hook.result.current.hold()),
+		release: () => act(() => hook.result.current.release()),
+		centre: (id: string) => act(() => hook.result.current.centre(row(id))),
+		following: () => hook.result.current.isFollowing(),
 		rest: () => act(() => hook.result.current.rest(false)),
 		wheel: (deltaY: number) => act(() => hook.result.current.onWheel({ deltaY } as never)),
 		left: () => scroller.scrollHeight - top - VIEW,
 		latest: () => act(() => hook.result.current.jumpToLatest()),
 		floor: () => px(floor.style.height),
-		line: (id: string) => stream.querySelector(`[data-entry-id="${id}"]`)!.getBoundingClientRect().top,
+		line: (id: string) => row(id).getBoundingClientRect().top,
 	};
 }
 
 describe("useTranscriptScroll", () => {
 	it("keeps the reader's line without writing the position while the view moves, and tops the room up at rest", () => {
 		const view = chat();
+		view.wheel(-1000);
 		view.flick(-1000);
 		const before = view.line("m128");
 		const room = view.room();
@@ -128,6 +151,7 @@ describe("useTranscriptScroll", () => {
 
 	it("leaves no empty room below the newest message once the view is back at it", () => {
 		const view = chat();
+		view.wheel(-1000);
 		view.flick(-1000);
 		view.newer(500);
 		act(() => void vi.advanceTimersByTime(2_000));
@@ -135,6 +159,63 @@ describe("useTranscriptScroll", () => {
 		view.newer(0);
 		view.latest();
 		expect(view.floor()).toBe(view.room() + 40 * ROW);
+	});
+
+	it("keeps following through a jump back nobody asked for, and lets go on a wheel up", () => {
+		const view = chat();
+		view.flick(-140);
+		expect(view.left()).toBe(0);
+		expect(view.following()).toBe(true);
+		view.wheel(-30);
+		view.flick(-30);
+		expect(view.left()).toBe(30);
+		expect(view.following()).toBe(false);
+	});
+
+	it("counts the end as it was before new text landed as the end", () => {
+		const view = chat();
+		view.wheel(-300);
+		view.flick(-300);
+		view.wheel(200);
+		view.flick(200);
+		view.grow(141);
+		view.wheel(104);
+		view.flick(104);
+		// The wheel up a moment ago still holds the write back.
+		act(() => void vi.advanceTimersByTime(200));
+		expect(view.left()).toBe(0);
+		expect(view.following()).toBe(true);
+	});
+
+	it("stays put while text is selected, and follows again once it is not", () => {
+		const view = chat();
+		view.select("m139");
+		view.grow(141);
+		expect(view.left()).toBe(ROW);
+		view.select(null);
+		expect(view.left()).toBe(0);
+		expect(view.following()).toBe(true);
+	});
+
+	it("stays held by a discussion after the selection it started from is cleared, until release", () => {
+		const view = chat();
+		view.select("m139");
+		view.hold();
+		view.select(null);
+		view.grow(141);
+		expect(view.left()).toBe(ROW);
+		view.release();
+		expect(view.left()).toBe(0);
+		expect(view.following()).toBe(true);
+	});
+
+	it("follows on one more scroll down at the stop, where no scroll event comes", () => {
+		const view = chat();
+		view.centre("m139");
+		expect(view.left()).toBe(0);
+		expect(view.following()).toBe(false);
+		view.wheel(30);
+		expect(view.following()).toBe(true);
 	});
 
 	it("tops the room up only when it runs low or is far off, and takes it away at the chat's start", () => {

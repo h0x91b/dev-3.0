@@ -6,6 +6,7 @@ import type { TaskApproval } from "../../shared/task-approvals";
 import type { TaskPriority } from "../../shared/types";
 import PriorityBadge from "../components/PriorityBadge";
 import { TOUCH_TARGET } from "./touch-target";
+import { leaveBottom } from "./transcript-scroll";
 import { useSteadyOrder } from "./useSteadyOrder";
 
 /** One decision the agent waits on: a parked batch (`approval`), who does its subagents' work (`subagents`), who pays (`payment`) or a question (`question:<id>`). */
@@ -82,6 +83,7 @@ export function showDecision(taskId: string, key: string | null = null): boolean
 /** Focuses the card itself, never one of its actions: a stray Space or Enter must not run a gated call or pick an answer. */
 export function focusDecisionCard(card: HTMLElement): void {
 	const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	leaveBottom(card);
 	card.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
 	focusCard(card);
 }
