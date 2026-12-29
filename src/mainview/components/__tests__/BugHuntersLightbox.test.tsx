@@ -101,6 +101,20 @@ describe("BugHuntersLightbox", () => {
 		expect(onClose).toHaveBeenCalled();
 	});
 
+	it("leaves Enter to the focused button, so Cancel cancels instead of launching", async () => {
+		const onClose = vi.fn();
+		render(
+			<I18nProvider>
+				<BugHuntersLightbox task={task} project={project} onClose={onClose} />
+			</I18nProvider>,
+		);
+		await screen.findByRole("button", { name: /Launch 3 hunters/ });
+		screen.getByRole("button", { name: "Cancel" }).focus();
+		await userEvent.keyboard("{Enter}");
+		expect(onClose).toHaveBeenCalledOnce();
+		expect(api.request.spawnBugHuntersInTask).not.toHaveBeenCalled();
+	});
+
 	it("does not launch on an Enter a control already handled, and does on a plain one", async () => {
 		vi.mocked(api.request.spawnBugHuntersInTask).mockResolvedValue({ spawned: 3 });
 		render(

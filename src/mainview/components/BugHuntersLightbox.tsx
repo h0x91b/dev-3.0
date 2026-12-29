@@ -74,8 +74,10 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 				// A control already handled it (a Select picking a row that opens a dialog),
 				// or a dialog opened over this one (Connect a provider) owns the key.
 				if (e.defaultPrevented || !isTopmostTrap(null)) return;
-				const tag = (document.activeElement as HTMLElement | null)?.tagName;
-				if (tag === "INPUT" || tag === "TEXTAREA") return;
+				// A focused control keeps its own Enter: Cancel must cancel, and the pickers must open.
+				const el = document.activeElement as HTMLElement | null;
+				const tag = el?.tagName;
+				if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON" || tag === "SELECT" || tag === "A" || el?.isContentEditable) return;
 				if (!launching && globalSettings) handleLaunch();
 			}
 		}
