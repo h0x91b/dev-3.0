@@ -2,6 +2,7 @@
  * The conversation view's RPC (H2b): a harness task's transcript, composer and turns. Every
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
+import { currentPrStatuses } from "../waited-pr-statuses";
 import type { UnsentSend } from "../../shared/unsent-text";
 import { takingUnsentText } from "../unsent-text-service";
 import { withdrawCompletionRequest } from "../agent-requests";
@@ -319,6 +320,10 @@ const defaultDeps: ConversationDeps = {
 		const id = harnessChatId(task.id);
 		if (id && chatOf(task, id).handoff?.state === "preparing") return null;
 		return harnessTaskTakesMessages(task) ? task : null;
+	},
+	currentNotices: async (ids, waited) => {
+		const { task } = await loadHarnessTask(ids);
+		return currentPrStatuses(task, { chatId: harnessChatId(task.id) }, waited);
 	},
 	replied: (ids, text) => keepFinishedReply(ids, text, tellTask),
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),

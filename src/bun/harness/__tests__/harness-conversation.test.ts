@@ -1343,8 +1343,8 @@ describe("whoever wrote it, what is filed steers the running turn", () => {
 		expect(steered).toHaveLength(4);
 	});
 
-	it("except dev3's own notices: they go after the turn with what Tab queued, a newer one in place of an older, also past a restart", async () => {
-		const { conversations } = service();
+	it("except dev3's own notices: they go after the turn with what Tab queued, a newer one in place of an older, as they read by then, also past a restart", async () => {
+		const { conversations } = service({ currentNotices: async (_ids, waited) => waited.map(({ text }) => text.replace("PR 8 merged", "PR 8 merged, now")) });
 		await conversations.send(project, task, "work");
 		conversations.enqueue(project, task, "PR 7 is red", { afterTurn: { about: "pr:7" } });
 		conversations.queue(project, task, "tab");
@@ -1359,7 +1359,7 @@ describe("whoever wrote it, what is filed steers the running turn", () => {
 		release();
 		await ended(1);
 		await vi.waitFor(() => expect(requests).toHaveLength(2));
-		expect(requests[1].prompt).toBe("tab\n\nPR 8 merged\n\nPR 7 merged\n\nmy send later");
+		expect(requests[1].prompt).toBe("tab\n\nPR 8 merged, now\n\nPR 7 merged\n\nmy send later");
 		release();
 		await ended(2);
 		expect(requests).toHaveLength(2);

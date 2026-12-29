@@ -298,6 +298,19 @@ function watchesLeft(remaining: readonly PrWatchRequest[], otherWatched: readonl
 	return parts.join(" ");
 }
 
+const WATCH_LINE_END = " Act per your task rules.";
+
+/** PR status messages that go out together: only the last one says what is still watched, as given here. */
+export function withOneWatchLine(texts: readonly string[], left: { remaining: readonly PrWatchRequest[]; otherWatched: readonly number[]; unwatched: readonly number[] }): string[] {
+	return texts.map((text, index) => {
+		const lines = text.split("\n");
+		const at = lines.map((line) => line.endsWith(WATCH_LINE_END)).lastIndexOf(true);
+		if (at < 0) return text;
+		lines.splice(at, 1, ...(index === texts.length - 1 ? [`${watchesLeft(left.remaining, left.otherWatched, left.unwatched)}${WATCH_LINE_END}`] : []));
+		return lines.join("\n");
+	});
+}
+
 /**
  * The message dev3 itself types into an agent's pane when a `dev3 pr watch`
  * subscription fires. Not a task talking, so no `<reply-with>`.
@@ -330,7 +343,7 @@ export function wrapPrStatusMessage(input: {
 	const nextStep = prNextStepSentence(input.notices, input.remaining, flag);
 	if (nextStep) lines.push(nextStep);
 	lines.push(
-		`${watchesLeft(input.remaining, input.otherWatched ?? [], input.unwatched ?? [])} Act per your task rules.`,
+		`${watchesLeft(input.remaining, input.otherWatched ?? [], input.unwatched ?? [])}${WATCH_LINE_END}`,
 		"</dev3-pr-status>",
 	);
 	return lines.join("\n");

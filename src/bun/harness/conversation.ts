@@ -734,6 +734,8 @@ export interface ConversationDeps {
 	reconcile: (ids: TaskIds) => Promise<void>;
 	/** The task as it is now when it takes queued messages; null when it does not (To Do, finished, hibernated, torn down). */
 	liveTask: (ids: TaskIds) => Promise<ConversationTask | null>;
+	/** The texts of these notices as they should go now, in the same order (`waited-pr-statuses.ts`). */
+	currentNotices?: (ids: TaskIds, waited: readonly InboxMessage[]) => Promise<string[]>;
 	/** Refresh the chat's policy after taking its run lock, including when the send started from a stale snapshot. */
 	reloadTask?: (ids: TaskIds) => Promise<ConversationTask>;
 	/** A reply ended whole: its text, and what it answered in a discussion. Never called for one cut short. */
@@ -2089,6 +2091,7 @@ export class HarnessConversations {
 			}
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
 			if ((options.quiet || options.respectHold) && held && !this.sentWaits(project, task, ledger)) return;
+			if (this.ordered(project, task).some((message) => message.about)) await this.refreshNotices(project, task);
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
 			const live = await this.deps.liveTask(ids).catch(() => null);
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
@@ -2152,6 +2155,18 @@ export class HarnessConversations {
 			}
 		}
 		if (round >= DRAIN_ROUNDS) log.warn("A harness inbox drain stopped at its round cap; what waits goes out on the next enqueue, turn end or boot", { taskId: task.id.slice(0, 8) });
+	}
+
+	/** What dev3 filed for after the turn is brought up to date just before it goes. As it was filed, when that fails. */
+	private async refreshNotices(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		const notices = this.ordered(project, task).filter((message) => message.about);
+		const texts = notices.length ? await this.deps.currentNotices?.({ projectId: project.id, taskId: task.id }, notices).catch(() => null) : null;
+		if (!texts) return;
+		const waiting = new Set(this.ordered(project, task).map((message) => message.id));
+		notices.forEach((message, index) => {
+			const text = texts[index];
+			if (text && text !== message.text && waiting.has(message.id)) rewriteInboxMessage(this.dir(project, task.id), { ...message, text });
+		});
 	}
 
 	/** A queued message past the model's window even alone: dropped so the queue behind it moves, and the card says why. */

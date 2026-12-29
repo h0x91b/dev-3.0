@@ -20,6 +20,7 @@ vi.mock("../reply-reminders", () => ({ settleResolvedReminders: vi.fn() }));
 vi.mock("../pr-watch-runner", () => ({ holdMergeOffer: vi.fn() }));
 vi.mock("../scheduled-message-scheduler", () => ({ deliverReleasedNotices: vi.fn(), releaseDueAfterTurn: vi.fn() }));
 
+import { wrapPrStatusMessage } from "../../shared/agent-message-envelope";
 import type { Task } from "../../shared/types";
 import { rememberTurn, resetExtraAgentExitStateForTests } from "../extra-agent-exit-state";
 import { deliverReleasedNotices } from "../scheduled-message-scheduler";
@@ -72,6 +73,20 @@ describe("notices that wait for a terminal agent's turn to end", () => {
 		expect(waiting()).toEqual([]);
 		await releaseTurnEndNotices();
 		expect(handedOver()).toHaveLength(1);
+	});
+
+	it("say once, at the end and as it is now, what is still watched", async () => {
+		const status = (prNumber: number, otherWatched: number[]) => wrapPrStatusMessage({ prNumber, url: `https://github.com/a/b/pull/${prNumber}`, notices: [{ kind: "merged" }], remaining: [], otherWatched, completion: "pinned" });
+		event({ type: "task_started" });
+		pr("a", status(7, [8, 9]), "pr:7");
+		pr("b", status(8, [9]), "pr:8");
+		// The agent began to watch one more PR in the turn; #8 is not off the task yet.
+		env.task = { ...task(), prWatches: [8, 9, 10].map((prNumber) => ({ id: `w${prNumber}`, until: "merged", prNumber })) };
+		event({ type: "task_complete" });
+		await releaseTurnEndNotices();
+		const { text } = handedOver()[0]![1];
+		expect(text.match(/Still watching.*/g)).toEqual(["Still watching <pr:9>, <pr:10>. Act per your task rules."]);
+		expect(text).toMatch(/<pr:7> merged[\s\S]*<pr:8> merged[\s\S]*Still watching/);
 	});
 
 	it("are taken back when a turn starts, or the agent asks the user, before they are typed", async () => {

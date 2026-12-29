@@ -30,6 +30,7 @@ import { settleResolvedReminders } from "./reply-reminders";
 import { restartGate } from "./restart-gate";
 import { liveAgentPaneIds, resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
 import { onAgentTurnEnded } from "./turn-end-feed";
+import { currentPrStatuses } from "./waited-pr-statuses";
 
 const log = createLogger("turn-end-notices");
 
@@ -286,7 +287,7 @@ async function handOver(task: Task, paneId: string, group: Filed[]): Promise<voi
 		if (group.some(({ path }) => !existsSync(path))) schedulePass();
 	};
 	const author = group.find(({ notice }) => notice.author)?.notice.author;
-	const message: ScheduledMessage = { id: idOf(group), at: "", text: waitedNoticesText(group.map(({ notice }) => notice.text)), target: { kind: "pane", paneId }, origin: "dev3", ...(author ? { author } : {}) };
+	const message: ScheduledMessage = { id: idOf(group), at: "", text: waitedNoticesText(currentPrStatuses(task, { subscriber: group.find(({ notice }) => notice.subscriber)?.notice.subscriber }, group.map(({ notice }) => notice))), target: { kind: "pane", paneId }, origin: "dev3", ...(author ? { author } : {}) };
 	const fate = { landed: () => settle("delivered"), lost: () => letGo(true) };
 	try {
 		let { delivery, sent } = await deliverReleasedNotices(task, message, { verify, onRefused }, fate);
