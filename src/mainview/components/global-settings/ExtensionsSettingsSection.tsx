@@ -17,11 +17,14 @@ import {
 	type ExtensionLoadState,
 } from "../../plugins/runtime";
 import ExtensionConsentModal, { type ExtensionConsentRequest } from "./ExtensionConsentModal";
+import { useExtensionInstall } from "./useExtensionInstall";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
 import SettingsToggle from "./SettingsToggle";
 
 const PRESS = "transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
+
+const SETTINGS_ORIGIN = { source: "settings" } as const;
 
 type ChipTone = "accent" | "muted" | "warning" | "danger";
 
@@ -72,7 +75,7 @@ export default function ExtensionsSettingsSection({ t, onOpenMcpServers }: {
 	const runtime = useSyncExternalStore(subscribePlugins, getPluginsSnapshot);
 	const [overview, setOverview] = useState<ExtensionsOverview | null>(runtime.overview);
 	const [consent, setConsent] = useState<(ExtensionConsentRequest & { onConfirm: () => Promise<void> }) | null>(null);
-	const [busy, setBusy] = useState(false);
+	const [acting, setBusy] = useState(false);
 
 	const refresh = useCallback(async () => {
 		const next = await syncPlugins();
@@ -96,36 +99,13 @@ export default function ExtensionsSettingsSection({ t, onOpenMcpServers }: {
 		}
 	}, [refresh, t]);
 
+	const { start, busy: installing, dialog: installDialog } = useExtensionInstall({ origin: SETTINGS_ORIGIN, onSettled: refresh });
 	const install = useCallback(async () => {
 		const path = await openFolderPicker({ title: t("extensions.pickTitle") });
-		if (!path) return;
-		let inspection;
-		try {
-			inspection = await api.request.inspectExtension({ path });
-		} catch (err) {
-			toast.error(t("extensions.inspectFailed", { error: errorText(err) }), { source: "settings" });
-			return;
-		}
-		const doInstall = (consentGiven: boolean) => run(async () => {
-			clearExtensionFailure(inspection.manifest.id);
-			const installed = await api.request.installExtension({ path, consent: consentGiven, codeHash: inspection.codeHash });
-			toast.success(t("extensions.installed", { name: installed.manifest?.name ?? installed.id }), { source: "settings" });
-		});
-		// Consent unless this exact code is already trusted: any change asks again.
-		if (inspection.alreadyTrusted) {
-			await doInstall(false);
-			return;
-		}
-		setConsent({
-			manifest: inspection.manifest,
-			sourcePath: inspection.sourcePath,
-			compatible: inspection.compatible,
-			apiVersion: overview?.apiVersion ?? "",
-			mode: "install",
-			onConfirm: () => doInstall(true),
-		});
-	}, [overview?.apiVersion, run, t]);
+		if (path) await start({ inspect: () => api.request.inspectExtension({ path }) });
+	}, [start, t]);
 
+	const busy = acting || installing;
 	const remove = useCallback(async (ext: InstalledExtension) => {
 		const name = ext.manifest?.name ?? ext.id;
 		const ok = await confirm({
@@ -263,6 +243,7 @@ export default function ExtensionsSettingsSection({ t, onOpenMcpServers }: {
 				</SettingsSection>
 			)}
 
+			{installDialog}
 			{consent && (
 				<ExtensionConsentModal
 					request={consent}

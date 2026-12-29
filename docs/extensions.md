@@ -328,7 +328,8 @@ export default function (pi) {
 
 ## Installing
 
-Settings → Extensions → **Install from folder…** (desktop app only). dev3 validates the manifest, shows what the
+Settings → Extensions → **Install from folder…** (desktop app only), or **Review and install…** on the card a dev3 Agent puts in its reply
+for the folder it wrote; both open the same dialog. dev3 validates the manifest, shows what the
 extension will be able to do, and copies `dev3-extension.json` and the code files it names (`index.js`, `agent.js`) into `~/.dev3.0/extensions/<id>/`.
 Trust is tied to the code: at consent dev3 records the SHA-256 of every one of those files in
 `~/.dev3.0/extensions-trust-hashes.json`, and any change asks for consent again, an update from the same publisher

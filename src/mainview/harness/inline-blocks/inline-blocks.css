@@ -384,6 +384,32 @@
 	.dev3-ui.dev3-block .dev3-media-actions a { display: inline-flex; align-items: center; }
 }
 
+/* A folder an agent offers as an extension. The look is fixed: no class from the block reaches it. */
+.dev3-ui.dev3-block .dev3-extension {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px 12px;
+	padding: 12px 14px;
+	border-radius: 12px;
+	background: rgb(var(--dev3-surface-raised));
+	box-shadow: inset 0 0 0 1px rgb(var(--dev3-border) / .8);
+	color: rgb(var(--dev3-text-primary));
+	text-align: start;
+}
+.dev3-ui.dev3-block .dev3-extension:focus { outline: none; }
+.dev3-ui.dev3-block .dev3-extension-icon { flex: none; align-self: flex-start; width: 18px; height: 18px; margin-top: 1px; color: rgb(var(--dev3-text-secondary)); }
+.dev3-ui.dev3-block .dev3-extension-about { display: grid; flex: 1 1 15rem; gap: 3px; min-width: 0; }
+.dev3-ui.dev3-block .dev3-extension-kind { color: rgb(var(--dev3-text-secondary)); font-size: calc(.75rem * var(--dev3-text-scale, 1)); font-weight: 600; }
+.dev3-ui.dev3-block .dev3-extension-name { font-weight: 600; overflow-wrap: anywhere; }
+.dev3-ui.dev3-block .dev3-extension-by { display: block; color: rgb(var(--dev3-text-secondary)); font-size: calc(.8125rem * var(--dev3-text-scale, 1)); font-weight: 400; }
+.dev3-ui.dev3-block .dev3-extension-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(.75rem * var(--dev3-text-scale, 1)); overflow-wrap: anywhere; }
+.dev3-ui.dev3-block .dev3-extension-note { margin-top: 3px; color: rgb(var(--dev3-text-secondary)); font-size: calc(.8125rem * var(--dev3-text-scale, 1)); text-wrap: pretty; }
+.dev3-ui.dev3-block .dev3-extension-action > button:not([data-settings-ref]) { padding: 7px 12px; font-size: calc(.8125rem * var(--dev3-text-scale, 1)); }
+@media (pointer: coarse) {
+	.dev3-ui.dev3-block .dev3-extension-action > button { min-height: 44px; }
+}
+
 /* While the fence is still arriving. */
 .dev3-ui.dev3-block-pending {
 	display: flex;

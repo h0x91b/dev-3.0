@@ -1,3 +1,4 @@
+import type { ChatExtension } from "../chat-extension";
 import type { HarnessImageGenView } from "../image-gen";
 import type { AttentionWords } from "../attention-reasons";
 import type { AnswerLevelEdit, KnowledgeLevel, UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
@@ -1479,6 +1480,11 @@ export type AppRPCSchema = {
 			findHarnessModel: {
 				params: { taskId: string; projectId: string; src: string };
 				response: { version: string } | null;
+			};
+			/** What a reply's `<extension path>` names, for its install card. Reads only; a remote session gets null. */
+			checkHarnessExtension: {
+				params: { taskId: string; projectId: string; path: string };
+				response: ChatExtension | null;
 			};
 			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
 			readHarnessMessageImage: {
