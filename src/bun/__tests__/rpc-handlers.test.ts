@@ -6686,6 +6686,32 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 		expect(result.status).toBe("in-progress");
 		expect(result.customColumnId).toBe("col-aaa");
 	});
+
+	it("refuses to reopen a completed task, changing nothing, while its agent still runs in another tmux session", async () => {
+		const project = makeProject();
+		const extra = { agentCmd: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "s-extra", paneId: "%7", main: false };
+		const task = makeTask({ status: "completed", worktreePath: null, branchName: null, sessionState: { panes: [{ ...extra, sessionId: "s-main", paneId: "%6", main: true }, extra] } });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		mockTaskWrites(task);
+		const listed = vi.spyOn(tmux, "listPanes").mockResolvedValue([{ paneId: "%7", sessionName: "mine", startCommand: `bash "${dev3TaskTempPath(task.id, "spawn-1.sh")}"` }] as never);
+		const killed = vi.spyOn(tmux, "killPane");
+		try {
+			await expect(handlers.moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress" })).rejects.toThrow(/another tmux session/);
+			expect(data.updateTask).not.toHaveBeenCalled();
+			expect(git.createWorktree).not.toHaveBeenCalled();
+			expect(pty.createSession).not.toHaveBeenCalled();
+			expect(killed).not.toHaveBeenCalled();
+			expect(await data.getTask(project, task.id)).toEqual(task);
+
+			// The user closed that pane: the same reopen goes through.
+			listed.mockResolvedValue([]);
+			await expect(handlers.moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress" })).resolves.toMatchObject({ status: "in-progress" });
+			expect(git.createWorktree).toHaveBeenCalledTimes(1);
+		} finally {
+			listed.mockRestore();
+			killed.mockRestore();
+		}
+	});
 });
 
 // ================================================================

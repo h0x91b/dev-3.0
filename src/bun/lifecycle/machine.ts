@@ -364,6 +364,8 @@ function moveTransition(
 		return {
 			next: { ...state, column: target, runtime },
 			effects: [
+				// A reopen brings the saved agents back. Before the first write, with no compensation: a refusal changes nothing.
+				...(TERMINAL_STATUSES.has(oldStatus) ? [effect({ type: "refuseMovedAgent" }, "abort")] : []),
 				effect({
 					type: "persistRuntime",
 					runtime,

@@ -65,6 +65,7 @@ describe("task lifecycle transition table", () => {
 			origin: { status: "completed", customColumnId: null },
 		});
 		expect(result.effects.map((effect) => effect.type)).toEqual([
+			"refuseMovedAgent",
 			"persistRuntime",
 			"clearMergeThrottle",
 			"prepareTask",

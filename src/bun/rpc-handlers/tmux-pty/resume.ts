@@ -861,10 +861,11 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 }
 
 /**
- * Refuses while an agent of this task still runs in a pane the user moved to another tmux session: a resume would open its
+ * Refuses while an agent of this task still runs in a pane the user moved to another tmux session: a resume or reopen would open its
  * conversation a second time. Pane ids are reused after a tmux server restart, so the pane must run an agent script of the task.
  */
-async function assertNoMovedAgentPane(task: Task): Promise<void> {
+export async function assertNoMovedAgentPane(task: Task): Promise<void> {
+	if (taskTerminalBackendIdentity(task) !== "tmux") return;
 	const recorded = new Set((task.sessionState?.panes ?? []).flatMap((pane) => (pane.paneId && !pane.parked && !pane.columnAgent ? [pane.paneId] : [])));
 	if (!recorded.size) return;
 	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
@@ -873,12 +874,12 @@ async function assertNoMovedAgentPane(task: Task): Promise<void> {
 		rows = await tmux.listPanes(PANE_SESSION_COMMAND_FORMAT, { scope: "server", socket });
 	} catch (err) {
 		if (isNoTmuxServerError(err)) return;
-		throw new Error("Cannot resume: tmux did not list its panes, so an agent of this task may still be running. Nothing was stopped. Try again.");
+		throw new Error("Cannot start this task's agents: tmux did not list its panes, so an agent of this task may still be running. Nothing was stopped. Try again.");
 	}
 	const own = new Set(rows.flatMap((row) => (row.sessionName === taskSessionName(task.id) ? [row.paneId] : [])));
 	const agentScripts = ["run.", "cmd.", "spawn-", "resume-pane-", "bughunt-"].map((kind) => dev3TaskTempPath(task.id, kind));
 	if (rows.some((row) => recorded.has(row.paneId) && !own.has(row.paneId) && agentScripts.some((script) => row.startCommand.includes(script)))) {
-		throw new Error("Cannot resume: an agent of this task still runs in another tmux session. Close its pane or move it back first. Nothing was stopped.");
+		throw new Error("Cannot start this task's agents: one of them still runs in another tmux session. Close its pane or move it back first. Nothing was stopped.");
 	}
 }
 
@@ -917,7 +918,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 		await forgetClosedAgentPanes(task.id);
 		task.sessionState = (await data.getTask(project, task.id)).sessionState;
 	}
-	if (backend === "tmux") await assertNoMovedAgentPane(task);
+	await assertNoMovedAgentPane(task);
 	const woke = task.hibernated === true;
 	const resolvedProject = await resolveLaunchProject(project, task, task.worktreePath);
 	const recordedPanes = task.sessionState?.panes ?? [];
@@ -1189,7 +1190,7 @@ export async function wakeTaskShell(params: { taskId: string }): Promise<string>
 	// Before the flag clears: a launch that then throws would strand the task awake with no terminal.
 	assertTaskWorkspacePresent(project, task.worktreePath, task);
 	// The shell's launch forgets every pane id, and with it an agent still running elsewhere.
-	if (taskTerminalBackendIdentity(task) === "tmux") await assertNoMovedAgentPane(task);
+	await assertNoMovedAgentPane(task);
 	await wakeIfHibernated(project, task);
 	cancelSetupRestore(params.taskId);
 	if (pty.hasSession(params.taskId)) {

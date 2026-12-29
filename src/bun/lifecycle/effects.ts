@@ -59,6 +59,8 @@ type LifecyclePushEffect = (
 
 export type LifecycleEffect =
 	| ({ type: "reject"; message: string } & EffectPolicy)
+	/** Fails while an agent of the task still runs in a pane moved to another tmux session. Writes nothing. */
+	| ({ type: "refuseMovedAgent" } & EffectPolicy)
 	| ({ type: "clearMergeThrottle" } & EffectPolicy)
 	| ({ type: "reserveMergePrompt"; fingerprint: string; reservedAt: number } & EffectPolicy)
 	| ({ type: "setPrPromoted"; promoted: boolean } & EffectPolicy)

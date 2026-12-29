@@ -9,7 +9,7 @@ import { exitCopyModeAllPanes, killTmuxSession, listTmuxSessions, quoteTerminalS
 
 export { resolveBugHunterCompareRef, buildBugHunterPrompt } from "./tmux-pty/bug-hunters";
 export { killDevServerSession, runDevServer, stopDevServer, restartDevServer, getDevServerStatus } from "./tmux-pty/dev-servers";
-export { agentOfLegacyPane, savedAgentVerdict, assertResumeAccountUsable, resolveResumeTargets, restoreReopenedExtraPanes, sessionStateOrLostCodexPane, ResumeUnavailableError, taskTerminalAlive, taskTerminalInUse, resumeTaskSession, wakeTaskShell } from "./tmux-pty/resume";
+export { agentOfLegacyPane, assertNoMovedAgentPane, savedAgentVerdict, assertResumeAccountUsable, resolveResumeTargets, restoreReopenedExtraPanes, sessionStateOrLostCodexPane, ResumeUnavailableError, taskTerminalAlive, taskTerminalInUse, resumeTaskSession, wakeTaskShell } from "./tmux-pty/resume";
 export type { ResumeTaskOptions, ResumeTaskSessionOutcome } from "./tmux-pty/resume";
 export { launchTaskPty, addVirtualShellPane, launchColumnAgent, cleanupTaskTmuxState, handlePaneExited, routePaneExited, routePaneKilled, forgetClosedAgentPanes } from "./tmux-pty/task-launch";
 export { tmuxAction, tmuxPaneCount, tmuxKillPane, readPaneLayout, tmuxPaneNavigate } from "./tmux-pty/tmux-control";

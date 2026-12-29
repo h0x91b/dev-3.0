@@ -78,6 +78,7 @@ import {
 	tmux,
 } from "../tmux";
 import {
+	assertNoMovedAgentPane,
 	cleanupTaskTmuxState,
 	forgetClosedAgentPanes,
 	killDevServerSession,
@@ -1372,6 +1373,9 @@ export async function executeLifecycleEffect(
 	switch (effect.type) {
 		case "reject":
 			throw new Error(effect.message);
+		case "refuseMovedAgent":
+			await assertNoMovedAgentPane(ctx.sourceTask);
+			return {};
 		case "reserveMergePrompt":
 			ctx.hooks.reserveMergePrompt(ctx.task.id, effect.fingerprint, effect.reservedAt);
 			return {};
