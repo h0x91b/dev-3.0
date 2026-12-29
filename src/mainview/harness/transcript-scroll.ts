@@ -18,6 +18,8 @@ const INPUT_MS = 400;
 const WRITTEN_MS = 250;
 /** An end the view had this recently still counts: new text lands while the reader is on the way down. */
 const RECENT_END_MS = 300;
+/** How long a `selectionchange` may trail the click that emptied the selection: past it, none is coming. */
+const SELECTION_EVENT_MS = 50;
 /** Dispatched on the scroller when its rows moved in the content without changing size; `detail` is true inside a commit. */
 export const ROWS_MOVED_EVENT = "dev3-chat-rows-moved";
 /** How far under the view's top edge a jump to a message puts it. */
@@ -107,6 +109,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	const jumped = useRef(false);
 	/** The selected words `jumpToLatest` overrode: they hold nothing until the selection is another. */
 	const dropped = useRef("");
+	/** Running while a held selection is found empty and its `selectionchange` may still be on the way. */
+	const unheard = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const setNear = useCallback((next: boolean) => {
 		near.current = next;
@@ -182,9 +186,13 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		const stream = content.current;
 		if (!el) return;
 		// A replaced element takes the selection with it, and WebKit sends no event: the reader did nothing, so stay.
-		if (held.current.selection && !selectedText()) {
-			held.current.selection = false;
-			if (!held.current.cards.size) held.current.resume = false;
+		if (held.current.selection && unheard.current === null && !selectedText()) {
+			unheard.current = setTimeout(() => {
+				unheard.current = null;
+				if (!held.current.selection || selectedText()) return;
+				held.current.selection = false;
+				if (!held.current.cards.size) held.current.resume = false;
+			}, SELECTION_EVENT_MS);
 		}
 		let shifted = rescaled;
 		if (following.current && yielding.current === null) {
@@ -458,6 +466,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 			document.removeEventListener(LEAVE_BOTTOM_EVENT, onLeave);
 			window.removeEventListener("pointerup", lift);
 			window.removeEventListener("pointercancel", lift);
+			if (unheard.current !== null) clearTimeout(unheard.current);
+			unheard.current = null;
 		};
 	}, [leave, resume, selectedText, stay]);
 
