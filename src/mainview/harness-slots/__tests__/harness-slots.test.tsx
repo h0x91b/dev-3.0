@@ -64,6 +64,7 @@ const reply = (body: string, streaming = false) => (
 beforeEach(() => {
 	resetPluginsForTests();
 	resetTaskDocksForTests();
+	_resetTopicStore();
 	request.getHarnessConversation.mockResolvedValue(conversation([]));
 	vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -135,6 +136,7 @@ describe("reply()", () => {
 
 	beforeEach(() => {
 		request.sendHarnessButtonReply.mockClear();
+		request.readHarnessImage.mockClear();
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 	});
 
@@ -168,8 +170,8 @@ describe("reply()", () => {
 		const at = "2026-12-29T10:00:00.000Z";
 		request.getHarnessConversation.mockResolvedValue({ ...conversation([]), discussions: [{ id: "t-1", startedBy: "agent", at, title: "Door", turn: "user", turnAt: at, messages: [{ id: "m1", at, from: "agent", text: "```pick\na\n```" }] }] });
 		setCoordinatorQuestions("topics");
-		const panel = (over: Partial<Task> = {}) => {
-			const task = { ...dev3Task, taskType: "coordinator", ...over } as Task;
+		const panel = (overrides: Partial<Task> = {}) => {
+			const task = { ...dev3Task, taskType: "coordinator", ...overrides } as Task;
 			return <I18nProvider><TopicsPanel ctx={{} as Context} taskId="t1" task={task} project={{ id: "p1" } as Project} tasks={[task]} presentation="docked" close={() => {}} /></I18nProvider>;
 		};
 		const view = render(panel());
@@ -180,8 +182,6 @@ describe("reply()", () => {
 		expect(request.readHarnessImage).toHaveBeenCalledWith({ ...ids, src: "shots/door.png" });
 		view.rerender(panel({ hibernated: true }));
 		expect(button).toBeDisabled();
-		view.unmount();
-		_resetTopicStore();
 	});
 });
 

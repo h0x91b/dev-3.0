@@ -362,7 +362,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		const card = target.closest<HTMLElement>("[data-topic]");
 		// No click count: the keyboard's, and arrows and Tab stay on the radios. A portal's content is not in the list.
 		if (event.detail === 0 || pressedByTouch() || !card || !event.currentTarget.contains(card) || window.getSelection()?.toString()) return;
-		if (target.closest("button, a, summary, audio, video, textarea, input:not([type=radio]):not([type=checkbox])")) return;
+		if (target.closest("button, a, summary, audio, video, textarea, input:not([type=radio]):not([type=checkbox]), [data-harness-block]")) return;
 		const option = target.closest("label")?.control ?? target;
 		// With more to answer in the card, the next pick comes first: Enter in the field would send this one alone.
 		const { open = [] } = byKey.get(card.dataset.topic ?? "")?.topic ?? {};
