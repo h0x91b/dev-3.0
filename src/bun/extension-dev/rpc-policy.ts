@@ -22,7 +22,7 @@ export const EXTENSION_DEV_ANSWERS = {
 	consumeRunningPeerNotice: [],
 	getAgentLossNotice: null,
 	getHarnessContext: null,
-	getHarnessContextChoices: { chosen: { hiddenSkills: [], serversOff: [], serversOn: {}, skills: {}, tools: {} }, applied: { hiddenSkills: [], serversOff: [], serversOn: {}, skills: {}, tools: {} } },
+	getHarnessContextChoices: { chosen: { hiddenSkills: [], serversOff: [], serversOn: {}, skills: {}, toolsOff: [], extensionsOff: [] }, applied: { hiddenSkills: [], serversOff: [], serversOn: {}, skills: {}, toolsOff: [], extensionsOff: [] } },
 	getHarnessUsage: { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0, contextFreed: 0 },
 	getPendingAgentLaunchRequests: [],
 	getRosettaWarning: null,

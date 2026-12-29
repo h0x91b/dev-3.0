@@ -41,6 +41,7 @@ import { resultLimit } from "./result-limit";
 import { heldRules, RULES_EXTENSION, rulesOnTimeExtension } from "./rules-on-time";
 import { CHECKLIST_EXTENSION, startChecklistExtension } from "./start-checklist";
 import { takesToolsLater, TOOLS_EXTENSION, type ToolsOnTime, toolsOnTime } from "./tools-on-time";
+import { TOOL_SWITCHES_EXTENSION, ToolSwitches } from "./tool-switches";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { SUBAGENT_KIND_LIST_EXTENSION, subagentKindListExtension } from "./subagent-kind-list";
 import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
@@ -964,7 +965,9 @@ export function startHarnessTurn(
 		/** Lists the context again once the servers answered: the run no longer waits for them to start. */
 		let listAgain: () => void = () => {};
 		const asksBeforeCommands = () => request.approvals !== undefined && request.approvals !== false && approvedCalls.asks;
+		const switches = new ToolSwitches(request.contextChoices);
 		const tools = new ToolDiscovery({
+			switches,
 			ranker: pi,
 			launches: mcp?.launches ?? [],
 			recorder: mcp?.recorder,
@@ -1039,7 +1042,7 @@ export function startHarnessTurn(
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
-						}, confirm, validateArgs, request.approvals, approvedCalls, holdsForRules) }] : []),
+						}, confirm, validateArgs, request.approvals, approvedCalls, holdsForRules, (name) => switches.isOff(name)) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision).finally(() => (approvedStep = null))) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
@@ -1070,7 +1073,8 @@ export function startHarnessTurn(
 				{ name: "mcp", factory: mcp ? tools.watchMcp(pi.createMcpExtension(mcpExtensionOptions(pi, mcp.launches, mcp.recorder))) : pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				// After the MCP extension: it asks that one when its servers are ready.
 				{ name: TOOL_SEARCH_EXTENSION, factory: tools.factory },
-				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
+				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: switches.watchExtension(part.id, verifiedPartFactory(pi, part) as ExtensionFactory) })),
+				{ name: TOOL_SWITCHES_EXTENSION, factory: switches.factory },
 				// A subagent runs one short task: it has no long history to manage. The skills come after: they read what the context tools commit.
 				...(request.subagent
 					? []
@@ -1252,7 +1256,7 @@ export function startHarnessTurn(
 						appended: systemParts,
 						contextFiles: resourceLoader.getAgentsFiles().agentsFiles,
 						skills: listed,
-						tools: session.getAllTools(),
+						tools: switches.listed(session.getAllTools(), request.trustedExtensions ?? []),
 						activeTools: session.getActiveToolNames(),
 						mcpServers: mcp?.launches.map((launch) => launch.name) ?? [],
 						mcpProblems: tools.problems(true),
@@ -1441,14 +1445,13 @@ export function startHarnessTurn(
 			edit = branched;
 		}
 		// A resumed run carries the choices its message went out with; anything newer waits for the next message.
-		if (request.contextChoices && !request.subagent && !request.compact && !request.planned && !request.continuation) {
-			applyContextChoices(session);
-			tools.applyChoices(sessionManager as never, request.contextChoices.tools);
-		}
+		if (request.contextChoices && !request.subagent && !request.compact && !request.planned && !request.continuation) applyContextChoices(session);
 		if (!request.subagent && !request.compact && !request.planned && !request.continuation) takeOldResultsOut(session);
 		// After an edit: the branch it left may have loaded other tools. A parked call from before tools loaded on demand
 		// needs its tool declared once more to run.
 		const parkedMcp = (request.decision?.decision === "run" ? request.decision.calls : []).filter((call) => call.name.startsWith("mcp__") && !staleMcpCall(call, mcp?.launches ?? []));
+		// A resumed run is checked against the session as it was left, so nothing is written to it here.
+		if (!request.planned && !request.continuation) switches.bringBack(sessionManager as never);
 		await tools.start(sessionManager.getBranch() as never, cancel.signal, parkedMcp.map((call) => ({ name: call.name, approval: call.mcpApproval })));
 		lateTools?.start(sessionManager.getBranch(), takesToolsLater(session.model));
 		if (cancel.signal.aborted) {

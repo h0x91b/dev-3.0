@@ -1,5 +1,6 @@
 /** `context.json` beside a conversation's ledger: the newest turn's {@link HarnessContextManifest}, replaced each turn. */
-import { readFile, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { type HarnessContextManifest, parseHarnessContextManifest } from "../../shared/harness-context";
 import { atomicWriteFile } from "../atomic-write";
@@ -16,15 +17,9 @@ export async function clearContextManifest(dir: string): Promise<void> {
 }
 
 /** Null before the first turn, and for a file this version cannot read. */
-export async function readContextManifest(dir: string): Promise<HarnessContextManifest | null> {
-	let text: string;
+export function readContextManifest(dir: string): HarnessContextManifest | null {
 	try {
-		text = await readFile(join(dir, CONTEXT_FILE), "utf8");
-	} catch {
-		return null;
-	}
-	try {
-		return parseHarnessContextManifest(JSON.parse(text));
+		return parseHarnessContextManifest(JSON.parse(readFileSync(join(dir, CONTEXT_FILE), "utf8")));
 	} catch {
 		return null;
 	}

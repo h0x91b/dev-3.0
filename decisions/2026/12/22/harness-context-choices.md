@@ -2,6 +2,8 @@
 
 > **Partly superseded by `decisions/2026/12/28/one-click-mcp-servers.md`:** a chat may load a server that is off everywhere else, and the lists show what a found server runs or connects to, masked.
 
+> **Partly superseded on 2026-12-29 by `decisions/2026/12/29/per-chat-tool-switches.md`:** a single MCP tool has a switch instead of Load / Unload, and off now hides it from search and refuses a call.
+
 ## Context
 The Context tab showed what a dev3 Agent turn loads, but only the agent could change it. A user who saw a skill they did not want, or 40k tokens of a text the agent was done with, could only ask for it in words. The user decided that a text they unload leaves with the next message, not with the next cleanup.
 

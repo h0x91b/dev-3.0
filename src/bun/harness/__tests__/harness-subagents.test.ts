@@ -22,7 +22,7 @@ const PARENT: HarnessTurnRequest = {
 	claudeDir: "/home/.claude-pinned",
 	extensionPaths: ["/dev3/ext.ts"],
 	skillPaths: ["/dev3/harness-skills"],
-	contextChoices: { hiddenSkills: ["secret-sauce"], serversOff: ["docs"], serversOn: {}, skills: { release: { id: "c1", text: "loaded" } }, tools: { mcp__docs__search: { id: "c2", loaded: false, server: "docs" } } },
+	contextChoices: { hiddenSkills: ["secret-sauce"], serversOff: ["docs"], serversOn: {}, skills: { release: { id: "c1", text: "loaded" } }, toolsOff: ["audio:generate_audio"], extensionsOff: ["maps"] },
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: [{ part: "protocol", text: "the dev3 task protocol" }],
 	responseStyle: "rich",
@@ -62,6 +62,10 @@ describe("subagentRequest", () => {
 		expect(subagentRequest(PARENT, "3", { task: "t", role: "worker" }, undefined).appendSystemPrompt?.[0].text).toBe(`${SUBAGENT_PREAMBLE}\n${SUBAGENT_VENT_RULE}`);
 		expect(request.decision).toBeUndefined();
 		expect(request.newestLedgerPiVersion).toBeUndefined();
+	});
+
+	it("keeps from the child what the user hid or switched off in the chat, and nothing else of its choices", () => {
+		expect(request.contextChoices).toEqual({ hiddenSkills: ["secret-sauce"], serversOff: [], serversOn: {}, skills: {}, toolsOff: ["audio:generate_audio"], extensionsOff: ["maps"] });
 	});
 
 	it("asks live for as long as the parent does, and not at all when approvals are off", () => {
