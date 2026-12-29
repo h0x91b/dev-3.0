@@ -60,7 +60,7 @@ describe("output panel", () => {
 		act(() => showTaskRunOutput("t1", { kind: "script", name: "make test" }));
 		await act(() => refreshTaskRuns("t1", "p1"));
 
-		expect(getTaskDock("t1").active).toBe(OUTPUT_PANEL_ID);
+		expect(getTaskDock("t1").recent[0]).toBe(OUTPUT_PANEL_ID);
 		await waitFor(() => expect(screen.getByTestId("task-output-state")).toHaveTextContent("Exited with 2"));
 		await waitFor(() => expect(screen.getByTestId("task-output-log")).toHaveTextContent("FAIL a.test.ts"));
 		expect(api.request.readDev3RunLog).toHaveBeenCalledWith(expect.objectContaining({ taskId: "t1", projectId: "p1", kind: "script", name: "make test" }));
@@ -88,7 +88,7 @@ describe("output panel", () => {
 		const see = async (...runs: Dev3RunView[]) => {
 			vi.mocked(api.request.listDev3Runs).mockResolvedValue(runs);
 			await act(() => refreshTaskRuns("t1", "p1"));
-			return getTaskDock("t1").active;
+			return getTaskDock("t1").recent[0];
 		};
 		const web = (startedAt: string, overrides: Partial<Dev3RunView> = {}) => run({ kind: "dev-server", name: "web", running: true, startedAt, ...overrides });
 		const failed = { running: false, exitCode: 1 };
@@ -100,7 +100,7 @@ describe("output panel", () => {
 		expect(await see(web("3"))).toBe(OUTPUT_PANEL_ID);
 		// Hide holds through a start too; only a failure brings the log back, once.
 		fireEvent.click(screen.getByTestId("task-output-hide"));
-		expect(getTaskDock("t1").active).toBe(SESSION_PANEL_ID);
+		expect(getTaskDock("t1").recent[0]).toBe(SESSION_PANEL_ID);
 		expect(await see(web("4"))).toBe(SESSION_PANEL_ID);
 		expect(await see(web("4", failed))).toBe(OUTPUT_PANEL_ID);
 		act(() => activateTaskPanel("t1", SESSION_PANEL_ID));
@@ -123,9 +123,9 @@ describe("output panel", () => {
 
 		vi.mocked(api.request.listDev3Runs).mockResolvedValue([run({ kind: "dev-server", name: "web", running: true })]);
 		await refreshTaskRuns("t1", "p1");
-		const { active, open } = getTaskDock("t1");
+		const { recent, open } = getTaskDock("t1");
 		body.remove();
 		expect(open).toContain(OUTPUT_PANEL_ID);
-		expect(active).toBe(SESSION_PANEL_ID);
+		expect(recent[0]).toBe(SESSION_PANEL_ID);
 	});
 });

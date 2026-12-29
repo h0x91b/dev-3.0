@@ -1,6 +1,6 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useSyncExternalStore } from "react";
-import { getTaskDockSide, hideTab, isTabShown, moveWholeSide, otherSide, resetTaskDockLayoutForTests, restoreTab, revealTab, setTaskPanelSide, subscribeTaskDockLayout, taskPanelSide, useTaskDockSide, type TaskDockSide } from "./dock-layout";
+import { getTaskDockSide, hideTab, isTabShown, moveWholeSide, otherSide, resetTaskDockLayoutForTests, restoreTab, revealTab, setTaskPanelSide, SIDES, subscribeTaskDockLayout, taskPanelSide, useTaskDockSide, type TaskDockSide } from "./dock-layout";
 import { resetTaskDockWidthsForTests } from "./dock-widths";
 
 /**
@@ -13,8 +13,6 @@ export interface TaskDockState {
 	open: readonly string[];
 	/** The docked (not floating) open panels, newest front first. */
 	recent: readonly string[];
-	/** `recent[0]`: the tab that was in front last, on either side. */
-	active: string | null;
 	floating: readonly string[];
 }
 
@@ -48,8 +46,7 @@ const HIDDEN_KEY = "dev3-task-dock-hidden";
 const MAX_REMEMBERED = 200;
 /** Tab picks kept per task: one per tab a strip shows. */
 const MAX_PICKS = 4;
-const SIDES: readonly TaskDockSide[] = ["left", "right"];
-const EMPTY: TaskDockState = { open: [], recent: [], active: null, floating: [] };
+const EMPTY: TaskDockState = { open: [], recent: [], floating: [] };
 
 const docks = new Map<string, TaskDockState>();
 const seats = new Map<string, Seat>();
@@ -136,9 +133,9 @@ function changed(): void {
 	for (const listener of listeners) listener();
 }
 
-function setDock(taskId: string, { open, recent, floating }: Omit<TaskDockState, "active">): void {
-	if (open.length === 0) docks.delete(taskId);
-	else docks.set(taskId, { open, recent, floating, active: recent[0] ?? null });
+function setDock(taskId: string, next: TaskDockState): void {
+	if (next.open.length === 0) docks.delete(taskId);
+	else docks.set(taskId, next);
 	changed();
 }
 
@@ -156,7 +153,7 @@ function fronted(ids: readonly string[], panelId: string): readonly string[] {
 }
 
 /** Which ids share a panel with `panelId`: every visible one in a merged panel, else those of its side. */
-function samePanel(taskId: string, panelId: string): (id: string) => boolean {
+export function samePanel(taskId: string, panelId: string): (id: string) => boolean {
 	const merged = !!seats.get(taskId)?.merged;
 	const side = taskPanelSide(panelId);
 	return (id) => isTabShown(taskId, id) && (merged || taskPanelSide(id) === side);
@@ -168,19 +165,28 @@ export function isFrontTab(taskId: string, panelId: string, available: (id: stri
 	return getTaskDock(taskId).recent.find((id) => available(id) && shares(id)) === panelId;
 }
 
-/** Where an opened tab goes in `recent`. Without `activate` it never moves back from where it is. */
+/** The user's last pick among the tabs `shares` passes. */
+function lastPick(taskId: string, shares: (id: string) => boolean): string | undefined {
+	const picks = picksOf(taskId).filter(shares);
+	return picks[picks.length - 1];
+}
+
+/**
+ * Where an opened tab goes in `recent`. Without `activate`, a docked one comes forward only as the last
+ * pick of its panel; a newly docked one stands by the pick order, or with `front` behind that pick alone.
+ */
 function placed(taskId: string, recent: readonly string[], panelId: string, activate: boolean, front: boolean): readonly string[] {
 	if (activate) return fronted(recent, panelId);
+	const shares = samePanel(taskId, panelId);
+	const last = lastPick(taskId, shares);
+	if (recent.includes(panelId)) return last === panelId ? fronted(recent, panelId) : recent;
 	const picks = picksOf(taskId);
 	const rank = picks.indexOf(panelId);
-	const at = recent.indexOf(panelId);
-	if (at !== -1 && rank === -1) return recent;
-	const rest = without(recent, panelId);
-	// A pick goes before everything but newer picks; `front` before everything but picks.
-	let to = rank !== -1 ? rest.findIndex((id) => picks.indexOf(id) <= rank) : front ? rest.findIndex((id) => !picks.includes(id)) : -1;
-	if (to === -1) to = rest.length;
-	if (at !== -1 && at <= to) return recent;
-	return [...rest.slice(0, to), panelId, ...rest.slice(to)];
+	let to = -1;
+	if (front) to = last === panelId ? 0 : last && recent.includes(last) ? recent.indexOf(last) + 1 : recent.findIndex(shares);
+	else if (rank !== -1) to = recent.findIndex((id) => picks.indexOf(id) <= rank);
+	if (to === -1) to = recent.length;
+	return [...recent.slice(0, to), panelId, ...recent.slice(to)];
 }
 
 /** Every task that has an open panel. The same map until something changes. */
@@ -189,12 +195,12 @@ export function getTaskDocks(): ReadonlyMap<string, TaskDockState> {
 }
 
 /**
- * Opens a panel's tab for a task. `activate` brings it to the front; otherwise it
- * goes in front only of what the user picked less recently here.
+ * Opens a panel's tab for a task. `activate` brings it to the front; otherwise the
+ * user's own pick keeps its place there (`placed`).
  * `reveal`: the user asked for it. Only that opens a drawer over the chat, or shows a tab hidden
  * in every task; anything else (an agent's artifact) marks the drawer's Show rail instead. It also
  * counts as the user's pick, unless `remember` is false (a tab gone after a reload).
- * `front`: a newly opened panel goes in front of every tab the user did not pick.
+ * `front`: a newly opened panel goes in front, unless the user's last pick is open beside it.
  */
 export function openTaskPanel(taskId: string, panelId: string, { activate = true, floating = false, reveal = false, remember: keep = true, front = false }: { activate?: boolean; floating?: boolean; reveal?: boolean; remember?: boolean; front?: boolean } = {}): void {
 	if (reveal && !floating) revealTab(taskId, panelId);
@@ -235,15 +241,21 @@ export function openTaskPanelBehind(taskId: string, panelId: string): void {
 	setDock(taskId, { open: [...dock.open, panelId], recent: [...dock.recent, panelId], floating: dock.floating });
 }
 
-/** Takes a panel out of the front: it goes behind the others of its side, so the tab it covered comes back. */
+/**
+ * Takes a panel out of the front: it goes behind the others of its panel, so the tab it covered
+ * comes back. With no other tab there, its side is put away in this task instead.
+ */
 export function sendTaskPanelBack(taskId: string, panelId: string): void {
 	const dock = getTaskDock(taskId);
 	if (!isFrontTab(taskId, panelId)) return;
+	const shares = samePanel(taskId, panelId);
 	const recent = [...without(dock.recent, panelId), panelId];
-	const next = recent.find(samePanel(taskId, panelId));
-	if (!next || next === panelId) return;
-	const picks = picksOf(taskId);
-	if (picks[picks.length - 1] === panelId) remember(taskId, next);
+	const next = recent.find(shares);
+	if (!next || next === panelId) {
+		setTaskDockShown(taskId, false, { side: taskPanelSide(panelId) });
+		return;
+	}
+	if (lastPick(taskId, shares) === panelId) remember(taskId, next);
 	if (focusIsInDock()) pendingFocus = { target: "tab", taskId, panelId: next };
 	setDock(taskId, { ...dock, recent });
 }
@@ -261,8 +273,10 @@ export function closeTaskPanel(taskId: string, panelId: string): void {
 	const floating = without(dock.floating, panelId);
 	let recent = without(dock.recent, panelId);
 	if (isFrontTab(taskId, panelId)) {
-		const candidates = open.filter((id) => !floating.includes(id) && samePanel(taskId, panelId)(id));
-		const next = picksOf(taskId).reverse().find((id) => candidates.includes(id)) ?? candidates[candidates.length - 1];
+		const shares = samePanel(taskId, panelId);
+		const candidates = open.filter((id) => !floating.includes(id) && shares(id));
+		const last = lastPick(taskId, shares);
+		const next = last && candidates.includes(last) ? last : candidates[candidates.length - 1];
 		if (next) {
 			const at = dock.recent.indexOf(panelId);
 			const rest = without(recent, next);
@@ -317,8 +331,14 @@ export function hideTaskTab(taskId: string, panelId: string, row: readonly strin
 	hideTab(panelId);
 	const others = row.filter((id) => id !== panelId);
 	const next = getTaskDock(taskId).recent.find((id) => others.includes(id));
-	if (next) requestTaskDockTabFocus(taskId, next);
-	else pendingFocus = dockSidesInUse(taskId).length > 0 ? { target: "tab", taskId } : { target: "show" };
+	if (next) {
+		requestTaskDockTabFocus(taskId, next);
+		return;
+	}
+	const sides = dockSidesInUse(taskId);
+	// A drawer left open with nothing in it would show the next agent's panel over the chat.
+	if (sides.length === 0) setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
+	pendingFocus = sides.some((side) => !isTaskDockHidden(taskId, side)) ? { target: "tab", taskId } : { target: "show" };
 }
 
 /** Brings a hidden tab back in every task, at its old side and place, and in front in this one. */
@@ -328,14 +348,59 @@ export function restoreTaskTab(taskId: string, panelId: string): void {
 	requestTaskDockTabFocus(taskId, panelId);
 }
 
-/** Moves the whole panel on `from` across the chat, where it stays on screen. */
+/**
+ * Moves the whole panel on `from` across the chat, where it stays on screen. The move is for every
+ * task, so a Hide follows the tabs: onto an empty side as it was, onto a used one only if both were hidden.
+ */
 export function moveTaskDockPanel(taskId: string, from: TaskDockSide, arrangeableIds: readonly string[]): void {
+	const to = otherSide(from);
+	const used = new Map<string, TaskDockSide[]>();
+	for (const key of docks.keys()) {
+		const owner = harnessOwnerTaskId(key);
+		used.set(owner, [...(used.get(owner) ?? []), ...dockSidesInUse(key)]);
+	}
+	// A task not opened since the start is taken to look like this one.
+	const here = dockSidesInUse(taskId);
 	moveWholeSide(from, arrangeableIds);
-	setTaskDockHidden(taskId, false, { side: otherSide(from), moveFocus: false });
+	writeHidden((entries) => {
+		for (const owner of new Set([...entries].map(ownerOfEntry))) {
+			const sides = used.get(owner) ?? here;
+			if (!sides.includes(from)) continue;
+			const hidden = hidesSide(entries, owner, from) && (!sides.includes(to) || hidesSide(entries, owner, to));
+			storeSides(entries, owner, (side) => side === to && hidden);
+		}
+	});
+	setTaskDockHidden(taskId, false, { side: to, moveFocus: false });
 }
 
 function hidesSide(entries: ReadonlySet<string>, owner: string, side: TaskDockSide): boolean {
 	return entries.has(owner) || entries.has(`${owner}:${side}`);
+}
+
+function ownerOfEntry(entry: string): string {
+	return entry.replace(/:(left|right)$/, "");
+}
+
+/** Writes one task's two sides anew, as the newest entries. */
+function storeSides(entries: Set<string>, owner: string, hides: (side: TaskDockSide) => boolean): void {
+	const hidden = SIDES.filter(hides);
+	entries.delete(owner);
+	for (const side of SIDES) entries.delete(`${owner}:${side}`);
+	for (const side of hidden) entries.add(`${owner}:${side}`);
+}
+
+/** Changes the Hide choice here and in storage, re-read so another window's choices for other tasks stay. */
+function writeHidden(change: (entries: Set<string>) => void): void {
+	const stored = readHiddenEntries();
+	change(hiddenEntries);
+	change(stored);
+	// The cap counts tasks, so a task's two sides are never split.
+	const kept = new Set([...new Set([...stored].map(ownerOfEntry))].slice(-MAX_REMEMBERED));
+	try {
+		if (stored.size > 0) localStorage.setItem(HIDDEN_KEY, JSON.stringify([...stored].filter((entry) => kept.has(ownerOfEntry(entry)))));
+		else localStorage.removeItem(HIDDEN_KEY);
+	} catch { /* storage blocked: the choice only lasts this session */ }
+	seatsChanged();
 }
 
 /**
@@ -404,19 +469,7 @@ export function setTaskDockHidden(taskId: string, next: boolean, { side, moveFoc
 		const at = side ?? ((focusedRegion()?.getAttribute(DOCK_REGION_ATTR) || undefined) as TaskDockSide | undefined);
 		pendingFocus = next ? { target: "show", side: at } : { target: "tab", side: at };
 	}
-	// Re-read, so this write keeps another window's choices for other tasks.
-	const stored = readHiddenEntries();
-	for (const set of [hiddenEntries, stored]) {
-		const hidden = SIDES.filter((each) => (targets.includes(each) ? next : hidesSide(set, owner, each)));
-		set.delete(owner);
-		for (const each of SIDES) set.delete(`${owner}:${each}`);
-		for (const each of hidden) set.add(`${owner}:${each}`);
-	}
-	try {
-		if (stored.size > 0) localStorage.setItem(HIDDEN_KEY, JSON.stringify([...stored].slice(-MAX_REMEMBERED)));
-		else localStorage.removeItem(HIDDEN_KEY);
-	} catch { /* storage blocked: the choice only lasts this session */ }
-	seatsChanged();
+	writeHidden((entries) => storeSides(entries, owner, (each) => (targets.includes(each) ? next : hidesSide(entries, owner, each))));
 }
 
 /** The icon of a control that opens something as a tab: the panel on the default side. */
@@ -505,8 +558,8 @@ export function useChatSelected(taskId: string): boolean {
 }
 
 /**
- * ⌘\ and its palette command: hides every side while any shows, else shows all. A no-op unless
- * the task shows a dock, so the choice never flips unseen.
+ * ⌘\ and its palette command: hides the sides that have tabs while any shows, else shows both. A no-op
+ * unless the task shows a dock, so the choice never flips unseen.
  */
 export function toggleTaskDockHiddenFor(owner: string | null): void {
 	const taskId = owner && activeDockKey(owner);
@@ -514,7 +567,8 @@ export function toggleTaskDockHiddenFor(owner: string | null): void {
 	const sides = dockSidesInUse(taskId);
 	if (sides.length === 0) return;
 	if (isTaskDockDrawer(taskId)) setTaskDockDrawerOpen(taskId, !openDrawers.has(taskId));
-	else setTaskDockHidden(taskId, sides.some((side) => !isTaskDockHidden(taskId, side)));
+	else if (sides.every((side) => isTaskDockHidden(taskId, side))) setTaskDockHidden(taskId, false);
+	else setTaskDockHidden(taskId, true, { side: sides.length === 1 ? sides[0] : undefined });
 }
 
 /** Asks the task's dock to focus a tab once it is drawn: a menu pick, whose trigger may be gone by then. */

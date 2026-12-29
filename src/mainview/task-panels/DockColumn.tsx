@@ -4,8 +4,8 @@ import { useT } from "../i18n";
 import { reorderTab, taskPanelSide } from "./dock-layout";
 import { holdCursor, useDockDrag, type DockDragTarget } from "./dock-drag";
 import { clearTaskDockFocus, DOCK_BODY_ATTR, DOCK_REGION_ATTR, DOCK_SIDE_ATTR, moveTaskDockPanel, moveTaskTabAcross, peekTaskDockFocus, setTaskDockDrawerOpen, tabDomId, takeTaskDockDrawerReturn } from "./dock-store";
-import { setTaskDockWidth, MIN_WIDTH } from "./dock-widths";
-import { arrangeableIds, type DockMenuScope } from "./DockMenu";
+import { MIN_WIDTH } from "./dock-widths";
+import { arrangeableIds, type DockMenuScope } from "./dock-menu";
 import { DockRail, DockTabs } from "./DockTabs";
 import { panelTitle } from "./registry";
 
@@ -30,10 +30,14 @@ interface DockColumnProps {
 	drawer: boolean;
 	/** One panel holds the tabs of both sides. */
 	merged: boolean;
+	/** The other side has tabs too, so Hide and Show act on this one alone. */
+	oneSide: boolean;
 	showStrip: boolean;
 	width: number;
 	/** The widest the user can drag it in a pane `paneWidth` px wide. */
 	maxWidth: (paneWidth: number) => number;
+	/** A width the user chose with the handle; `null` gives the standard one back. */
+	onResize: (width: number | null) => void;
 	/** The width a tab's panel would get on the other side, for the drop zone. */
 	acrossWidth: (panelId: string) => number;
 	onBody: (element: HTMLDivElement | null) => void;
@@ -43,7 +47,7 @@ interface DockColumnProps {
  * One side of the task dock: a drag/keyboard-resizable column (moved with CSS `order`, so nothing
  * remounts) with a tab strip over one body element, or that side's Show rail while it is hidden.
  */
-export function DockColumn({ dev3, scope, shown, drawer, merged, showStrip, width, maxWidth, acrossWidth, onBody }: DockColumnProps) {
+export function DockColumn({ dev3, scope, shown, drawer, merged, oneSide, showStrip, width, maxWidth, onResize, acrossWidth, onBody }: DockColumnProps) {
 	const t = useT();
 	const { taskId, side, row, front, entries } = scope;
 	const left = side === "left";
@@ -73,13 +77,13 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, showStrip, widt
 		if (!session) return;
 		sessionRef.current = null;
 		if (session.rafId !== null) cancelAnimationFrame(session.rafId);
-		if (session.moved) setTaskDockWidth(taskId, side, session.lastWidth);
+		if (session.moved) onResize(session.lastWidth);
 		setResizing(false);
 		session.release();
 		if (releaseCapture && session.target.hasPointerCapture(session.pointerId)) {
 			session.target.releasePointerCapture(session.pointerId);
 		}
-	}, [taskId, side]);
+	}, [onResize]);
 
 	const onResizeStart = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
 		if (event.button !== 0) return;
@@ -175,10 +179,10 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, showStrip, widt
 		};
 	}, [drawer, shown, taskId]);
 
-	if (!shown) return <DockRail dev3={dev3} taskId={taskId} side={side} merged={merged} drawer={drawer} panels={row.map((tab) => tab.def)} />;
+	if (!shown) return <DockRail dev3={dev3} taskId={taskId} side={side} merged={merged} oneSide={oneSide} drawer={drawer} panels={row.map((tab) => tab.def)} />;
 
 	const tabPanelId = `task-dock-panel-${taskId}-${side}`;
-	const strip = showStrip && <DockTabs dev3={dev3} scope={scope} merged={merged} tabPanelId={tabPanelId} dragProps={dragProps} draggedId={drag?.tabId ?? null} />;
+	const strip = showStrip && <DockTabs dev3={dev3} scope={scope} merged={merged} oneSide={oneSide} tabPanelId={tabPanelId} dragProps={dragProps} draggedId={drag?.tabId ?? null} />;
 	const zone = drag?.target && drag.target.kind !== "reorder" ? drag.target : null;
 	const zoneWidth = zone?.kind === "across" && drag?.tabId ? acrossWidth(drag.tabId) : columnRef.current?.offsetWidth || width;
 	const draggedTab = drag?.tabId ? row.find((tab) => tab.def.id === drag.tabId) : undefined;
@@ -254,12 +258,12 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, showStrip, widt
 				onPointerUp={() => finishResize(true)}
 				onPointerCancel={() => finishResize(true)}
 				onLostPointerCapture={() => finishResize(false)}
-				onDoubleClick={() => setTaskDockWidth(taskId, side, null)}
+				onDoubleClick={() => onResize(null)}
 				onKeyDown={(event) => {
 					if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 					event.preventDefault();
 					// An arrow moves the handle that way: away from the dock's edge widens it.
-					setTaskDockWidth(taskId, side, clampWidth(width + ((event.key === "ArrowLeft") !== left ? 24 : -24)));
+					onResize(clampWidth(width + ((event.key === "ArrowLeft") !== left ? 24 : -24)));
 				}}
 				role="separator"
 				{...regionProps}

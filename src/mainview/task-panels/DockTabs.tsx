@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { useT, type TFunction } from "../i18n";
+import ControlMenu from "../components/ControlMenu";
 import { OverflowDotsIcon } from "../components/HeaderIcons";
 import { PanelRightIcon } from "../components/TaskIcons";
 import { useItemMenuGesture } from "../hooks/useItemMenuGesture";
@@ -11,7 +12,7 @@ import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import type { TaskDockSide } from "./dock-layout";
 import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, isTaskDockDrawerUnseen, peekTaskDockFocus, requestTaskDockTabFocus, setTaskDockShown, subscribeTaskDocks, tabDomId } from "./dock-store";
 import type { useDockDrag } from "./dock-drag";
-import { DockMenu, dockMenuGroups, type DockMenuRow, type DockMenuScope } from "./DockMenu";
+import { dockMenuEntries, returnMenuFocus, type DockMenuScope } from "./dock-menu";
 import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
 import { panelBadgeCount, panelClosable, panelTitle, type TaskPanelBadge, type TaskPanelDef } from "./registry";
 
@@ -44,11 +45,13 @@ interface OpenMenu {
 	returnFocus: HTMLElement | null;
 }
 
-export function DockTabs({ dev3, scope, merged, tabPanelId, dragProps, draggedId }: {
+export function DockTabs({ dev3, scope, merged, oneSide, tabPanelId, dragProps, draggedId }: {
 	dev3: boolean;
 	scope: DockMenuScope;
 	/** One panel holds the tabs of both sides. */
 	merged: boolean;
+	/** The other side has tabs too. */
+	oneSide: boolean;
 	tabPanelId: string;
 	dragProps: ReturnType<typeof useDockDrag>["strip"];
 	draggedId: string | null;
@@ -61,8 +64,12 @@ export function DockTabs({ dev3, scope, merged, tabPanelId, dragProps, draggedId
 	const [menu, setMenu] = useState<OpenMenu | null>(null);
 	const gesture = useItemMenuGesture((at, returnFocus, target) => {
 		const panelId = target.closest("[data-dock-tab]")?.getAttribute("data-dock-tab") ?? null;
-		if (dockMenuGroups(t, scope, panelId).length > 0) setMenu({ at, panelId, returnFocus });
+		if (dockMenuEntries(t, scope, panelId).length > 0) setMenu({ at, panelId, returnFocus });
 	});
+	// The "More" menu is portaled, but React still bubbles its events here: only the strip's own DOM counts.
+	const own = <E extends React.SyntheticEvent>(handler: (event: E) => void) => (event: E) => {
+		if (event.currentTarget.contains(event.target as Node)) handler(event);
+	};
 	function onKeyDown(event: React.KeyboardEvent) {
 		const buttons = Array.from(stripRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
 		const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -84,17 +91,21 @@ export function DockTabs({ dev3, scope, merged, tabPanelId, dragProps, draggedId
 	return (
 		<>
 			<div
-				{...gesture}
-				onPointerDown={(event) => {
+				onContextMenu={own(gesture.onContextMenu)}
+				onKeyDown={own(gesture.onKeyDown)}
+				onPointerDown={own((event: React.PointerEvent<HTMLElement>) => {
 					gesture.onPointerDown(event);
 					dragProps.onPointerDown(event);
-				}}
-				onClickCapture={dragProps.onClickCapture}
+				})}
+				onPointerMove={own(gesture.onPointerMove)}
+				onPointerUp={own(gesture.onPointerUp)}
+				onPointerCancel={own(gesture.onPointerCancel)}
+				onClickCapture={own(dragProps.onClickCapture)}
 				data-testid="task-dock-strip"
 				data-dock-strip={side}
 				className="flex h-[37px] flex-shrink-0 select-none items-center gap-0.5 border-b border-edge px-1.5"
 			>
-				<div ref={stripRef} role="tablist" aria-label={t("taskDock.tabs")} onKeyDown={onKeyDown} className="flex min-w-0 flex-1 items-center gap-0.5">
+				<div ref={stripRef} role="tablist" aria-label={t(!oneSide ? "taskDock.tabs" : side === "left" ? "taskDock.tabsLeft" : "taskDock.tabsRight")} onKeyDown={onKeyDown} className="flex min-w-0 flex-1 items-center gap-0.5">
 					{visible.map((tab) => {
 						const selected = tab.def.id === active;
 						const title = panelTitle(tab.def, t);
@@ -137,9 +148,19 @@ export function DockTabs({ dev3, scope, merged, tabPanelId, dragProps, draggedId
 					})}
 				</div>
 				{more.length > 0 && <MoreTabs dev3={dev3} taskId={taskId} tabs={more} />}
-				<HideDockButton dev3={dev3} taskId={taskId} side={side} merged={merged} />
+				<HideDockButton dev3={dev3} taskId={taskId} side={side} merged={merged} oneSide={oneSide} />
 			</div>
-			{menu && <DockMenu at={menu.at} groups={dockMenuGroups(t, scope, menu.panelId)} returnFocus={menu.returnFocus} onClose={() => setMenu(null)} />}
+			{menu && (
+				<ControlMenu
+					label={t("taskDock.menu")}
+					pos={menu.at}
+					entries={dockMenuEntries(t, scope, menu.panelId)}
+					onClose={() => {
+						setMenu(null);
+						returnMenuFocus(menu.returnFocus);
+					}}
+				/>
+			)}
 		</>
 	);
 }
@@ -243,13 +264,14 @@ function withKeys(label: string, keys: string): string {
 	return keys ? `${label} (${keys})` : label;
 }
 
-function HideDockButton({ dev3, taskId, side, merged }: { dev3: boolean; taskId: string; side: TaskDockSide; merged: boolean }) {
+function HideDockButton({ dev3, taskId, side, merged, oneSide }: { dev3: boolean; taskId: string; side: TaskDockSide; merged: boolean; oneSide: boolean }) {
 	const t = useT();
 	const left = side === "left";
 	const keys = useToggleKeys();
-	const label = t("taskDock.hide");
+	// ⌘\ hides both sides, so a button for one side does not name it.
+	const label = t(oneSide ? "taskDock.hideSide" : "taskDock.hide");
 	return (
-		<button type="button" onClick={() => setTaskDockShown(taskId, false, { side: merged ? undefined : side, moveFocus: true })} aria-label={label} title={withKeys(label, keys)} data-testid="task-dock-hide" data-dock-nodrag="" className={PANEL_TOGGLE_BUTTON}>
+		<button type="button" onClick={() => setTaskDockShown(taskId, false, { side: merged ? undefined : side, moveFocus: true })} aria-label={label} title={oneSide ? label : withKeys(label, keys)} data-testid="task-dock-hide" data-dock-nodrag="" className={PANEL_TOGGLE_BUTTON}>
 			{dev3 ? <HarnessIcon name={left ? "panel-left-close" : "panel-right-close"} className="size-3.5" /> : <PanelRightIcon open className={`h-3.5 w-3.5 ${left ? "-scale-x-100" : ""}`} />}
 		</button>
 	);
@@ -260,12 +282,14 @@ function HideDockButton({ dev3, taskId, side, merged }: { dev3: boolean; taskId:
  * chat's Copy buttons and tool rows, which run to the pane's edge. It shows its side again, or, with every
  * tab hidden in all tasks (`menu`), opens the menu that brings one back.
  */
-export function DockRail({ dev3, taskId, side, merged, drawer, panels, menu }: {
+export function DockRail({ dev3, taskId, side, merged, oneSide, drawer, panels, menu }: {
 	dev3: boolean;
 	taskId: string;
 	side: TaskDockSide;
 	/** The rail stands for both sides. */
 	merged: boolean;
+	/** The other side has tabs too. */
+	oneSide: boolean;
 	drawer: boolean;
 	panels: readonly TaskPanelDef[];
 	menu?: DockMenuScope;
@@ -278,16 +302,17 @@ export function DockRail({ dev3, taskId, side, merged, drawer, panels, menu }: {
 	// An agent brought a panel to the front of the closed drawer: a diamond says so, the drawer stays shut.
 	const unseen = useSyncExternalStore(subscribeTaskDocks, () => drawer && !menu && isTaskDockDrawerUnseen(taskId));
 	const buttonRef = useRef<HTMLButtonElement>(null);
-	const [openMenu, setOpenMenu] = useState<{ at: { top: number; left: number }; groups?: DockMenuRow[][] } | null>(null);
+	const [menuAt, setMenuAt] = useState<{ top: number; left: number } | null>(null);
 	useLayoutEffect(() => {
 		const want = peekTaskDockFocus();
 		if (want?.target !== "show" || (!merged && want.side && want.side !== side)) return;
 		clearTaskDockFocus();
 		buttonRef.current?.focus();
 	});
+	const show = t(oneSide ? "taskDock.showSide" : "taskDock.show");
 	const name = menu
 		? t("taskDock.hiddenTabs")
-		: [unseen ? t("taskDock.showUnseen") : t("taskDock.show"), ...stateful.map((def) => def.status!.label(t, def.status!.get(taskId)!)), waiting > 0 && t.plural("taskDock.showWaiting", waiting), news].filter(Boolean).join(", ");
+		: [unseen ? t("taskDock.showUnseen") : show, ...stateful.map((def) => def.status!.label(t, def.status!.get(taskId)!)), waiting > 0 && t.plural("taskDock.showWaiting", waiting), news].filter(Boolean).join(", ");
 	return (
 		<div data-testid="task-dock-rail" className={`flex w-9 flex-shrink-0 flex-col items-center border-edge pt-1.5 ${left ? "border-r" : "border-l"}`} style={left ? { order: -1 } : undefined}>
 			<button
@@ -299,12 +324,12 @@ export function DockRail({ dev3, taskId, side, merged, drawer, panels, menu }: {
 						return;
 					}
 					const rect = event.currentTarget.getBoundingClientRect();
-					setOpenMenu({ at: { top: rect.bottom + 4, left: rect.left } });
+					setMenuAt({ top: rect.bottom + 4, left: rect.left });
 				}}
 				aria-label={name}
 				aria-haspopup={menu ? "menu" : undefined}
-				aria-expanded={menu ? !!openMenu : drawer ? false : undefined}
-				title={menu ? name : withKeys(t("taskDock.show"), keys)}
+				aria-expanded={menu ? !!menuAt : drawer ? false : undefined}
+				title={menu ? name : oneSide ? show : withKeys(show, keys)}
 				data-testid="task-dock-show"
 				{...{ [DOCK_REGION_ATTR]: merged ? "" : side }}
 				className={`${PANEL_TOGGLE_BUTTON} mt-1`}
@@ -323,7 +348,17 @@ export function DockRail({ dev3, taskId, side, merged, drawer, panels, menu }: {
 			)}
 			{waiting > 0 && <span aria-hidden="true" data-testid="task-dock-show-badge" className={`${BADGE_PILL} mt-2`}>{waiting}</span>}
 			{news && <span aria-hidden="true" data-testid="task-dock-show-dot" className={`mt-2 ${NEWS_DOT}`} />}
-			{menu && openMenu && <DockMenu at={openMenu.at} groups={dockMenuGroups(t, menu, null)} returnFocus={buttonRef.current} onClose={() => setOpenMenu(null)} />}
+			{menu && menuAt && (
+				<ControlMenu
+					label={t("taskDock.menu")}
+					pos={menuAt}
+					entries={dockMenuEntries(t, menu, null)}
+					onClose={() => {
+						setMenuAt(null);
+						returnMenuFocus(buttonRef.current);
+					}}
+				/>
+			)}
 		</div>
 	);
 }
@@ -334,10 +369,10 @@ function MoreTabs({ dev3, taskId, tabs }: { dev3: boolean; taskId: string; tabs:
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	function open() {
 		const rect = triggerRef.current?.getBoundingClientRect();
-		// `min-w-44` (176 px): the menu's right edge meets the trigger's.
-		setAt({ top: (rect?.bottom ?? 0) + 4, left: (rect?.right ?? 0) - 176 });
+		// The menu's `min-w-[10rem]` in px: its right edge meets the trigger's.
+		setAt({ top: (rect?.bottom ?? 0) + 4, left: (rect?.right ?? 0) - 160 });
 	}
-	const rows: DockMenuRow[] = tabs.map((tab) => ({
+	const entries = tabs.map((tab) => ({
 		key: tab.def.id,
 		label: panelTitle(tab.def, t),
 		onSelect: () => {
@@ -367,7 +402,17 @@ function MoreTabs({ dev3, taskId, tabs }: { dev3: boolean; taskId: string; tabs:
 			>
 				{dev3 ? <HarnessIcon name="chevrons-right" className="size-4" /> : <OverflowDotsIcon className="h-4 w-4" />}
 			</button>
-			{at && <DockMenu at={at} groups={[rows]} returnFocus={triggerRef.current} onClose={() => setAt(null)} />}
+			{at && (
+				<ControlMenu
+					label={t("slots.more")}
+					pos={at}
+					entries={entries}
+					onClose={() => {
+						setAt(null);
+						returnMenuFocus(triggerRef.current);
+					}}
+				/>
+			)}
 		</div>
 	);
 }

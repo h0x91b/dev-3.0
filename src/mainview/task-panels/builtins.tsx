@@ -3,6 +3,8 @@ import type { BuiltinPlugin } from "../plugins/runtime";
 import { ARTIFACT_PANEL_ID, ArtifactPanel } from "./artifact-panel";
 import { installHarnessItemTabs } from "./harness-item-panel";
 import { isDev3Variant } from "../../shared/dev3-agent";
+import { harnessChatId } from "../../shared/harness-chats";
+import type { Task } from "../../shared/types";
 import { OUTPUT_PANEL_ID, OutputPanel } from "./output-panel";
 import { subscribeTaskRuns, taskServerStatus } from "./task-runs";
 import { SESSION_PANEL_ID, SessionPanel } from "./session-panel";
@@ -13,6 +15,9 @@ import { TOPICS_PANEL_ID, TopicsPanel } from "./topics-panel";
 import "./registry";
 
 export const TASK_PANELS_BUILTIN_ID = "builtin:task-panels";
+
+/** A dev3 Agent task, or a Bobr chat added to a terminal agent's task. */
+const hasBobrChat = (task: Task | undefined, conversationKey: string) => isDev3Variant(task) || harnessChatId(conversationKey) !== undefined;
 
 export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 	id: TASK_PANELS_BUILTIN_ID,
@@ -29,7 +34,7 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					title: (t) => t("sessionPanel.title"),
 					component: SessionPanel,
 					closable: false,
-					openable: isDev3Variant,
+					openable: hasBobrChat,
 					arrangeable: true,
 					badge: { count: decisionCount, subscribe: subscribeDecisionCounts, label: (t, count) => t.plural("sessionPanel.waitingBadge", count) },
 				});
@@ -40,7 +45,7 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					title: (t) => t("contextPanel.title"),
 					component: ContextPanel,
 					closable: false,
-					openable: isDev3Variant,
+					openable: hasBobrChat,
 					arrangeable: true,
 				});
 				// A coordinator's threads with the user, right after Context.

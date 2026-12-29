@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { useViewportClamp } from "../hooks/useViewportClamp";
@@ -13,6 +13,8 @@ export interface ControlMenuEntry {
 	disabled?: boolean;
 	/** Draws a divider above the row. */
 	separated?: boolean;
+	/** A small label above the first row of a run that shares it, read out with each of its rows. */
+	section?: string;
 	/** Destructive row (delete, revoke): danger colour; the caller still confirms. */
 	danger?: boolean;
 	submenu?: readonly ControlMenuEntry[];
@@ -47,6 +49,7 @@ export default function ControlMenu({
 	const t = useT();
 	const [submenu, setSubmenu] = useState<ControlMenuEntry | null>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
+	const sectionId = useId();
 	const { position, visible } = useViewportClamp(menuRef, pos, submenu?.key);
 	const rows = submenu ? [{ key: "back", label: t("controlMenu.back"), onSelect: () => setSubmenu(null) }, ...(submenu.submenu ?? [])] : entries;
 
@@ -99,30 +102,37 @@ export default function ControlMenu({
 				className="fixed z-[10001] min-w-[10rem] max-w-[18rem] max-h-[70vh] overflow-y-auto rounded-lg border border-edge glass-float py-1 shadow-2xl"
 				style={{ top: position.top, left: position.left, visibility: visible ? "visible" : "hidden" }}
 			>
-				{rows.map((entry) => (
-					<div key={entry.key} role="none">
-						{entry.separated && <div className="my-1 border-t border-edge" role="separator" />}
-						<button
-							type="button"
-							role="menuitem"
-							aria-haspopup={entry.submenu ? "menu" : undefined}
-							disabled={entry.disabled}
-							onClick={() => {
-								if (entry.submenu) {
-									setSubmenu(entry);
-									return;
-								}
-								entry.onSelect?.();
-								if (entry.key !== "back") onClose();
-							}}
-							className={`${entry.danger ? DANGER_ROW_CLASS : ROW_CLASS} flex items-center gap-2`}
-						>
-							{entry.key === "back" && <span aria-hidden="true">‹</span>}
-							<span className="flex-1 truncate">{entry.label}</span>
-							{entry.submenu && <span aria-hidden="true" className="text-fg-muted">›</span>}
-						</button>
-					</div>
-				))}
+				{rows.map((entry, index) => {
+					const labelId = entry.section ? `${sectionId}-${rows.findIndex((row) => row.section === entry.section)}` : undefined;
+					return (
+						<div key={entry.key} role="none">
+							{entry.separated && <div className="my-1 border-t border-edge" role="separator" />}
+							{entry.section && entry.section !== rows[index - 1]?.section && (
+								<div id={labelId} role="presentation" className="px-3 pb-1 pt-1.5 text-micro text-fg-muted">{entry.section}</div>
+							)}
+							<button
+								type="button"
+								role="menuitem"
+								aria-describedby={labelId}
+								aria-haspopup={entry.submenu ? "menu" : undefined}
+								disabled={entry.disabled}
+								onClick={() => {
+									if (entry.submenu) {
+										setSubmenu(entry);
+										return;
+									}
+									entry.onSelect?.();
+									if (entry.key !== "back") onClose();
+								}}
+								className={`${entry.danger ? DANGER_ROW_CLASS : ROW_CLASS} flex items-center gap-2`}
+							>
+								{entry.key === "back" && <span aria-hidden="true">‹</span>}
+								<span className="flex-1 truncate">{entry.label}</span>
+								{entry.submenu && <span aria-hidden="true" className="text-fg-muted">›</span>}
+							</button>
+						</div>
+					);
+				})}
 			</div>
 		</>,
 		document.body,

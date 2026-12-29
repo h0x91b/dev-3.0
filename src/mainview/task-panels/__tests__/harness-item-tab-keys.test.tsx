@@ -114,7 +114,7 @@ describe("item tab keys (review 2684 delta W1)", () => {
 		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
 		fireEvent.click(row("make"));
 		const live = itemPanelId("t1", "run:run-1/b");
-		expect(getTaskDock("t1").active).toBe(live);
+		expect(getTaskDock("t1").recent[0]).toBe(live);
 		openTaskPanel("t1", "ext:probe", { activate: false });
 		const position = getTaskDock("t1").open.indexOf(live);
 		expect(position).toBeLessThan(getTaskDock("t1").open.length - 1);
@@ -122,7 +122,7 @@ describe("item tab keys (review 2684 delta W1)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: "go", at: "" }, reply("a1", [bash("b", "make", "built")])]));
 		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
 		const stored = itemPanelId("t1", "m:a1/b");
-		await waitFor(() => expect(getTaskDock("t1").active).toBe(stored));
+		await waitFor(() => expect(getTaskDock("t1").recent[0]).toBe(stored));
 		expect(getTaskDock("t1").open.indexOf(stored)).toBe(position);
 		expect(getTaskDock("t1").open).not.toContain(live);
 		await waitFor(() => expect(screen.getAllByTestId("harness-item-panel").some((panel) => panel.textContent?.includes("built"))).toBe(true));
@@ -192,7 +192,7 @@ describe("item tabs and rows by run (review 2687 W2 and delta W1)", () => {
 		fireEvent.click(row("echo NEW"));
 		request.getHarnessConversation.mockResolvedValue(conversation([user("u0", "first", 0), stamped("a0", 1, [bash("b", "echo OLD", "old")]), user("u1", "again", 5), stamped("a1", 6, [bash("b", "echo NEW", "new output")])]));
 		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
-		await waitFor(() => expect(getTaskDock("t1").active).toBe(itemPanelId("t1", "m:a1/b")));
+		await waitFor(() => expect(getTaskDock("t1").recent[0]).toBe(itemPanelId("t1", "m:a1/b")));
 		expect(getTaskDock("t1").open).not.toContain(itemPanelId("t1", "m:a0/b"));
 	});
 });

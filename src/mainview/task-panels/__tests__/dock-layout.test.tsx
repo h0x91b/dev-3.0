@@ -5,7 +5,7 @@ import { getAppRoot } from "../../plugins/root";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { hideTab, setTaskPanelSide, taskPanelSide } from "../dock-layout";
-import { activateTaskPanel, openTaskPanel } from "../dock-store";
+import { activateTaskPanel, getTaskDock, isTaskDockHidden, moveTaskDockPanel, openTaskPanel, setTaskDockHidden } from "../dock-store";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
 
@@ -149,5 +149,41 @@ describe("dock layout", () => {
 		rerender(<Screen taskId="t2" />);
 		expect(tabNames()).toEqual(["a", "b"]);
 		expect(presentation("c", "t2")).toBe("offscreen");
+	});
+
+	it("dock layout keeps a tab the user did not pick in front through a remount", () => {
+		openTaskPanel("t1", "ext:a", { reveal: true });
+		openTaskPanel("t1", "ext:b", { reveal: true });
+		openTaskPanel("t1", "ext:c", { reveal: true, remember: false });
+		openTaskPanel("t1", "ext:a", { activate: false });
+		expect(getTaskDock("t1").recent[0]).toBe("ext:c");
+	});
+
+	it("dock layout takes a Hide along with the whole panel, in every task", () => {
+		openAll("t1");
+		openAll("t2");
+		setTaskDockHidden("t2", true, { side: "right" });
+		moveTaskDockPanel("t1", "right", NAMES.map((name) => `ext:${name}`));
+		expect(isTaskDockHidden("t2", "left")).toBe(true);
+		expect(isTaskDockHidden("t2", "right")).toBe(false);
+		expect(isTaskDockHidden("t1", "left")).toBe(false);
+	});
+
+	it("dock layout saves the order after a tab is dragged along its strip", () => {
+		act(() => openAll("t1"));
+		render(<Screen taskId="t1" />);
+		const at = (element: Element, left: number, width: number) => {
+			element.getBoundingClientRect = () => ({ left, right: left + width, width, top: 0, bottom: 37, height: 37 }) as DOMRect;
+		};
+		at(screen.getByTestId("task-dock-strip"), 0, 300);
+		NAMES.forEach((name, index) => at(tab(name).parentElement!, index * 100, 100));
+
+		const dragged = tab("c");
+		fireEvent.pointerDown(dragged, { button: 0, pointerId: 1, pointerType: "mouse", clientX: 250, clientY: 15 });
+		fireEvent.pointerMove(dragged, { pointerId: 1, clientX: 20, clientY: 15 });
+		fireEvent.pointerUp(dragged, { pointerId: 1 });
+		expect(tabNames()).toEqual(["c", "a", "b"]);
+		const { order } = JSON.parse(localStorage.getItem("dev3-task-dock-layout")!) as { order: string[] };
+		expect(order.filter((id) => id.startsWith("ext:"))).toEqual(["ext:c", "ext:a", "ext:b"]);
 	});
 });

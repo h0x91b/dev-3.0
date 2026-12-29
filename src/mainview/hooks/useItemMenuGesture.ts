@@ -21,6 +21,9 @@ const LONG_PRESS_SLOP = 10;
  */
 export function useItemMenuGesture(open: (at: { top: number; left: number }, returnFocus: HTMLElement | null, target: Element) => void) {
 	const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+	// The long press fires after later renders, which may have changed what the menu acts on.
+	const latest = useRef(open);
+	latest.current = open;
 	const cancel = () => {
 		if (press.current) clearTimeout(press.current.timer);
 		press.current = null;
@@ -53,7 +56,7 @@ export function useItemMenuGesture(open: (at: { top: number; left: number }, ret
 				timer: setTimeout(() => {
 					press.current = null;
 					swallowLiftClick();
-					open({ top: y, left: x }, target, origin);
+					latest.current({ top: y, left: x }, target, origin);
 				}, LONG_PRESS_MS),
 			};
 		},

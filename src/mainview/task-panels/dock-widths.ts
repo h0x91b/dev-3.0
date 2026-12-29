@@ -6,7 +6,7 @@ export const MIN_WIDTH = 360;
 /** A terminal task's dock until the user sizes it. */
 const DEFAULT_WIDTH = 560;
 /** A dev3 task's dock until the user sizes it: compact on every monitor, the chat takes the rest. */
-export const DEV3_AUTO_WIDTH = 400;
+const DEV3_AUTO_WIDTH = 400;
 /** What the chat and the resize handles keep, whatever widths were saved. */
 export const DEV3_CHAT_MIN = 560;
 /** A dev3 pane narrower than this shows its dock as a drawer over the chat. */
@@ -25,16 +25,11 @@ export function maxDockWidth(total: number, dev3: boolean): number {
 }
 
 /**
- * The width a dev3 dock shows: the user's choice, or the auto width when there is none, fitted to the pane at
+ * The width one side shows: the user's choice, or the standard one when there is none, fitted to the pane at
  * render time. The choice itself is kept, so a narrow window never overwrites it and a wide one restores it.
  */
-export function dev3DockWidth(chosen: number | null, total: number): number {
-	return Math.min(maxDockWidth(total, true), Math.max(MIN_WIDTH, chosen ?? DEV3_AUTO_WIDTH));
-}
-
-/** One side's width: `dev3DockWidth` for a dev3 task, else the same fit from the terminal's standard width. */
 export function fitDockWidth(chosen: number | null, total: number, dev3: boolean): number {
-	return dev3 ? dev3DockWidth(chosen, total) : Math.min(maxDockWidth(total, false), Math.max(MIN_WIDTH, chosen ?? DEFAULT_WIDTH));
+	return Math.min(maxDockWidth(total, dev3), Math.max(MIN_WIDTH, chosen ?? (dev3 ? DEV3_AUTO_WIDTH : DEFAULT_WIDTH)));
 }
 
 /** What both sides may take together in `free` px. */
@@ -58,35 +53,45 @@ const WIDTHS_KEY = "dev3-task-dock-widths";
 const MAX_TASKS = 200;
 
 const listeners = new Set<() => void>();
-/** This window's resizes, which hold when storage is blocked. */
-const resized = new Map<string, TaskWidths>();
+let widths = readAll();
 
-function readAll(): Record<string, TaskWidths> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** `fallback`: what this window holds, kept when storage is blocked. */
+function readAll(fallback: Record<string, TaskWidths> = {}): Record<string, TaskWidths> {
+	let raw: string | null;
 	try {
-		const parsed: unknown = JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? "{}");
-		return parsed && typeof parsed === "object" ? (parsed as Record<string, TaskWidths>) : {};
+		raw = localStorage.getItem(WIDTHS_KEY);
+	} catch {
+		return fallback;
+	}
+	try {
+		const parsed: unknown = JSON.parse(raw ?? "{}");
+		return isRecord(parsed) ? Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, TaskWidths] => isRecord(entry[1]))) : {};
 	} catch {
 		return {};
 	}
 }
 
-export function getTaskDockWidth(taskId: string, side: TaskDockSide): number | null {
-	const owner = harnessOwnerTaskId(taskId);
-	const width = (resized.get(owner) ?? readAll()[owner])?.[side];
+function getTaskDockWidth(taskId: string, side: TaskDockSide): number | null {
+	const width = widths[harnessOwnerTaskId(taskId)]?.[side];
 	return typeof width === "number" && Number.isFinite(width) && width > 0 ? width : null;
 }
 
 /** Only a resize by the user calls this; `null` gives the side its standard width back. */
 export function setTaskDockWidth(taskId: string, side: TaskDockSide, width: number | null): void {
 	const owner = harnessOwnerTaskId(taskId);
-	const all = readAll();
-	const next: TaskWidths = { ...(resized.get(owner) ?? all[owner]) };
+	// Re-read, so this write keeps another window's choices for other tasks.
+	const all = readAll(widths);
+	const next: TaskWidths = { ...all[owner] };
 	if (width === null) delete next[side];
 	else next[side] = Math.round(width);
-	resized.set(owner, next);
 	delete all[owner];
 	if (Object.keys(next).length > 0) all[owner] = next;
 	for (const stale of Object.keys(all).slice(0, -MAX_TASKS)) delete all[stale];
+	widths = all;
 	try {
 		localStorage.setItem(WIDTHS_KEY, JSON.stringify(all));
 	} catch { /* storage full or blocked: the choice only lasts this session */ }
@@ -105,5 +110,5 @@ export function useTaskDockWidth(taskId: string, side: TaskDockSide): number | n
 }
 
 export function resetTaskDockWidthsForTests(): void {
-	resized.clear();
+	widths = readAll();
 }

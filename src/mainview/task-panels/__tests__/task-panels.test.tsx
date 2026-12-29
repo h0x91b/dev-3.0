@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { Context } from "cordis";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
-import TaskDock, {} from "../TaskDock";
+import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { activateTaskPanel, closeTaskPanel, getTaskDock, openTaskPanel } from "../dock-store";
 import type { TaskPanelProps } from "../registry";
@@ -49,15 +49,15 @@ describe("dock store", () => {
 	it("opens behind the active tab unless asked to activate, and closes back to the remembered pick", () => {
 		openTaskPanel("t1", "ext:a");
 		openTaskPanel("t1", "ext:b", { activate: false });
-		expect(getTaskDock("t1")).toEqual({ open: ["ext:a", "ext:b"], recent: ["ext:a", "ext:b"], active: "ext:a", floating: [] });
+		expect(getTaskDock("t1")).toEqual({ open: ["ext:a", "ext:b"], recent: ["ext:a", "ext:b"], floating: [] });
 		openTaskPanel("t1", "ext:c");
-		expect(getTaskDock("t1").active).toBe("ext:c");
+		expect(getTaskDock("t1").recent[0]).toBe("ext:c");
 		activateTaskPanel("t1", "ext:b");
 		closeTaskPanel("t1", "ext:c");
-		expect(getTaskDock("t1").active).toBe("ext:b");
+		expect(getTaskDock("t1").recent[0]).toBe("ext:b");
 		closeTaskPanel("t1", "ext:a");
 		closeTaskPanel("t1", "ext:b");
-		expect(getTaskDock("t1")).toEqual({ open: [], recent: [], active: null, floating: [] });
+		expect(getTaskDock("t1")).toEqual({ open: [], recent: [], floating: [] });
 	});
 
 	it("remembers the picked tab per task across a reload of the docks", async () => {
@@ -67,10 +67,10 @@ describe("dock store", () => {
 		await installTaskPanelBuiltins();
 		openTaskPanel("t1", "ext:b");
 		openTaskPanel("t1", "ext:a", { activate: false });
-		expect(getTaskDock("t1").active).toBe("ext:a");
+		expect(getTaskDock("t1").recent[0]).toBe("ext:a");
 		openTaskPanel("t2", "ext:b");
 		openTaskPanel("t2", "ext:a", { activate: false });
-		expect(getTaskDock("t2").active).toBe("ext:b");
+		expect(getTaskDock("t2").recent[0]).toBe("ext:b");
 	});
 });
 

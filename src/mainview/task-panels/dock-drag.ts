@@ -42,8 +42,8 @@ export interface DockDragOptions {
 }
 
 /**
- * Drags in the tab strip with a mouse or pen: a press on an arrangeable tab drags that tab, anywhere
- * else the whole panel. Elements marked `data-dock-nodrag` never drag.
+ * Drags in the tab strip with a mouse or pen: a press on an arrangeable tab drags that tab, on the blank
+ * part the whole panel, on any other tab nothing. Elements marked `data-dock-nodrag` never drag.
  */
 export function useDockDrag(columnRef: React.RefObject<HTMLElement | null>, options: DockDragOptions) {
 	const [drag, setDrag] = useState<DockDragState | null>(null);
@@ -91,7 +91,8 @@ export function useDockDrag(columnRef: React.RefObject<HTMLElement | null>, opti
 		const origin = event.target as Element;
 		if (origin.closest("[data-dock-nodrag]")) return;
 		const tabId = origin.closest("[data-dock-tab]")?.getAttribute("data-dock-tab") ?? null;
-		if (tabId === null && !latest.current.canMoveSide) return;
+		// `presentation` wraps a tab.
+		if (tabId === null && (origin.closest('[role="presentation"]') || !latest.current.canMoveSide)) return;
 		const strip = event.currentTarget;
 		const { pointerId, clientX: startX, clientY: startY } = event;
 		let release: (() => void) | null = null;

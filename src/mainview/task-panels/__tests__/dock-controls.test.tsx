@@ -125,7 +125,7 @@ describe("dev3 dock across pane widths", () => {
 		render(<Screen dev3 paneWidth={1000} />);
 		act(() => openTaskPanel("t1", "ext:addable"));
 		expect(screen.queryByTestId("task-dock")).toBeNull();
-		expect(getTaskDock("t1").active).toBe("ext:addable");
+		expect(getTaskDock("t1").recent[0]).toBe("ext:addable");
 		expect(screen.getByTestId("task-dock-show-unseen")).toBeTruthy();
 		expect(screen.getByTestId("task-dock-show").getAttribute("aria-label")).toBe("Show side panels: something new");
 		expect(isTaskDockHidden("t1")).toBe(true);
@@ -140,6 +140,8 @@ describe("dev3 dock across pane widths", () => {
 	it("fits a saved width to a narrower pane without overwriting it, and restores it when the pane widens", () => {
 		const saved = JSON.stringify({ t1: { right: 1360 } });
 		localStorage.setItem("dev3-task-dock-widths", saved);
+		// Widths are read at start.
+		resetTaskDocksForTests();
 		act(() => openTaskPanel("t1", "ext:open"));
 		const { rerender } = render(<Screen dev3 paneWidth={2560} />);
 		expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1360);
@@ -160,7 +162,6 @@ describe("the dock's side", () => {
 		render(<Screen dev3 paneWidth={1400} />);
 		const pane = screen.getByTestId("task-dock").parentElement as HTMLElement;
 		pane.getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect;
-		return screen.getByRole("tab", { name: "Addable" });
 	}
 	const press = (on: Element) => fireEvent.pointerDown(on, { button: 0, pointerId: 1, pointerType: "mouse", clientX: 900, clientY: 10 });
 	const moveTo = (on: Element, clientX: number) => fireEvent.pointerMove(on, { pointerId: 1, clientX, clientY: 10 });
@@ -177,13 +178,14 @@ describe("the dock's side", () => {
 		expect(reloaded.getTaskDockSide()).toBe("left");
 	});
 
-	it("follows a drag of the tab strip past the middle, without picking the tab it started on", () => {
-		const tab = twoTabs();
-		press(tab);
-		moveTo(tab, 200);
-		release(tab);
+	it("follows a drag of the blank strip past the middle", () => {
+		twoTabs();
+		const strip = screen.getByTestId("task-dock-strip");
+		press(strip);
+		moveTo(strip, 200);
+		release(strip);
 		expect(getTaskDockSide()).toBe("left");
-		expect(getTaskDock("t1").active).toBe("ext:open");
+		expect(getTaskDock("t1").recent[0]).toBe("ext:open");
 	});
 });
 
@@ -196,7 +198,7 @@ describe("the tab a task's dock comes back to", () => {
 		openTaskPanel("t1", "ext:addable", { activate: false });
 		openTaskPanel("t1", "ext:open", { activate: false });
 		openTaskPanel("t1", "ext:badged", { activate: false });
-		expect(getTaskDock("t1").active).toBe("ext:open");
+		expect(getTaskDock("t1").recent[0]).toBe("ext:open");
 	});
 });
 
@@ -218,7 +220,7 @@ describe("toggle-side-panels shortcut", () => {
 			expect(handleSidePanelsShortcut(event, "t1", false)).toBe(true);
 		});
 		expect(event.defaultPrevented).toBe(true);
-		expect(isTaskDockHidden("t1")).toBe(true);
+		expect(isTaskDockHidden("t1", "right")).toBe(true);
 	});
 
 	it("lets the key through off a task, and swallows it without acting behind the quit dialog", () => {

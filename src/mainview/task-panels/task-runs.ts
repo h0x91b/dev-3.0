@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { Dev3RunKind, Dev3RunView } from "../../shared/dev3-task-runs";
 import { api } from "../rpc";
-import { bringTaskPanelForward, getTaskDock, isFrontTab, onTaskPanelPick, openTaskPanelBehind, sendTaskPanelBack, taskCanDock } from "./dock-store";
+import { bringTaskPanelForward, getTaskDock, isFrontTab, onTaskPanelPick, openTaskPanelBehind, samePanel, sendTaskPanelBack, taskCanDock } from "./dock-store";
 
 export const OUTPUT_PANEL_ID = "builtin:output";
 
@@ -159,7 +159,7 @@ export function useTaskRunsWatch(taskId: string, projectId: string, on: boolean)
 	}, [taskId, projectId, on]);
 }
 
-/** The Hide button: the tab that was in front before comes back, and this task remembers it. */
+/** The Hide button: the tab that was in front before comes back, or the side goes away, and this task remembers it. */
 export function hideServerLog(taskId: string): void {
 	remember(taskId, { ...recall(taskId), view: "hidden" });
 	sendTaskPanelBack(taskId, OUTPUT_PANEL_ID);
@@ -167,7 +167,9 @@ export function hideServerLog(taskId: string): void {
 
 onTaskPanelPick((taskId, panelId) => {
 	const now = recall(taskId);
-	const view = panelId === OUTPUT_PANEL_ID ? "shown" : now.view === "shown" && taskServerStatus(taskId) ? "away" : now.view;
+	// Only a tab in the log's own panel covers it.
+	const covers = now.view === "shown" && taskServerStatus(taskId) && samePanel(taskId, OUTPUT_PANEL_ID)(panelId);
+	const view = panelId === OUTPUT_PANEL_ID ? "shown" : covers ? "away" : now.view;
 	if (view !== now.view) remember(taskId, { ...now, view });
 });
 

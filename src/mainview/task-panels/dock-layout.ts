@@ -16,6 +16,7 @@ export interface TaskDockLayout {
 	hidden: readonly string[];
 }
 
+export const SIDES: readonly TaskDockSide[] = ["left", "right"];
 const LAYOUT_KEY = "dev3-task-dock-layout";
 /** The default side. */
 const SIDE_KEY = "dev3-task-dock-side";
@@ -153,8 +154,13 @@ export function setTaskPanelSide(panelId: string, side: TaskDockSide): void {
  */
 export function moveWholeSide(from: TaskDockSide, arrangeableIds: readonly string[]): void {
 	const to = otherSide(from);
-	const sides = Object.fromEntries(arrangeableIds.map((id) => [id, taskPanelSide(id) === from ? to : taskPanelSide(id)]));
-	write((current) => ({ ...current, sides: { ...current.sides, ...sides } }));
+	write((current) => {
+		const sides = arrangeableIds.map((id) => {
+			const side = current.sides[id] ?? defaultSide;
+			return [id, side === from ? to : side] as const;
+		});
+		return { ...current, sides: { ...current.sides, ...Object.fromEntries(sides) } };
+	});
 	if (defaultSide === from) setTaskDockSide(to);
 }
 

@@ -51,7 +51,7 @@ describe("conversation items as dock tabs", () => {
 	it("opens a tool row as a tab in front and marks the row while its tab is in front", () => {
 		render(<Screen cards={[BASH]} />);
 		fireEvent.click(row("call-1"));
-		expect(getTaskDock("t1").active).toBe(itemPanelId("t1", "call-1"));
+		expect(getTaskDock("t1").recent[0]).toBe(itemPanelId("t1", "call-1"));
 		expect(screen.getByRole("tab", { name: "bash · npm test" }).getAttribute("aria-selected")).toBe("true");
 		const panel = screen.getByTestId("harness-item-panel");
 		// The heading carries a one-line command whole; the tab adds no second "$ npm test" copy.
@@ -76,7 +76,7 @@ describe("conversation items as dock tabs", () => {
 		expect(row("call-1").hasAttribute("aria-current")).toBe(false);
 
 		fireEvent.click(row("call-1"));
-		expect(getTaskDock("t1").active).toBe(panelId);
+		expect(getTaskDock("t1").recent[0]).toBe(panelId);
 		expect(screen.getByTestId("harness-item-panel")).toBeTruthy();
 	});
 

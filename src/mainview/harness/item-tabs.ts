@@ -146,22 +146,9 @@ export function useItemTabsAvailable(taskId: string): boolean {
 	return useSyncExternalStore(subscribeAvailability, () => itemTabsAvailable(taskId));
 }
 
-/** The panel is the front tab of its side, and that side is on screen for the user. */
-function inSight(taskId: string, panelId: string): boolean {
-	return isFrontTab(taskId, panelId) && !isTaskDockAway(taskId, taskPanelSide(panelId));
-}
-
-/** The item's tab is the one in front of a dock the user can see: its row shows as selected. */
+/** The item's tab is the front one of a side the user can see: its row shows as selected. */
 export function useItemInFront(taskId: string, panelId: string): boolean {
-	return useSyncExternalStore(subscribeTaskDocks, () => inSight(taskId, panelId));
-}
-
-/** The item tab in front of a dock the user can see, or null when another tab is, or the dock is away. */
-export function useFrontItem(taskId: string): string | null {
-	return useSyncExternalStore(subscribeTaskDocks, () => {
-		const newest = getTaskDock(taskId).recent.find(isItemPanelId);
-		return newest && inSight(taskId, newest) ? newest : null;
-	});
+	return useSyncExternalStore(subscribeTaskDocks, () => isFrontTab(taskId, panelId) && !isTaskDockAway(taskId, taskPanelSide(panelId)));
 }
 
 export function useItemTabOpen(taskId: string, panelId: string): boolean {
