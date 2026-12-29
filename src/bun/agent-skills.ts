@@ -1075,12 +1075,14 @@ the conversation of the turn it broke, never here.
 | Command runs but throws | Settings row: "Item callback failed (commands · <id>)" with the message | The console line has the stack |
 | Board shows Kanban with a red "This board view failed to load…" notice; Settings says **Active** with "Crashed while rendering (boardViews · <id>)" under it | The component threw while rendering; the choice of view is kept | The console line has the stack |
 | View missing from the switcher, status **Active** | Board is narrow and \`supportsNarrow\` is false, or the view is on another board type | Check \`formFactor\`, widen the window |
+| **Failed to load**, "the window stopped responding while it ran (…)" | A loop that never ends, in what the brackets name | Fix it; changed code gets a new chance, else switch it off and on |
 | Status **Extensions off** | Kill switch off, or the app was launched with \`DEV3_EXTENSIONS=off\` | Turn on Settings → Extensions → "Third-party extensions" (desktop only) |
 | Rendered once, never updates | Not subscribed to \`board/changed\`, or cached \`tasks()\` | Use \`useBoard(ctx)\` and read in render |
 | Colours wrong in one theme | Hard-coded colours, or \`var(--token)\` without \`rgb(...)\` | \`rgb(var(--token))\` |
 
 **Safety switches.** If an extension breaks dev3: Settings → Extensions → "Third-party extensions" off; the crash
-screen's "Restart with extensions off"; or launch with \`DEV3_EXTENSIONS=off\`. Kanban is always on and is the
+screen's "Restart with extensions off"; View → "Reload with Extensions Off" for a frozen or blank window (\`?extensions=off\` in a browser);
+or launch with \`DEV3_EXTENSIONS=off\`. Kanban is always on and is the
 fallback for any failing view.
 
 ## What is not there yet (be honest with the user)

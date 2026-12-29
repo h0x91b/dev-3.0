@@ -443,6 +443,16 @@ export function openNewWindow(): void {
 	openNewWindowImpl?.();
 }
 
+/**
+ * Puts a fresh window in place of `old`. A page stuck in a loop ignores `loadURL` (tried on WKWebView), so a window
+ * that may be frozen is replaced, not reloaded. The new one opens first: closing the last window has its own meaning.
+ */
+export async function replaceWindow(old: BrowserWindow | null, open: (restore?: WindowState) => Promise<unknown>): Promise<void> {
+	const entry = [...windows].find(({ window }) => window === old);
+	await open((entry && entryState(entry)) ?? undefined);
+	if (entry && windows.has(entry)) entry.window.close();
+}
+
 function firstWindow(): BrowserWindow | null {
 	const iter = windows.values().next();
 	return iter.value ? iter.value.window : null;
