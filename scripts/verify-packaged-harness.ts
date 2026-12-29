@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { dev3ConfigId, DEV3_MODE_NEVER_ASK } from "../src/shared/dev3-agent";
 import type { ConversationDeps } from "../src/bun/harness/conversation";
 import { fakeModelsJson, startFakeOpenAI } from "../src/bun/harness/__tests__/fixtures/fake-openai";
+import { windowsInstallerName } from "../src/shared/windows-names";
 import { proveCliTarball } from "./verify-cli-tarball";
 
 const model = { provider: "fake", id: "fake-bash" };
@@ -112,6 +113,7 @@ async function unpack(archive: string, into: string): Promise<void> {
 	rmSync(join(into, "payload.tar"));
 }
 
+const windowsInstallers = [windowsInstallerName("stable"), windowsInstallerName("canary")];
 const INSTALLER_MARKER = Buffer.from("ELECTROBUN_ARCHIVE_V1");
 
 /** The archive a disk image or a Linux installer wraps, written into `work`; any other archive is its own payload. */
@@ -153,6 +155,8 @@ async function proveAll(target: string): Promise<void> {
 	try {
 		for (const [index, file] of files.entries()) {
 			console.log(basename(file));
+			// verify-windows-installer.ts installs it and compares every file with the tree the zip here was made of.
+			if (windowsInstallers.includes(basename(file))) continue;
 			if (basename(file).startsWith("dev3-cli-")) {
 				await proveCliTarball(file);
 			} else {

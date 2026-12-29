@@ -7,6 +7,7 @@
  * the app from starting.
  */
 
+import { existsSync } from "node:fs";
 import { spawnSync } from "../spawn";
 
 export interface WindowsShortcutSurface {
@@ -15,6 +16,7 @@ export interface WindowsShortcutSurface {
 	/** Target of an existing `.lnk`, or `null` when the file is absent or unreadable. */
 	readShortcutTarget(lnkPath: string): string | null;
 	writeShortcut(input: { lnkPath: string; target: string; workingDir: string; iconPath: string }): boolean;
+	removeShortcut(lnkPath: string): boolean;
 }
 
 const POWERSHELL = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
@@ -40,9 +42,10 @@ export const powershellShortcutSurface: WindowsShortcutSurface = {
 	},
 
 	readShortcutTarget(lnkPath) {
+		// Spares a start of PowerShell for each shortcut that is not there.
+		if (!existsSync(lnkPath)) return null;
 		const script = [
 			"$ErrorActionPreference = 'Stop'",
-			`if (-not (Test-Path -LiteralPath ${quote(lnkPath)} -PathType Leaf)) { exit 0 }`,
 			"$WshShell = New-Object -ComObject WScript.Shell",
 			`$WshShell.CreateShortcut(${quote(lnkPath)}).TargetPath`,
 		].join("; ");
@@ -61,6 +64,18 @@ export const powershellShortcutSurface: WindowsShortcutSurface = {
 			`$Shortcut.IconLocation = ${quote(iconPath)}`,
 			"$Shortcut.WindowStyle = 1",
 			"$Shortcut.Save()",
+		].join("; ");
+		return runPowerShell(script).ok;
+	},
+
+	/** Tells the shell too: Explorer kept drawing a deleted icon beside the new one until the next refresh. */
+	removeShortcut(lnkPath) {
+		const script = [
+			"$ErrorActionPreference = 'Stop'",
+			`Remove-Item -LiteralPath ${quote(lnkPath)} -Force`,
+			"$Shell = Add-Type -PassThru -Name Shell -Namespace Dev3 -MemberDefinition '[DllImport(\"shell32.dll\", CharSet = CharSet.Unicode)] public static extern void SHChangeNotify(int eventId, uint flags, string item1, IntPtr item2);'",
+			// SHCNE_DELETE, and SHCNF_PATHW with SHCNF_FLUSH: return only once Explorer has it.
+			`$Shell::SHChangeNotify(4, 0x1005, ${quote(lnkPath)}, [IntPtr]::Zero)`,
 		].join("; ");
 		return runPowerShell(script).ok;
 	},

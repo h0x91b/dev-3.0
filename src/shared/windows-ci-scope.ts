@@ -82,6 +82,10 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/bun/packaged-http-request-limit.ts",
 	"src/shared/http-request-limit.ts",
 	"scripts/package-windows-launched-tree.ts",
+	"scripts/windows-installer/**",
+	"scripts/verify-windows-installer.ts",
+	"src/shared/windows-names.ts",
+	"src/bun/windows-shortcuts/**",
 	// The prose that ships WITH the Windows download — the unsigned-launch warning and the entry
 	// point, rendered into both the run summary and the release body. Under (1): a break here
 	// reaches a human as wrong instructions for a build nothing else describes.

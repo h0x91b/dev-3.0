@@ -143,7 +143,7 @@ describe.skipIf(process.platform === "win32")("publish-release.ts", () => {
 		for (const p of releaseFiles("stable")) for (const name of [p.payload, p.manifest]) expect(bytes(bucket(name)), name).toBe(bytes(bucket(`v1.68.0/${name}`)));
 		expect(readdirSync(bucket("v1.68.0")).sort()).toEqual([...expectedFiles("stable"), "release.json"].sort());
 		expect(readFileSync(join(world, "github/v1.68.0/draft"), "utf8").trim()).toBe("false");
-		expect(readdirSync(join(world, "github/v1.68.0/assets"))).toHaveLength(7);
+		expect(readdirSync(join(world, "github/v1.68.0/assets"))).toHaveLength(8);
 		expect(tapGit("log", "--format=%s").trim().split("\n")).toEqual(["Update dev3 to 1.68.0", "seed"]);
 		expect(tapGit("show", "main:Casks/dev3.rb")).toContain(`sha256 "${digest(archived)}"`);
 	}, 60_000);

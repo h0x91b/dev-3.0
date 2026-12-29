@@ -16,8 +16,8 @@
  * (`retainedUnpackDir`), and the launcher named there must exist inside it before anything is
  * compressed. This script structurally cannot zip a tree no proof ran.
  *
- * The self-extracting `dev-3.0-Setup-canary.exe` the build also produces is NOT published
- * here. Nothing has ever launched it — a known gap, not a rejected idea; see the same record.
+ * The installer is packed from the same tree. The self-extracting `dev-3.0-Setup-canary.exe` electrobun
+ * also builds is NOT published: decisions/2026/12/29/windows-one-file-installer.md.
  */
 
 import { spawnSync } from "node:child_process";
@@ -25,6 +25,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFil
 import { join, resolve } from "node:path";
 import { CANARY_RELEASE_TAG } from "../src/shared/canary-release";
 import { RELEASE_BASE_URL } from "../src/shared/release-feed";
+import { windowsDisplayName } from "../src/shared/windows-names";
+import { buildWindowsInstaller } from "./windows-installer/build";
 import { renderWindowsReleaseNotes, renderWindowsRunSummary } from "./windows-release-notes";
 
 
@@ -117,13 +119,21 @@ zipDirectory(unpackDir, zipPath);
 const zipBytes = statSync(zipPath).size;
 console.log(`Staged ${zipName} (${(zipBytes / 1024 / 1024).toFixed(1)} MB)`);
 
+// The next CI step installs, starts and removes this very file: scripts/verify-windows-installer.ts.
+const installer = await buildWindowsInstaller(join(unpackDir, bundleRoot), channel, outputDir);
+
 // EVERY DESTINATION IS RENDERED FROM THE SAME FACTS, AND THE FACTS COME FROM THE PROOF.
 // The tag is absent on canary, whose zip a person can only get from the rolling release page.
 const releaseTag = process.env.DEV3_RELEASE_TAG;
+const downloads = releaseTag ? `${RELEASE_BASE_URL}/${releaseTag}` : `https://github.com/h0x91b/dev-3.0/releases/download/${CANARY_RELEASE_TAG}`;
 const facts = {
 	zipName,
-	zipUrl: releaseTag ? `${RELEASE_BASE_URL}/${releaseTag}/${zipName}` : `https://github.com/h0x91b/dev-3.0/releases/download/${CANARY_RELEASE_TAG}/${zipName}`,
+	zipUrl: `${downloads}/${zipName}`,
 	zipBytes,
+	installerName: installer.name,
+	installerUrl: `${downloads}/${installer.name}`,
+	installerBytes: installer.bytes,
+	displayName: windowsDisplayName(channel),
 	bundleRoot,
 	launcherRelative,
 	channel,

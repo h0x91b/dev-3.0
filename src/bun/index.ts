@@ -345,7 +345,6 @@ if (process.platform === "win32") {
 	getLocalVersion()
 		.then(({ channel }) =>
 			ensureWindowsShortcuts({
-				appName: electrobunConfig.app.name,
 				identifier: electrobunConfig.app.identifier,
 				channel,
 			}),
