@@ -1231,8 +1231,8 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	useEffect(() => {
 		const onKey = (e: globalThis.KeyboardEvent) => {
 			if (!isKeyInChat(e, viewRef.current, clickedInside.current)) return;
-			const onPage = e.target === document.body || e.target === document.documentElement;
-			if (onPage ? document.querySelector('[aria-modal="true"]') : !scrollRef.current?.contains(e.target as Node)) return;
+			const target = e.target as Node;
+			if (viewRef.current?.contains(target) ? !scrollRef.current?.contains(target) : document.querySelector('[aria-modal="true"]')) return;
 			onScrollKey(e);
 		};
 		window.addEventListener("keydown", onKey);

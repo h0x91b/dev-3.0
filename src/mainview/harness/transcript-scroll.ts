@@ -159,6 +159,14 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		if (floorRef.current) floorRef.current.style.height = `${height.current + below.current}px`;
 	}, []);
 
+	/** The words selected in the transcript; a field's or a card's are not the transcript's. */
+	const selectedText = useCallback(() => {
+		const selection = document.getSelection();
+		const stream = content.current;
+		if (!selection || selection.isCollapsed || !selection.rangeCount || !stream || !selection.getRangeAt(0).intersectsNode(stream)) return "";
+		return selection.toString();
+	}, []);
+
 	/** Remembers the end as it stands. Rows that moved under the view leave every earlier one somewhere else. */
 	const noteEnd = useCallback((el: HTMLElement, moved: boolean) => {
 		// Short of the newest message there is no end: nothing seen there is on the way to the chat's.
@@ -173,6 +181,11 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		const el = scrollRef.current;
 		const stream = content.current;
 		if (!el) return;
+		// A replaced element takes the selection with it, and WebKit sends no event: the reader did nothing, so stay.
+		if (held.current.selection && !selectedText()) {
+			held.current.selection = false;
+			if (!held.current.cards.size) held.current.resume = false;
+		}
 		let shifted = rescaled;
 		if (following.current && yielding.current === null) {
 			// Nobody moves the view here, so what is above the newest message may be put right at once.
@@ -204,7 +217,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		}
 		settledTop.current = el.scrollTop;
 		noteEnd(el, shifted);
-	}, [noteEnd, setAbove, setBelow, settled, wantedAbove]);
+	}, [noteEnd, selectedText, setAbove, setBelow, settled, wantedAbove]);
 
 	const roomIsOff = useCallback(() => Math.abs(wantedAbove(above.current) - above.current) >= 1, [wantedAbove]);
 	/** Puts the room above the rows right, and the view with it. */
@@ -410,21 +423,14 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		if (nextId) held.current.cards.add(nextId);
 		else resume();
 	}, [resume]);
-	/** Keeps each hold under the id its card is still open as, and drops the rest: a card can go without its own controls. */
-	const keepHolds = useCallback((openAs: (id: string) => string | undefined) => {
+	/** Drops the holds of cards no longer open: a card can go without its own controls. */
+	const keepHolds = useCallback((isOpen: (id: string) => boolean) => {
 		const { cards } = held.current;
 		if (!cards.size) return;
-		held.current.cards = new Set([...cards].flatMap((id) => openAs(id) ?? []));
-		if (!held.current.cards.size) resume();
+		for (const id of cards) if (!isOpen(id)) cards.delete(id);
+		if (!cards.size) resume();
 	}, [resume]);
 
-	/** The words selected in the transcript; a field's or a card's are not the transcript's. */
-	const selectedText = useCallback(() => {
-		const selection = document.getSelection();
-		const stream = content.current;
-		if (!selection || selection.isCollapsed || !selection.rangeCount || !stream || !selection.getRangeAt(0).intersectsNode(stream)) return "";
-		return selection.toString();
-	}, []);
 	useEffect(() => {
 		const onSelection = () => {
 			const text = selectedText();
@@ -544,6 +550,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	const rest = useCallback((toTop: boolean) => {
 		const el = scrollRef.current;
 		if (!el) return;
+		// dev3 moved the view here: a wheel just before, inside a card perhaps, must not speak for that scroll.
+		forgetInput();
 		if (toTop) {
 			el.scrollTop = 0;
 			held.current.resume = false;
@@ -552,7 +560,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		follow(toEnd(el) <= END_PX);
 		markNear(el);
 		settle();
-	}, [follow, markNear, settle]);
+	}, [follow, forgetInput, markNear, settle]);
 
 	return { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, jumpToLatest, rest, hold, release, keepHolds, isFollowing, centre, landOn, room };
 }

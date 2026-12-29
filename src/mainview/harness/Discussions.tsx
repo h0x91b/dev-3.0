@@ -505,8 +505,8 @@ interface UseDiscussionsOptions {
 	hold: (discussionId: string) => boolean;
 	/** Ends that for one card, or hands it over to `nextId`. */
 	release: (discussionId: string, nextId?: string) => void;
-	/** Ends it for every card `openAs` no longer knows as open: with none left the view follows again if it did before. */
-	keepHolds: (openAs: (discussionId: string) => string | undefined) => void;
+	/** Ends it for every card that is no longer open: with none left the view follows again if it did before. */
+	keepHolds: (isOpen: (discussionId: string) => boolean) => void;
 	reload: () => Promise<void>;
 	/** Lets the view follow new text again when that left it at the bottom. */
 	settle: () => void;
@@ -538,15 +538,11 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	const list = useRef(discussions);
 	list.current = discussions;
 	const bring = useCallback((id: string, onlyIfStayed = false) => setFocus((current) => ({ id, onlyIfStayed, asked: (current?.asked ?? 0) + 1 })), []);
-	/** Threads being reopened: held already, while the host has yet to open their card. */
-	const reopening = useRef(new Set<string>());
 	// Runs with the change laid out. A card can also go without its controls here: the agent, or the Topics tab, closes it.
 	useLayoutEffect(() => {
 		keepHolds((id) => {
-			if (id === NEW_DISCUSSION) return draft || sending ? id : undefined;
-			if (reopening.current.has(id)) return id;
-			const thread = discussions.find((each) => isThread(each, id));
-			return thread && discussionOpen(taskId, thread) ? thread.id : undefined;
+			if (id === NEW_DISCUSSION) return !!draft || sending;
+			return discussions.some((each) => each.id === id && discussionOpen(taskId, each));
 		});
 	}, [discussions, revision, draft, sending, taskId, keepHolds]);
 
@@ -560,8 +556,10 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	}, [scrollRef, taskId, hold]);
 	const closeDraft = useCallback(() => {
 		keepNewDiscussion(taskId, null);
+		// A draft being sent keeps `sending` on, and its hold would pass to the saved thread.
+		release(NEW_DISCUSSION);
 		composerInput.current?.focus({ preventScroll: true });
-	}, [taskId, composerInput]);
+	}, [taskId, composerInput, release]);
 	const sendDraft = useCallback(async (text: string) => {
 		const kept = newDiscussionOf(taskId);
 		if (!kept) return;
@@ -589,14 +587,11 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	const resolve = useCallback(async (discussion: HarnessDiscussion, resolved: boolean) => {
 		// Held before the request, so a "Latest" pressed meanwhile wins.
 		const added = !resolved && hold(discussion.id);
-		if (!resolved) reopening.current.add(discussion.id);
 		try {
 			await api.request.resolveHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, resolved });
 		} catch (error) {
 			if (added) release(discussion.id);
 			throw error;
-		} finally {
-			reopening.current.delete(discussion.id);
 		}
 		announce(t(resolved ? "harness.discussionResolvedAnnounce" : "harness.discussionReopenedAnnounce"));
 		bring(discussion.id, true);

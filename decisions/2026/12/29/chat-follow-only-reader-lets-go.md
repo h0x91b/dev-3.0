@@ -13,6 +13,7 @@ In `src/mainview/harness/transcript-scroll.ts`:
 - Reaching the end, or passing the end last settled or one the view had within 300 ms, is reaching the end. Wheel, touch and keys check it too: at the stop no scroll event comes. A scroll down over a discussion card counts only when the chat itself moves. Earlier ends are forgotten when the reader turns up or the rows move under the view.
 - Scroll keys are read from the window (`isKeyInChat`): after a click on plain chat text the focus is not in the transcript. A key counts from the transcript or from the page itself with no modal open.
 - Selected text in the transcript and every discussion card the reader started or opened hold the view, each card on its own and only while it is open, however it was closed. It follows again once nothing holds it, if it followed before or the reader got to the end meanwhile and did not scroll up since. Scrolling to the end drops the discussion holds; "Latest" drops every hold. A card already open when the chat loads does not hold.
+- A replaced element (a streamed reply's stored copy) takes the selection with it and WebKit sends no `selectionchange`, so settling checks the selection hold itself and drops it without moving the view.
 - A jump lasts until the reader scrolls or presses "Latest": neither a position near the end nor content that fits brings the bottom back. An upward scroll dev3 makes outside the hook announces itself (`leaveBottom`), or it would be taken for WebKit's and undone.
 
 ## Risks

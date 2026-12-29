@@ -117,7 +117,15 @@ function chat() {
 			hook.result.current.hold(id);
 		}),
 		release: (id: string) => act(() => hook.result.current.release(id)),
-		keepHolds: (openAs: (id: string) => string | undefined) => act(() => hook.result.current.keepHolds(openAs)),
+		keepHolds: (isOpen: (id: string) => boolean) => act(() => hook.result.current.keepHolds(isOpen)),
+		/** The selected row's element goes and takes the selection along, in silence, as in WebKit. The next draw makes it anew. */
+		dropSelected: (id: string) => {
+			const silent = vi.spyOn(document, "dispatchEvent").mockReturnValueOnce(true);
+			document.getSelection()!.removeAllRanges();
+			silent.mockRestore();
+			row(id).remove();
+		},
+		click: () => act(() => void document.dispatchEvent(new Event("selectionchange"))),
 		centre: (id: string) => act(() => hook.result.current.centre(row(id))),
 		following: () => hook.result.current.isFollowing(),
 		rest: () => act(() => hook.result.current.rest(false)),
@@ -220,6 +228,20 @@ describe("useTranscriptScroll", () => {
 		expect(view.following()).toBe(true);
 	});
 
+	it("stays in place when the selected row is replaced without an event, and follows again from the end", () => {
+		const view = chat();
+		view.select("m139");
+		view.dropSelected("m139");
+		view.grow(141);
+		view.click();
+		expect(view.left()).toBe(ROW);
+		act(() => void vi.advanceTimersByTime(1_000));
+		view.wheel(ROW);
+		view.flick(ROW);
+		expect(view.left()).toBe(0);
+		expect(view.following()).toBe(true);
+	});
+
 	it("stays held by a discussion after the selection it started from is cleared, until release", () => {
 		const view = chat();
 		view.select("m139");
@@ -289,7 +311,7 @@ describe("useTranscriptScroll", () => {
 		const view = chat();
 		view.hold("a");
 		view.grow(141);
-		view.keepHolds(() => undefined);
+		view.keepHolds(() => false);
 		expect(view.left()).toBe(0);
 	});
 
