@@ -24,6 +24,7 @@ const SCENARIOS = [
 	"slow-load",
 	"recycle",
 	"trusted-tier",
+	"broken-extension",
 	"host-in-worker",
 	"memory",
 ] as const;
@@ -231,6 +232,16 @@ describe("features the chunk must carry", () => {
 	it("resizes a large image with the shipped photon wasm", () => {
 		const turn = output<Turn>("image");
 		expect(turn.toolResults[0]).toContain("original 2600x2600, displayed at 2000x2000");
+	});
+});
+
+describe("an extension that breaks a turn", () => {
+	it("never costs the user the chat: a bad result, a chat it already damaged, a turn that cannot end", () => {
+		expect(output<unknown>("broken-extension")).toEqual({
+			hadDamage: true,
+			keptFile: true,
+			outcomes: { bad: "settled", next: "settled", reopened: "settled", noJson: "error", stopped: "aborted" },
+		});
 	});
 });
 
