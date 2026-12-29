@@ -7,7 +7,7 @@ import { HarnessIcon } from "./HarnessIcon";
 import { SMALL_ACTION } from "./small-action";
 
 /** Stops what runs beside the conversation. What it says next comes from the host's list. */
-function StopButton({ stop, stopping, compact = false, word, label, finished, testId }: { stop: () => Promise<{ stopped: number }>; stopping: boolean; compact?: boolean; word: string; label?: (busy: boolean) => string; finished: string; testId: string }) {
+function StopButton({ stop, stopping, compact = false, word, label, hint, finished, testId }: { stop: () => Promise<{ stopped: number }>; stopping: boolean; compact?: boolean; word: string; label?: (busy: boolean) => string; /** What it stops, where its name alone may be wrong. */ hint?: string; finished: string; testId: string }) {
 	const t = useT();
 	const sent = useRef(false);
 	const [asked, setAsked] = useState(false);
@@ -32,7 +32,7 @@ function StopButton({ stop, stopping, compact = false, word, label, finished, te
 			className={SMALL_ACTION}
 			aria-disabled={busy || undefined}
 			aria-label={label?.(busy)}
-			title={compact ? shown : undefined}
+			title={hint ? `${shown}\n${hint}` : compact ? shown : undefined}
 			// The draft keeps the caret: stopping one of them is no reason to leave the message box.
 			onMouseDown={(event) => event.preventDefault()}
 			onClick={() => void onClick()}
@@ -60,13 +60,14 @@ export function StopSubagentButton({ projectId, taskId, subagentId, label, stopp
 	);
 }
 
-export function StopCommandButton({ projectId, taskId, commandId, command, stopping, compact }: ChatIds & { commandId: string; command: string; stopping: boolean; compact?: boolean }) {
+export function StopCommandButton({ projectId, taskId, commandId, name, command, stopping, compact }: ChatIds & { commandId: string; name: string; command: string; stopping: boolean; compact?: boolean }) {
 	const t = useT();
 	return (
 		<StopButton
 			stop={() => api.request.stopHarnessCommand({ projectId, taskId, commandId })}
 			stopping={stopping} compact={compact} word={t("harnessSubagent.stop")} finished={t("harnessCommand.stopFinished")} testId="harness-command-stop"
-			label={(busy) => t(busy ? "harnessCommand.stoppingLabel" : "harnessCommand.stopLabel", { command })}
+			label={(busy) => t(busy ? "harnessCommand.stoppingLabel" : "harnessCommand.stopLabel", { command: name })}
+			hint={command}
 		/>
 	);
 }

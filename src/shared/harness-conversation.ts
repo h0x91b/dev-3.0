@@ -140,6 +140,8 @@ export interface HarnessActiveCommand {
 	toolCallId: string;
 	/** Clipped and made visible. */
 	command: string;
+	/** The agent's own words for it: a command from before titles, or one that moved by itself, has none. */
+	title?: string;
 	state: "running" | "stopping";
 	/** How long it had run when this was sent: a view counts on from there, on its own clock. */
 	elapsedMs: number;
@@ -155,6 +157,7 @@ export interface HarnessBackgroundWork {
 	released?: true;
 	/** The one that has run longest, clipped and made visible. */
 	command?: string;
+	title?: string;
 	/** How long it had run when this was sent. */
 	elapsedMs?: number;
 	/** The coordinator its question waits for; `asked`: that one asked the user. */
@@ -174,6 +177,7 @@ export interface HarnessCommandPart {
 	handle: string;
 	toolCallId: string;
 	command: string;
+	title?: string;
 	/** `interrupted`: dev3 closed or restarted while it ran. */
 	cause: "exited" | "stopped" | "timed-out" | "interrupted";
 	/** Only for one that exited. */
@@ -188,6 +192,7 @@ export interface HarnessRunningCommand {
 	commandId: string;
 	handle: string;
 	command: string;
+	title?: string;
 	elapsedMs: number;
 	/** Since its last output; null when it printed nothing yet, absent when dev3 could not tell. */
 	quietMs?: number | null;
@@ -563,6 +568,8 @@ export interface HarnessParkedCall {
 export interface HarnessApprovalCall extends HarnessParkedCall {
 	/** A bash command as is, any other call's arguments as JSON; null when too large to review here, or no longer stored as parked. */
 	detail: string | null;
+	/** The agent's own words for a background command: beside the command, never in its place. */
+	title?: string;
 	/** The file it writes, in a plain folder: the card then asks in plain words. */
 	file?: HarnessApprovalFile;
 }

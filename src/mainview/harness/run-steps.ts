@@ -80,12 +80,13 @@ export function firstSentence(text: string, writing = false): string | null {
 const baseName = (path: string): string => path.replace(/\/+$/, "").split("/").pop() || path;
 
 /** What a call was about, in a word or two: the file, the pattern, or the command without what set it up. */
-export function callTarget({ name, args }: Pick<CallFacts, "name" | "args">): string {
+export function callTarget({ name, args, result }: Pick<CallFacts, "name" | "args" | "result">): string {
 	if (str(args.path) && (name === "read" || name === "edit" || name === "write")) return baseName(toolSummary(name, args));
 	if ((name === "grep" || name === "find") && str(args.pattern)) return toolSummary(name, { pattern: args.pattern });
 	if (name === "ls") return toolSummary(name, args);
 	if (name === START_JOB_TOOL && str(args.words)) return str(args.words);
 	if (name !== "bash") return name;
+	if (callKind({ name, args, result }) === "background") return toolSummary(name, args, result);
 	const parts = str(args.command).trim().split(/\s*(?:&&|\|\||;|\n)\s*/);
 	return toolSummary("bash", { command: parts.find((part) => part && !SETUP.test(part) && !/^\w+=\S*$/.test(part)) ?? parts[0] });
 }

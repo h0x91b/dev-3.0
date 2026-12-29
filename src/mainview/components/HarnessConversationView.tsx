@@ -5,6 +5,7 @@ import { type AnswerActions, AnswerActionsContext, answerOpening, AnswerTopics }
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { commandName } from "../../shared/background-command";
 import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessCommandsRunningPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessSubagentWaitsPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, approvalHeading, ApprovalRecord } from "../harness/HarnessApproval";
@@ -1368,7 +1369,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		const first = endedCommands.current === null;
 		endedCommands.current ??= new Set();
 		for (const part of fresh) endedCommands.current.add(part.commandId);
-		if (!first && fresh.length > 0) setAnnouncement(fresh.map((part) => t("harnessCommand.announceEnd", { command: part.command, status: commandEnd(part) })).join(" "));
+		if (!first && fresh.length > 0) setAnnouncement(fresh.map((part) => t("harnessCommand.announceEnd", { command: commandName(part), status: commandEnd(part) })).join(" "));
 	}, [commands, commandEnd, t]);
 	// A result the agent has not read yet waits at the end; once a message brings it, that message shows it.
 	const { untold, untoldCommands } = useMemo(() => {

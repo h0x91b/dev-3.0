@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { commandName } from "../../shared/background-command";
 import type { ShownBackgroundWork } from "../background-work";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { formatDuration } from "../harness/tool-outcome";
@@ -23,7 +24,7 @@ function useElapsed({ elapsedMs = 0, receivedAt }: ShownBackgroundWork): string 
 export default function BackgroundWorkLine({ work }: { work: ShownBackgroundWork }) {
 	const t = useT();
 	const elapsed = useElapsed(work);
-	const { subagents, commands, command, released, coordinator } = work;
+	const { subagents, commands, command, title, released, coordinator } = work;
 	const held = coordinator && !subagents && !commands ? t(coordinator.asked ? "task.coordinatorAsked" : "task.waitsForCoordinator", { seq: String(coordinator.seq) }) : null;
 	const reason = held ?? (released ? t.plural("task.commandsStillRun", commands) : subagents && commands ? t("task.waitsForWork") : commands ? t.plural("task.waitsForCommands", commands) : t.plural("task.waitsForSubagents", subagents));
 	return (
@@ -34,7 +35,7 @@ export default function BackgroundWorkLine({ work }: { work: ShownBackgroundWork
 					<span className="min-w-0 truncate">{reason}</span>
 					{command && <time className="shrink-0 tabular-nums text-fg-3">{elapsed}</time>}
 				</span>
-				{command && <span className="min-w-0 truncate font-mono text-fg-3">{command}</span>}
+				{command && <span className={`min-w-0 truncate text-fg-3 ${title ? "" : "font-mono"}`}>{commandName({ title, command })}</span>}
 			</div>
 		</Tooltip>
 	);
