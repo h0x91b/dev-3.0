@@ -14,7 +14,7 @@ import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, GIT_MISSING_ERROR, STUCK
 import { parseChangelogCredits } from "../../shared/changelog-credits";
 import { launchableExternalApps } from "../../shared/external-apps";
 import { buildUpdateChangelog, changedKeysFromPaths, changelogEntryKey, countMergedPrs, resolvePrevTag, selectReleaseWindow } from "../../shared/update-changelog";
-import { peekExtension } from "../extensions";
+import { isZipName, peekExtension } from "../extensions";
 import * as data from "../data";
 import * as spacesData from "../spaces-data";
 import { pushSpacesUpdated } from "./spaces";
@@ -351,6 +351,11 @@ async function listDirectory(params?: { path?: string | null; includeFiles?: boo
 
 	try {
 		if (!statSync(requestedPath).isDirectory()) {
+			// Looking for an extension, a zip is opened like a folder: its content is the extension, nothing to list.
+			if (params?.markExtensions && isZipName(requestedPath)) {
+				const extension = await peekExtension(requestedPath);
+				return { path: requestedPath, parent: parentOf(requestedPath), home, roots, entries: [], ...(extension ? { extension } : {}) };
+			}
 			return { path: requestedPath, parent: parentOf(requestedPath), home, roots, entries: [], error: "Not a folder", errorKind: "not-a-folder" };
 		}
 		const names = readdirSync(requestedPath);
@@ -372,7 +377,7 @@ async function listDirectory(params?: { path?: string | null; includeFiles?: boo
 				// Permission denied, broken symlink, etc. Skip silently.
 				continue;
 			}
-			if (!includeFiles && !isDir) {
+			if (!includeFiles && !isDir && !(params?.markExtensions && isZipName(name))) {
 				if (name !== ".DS_Store") unlistedFiles++;
 				continue;
 			}

@@ -21,6 +21,21 @@ export const EXTENSION_AGENT_SINCE = "1.4.0";
 /** A prebuilt bundle bigger than this is refused before it is ever read into the renderer. */
 export const EXTENSION_MAX_BUNDLE_BYTES = 5 * 1024 * 1024;
 export const EXTENSION_MAX_MANIFEST_BYTES = 1024 * 1024;
+/** Small enough for a drop to travel over one RPC message; the files an extension may have fit in it with room. */
+export const EXTENSION_MAX_ZIP_BYTES = 10 * 1024 * 1024;
+/** Every file dev3 reads from an extension; anything else in its folder or zip is never opened. */
+export const EXTENSION_FILES = [EXTENSION_MANIFEST_FILE, EXTENSION_MAIN_FILE, EXTENSION_AGENT_FILE] as const;
+
+/**
+ * Where an install reads an extension from: a folder or a zip on disk, or the content of a drop, because a webview
+ * names a dropped file but not its path. Inspecting and installing each get the whole source and compare its hash.
+ */
+export type ExtensionSource =
+	| { path: string }
+	| { droppedZip: { name: string; base64: string } }
+	| { droppedFolder: { name: string; files: { name: string; base64: string }[] } };
+
+export type ExtensionSourceKind = "folder" | "zip" | "droppedFolder" | "droppedZip";
 
 /** A longer description is cut, not refused. */
 export const EXTENSION_MAX_DESCRIPTION_CHARS = 280;
@@ -129,13 +144,14 @@ export interface ExtensionsOverview {
 /** What the consent modal shows before anything is copied. */
 export interface ExtensionInspection {
 	manifest: ExtensionManifest;
-	/** Absolute folder the user picked. */
+	/** What the user picked, for the dialog: an absolute path, or the name of what was dropped. */
 	sourcePath: string;
+	sourceKind: ExtensionSourceKind;
 	compatible: boolean;
 	problem?: string;
 	/** True only when this exact code (every file) is already trusted, so no consent is asked. Any change asks again. */
 	alreadyTrusted: boolean;
-	/** The digest of the files as inspected: the install carries it back, and is refused if the folder changed since. */
+	/** The digest of the files as inspected: the install carries it back, and is refused if the source changed since. */
 	codeHash: string;
 }
 

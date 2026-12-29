@@ -21,7 +21,7 @@ export interface FolderEntry {
 	name: string;
 	path: string;
 	isDir: boolean;
-	/** Only with `markExtensions`, and only on a folder that holds an extension manifest. */
+	/** Only with `markExtensions`, and only on a folder that holds an extension manifest: a zip is read once it is opened. */
 	extension?: FolderExtension;
 }
 
@@ -87,7 +87,7 @@ export interface FolderListing {
 	unlistedFiles?: number;
 	/** Dotfiles and dot-folders that `entries` leaves out; the Finder's own `.DS_Store` is not counted. */
 	unlistedHidden?: number;
-	/** The listed folder itself, under the same rule as `FolderEntry.extension`. */
+	/** The listed folder or zip itself, with `markExtensions`. */
 	extension?: FolderExtension;
 	/** Present when the requested path could not be read. `entries` is empty then. */
 	error?: string;

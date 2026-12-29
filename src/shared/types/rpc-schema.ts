@@ -70,7 +70,7 @@ import type { CustomColumn, Label } from "./labels-columns";
 import type { Space, SpacesFile } from "./spaces";
 import type { BoardFilterState } from "../board-filter-state";
 import type { BoardRef, BoardViewState, NamedViewChange, NamedViewChangeResult } from "../board-view-state";
-import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../extensions";
+import type { ExtensionInspection, ExtensionSource, ExtensionsOverview, InstalledExtension } from "../extensions";
 import type { ExtensionFailureRecord, ExtensionFailureReport, ExtensionFailuresSnapshot } from "../extension-failures";
 import type { Epic, EpicMember, EpicsFile } from "./epics";
 import type { AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, AgentLaunchRequest, LaunchAfterUntil, LaunchVariant, PendingMergeOffer, TaskDialogSubject } from "./agent-launch";
@@ -250,17 +250,17 @@ export type AppRPCSchema = {
 				params: void;
 				response: ExtensionsOverview;
 			};
-			/** Reads and validates a picked folder's manifest without running it. Desktop only. */
+			/** Reads and validates a picked or dropped extension without running it. Desktop only. */
 			inspectExtension: {
-				params: { path: string };
+				params: ExtensionSource;
 				response: ExtensionInspection;
 			};
 			/**
 			 * Copies the extension in and records trust; `consent` is required unless it is already trusted. `codeHash` is
-			 * the inspection's: a folder that changed since is refused. Desktop only.
+			 * the inspection's: a source that changed since is refused. Desktop only.
 			 */
 			installExtension: {
-				params: { path: string; consent: boolean; codeHash: string };
+				params: ExtensionSource & { consent: boolean; codeHash: string };
 				response: InstalledExtension;
 			};
 			/** `codeHash` is the row's, as the consent dialog showed it: a folder that changed since is refused. */
