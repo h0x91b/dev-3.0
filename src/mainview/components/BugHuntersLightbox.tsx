@@ -10,7 +10,8 @@ import { trackAgentLaunched, trackEvent } from "../analytics";
 import { agentTelemetryId } from "../../shared/telemetry-agent";
 import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
 import AgentConfigPicker from "./AgentConfigPicker";
-import { isTopmostTrap } from "../utils/useFocusTrap";
+import { useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
+import { isTopmostTrap, useFocusTrap } from "../utils/useFocusTrap";
 
 interface BugHuntersLightboxProps {
 	task: Task;
@@ -67,13 +68,16 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 		}).catch(() => {});
 	}, []);
 
+	const trapRef = useFocusTrap<HTMLDivElement>();
+	// A held Enter from the gesture that opened this must not launch agents.
+	useDialogKeyboardGuard(trapRef);
 	useEscapeKey(onClose);
 	useEffect(() => {
 		function handleKey(e: KeyboardEvent) {
 			if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
 				// A control already handled it (a Select picking a row that opens a dialog),
 				// or a dialog opened over this one (Connect a provider) owns the key.
-				if (e.defaultPrevented || !isTopmostTrap(null)) return;
+				if (e.defaultPrevented || !isTopmostTrap(trapRef.current)) return;
 				// A focused control keeps its own Enter: Cancel must cancel, and the pickers must open.
 				const el = document.activeElement as HTMLElement | null;
 				const tag = el?.tagName;
@@ -126,7 +130,12 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 			onClick={onClose}
 		>
 			<div
-				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-xl mx-4 overflow-hidden"
+				ref={trapRef}
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="bug-hunters-title"
+				tabIndex={-1}
+				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-xl mx-4 overflow-hidden outline-none"
 				onClick={(e) => e.stopPropagation()}
 			>
 				{/* Header */}
@@ -139,7 +148,7 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 						{""}
 					</span>
 					<div className="min-w-0">
-						<h2 className="text-fg text-lg font-semibold">{t("bugHunters.title")}</h2>
+						<h2 id="bug-hunters-title" className="text-fg text-lg font-semibold">{t("bugHunters.title")}</h2>
 						<p className="text-fg-3 text-xs mt-0.5">{t("bugHunters.subtitle")}</p>
 					</div>
 					<HelpSpot topicId="modal.bug-hunters" />

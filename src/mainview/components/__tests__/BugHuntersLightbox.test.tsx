@@ -115,16 +115,20 @@ describe("BugHuntersLightbox", () => {
 		expect(api.request.spawnBugHuntersInTask).not.toHaveBeenCalled();
 	});
 
-	it("does not launch on an Enter a control already handled, and does on a plain one", async () => {
+	it("does not launch on an Enter a control already handled, and does on a plain one right after opening", async () => {
 		vi.mocked(api.request.spawnBugHuntersInTask).mockResolvedValue({ spawned: 3 });
-		render(
+		const ui = (open: boolean) => (
 			<I18nProvider>
-				<BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />
-			</I18nProvider>,
+				<button type="button">Find bugs</button>
+				{open && <BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />}
+			</I18nProvider>
 		);
+		const { rerender } = render(ui(false));
+		// The button that opened the window has focus, as after a click in a browser.
+		screen.getByRole("button", { name: "Find bugs" }).focus();
+		rerender(ui(true));
 		// Enabled = settings loaded, the same gate the Enter handler checks.
 		await vi.waitFor(() => expect(screen.getByRole("button", { name: /Launch 3 hunters/ })).toBeEnabled());
-		(document.activeElement as HTMLElement | null)?.blur();
 		pressHandledEnter();
 		expect(api.request.spawnBugHuntersInTask).not.toHaveBeenCalled();
 		await userEvent.keyboard("{Enter}");
