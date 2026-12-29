@@ -1,4 +1,4 @@
-# dev3 Agent picks the account first, then one of its models
+# Bobr, dev3's built-in agent, picks the account first, then one of its models
 
 Supersedes `decisions/2026/12/23/chat-model-first-picker.md` and the picker part of `decisions/2026/12/23/dev3-auto-account-by-usage.md` on the order of the two picks. Extends `decisions/2026/12/28/chat-model-sign-in-filter.md` and moves the button of `decisions/2026/12/28/model-picker-connects-a-provider.md`.
 
