@@ -19,7 +19,7 @@ import HarnessModelList from "./HarnessModelList";
 import { useHarnessSignIn } from "./use-harness-sign-in";
 import { ACCOUNT_SLOT, HarnessRouteList, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "./HarnessRoutes";
 import type { AccountModelList } from "./model-lists";
-import { accountChoices, accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, modelsForSignIn, type ModelScope, rowAcrossRegions, type ModelEntry, type ModelRoute, onePerRegionModel, quickEntries, regionEntries, sameScope, scopeOf, supersededKeys, unroutedAccounts } from "./model-routes";
+import { accountChoices, accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, modelsForSignIn, type ModelScope, rowAcrossRegions, type ModelEntry, type ModelRoute, onePerRegionModel, onlyOnApiKey, quickEntries, regionEntries, sameScope, scopeOf, supersededKeys, unroutedAccounts, usableRoutes } from "./model-routes";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { CoordinatorAutonomyMenu, CoordinatorAutonomyRow, useCoordinatorAutonomy } from "./CoordinatorAutonomy";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
@@ -46,6 +46,8 @@ interface PendingPick {
 	entry: ModelEntry;
 	/** Where Back leads. */
 	from: "main" | "model";
+	/** Picked as a model, not as one region of it. */
+	anyRegion?: boolean;
 }
 
 /** A Bedrock model is one row in whatever region it stands: a new region changes the row in place. */
@@ -215,17 +217,17 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const anyChecked = shortlist.some((entry) => entry.key === currentEntry?.key);
 
 	/** Under one account the pick is final. Across all of them only a model that a single one can run is. */
-	const finalRoute = (entry: ModelEntry): ModelRoute | null => {
+	const finalRoute = (entry: ModelEntry, anyRegion = true): ModelRoute | null => {
 		if (scope) return entry.routes.find((route) => route.account.id === scope.accountId) ?? null;
-		const { routes } = rowAcrossRegions(entries, entry) ?? entry;
+		const routes = usableRoutes((anyRegion && rowAcrossRegions(entries, entry)) || entry);
 		return routes.length === 1 && !lists.some((list) => list.account.signedIn && list.status === "loading") ? routes[0] : null;
 	};
 	const asks = (entry: ModelEntry) => finalRoute(entry) === null;
 	/** True when it was saved at once; else the account view opened and nothing is saved yet. */
-	const choose = (entry: ModelEntry, from: PendingPick["from"], route = finalRoute(entry)): boolean => {
+	const choose = (entry: ModelEntry, from: PendingPick["from"], anyRegion = true, route = finalRoute(entry, anyRegion)): boolean => {
 		if (switching) return false;
 		if (!route) {
-			setPendingPick({ entry, from });
+			setPendingPick({ entry, from, anyRegion });
 			setView("route");
 			return false;
 		}
@@ -233,7 +235,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 		return true;
 	};
 	/** A typed provider/id runs on the chat's own account, and asks first when another sign-in would pay. */
-	const chooseTyped = (entry: ModelEntry) => choose({ ...entry, typed: true }, "model", directRoute(entry, current));
+	const chooseTyped = (entry: ModelEntry) => choose({ ...entry, typed: true }, "model", false, directRoute(entry, current));
 	const pickRoute = async (route: ModelRoute) => {
 		if (switching) return;
 		const moves = route.account.id !== account?.id || (!!currentRoute && route.billing !== currentRoute.billing);
@@ -297,7 +299,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 		return [...list].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key));
 	};
 	// As the lists stand now; a typed model no list holds keeps the one route it was typed for.
-	const stepEntry = pendingPick && (pendingPick.from === "model" ? rowAcrossRegions(entries, pendingPick.entry) : (entries.find((entry) => entry.key === pendingPick.entry.key) ?? null));
+	const stepEntry = pendingPick && (pendingPick.anyRegion ? rowAcrossRegions(entries, pendingPick.entry) : (entries.find((entry) => entry.key === pendingPick.entry.key) ?? null));
 	const spansRegions = new Set(stepEntry?.routes.map(({ option }) => bedrockModelRegion(option)?.geo)).size > 1;
 	const stepRegion = pendingPick && bedrockModelRegion((stepEntry ?? pendingPick.entry).option);
 	const typedRoute = pendingPick?.entry.routes.length === 1 && pendingPick.entry.typed ? pendingPick.entry.routes : [];
@@ -496,6 +498,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 											{entry.label}
 											{entry.hint && <span className="text-xs font-normal text-fg-muted"> · {entry.hint}</span>}
 										</span>
+										{!scope && onlyOnApiKey(entry) && <span className="shrink-0 rounded bg-raised px-1 py-px text-micro text-fg-3">API</span>}
 										<span className="ms-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-fg-2">
 											{superseded.has(entry.key) ? t("harness.modelOlder") : entry.option.contextWindow ? t("harness.modelWindow", { tokens: formatTokens(entry.option.contextWindow) }) : null}
 											{!checked && asks(entry) ? <span aria-hidden className="w-3 text-center">›</span> : <HarnessIcon name="check-check" className={`size-3 shrink-0 text-accent ${checked ? "" : "invisible"}`} />}
@@ -525,7 +528,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 									{regions.map(({ geo, entry }) => {
 										const checked = entry.key === currentEntry?.key;
 										return (
-											<button key={entry.key} type="button" role="radio" aria-checked={checked} tabIndex={checked ? 0 : -1} data-popover-keep-open disabled={switching} onClick={() => !checked && choose(entry, "main")} className={`!w-auto !min-h-[28px] !px-2 !py-1 text-xs ${checked ? "!bg-accent/15 font-medium text-accent" : "text-fg-2"} ${POPOVER_TOUCH_TARGET}`}>
+											<button key={entry.key} type="button" role="radio" aria-checked={checked} tabIndex={checked ? 0 : -1} data-popover-keep-open disabled={switching} onClick={() => !checked && choose(entry, "main", false)} className={`!w-auto !min-h-[28px] !px-2 !py-1 text-xs ${checked ? "!bg-accent/15 font-medium text-accent" : "text-fg-2"} ${POPOVER_TOUCH_TARGET}`}>
 												{bedrockGeoLabel(geo)}
 											</button>
 										);

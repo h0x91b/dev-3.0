@@ -677,7 +677,9 @@ function AgentConfigPicker({
 	function pickAuto() {
 		const own = launch.entry && autoModel(launch.entry);
 		const start = launch.entries.find(autoOffered);
-		runOn(AUTO_ACCOUNT_ID, dev3Preset, own ?? (start ? autoModel(start) : null));
+		// An account that has not answered may be the one that runs this model, so nothing replaces it yet.
+		const kept = own ?? (launch.settled ? null : launch.model);
+		runOn(AUTO_ACCOUNT_ID, dev3Preset, kept ?? (start ? autoModel(start) : null));
 		openModels();
 	}
 
@@ -913,7 +915,8 @@ function AgentConfigPicker({
 							// `custom` so it renders as its own plain row: it is an action,
 							// and captioning it with a provider or a price would be a lie.
 							// `alwaysShow`: a model the filter cannot find is what it connects.
-							{ value: CONNECT_PROVIDER_VALUE, label: t("launch.connectProvider"), custom: true, alwaysShow: true, section: openSourceSection },
+							// Not under All accounts: it adds to one account.
+							...(browsingAll ? [] : [{ value: CONNECT_PROVIDER_VALUE, label: t("launch.connectProvider"), custom: true, alwaysShow: true, section: openSourceSection }]),
 						]}
 						onChange={handleModelChange}
 						openSignal={modelListOpens}

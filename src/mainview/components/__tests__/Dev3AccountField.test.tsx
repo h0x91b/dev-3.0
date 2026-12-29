@@ -163,6 +163,16 @@ describe("Dev3AccountField", () => {
 		expect(variant).toMatchObject({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
 	});
 
+	it("keeps the model when Auto is picked again before the account that runs it answered", async () => {
+		const user = userEvent.setup();
+		serveAccounts([codex, { ...codex, id: "codex-2" }, claude], "claude");
+		rpc.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => accountId === "claude" ? new Promise(() => {}) : Promise.resolve(models.codex));
+		render(<Launch start={start({ accountId: "auto" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(3));
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-auto"));
+		expect(variant).toMatchObject({ accountId: "auto", configId: opusConfig });
+	});
+
 	it("asks which account when each has the Bedrock model in another region", async () => {
 		const user = userEvent.setup();
 		const aws = (id: string, createdAt: number) => ({ id, label: id, createdAt, signIns: [signIn("amazon-bedrock", "api_key")] });

@@ -1,6 +1,6 @@
 import { type AccountLabelWords, accountLabel, type NamedAccount, signInOf } from "../../shared/harness-account-label";
 import { harnessProviderName, type HarnessSignIn, isSubscriptionSignIn, providerFamily } from "../../shared/harness-accounts";
-import { bedrockGeoRank, bedrockModelRegion, bedrockTwin, dev3ModelOrder, withoutRegionName } from "../../shared/agent-live-models";
+import { bedrockGeoRank, bedrockModelRegion, bedrockTwin, dev3ModelOrder, undated, withoutRegionName } from "../../shared/agent-live-models";
 import type { HarnessComposerAccount, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import type { AccountModelList } from "./model-lists";
 import { compareVersions, gptClassOf, newestPerClaudeFamily, newestPerGptClass } from "./model-quick-list";
@@ -68,7 +68,7 @@ export function modelUnder(lists: readonly AccountModelList[], scope: ModelScope
 	// As its own account, so a list that could not be confirmed still counts.
 	const listed = modelEntries(modelsForSignIn(lists, scope), { accountId: scope.accountId, model: null }).map(({ option }) => option);
 	const bare = model && (bedrockModelRegion(model)?.base ?? model.id);
-	const same = model && bare && (listed.find((option) => modelKey(option) === modelKey(model)) ?? bedrockTwin({ id: bare }, listed) ?? (bare !== model.id ? listed.find(({ id }) => id === bare) : undefined));
+	const same = model && bare && (listed.find((option) => modelKey(option) === modelKey(model)) ?? bedrockTwin({ id: bare }, listed) ?? (bare !== model.id ? listed.find(({ id }) => undated(id) === undated(bare)) : undefined));
 	if (same) return same;
 	const lead = listed.find((option) => option.isDefault);
 	if (lead) return lead;

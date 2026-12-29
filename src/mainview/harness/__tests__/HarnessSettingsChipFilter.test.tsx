@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
@@ -126,4 +126,22 @@ it("goes back to the account's default from another of its sign-ins", async () =
 	await user.click(screen.getAllByRole("button", { name: /Paris/ })[1]);
 	await user.click(screen.getByRole("option", { name: /Account default/ }));
 	expect(saved).toEqual(["default"]);
+});
+
+it("without an account of its own marks a quick pick only an API key runs, and asks across regions", async () => {
+	const user = userEvent.setup();
+	const saved: string[] = [];
+	const chip = (...lists: AccountModelList[]) => (
+		<I18nProvider>
+			<HarnessSettingsChip account={{ id: "gone", label: null, status: "removed" }} choice={null} lists={lists} limits={null} onRoute={async (route) => { saved.push(route.key); return null; }}
+				onDefaultModel={vi.fn()} running={false} disabled={false} onOpen={vi.fn()} onMode={vi.fn()} onThinkingLevel={vi.fn()} open={null} />
+		</I18nProvider>
+	);
+	const { rerender } = render(chip(list("One", "us")));
+	await user.click(screen.getByTestId("harness-settings-chip"));
+	expect(screen.getByRole("radio", { name: /Opus/ }).textContent).toContain("API");
+	rerender(chip(list("One", "us"), list("Two", "eu")));
+	await user.click(screen.getByRole("radio", { name: /Opus/ }));
+	expect(within(screen.getByTestId("harness-route-step")).getAllByRole("radio")).toHaveLength(2);
+	expect(saved).toEqual([]);
 });

@@ -74,6 +74,8 @@ describe("modelUnder", () => {
 		expect(modelUnder([unsure], scope("unsure", "anthropic"), opus)?.id).toBe(opus.id);
 		const aws = list("aws", [key("amazon-bedrock")], [option("amazon-bedrock/global.anthropic.claude-sonnet-5-6", "Sonnet", { isDefault: true }), option("amazon-bedrock/global.anthropic.claude-opus-5-6", "Opus")]);
 		expect(modelUnder([aws], { ...scope("aws", "amazon-bedrock"), type: "api_key" }, { provider: "amazon-bedrock", id: "us.anthropic.claude-opus-5-6" })?.id).toBe("global.anthropic.claude-opus-5-6");
+		const haiku = list("haiku", [oauth("anthropic")], [opus, option("anthropic/claude-haiku-4-5", "Haiku 4.5")]);
+		expect(modelUnder([haiku], scope("haiku", "anthropic"), { provider: "amazon-bedrock", id: "global.anthropic.claude-haiku-4-5-20251001-v1:0" })?.id).toBe("claude-haiku-4-5");
 	});
 
 	it("leaves the model to the user when the account names no default", () => {
