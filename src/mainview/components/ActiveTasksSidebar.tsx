@@ -1,10 +1,12 @@
-import { useState, useRef, useEffect, useMemo, useCallback, type Dispatch } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback, type Dispatch, type ReactNode } from "react";
 import { useEpics } from "../hooks/useEpics";
 import { useTaskSortOrder } from "../hooks/useTaskSortOrder";
 import type { CodingAgent, Label, PortInfo, Project, Task, TaskPriority, TaskStatus } from "../../shared/types";
-import { ACTIVE_STATUSES, ALL_PRIORITIES } from "../../shared/types";
+import { ACTIVE_STATUSES, ALL_PRIORITIES, getTaskTitle, parentTaskIdOf } from "../../shared/types";
 import { PRIORITY_NAME_KEYS } from "./priorityStyles";
 import { groupTasksIntoTiers } from "./sidebarTiers";
+import { descendants, flatTiers, nestTiers, visibleTasks, type SidebarNode } from "./sidebarNesting";
+import SidebarViewMenu from "./SidebarViewMenu";
 import { toast } from "../toast";
 import { useStatusColors } from "../hooks/useStatusColors";
 import { useTaskPrBadges } from "../hooks/useTaskPrBadges";
@@ -26,7 +28,7 @@ import { useTipRotation } from "../hooks/useTipRotation";
 import TerminalPreviewPopover from "./TerminalPreviewPopover";
 import { getTaskAgentMeta } from "../utils/taskAgentMeta";
 import Tooltip from "./Tooltip";
-import { EyeIcon, PanelLeftIcon } from "./TaskIcons";
+import { PanelLeftIcon } from "./TaskIcons";
 import ActiveTaskRow from "./ActiveTaskRow";
 import { useRevealSelectedRow } from "../hooks/useRevealSelectedRow";
 import { useRevealRowWhile } from "../hooks/useRevealRowWhile";
@@ -41,6 +43,12 @@ type SidebarScope = "project" | "global" | "space";
 const NO_LABELS: Label[] = [];
 const LS_SIDEBAR_SCOPE = "dev3-sidebar-scope";
 const LS_SIDEBAR_SHOW_HIDDEN = "dev3-sidebar-show-hidden";
+const LS_SIDEBAR_NESTED = "dev3-sidebar-nested";
+const LS_SIDEBAR_COLLAPSED = "dev3-sidebar-collapsed-parents";
+/** Finished parents never leave the stored list by themselves, so the oldest entries go. */
+const MAX_COLLAPSED = 200;
+/** The sidebar is 240px wide at its narrowest: deeper levels stop indenting. */
+const MAX_INDENT_DEPTH = 3;
 
 /** Build a translucent fill from a "#rrggbb" status color for subtle tints. */
 function statusTint(hex: string, alpha: number): string {
@@ -76,6 +84,35 @@ function readShowHidden(): boolean {
 function writeShowHidden(showHidden: boolean) {
 	try {
 		localStorage.setItem(LS_SIDEBAR_SHOW_HIDDEN, String(showHidden));
+	} catch { /* ignore */ }
+}
+
+function readNested(): boolean {
+	try {
+		return localStorage.getItem(LS_SIDEBAR_NESTED) === "true";
+	} catch {
+		return false;
+	}
+}
+
+function writeNested(nested: boolean) {
+	try {
+		localStorage.setItem(LS_SIDEBAR_NESTED, String(nested));
+	} catch { /* ignore */ }
+}
+
+function readCollapsed(): string[] {
+	try {
+		const stored: unknown = JSON.parse(localStorage.getItem(LS_SIDEBAR_COLLAPSED) ?? "[]");
+		return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+function writeCollapsed(ids: string[]) {
+	try {
+		localStorage.setItem(LS_SIDEBAR_COLLAPSED, JSON.stringify(ids));
 	} catch { /* ignore */ }
 }
 
@@ -213,6 +250,8 @@ function ActiveTasksSidebar({
 	const [searchQuery, setSearchQuery] = useRememberedFilter("active-tasks", reconcileRestored);
 	const [scope, setScopeState] = useState<SidebarScope | null>(readScope);
 	const [showHidden, setShowHiddenState] = useState(readShowHidden);
+	const [nested, setNestedState] = useState(readNested);
+	const [collapsedIds, setCollapsedIds] = useState(readCollapsed);
 	const [globalTasks, setGlobalTasks] = useState<Task[]>([]);
 	const [globalLoading, setGlobalLoading] = useState(false);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -234,6 +273,17 @@ function ActiveTasksSidebar({
 		setShowHiddenState(next);
 		writeShowHidden(next);
 	}, []);
+	const setNested = useCallback((next: boolean) => {
+		setNestedState(next);
+		writeNested(next);
+	}, []);
+	const toggleCollapsed = (taskId: string) => {
+		const next = collapsedIds.includes(taskId)
+			? collapsedIds.filter((id) => id !== taskId)
+			: [...collapsedIds, taskId].slice(-MAX_COLLAPSED);
+		setCollapsedIds(next);
+		writeCollapsed(next);
+	};
 
 	// No current project → the dashboard mount: global is the only meaningful scope.
 	// Never picked a scope → a project that lives in a space opens on its space,
@@ -478,7 +528,10 @@ function ActiveTasksSidebar({
 		key: string;
 		label: string;
 		color: string;
+		/** Rows on screen in render order; a collapsed parent's children are not among them. */
 		tasks: Task[];
+		nodes: SidebarNode[];
+		count: number;
 		/** The coordinators group: tasks only, no header row. */
 		headerless?: boolean;
 	}
@@ -498,9 +551,17 @@ function ActiveTasksSidebar({
 	// within-tier ordering is a pure function so it is unit-tested without
 	// rendering; here we only map it to header chrome.
 	const tiers = groupTasksIntoTiers(activeTasks, { scope: effectiveScope, orderedCustomColumns, sortOrder });
-	const grouped: SidebarGroup[] = tiers.map((tier) => {
+	const listedById = new Map(activeTasks.map((task) => [task.id, task]));
+	const parentIdOf = (id: string) => {
+		const listed = listedById.get(id);
+		return (listed && parentTaskIdOf(listed)) ?? lineage.parentIdByChild.get(id) ?? null;
+	};
+	// A search hit is never left behind a collapsed parent.
+	const isCollapsed = (taskId: string) => !searchQuery.trim() && collapsedIds.includes(taskId);
+	const grouped: SidebarGroup[] = (nested ? nestTiers(tiers, parentIdOf) : flatTiers(tiers)).map((tier) => {
+		const rows = { tasks: visibleTasks(tier.nodes, isCollapsed), nodes: tier.nodes, count: tier.count };
 		if (tier.kind === "coordinators") {
-			return { key: tier.key, label: "", color: statusColors["in-progress"], tasks: tier.tasks, headerless: true };
+			return { key: tier.key, label: "", color: statusColors["in-progress"], ...rows, headerless: true };
 		}
 		if (tier.kind === "needs-you") {
 			return {
@@ -508,7 +569,7 @@ function ActiveTasksSidebar({
 				label: t("sidebar.tier.needsYou"),
 				// Warm attention hue (the "act now" zone), matching the bell.
 				color: statusColors["user-questions"],
-				tasks: tier.tasks,
+				...rows,
 			};
 		}
 		if (tier.kind === "waiting") {
@@ -517,7 +578,7 @@ function ActiveTasksSidebar({
 				label: t(tier.tasks.every((task) => task.status === "in-progress") ? "sidebar.tier.working" : "sidebar.tier.waiting"),
 				// Neutral grey — nothing needs the user in this zone.
 				color: statusColors["review-by-ai"],
-				tasks: tier.tasks,
+				...rows,
 			};
 		}
 		// Custom column — resolve its own name + color from the owning project.
@@ -526,7 +587,7 @@ function ActiveTasksSidebar({
 			key: tier.key,
 			label: col?.name ?? "",
 			color: col?.color ?? statusColors["in-progress"],
-			tasks: tier.tasks,
+			...rows,
 		};
 	});
 
@@ -606,6 +667,105 @@ function ActiveTasksSidebar({
 	const handlePreviewLeave = useLatestCallback(preview.handlers.onMouseLeave);
 
 	const projectLabels = project?.labels ?? NO_LABELS;
+
+	const searching = searchQuery.trim() !== "";
+
+	function renderNode(node: SidebarNode, idx: number, depth: number): ReactNode {
+		const { task } = node;
+		const below = descendants(node);
+		const collapsed = isCollapsed(task.id);
+		const needingUser = below.filter(isAttentionTask).length;
+		const isActive = task.id === activeTaskId && task.projectId === project?.id;
+		const bellCount = bellCounts.get(task.id) ?? 0;
+		const { agent, configLabel } = getTaskAgentMeta(task, agents);
+		const taskProject = projectById.get(task.projectId) ?? project;
+		// Dashboard mount: a task whose project is not in `allProjects`
+		// cannot be rendered (the row needs its project for labels).
+		if (!taskProject) return node.children.map((child, childIdx) => renderNode(child, childIdx, depth));
+		const showProjectBadge = effectiveScope !== "project" && task.projectId !== project?.id;
+
+		return (
+			<div key={task.id}>
+				{/* The row alone, without its children: what the reveal hooks measure. */}
+				<div data-task-id={task.id}>
+					{/* Dashed separator between tasks within the same group */}
+					{idx > 0 && (
+						<div className="mx-3 border-t border-dashed border-edge" />
+					)}
+					<ActiveTaskRow
+						task={task}
+						taskProject={taskProject}
+						isActive={isActive}
+						canNavigate={!isActive || returnToBoardOnActiveTaskClick}
+						completionAskOnScreen={askOnScreen?.taskId === task.id && askOnScreen.projectId === task.projectId
+							? (askRowClearOfDialog ? "lifted" : "lit")
+							: undefined}
+						bellCount={bellCount}
+						agent={agent}
+						agents={agents}
+						configLabel={configLabel}
+						labelsPool={taskProject.labels ?? projectLabels}
+						groupMembers={task.groupId ? siblingMap.get(task.groupId) : undefined}
+						projectBadgeName={showProjectBadge ? taskProject?.name ?? t("sidebar.unknownProject") : undefined}
+						ports={taskPorts.get(task.id)}
+						prInfo={taskPrMap.get(task.id)}
+						statusColors={statusColors}
+						color={taskColor(task)}
+						dispatch={dispatch}
+						navigate={navigate}
+						onOpen={handleTaskClick}
+						onSetPriority={handleSetPriority}
+						onSetHidden={handleSetHidden}
+						animateOut={!task.hidden && !revealHidden}
+						onMouseEnter={handlePreviewEnter}
+						onMouseLeave={handlePreviewLeave}
+						closePreview={preview.close}
+					/>
+				</div>
+				{node.children.length > 0 && (
+					<>
+						<button
+							type="button"
+							onClick={() => toggleCollapsed(task.id)}
+							disabled={searching}
+							aria-expanded={!collapsed}
+							className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-dense text-fg-3 transition-colors duration-150 ease-out enabled:hover:text-fg focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60"
+							data-testid={`sidebar-children-toggle-${task.id}`}
+						>
+							<svg
+								aria-hidden
+								className={`h-3 w-3 flex-shrink-0 motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-[cubic-bezier(0.2,0,0,1)] ${collapsed ? "" : "rotate-90"}`}
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth={2}
+								strokeLinecap="round"
+								strokeLinejoin="round"
+							>
+								<path d="M9 6l6 6-6 6" />
+							</svg>
+							<span className="truncate">{t.plural("sidebar.childTasks", below.length)}</span>
+							{collapsed && needingUser > 0 && (
+								<span className="ml-auto flex flex-shrink-0 items-center gap-1 text-fg-2">
+									<span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: statusColors["user-questions"] }} />
+									{t.plural("sidebar.childTasksNeedYou", needingUser)}
+								</span>
+							)}
+						</button>
+						{!collapsed && (
+							<div
+								role="group"
+								aria-label={t("sidebar.childTasksOf", { title: getTaskTitle(task) })}
+								className={depth < MAX_INDENT_DEPTH ? "ml-3 border-l border-edge" : ""}
+							>
+								{node.children.map((child, childIdx) => renderNode(child, childIdx, depth + 1))}
+							</div>
+						)}
+					</>
+				)}
+			</div>
+		);
+	}
 
 	return (
 		<nav className="h-full flex flex-col bg-glass-panel" aria-label={t("nav.activeTasks")}>
@@ -738,7 +898,7 @@ function ActiveTasksSidebar({
 			</div>
 
 			{/* Search input + token-DSL filter funnel */}
-			<div className="px-3 py-1.5 border-b border-edge flex-shrink-0 flex items-center gap-1.5">
+			<div className="relative px-3 py-1.5 border-b border-edge flex-shrink-0 flex items-center gap-1.5">
 				<div className="relative flex-1 min-w-0">
 					<svg
 						className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-fg-3 pointer-events-none"
@@ -777,48 +937,29 @@ function ActiveTasksSidebar({
 						</button>
 					)}
 				</div>
-				{/* Reveal sits with the funnel, not in the header: measured on a board
-				    with spaces, a fifth header control truncates the "Active Tasks"
-				    title. It is the same axis as the funnel anyway — which tasks are
-				    in this list — and `is:hidden` lives one click away inside it.
-				    Hibernated tasks and tasks with no agent are out of the list too, and come back with it.
-				    Rendered only while there is something to bring back; the dot is
-				    the sole signal that an absent task is asking for the user, since
-				    hiding never silences a task. */}
-				{(hiddenTaskCount > 0 || showHidden) && (
-					<Tooltip
-						content={t("sidebar.showHiddenTasks")}
-						detail={
-							flagHiddenAttention
-								? t.plural("sidebar.hiddenAttentionCount", hiddenAttentionCount)
-								: hiddenCountDetail
-						}
-						placement="bottom"
-					>
-						<button
-							type="button"
-							onClick={() => setShowHidden(!showHidden)}
-							aria-pressed={showHidden}
-							aria-label={
-								flagHiddenAttention
-									? t.plural("sidebar.hiddenAttentionCount", hiddenAttentionCount)
-									: t("sidebar.showHiddenTasks")
-							}
-							className={`task-anim relative shrink-0 ${SCOPE_BUTTON_CLASS} ${SCOPE_STATE_CLASS(showHidden)}`}
-							data-testid="sidebar-show-hidden"
-							data-help-id="sidebar.show-hidden"
-						>
-							<EyeIcon off={showHidden} className="w-3.5 h-3.5" />
-							{flagHiddenAttention && (
-								<span
-									className="absolute -right-px -top-px h-1.5 w-1.5 rounded-full bg-danger"
-									aria-hidden="true"
-									data-testid="sidebar-hidden-attention-dot"
-								/>
-							)}
-						</button>
-					</Tooltip>
-				)}
+				{/* In the filter row, not the header: a further header control truncates
+				    the "Active Tasks" title. Its dot is the sole signal that a task out of
+				    the list is asking for the user, since hiding never silences a task. */}
+				<SidebarViewMenu
+					attention={flagHiddenAttention ? t.plural("sidebar.hiddenAttentionCount", hiddenAttentionCount) : undefined}
+					options={[
+						{
+							id: "nest",
+							label: t("sidebar.nestTasks"),
+							detail: t("sidebar.nestTasksHint"),
+							checked: nested,
+							onToggle: () => setNested(!nested),
+						},
+						{
+							id: "show-hidden",
+							label: t("sidebar.showHiddenTasks"),
+							detail: hiddenCountDetail || t("sidebar.noHiddenTasks"),
+							checked: showHidden,
+							disabled: hiddenTaskCount === 0 && !showHidden,
+							onToggle: () => setShowHidden(!showHidden),
+						},
+					]}
+				/>
 				<FilterFunnel query={searchQuery} onChange={setSearchQuery} groups={filterGroups} size="xs" helpTopicId="filters.dsl" />
 			</div>
 
@@ -847,7 +988,7 @@ function ActiveTasksSidebar({
 						)}
 					</div>
 				) : (
-					grouped.map(({ key: groupKey, label: groupLabel, color: groupColor, tasks: groupTasks, headerless }, groupIdx) => (
+					grouped.map(({ key: groupKey, label: groupLabel, color: groupColor, nodes: groupNodes, count: groupCount, headerless }, groupIdx) => (
 						<div key={groupKey} data-sidebar-tier>
 							{/* Solid separator between readiness-tier blocks */}
 							{groupIdx > 0 && (
@@ -875,59 +1016,11 @@ function ActiveTasksSidebar({
 									{groupLabel}
 								</span>
 								<span className="text-dense text-fg-muted" data-testid={`sidebar-tier-count-${groupKey}`}>
-									{groupTasks.length}
+									{groupCount}
 								</span>
 							</div>}
 
-							{/* Tasks in this status */}
-							{groupTasks.map((task, idx) => {
-								const isActive = task.id === activeTaskId && task.projectId === project?.id;
-								const bellCount = bellCounts.get(task.id) ?? 0;
-								const { agent, configLabel } = getTaskAgentMeta(task, agents);
-								const taskProject = projectById.get(task.projectId) ?? project;
-								// Dashboard mount: a task whose project is not in `allProjects`
-								// cannot be rendered (the row needs its project for labels).
-								if (!taskProject) return null;
-								const showProjectBadge = effectiveScope !== "project" && task.projectId !== project?.id;
-
-								return (
-									<div key={task.id} data-task-id={task.id}>
-										{/* Dashed separator between tasks within the same group */}
-										{idx > 0 && (
-											<div className="mx-3 border-t border-dashed border-edge" />
-										)}
-										<ActiveTaskRow
-											task={task}
-											taskProject={taskProject}
-											isActive={isActive}
-											canNavigate={!isActive || returnToBoardOnActiveTaskClick}
-											completionAskOnScreen={askOnScreen?.taskId === task.id && askOnScreen.projectId === task.projectId
-												? (askRowClearOfDialog ? "lifted" : "lit")
-												: undefined}
-											bellCount={bellCount}
-											agent={agent}
-											agents={agents}
-											configLabel={configLabel}
-											labelsPool={taskProject.labels ?? projectLabels}
-											groupMembers={task.groupId ? siblingMap.get(task.groupId) : undefined}
-											projectBadgeName={showProjectBadge ? taskProject?.name ?? t("sidebar.unknownProject") : undefined}
-											ports={taskPorts.get(task.id)}
-											prInfo={taskPrMap.get(task.id)}
-											statusColors={statusColors}
-											color={taskColor(task)}
-											dispatch={dispatch}
-											navigate={navigate}
-											onOpen={handleTaskClick}
-											onSetPriority={handleSetPriority}
-											onSetHidden={handleSetHidden}
-											animateOut={!task.hidden && !revealHidden}
-											onMouseEnter={handlePreviewEnter}
-											onMouseLeave={handlePreviewLeave}
-											closePreview={preview.close}
-										/>
-									</div>
-								);
-							})}
+							{groupNodes.map((node, idx) => renderNode(node, idx, 0))}
 						</div>
 					))
 				)}

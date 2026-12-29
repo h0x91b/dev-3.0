@@ -1,5 +1,7 @@
 # Not-running tasks leave the Active Tasks list by default
 
+> Partly superseded on 2026-12-29 by `decisions/2026/12/29/active-tasks-nest-child-tasks.md`: the eye is now "Show hidden tasks" in the sidebar's View menu.
+
 ## Context
 
 A hibernated task has no agent, terminal or dev server running; it waits until someone wakes it. A disconnected task (`isTaskDisconnected`: active status, worktree present, persisted `runtimeState.runtime === "idle"`, which boot rehydration writes when the terminal is gone) is in the same position from the user's side: nothing is running to jump to. Both still took rows in the Active Tasks sidebar, sunk to the bottom of their tier, so the jump list for the work in hand filled up with tasks nobody was running. `decisions/2026/09/07/hide-tasks-from-active-sidebar.md` had already added a per-task hide and a reveal eye for exactly this kind of clutter. The maintainer ruled that disconnected counts as hibernated for this purpose and needs no flag of its own.

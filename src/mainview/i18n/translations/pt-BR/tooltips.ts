@@ -84,6 +84,7 @@ export const tooltips = {
 
 	// Active tasks sidebar
 	"ttip.sidebar.scopeProject": "Mostra só as tarefas ativas deste projeto.",
+	"ttip.sidebar.view": "Escolha como esta lista é exibida.",
 	"ttip.sidebar.scopeGlobal": "Mostra as tarefas ativas de todos os projetos — os cartões ganham um selo do projeto.",
 	"ttip.sidebar.scopeSpace": "Tarefas de todos os projetos que dividem um espaço com este.",
 	"ttip.sidebar.scopeSpaceDisabled": "Este projeto não está em nenhum espaço, então não há nada mais amplo para mostrar. Adicione-o a um em Configurações do projeto, ou pelo botão Espaços… na linha dele no Painel.",

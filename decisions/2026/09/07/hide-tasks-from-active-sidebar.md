@@ -1,5 +1,7 @@
 > Partly superseded on 2026-10-01 by `decisions/2026/10/01/active-tasks-hide-hibernated.md`: hibernated and disconnected tasks no longer keep their row; they leave the list by default behind the same reveal eye.
 
+> Partly superseded on 2026-12-29 by `decisions/2026/12/29/active-tasks-nest-child-tasks.md`: the eye is now "Show hidden tasks" in the sidebar's View menu.
+
 # Hide tasks from the Active Tasks sidebar
 
 ## Context

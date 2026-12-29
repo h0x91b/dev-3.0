@@ -183,7 +183,8 @@ function makeTask(overrides?: Partial<Task>): Task {
 
 		expect(screen.getByText("Visible task")).toBeInTheDocument();
 		expect(screen.queryByText("Hidden task")).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Show hidden tasks" }));
+		await user.click(screen.getByRole("button", { name: "View" }));
+		await user.click(screen.getByRole("checkbox", { name: "Show hidden tasks" }));
 		expect(screen.getByText("Hidden task")).toBeInTheDocument();
 		expect(screen.getByTestId("sidebar-task-hidden-badge-hidden")).toBeInTheDocument();
 		expect(localStorage.getItem("dev3-sidebar-show-hidden")).toBe("true");
@@ -195,7 +196,6 @@ function makeTask(overrides?: Partial<Task>): Task {
 			</I18nProvider>,
 		);
 		expect(screen.getByText("Hidden task")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Show hidden tasks" })).toHaveAttribute("aria-pressed", "true");
 	});
 
 	describe("hibernated tasks", () => {
@@ -228,10 +228,8 @@ function makeTask(overrides?: Partial<Task>): Task {
 
 			expect(screen.getByText("Live task")).toBeInTheDocument();
 			expect(screen.queryByText("Sleeping task")).not.toBeInTheDocument();
-			const eye = screen.getByTestId("sidebar-show-hidden");
-			expect(eye).toHaveAttribute("aria-pressed", "false");
-
-			await user.click(eye);
+			await user.click(screen.getByTestId("sidebar-view-button"));
+			await user.click(screen.getByTestId("sidebar-view-show-hidden"));
 			expect(screen.getByText("Sleeping task")).toBeInTheDocument();
 			expect(screen.getByTestId("sidebar-hibernated-badge")).toBeInTheDocument();
 			// Visibility only: revealing never writes anything about the task.
@@ -246,7 +244,8 @@ function makeTask(overrides?: Partial<Task>): Task {
 				makeTask({ id: "live", title: "Live task", status: "review-by-user", groupId: null, variantIndex: null }),
 				makeTask({ id: "sleep", title: "Sleeping task", status: "review-by-user", worktreePath: "/tmp/wt", groupId: null, variantIndex: null, hibernated: true }),
 			]);
-			await user.click(screen.getByTestId("sidebar-show-hidden"));
+			await user.click(screen.getByTestId("sidebar-view-button"));
+			await user.click(screen.getByTestId("sidebar-view-show-hidden"));
 			const rail = (id: string) => within(screen.getByTestId(`sidebar-status-rail-${id}`));
 
 			expect(rail("live").getByTestId("task-card-quick-complete")).toBeInTheDocument();
