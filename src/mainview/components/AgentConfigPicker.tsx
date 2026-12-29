@@ -39,7 +39,7 @@ import {
 } from "../utils/agentPicker";
 import { useModelCatalog } from "../hooks/useModelCatalog";
 import { useLiveModels, useLiveModelsByAgent } from "../hooks/useLiveModels";
-import { findAgentConfig, geoConfigId, liveModelConfigId, liveSelectorRef, parseGeoConfigId, parseLiveModelConfigId, withLiveModelConfigs, withSelectedLiveConfig } from "../../shared/agent-live-models";
+import { findAgentConfig, geoConfigId, liveModelConfigId, liveSelectorRef, parseGeoConfigId, parseLiveModelConfigId, withLiveModelConfigs, withSelectedLiveConfig, sameBedrockModel } from "../../shared/agent-live-models";
 import { useUnavailableModels, type UnavailableModelReason } from "../hooks/useUnavailableModels";
 import {
 	CLAUDE_ROLE_BUILTIN_MODEL,
@@ -669,7 +669,10 @@ function AgentConfigPicker({
 	function pickAccount(scope: ModelScope) {
 		// Its own account again changes nothing, unless the model does not run there as it stands.
 		const stands = sameScope(scope, launch.scope) && (!!launch.route || !launch.ownModels);
-		if (!stands) runOn(scope.accountId, dev3Preset, modelUnder(launch.lists, scope, launch.model));
+		const model = stands ? null : modelUnder(launch.lists, scope, launch.model);
+		// Without a model, an account of several sign-ins would start on another of them: the launch stays as it is and says so.
+		const several = (launch.accounts?.find(({ id }) => id === scope.accountId)?.signIns?.length ?? 0) > 1;
+		if (!stands && (model || !several)) runOn(scope.accountId, dev3Preset, model);
 		// Shown only as the fallback until now: picked, it stays when that changes.
 		else if (accountId !== scope.accountId) (onAccountChange ?? onDefaultAccountChange)?.(scope.accountId);
 		openModels();
@@ -721,7 +724,7 @@ function AgentConfigPicker({
 			const presetId = parseLiveModelConfigId(nextId)?.presetId ?? nextId;
 			const routes = usableRoutes(rowAcrossRegions(launch.entries, entry) ?? entry);
 			// The launch's own account may still run its model when its list could not be read: no other takes over unasked.
-			const ownUnread = ownList?.status === "failed" && entry.key === launch.entry?.key;
+			const ownUnread = ownList?.status === "failed" && !!launch.model && (entry.key === modelKey(launch.model) || sameBedrockModel(entry.option, launch.model));
 			if (routes.length === 1 && launch.settled && !ownUnread) answerWith(routes[0], presetId);
 			else setAsking({ entry, presetId });
 		} else if (model && nextId && !picksAccount) applyDev3Model(parseLiveModelConfigId(nextId)?.presetId ?? nextId, model, agentId);

@@ -163,6 +163,17 @@ describe("Dev3AccountField", () => {
 		expect(variant).toMatchObject({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
 	});
 
+	it("never moves to the account's API key when the subscription that was clicked lists nothing", async () => {
+		const user = userEvent.setup();
+		serveAccounts([{ id: "both", label: "Both", createdAt: 5, signIns: [signIn("openai", "api_key"), signIn("anthropic", "oauth", "sub@example.test")] }], "both");
+		rpc.listHarnessModels.mockResolvedValue([{ ...GPT, isDefault: true }]);
+		render(<Launch start={start({ accountId: "both" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalled());
+		await user.click(within(await openPanel(user)).getByText("sub@example.test", { exact: false }));
+		await act(async () => {});
+		expect(variant).toMatchObject({ accountId: "both", configId: opusConfig });
+	});
+
 	it("asks before the one other account takes over the launch's model while its own list could not be read", async () => {
 		const user = userEvent.setup();
 		serveAccounts([claude, billing], "claude");
@@ -176,6 +187,21 @@ describe("Dev3AccountField", () => {
 		await user.click(await screen.findByRole("option", { name: /Opus/ }));
 		expect(variant.accountId).toBe("claude");
 		expect(await screen.findByRole("dialog", { name: /Choose an account for/ })).toBeInTheDocument();
+	});
+
+	it("asks the same when the other account has the Bedrock model in another region", async () => {
+		const user = userEvent.setup();
+		const aws = (id: string, createdAt: number) => ({ id, label: id, createdAt, signIns: [signIn("amazon-bedrock", "api_key")] });
+		serveAccounts([aws("one", 5), aws("two", 6)], "one");
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {
+			if (accountId === "one") throw new Error("offline");
+			return [{ ...OPUS, provider: "amazon-bedrock", id: "eu.anthropic.claude-opus-5-6" }];
+		});
+		render(<Launch start={start({ accountId: "one", configId: "dev3-ask-changes|model=amazon-bedrock/us.anthropic.claude-opus-5-6" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(2));
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
+		await user.click(await screen.findByRole("option", { name: /^Claude Opus 5\.6/ }));
+		expect(variant.accountId).toBe("one");
 	});
 
 	it("keeps the model when Auto is picked again before the account that runs it answered", async () => {

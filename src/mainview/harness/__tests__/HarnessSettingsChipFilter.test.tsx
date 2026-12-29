@@ -154,3 +154,12 @@ it("without an account of its own marks a quick pick only an API key runs, and a
 	expect(within(screen.getByTestId("harness-route-step")).getAllByRole("radio")).toHaveLength(2);
 	expect(saved).toEqual([]);
 });
+
+it("offers no account default under another sign-in while nothing says which one it pays with", async () => {
+	const paris = list("Paris");
+	const signIns = [{ provider, type: "api_key" as const }, { provider: "openai", type: "oauth" as const }];
+	const { user, filter } = await open({ ...paris, account: { ...paris.account, signIns } });
+	await filter();
+	await user.click(screen.getAllByRole("button", { name: /Paris/ })[1]);
+	expect(screen.queryByRole("option", { name: /Account default/ })).toBeNull();
+});

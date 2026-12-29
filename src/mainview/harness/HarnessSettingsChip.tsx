@@ -206,9 +206,9 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const entries = useMemo(() => {
 		if (!currentEntry || !showsCurrent) return known;
 		if (!known.some((entry) => entry.key === currentEntry.key)) return [currentEntry, ...known];
-		if (own?.status === "ready") return known;
+		if (!own?.account.signedIn || own.status === "ready") return known;
 		// Its own list cannot say yet, so the chat's account stays a way to run the current model beside the ones that answered.
-		return known.map((entry) => entry.key === currentEntry.key && !entry.routes.some((route) => route.account.id === own?.account.id) ? { ...entry, routes: [...currentEntry.routes, ...entry.routes] } : entry);
+		return known.map((entry) => entry.key === currentEntry.key && !entry.routes.some((route) => route.account.id === own.account.id) ? { ...entry, routes: [...currentEntry.routes, ...entry.routes] } : entry);
 	}, [known, own, currentEntry, showsCurrent]);
 	const regions = useMemo(() => regionEntries(entries, currentEntry), [entries, currentEntry]);
 	const listedFor = scope?.accountId ?? account?.id ?? null;
@@ -312,7 +312,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const stepRoutes = inOrder(stepEntry?.routes ?? typedRoute);
 	const lead = models?.find((model) => model.isDefault);
 	// An account whose models are known but hold no default has nothing to go back to.
-	const listsDefault = scope ? scope.accountId === choice?.accountId && (!lead || lead.provider === scope.provider) : !ownScope;
+	const listsDefault = scope ? scope.accountId === choice?.accountId && (lead ? lead.provider === scope.provider : sameScope(scope, ownScope)) : !ownScope;
 	const accountDefault = !choice || !listsDefault || (models?.length && !lead)
 		? null
 		: {
