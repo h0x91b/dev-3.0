@@ -27,7 +27,7 @@ import { appendLedger, readLedger } from "../ledger";
 import { createTopicEvents, type TopicEventChange } from "../topic-actions";
 import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import type { DecisionKind } from "../../../shared/coordinator-autonomy";
-import { type HarnessTopicCall, type HarnessTopicReply, MATTER_ASK_TYPE } from "../topic-tool";
+import type { HarnessTopicCall, HarnessTopicReply } from "../topic-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "../discussion-tool";
 import { handClock } from "./fixtures/hand-clock";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
@@ -41,7 +41,7 @@ vi.mock("../transcript", async (importOriginal) => {
 });
 
 markDev3HostThread();
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessSpend, type HarnessTurnRequest, type HarnessTurnResult } from "../protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessSpend, type HarnessTurnRequest, type HarnessTurnResult, MESSAGE_STORED } from "../protocol";
 
 let dev3Home: string;
 let pushes: HarnessConversationEvent[];
@@ -2037,18 +2037,17 @@ describe("a coordinator's topics", () => {
 		await ended(1);
 	});
 
-	/** What pi would have stored of the running turn: the filing reads the session, not the events. */
-	let storedEntries = 0;
-	const stored = (entry: Record<string, unknown>) => {
-		const file = join(taskDir(), `2026_${harnessSessionId(task.id, ledger())}.jsonl`);
-		const id = `e-${++storedEntries}`;
-		appendFileSync(file, `${JSON.stringify({ parentId: storedEntries > 1 ? `e-${storedEntries - 1}` : null, ...entry, id, timestamp: new Date().toISOString() })}\n`);
+	let storedReplyCount = 0;
+	/** The running turn's whole reply, as the worker reports it and pi stores it. */
+	const replied = (text: string) => {
+		emit({ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text }] } });
+		emit({ type: MESSAGE_STORED, entryId: `e-${++storedReplyCount}` });
 	};
-	const storedReply = (text: string) => stored({ type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text }] } });
+	/** Its last message is cut short, so only `replied` ones count. */
+	const cutShort = { endMessage: { stopReason: "aborted", content: [] } };
 
 	it("files the results of runs an agent woke in the promised topics, answered in reverse order", async () => {
-		storedEntries = 0;
-		const { conversations } = coordinator();
+		const { conversations } = coordinator(cutShort);
 		await conversations.send(project, task, "Check the build and the docs");
 		const promise = async (title: string) => topicIdOf(await topicTo({ action: "manage", toolCallId: title, title, text: `Checking: ${title}`, next: "agent" }));
 		const build = await promise("Build");
@@ -2060,7 +2059,7 @@ describe("a coordinator's topics", () => {
 			conversations.enqueue(project, task, "A result", { origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:7>" }, body: "A result" } });
 			await conversations.drain(project, task);
 			await vi.waitFor(() => expect(requests).toHaveLength(run));
-			storedReply(reply);
+			replied(reply);
 			release();
 			await ended(run);
 		};
@@ -2073,34 +2072,36 @@ describe("a coordinator's topics", () => {
 		expect([(await thread(conversations, docs))?.turn, (await thread(conversations, build))?.turn]).toEqual(["none", "user"]);
 	});
 
-	it("starts a topic of its own when neither the reply nor the asked line says where, once, also after a crash", async () => {
-		storedEntries = 0;
-		const { conversations } = coordinator();
+	it("starts a topic of its own when the reply has no line and the request for it fails, once, also after a crash", async () => {
+		const { conversations } = coordinator(cutShort);
+		const own = async () => (await conversations.conversation(project, task)).discussions?.map((each) => [each.title, each.turn, each.messages.map((message) => message.text)]);
 		await conversations.send(project, task, "work");
-		expect(await topicTo({ action: "reply-end", toolCallId: "reply-end", text: "Noted.\n<!-- dev3-matter: note -->" })).toMatchObject({ text: "" });
-		expect(await topicTo({ action: "reply-end", toolCallId: "reply-end", text: "The build is broken." })).toMatchObject({ text: expect.stringContaining("dev3-matter") });
+		replied("Noted.\n<!-- dev3-matter: note -->");
+		expect(await topicTo({ action: "reply-end" })).toMatchObject({ text: "" });
+		replied("The tests hang.");
+		expect(await topicTo({ action: "reply-end" })).toMatchObject({ text: expect.stringContaining("dev3-matter") });
+		await topicTo({ action: "reply-line", answer: "" });
 		release();
 		await ended(1);
+		await conversations.recoverAtBoot(project, task);
+		const first = ["The tests hang.", "user", ["work", "The tests hang."]];
+		expect(await own()).toEqual([first]);
 
-		// dev3 went between the stored reply and its record: the next boot files it.
+		// dev3 went between the stored reply and its record: the next boot files it from the session.
 		appendLedger(taskDir(), { type: "run-start", runId: "crashed", at: new Date().toISOString(), pid: 1, instance: "gone", matters: true, said: [{ id: "w-crashed", text: "Fix the build" }] });
-		storedReply("The build is broken.\nTwo tests fail.");
-		stored({ type: "custom_message", customType: MATTER_ASK_TYPE, content: "[dev3] Which topic?", display: false });
-		storedReply("I already told you.");
+		const file = join(taskDir(), `2026_${harnessSessionId(task.id, ledger())}.jsonl`);
+		appendFileSync(file, `${JSON.stringify({ type: "message", id: "e-crashed", parentId: null, timestamp: new Date().toISOString(), message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "The build is broken." }] } })}\n`);
 		appendLedger(taskDir(), { type: "run-end", runId: "crashed", at: new Date().toISOString(), outcome: "settled", piVersion: "1.7.0" });
 		await conversations.recoverAtBoot(project, task);
 		await conversations.recoverAtBoot(project, task);
-
-		const view = await conversations.conversation(project, task);
-		expect(view.discussions?.map((each) => [each.title, each.turn, each.messages.map((message) => message.text)])).toEqual([["The build is broken.", "user", ["Fix the build", "The build is broken.\nTwo tests fail."]]]);
-		expect(view.messages.flatMap((message) => ("blocks" in message ? message.blocks : [])).map((block) => ("text" in block ? block.text : ""))).not.toContain("I already told you.");
+		expect(await own()).toEqual(expect.arrayContaining([first, ["The build is broken.", "user", ["Fix the build", "The build is broken."]]]));
+		expect(await own()).toHaveLength(2);
 	});
 
 	it("adds nothing to the run, its note or the ledger with topics off", async () => {
-		storedEntries = 0;
-		const { conversations } = coordinator({ endMessage: reply }, false);
+		const { conversations } = coordinator(cutShort, false);
 		await conversations.send(project, task, "work");
-		storedReply("Done.");
+		replied("Done.");
 		release();
 		await ended(1);
 		expect([requests[0].topics, requests[0].questionNote]).toEqual([undefined, undefined]);

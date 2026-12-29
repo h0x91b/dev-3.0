@@ -1,7 +1,7 @@
 /**
  * The native `manage_topic` and `settle_question` tools, worker side, offered to a coordinator's primary conversation
  * only. A topic is one thread between the user and the coordinator; the host checks every call and stores it.
- * The same extension asks for the hidden line that files a run's final reply, when the reply has none that holds.
+ * The same extension asks, beside the conversation, for the hidden line of a final reply that has none that holds.
  * decisions/2026/12/24/coordinator-topics.md, decisions/2026/12/27/topics-by-meaning.md
  */
 import { MAX_DISCUSSION_TEXT_CHARS, MAX_TOPIC_ACTION_CHARS, MAX_TOPIC_TITLE_CHARS, type TopicTurn } from "../../shared/harness-discussions";
@@ -10,14 +10,13 @@ import type { ReportedDecision } from "./decision-tool";
 import type { OwnTaskDetails } from "./own-task-tool";
 import type { JobOrder } from "./start-job-tool";
 import type { TaskAnswer } from "./task-question-tool";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionFactory } from "./turn";
 
 export const MANAGE_TOPIC_TOOL = "manage_topic";
 export const SETTLE_QUESTION_TOOL = "settle_question";
 export const MIN_SETTLE_QUOTE_CHARS = 2;
 export const MAX_SETTLE_IDS = 8;
-/** dev3's hidden request for a final reply's matter line. What answers it shows nowhere. */
-export const MATTER_ASK_TYPE = "dev3.matter-ask";
 /** The host reads and appends to one ledger: silence means it is broken. */
 export const TOPIC_CALL_TIMEOUT_MS = 30_000;
 
@@ -44,8 +43,10 @@ export interface TopicUserAction {
 /** A model's call as the host receives it: every field is checked there. */
 export type HarnessTopicCall =
 	| { action: "manage"; toolCallId: string; topicId?: string; title?: string; task?: number; mergeInto?: string; close?: boolean; quote?: string; text?: string; next?: TopicNext; userAction?: TopicUserAction; event?: string }
-	/** The run is about to end on `text`: the reply's text is the request for its line, empty when none is due. */
-	| { action: "reply-end"; toolCallId: string; text: string }
+	/** The run is about to end: the reply's text is dev3's question for its last reply's line, empty when none is due. */
+	| { action: "reply-end" }
+	/** What the model said to that question; empty when the request failed. */
+	| { action: "reply-line"; answer: string }
 	| { action: "settle"; toolCallId: string; questionIds: string[]; answer: string }
 	| { action: "decided"; toolCallId: string; decision: ReportedDecision }
 	| { action: "answer-task"; toolCallId: string; answer: TaskAnswer }
@@ -91,29 +92,25 @@ const SETTLE_PARAMETERS = {
 	additionalProperties: false,
 } as const;
 
-export function topicExtension(host: HarnessTopicHost): ExtensionFactory {
+/** `ask`: one request beside the conversation about its last reply (`side-question.ts`). */
+export function topicExtension(host: HarnessTopicHost, ask?: (reply: AssistantMessage, question: string) => Promise<string>): ExtensionFactory {
 	const run = async (name: string, call: HarnessTopicCall) => {
 		const reply = await host(call);
 		if (!reply.ok) throw new Error(`${name}: ${reply.error}`);
 		return { content: [{ type: "text" as const, text: reply.text }], details: {} };
 	};
 	return (pi) => {
-		let asked = false;
 		pi.on("before_agent_start", async () => {
 			keepActive(pi, MANAGE_TOPIC_TOOL, SETTLE_QUESTION_TOOL);
 			return undefined;
 		});
-		// One more step, once a run, for a final reply that does not say where it belongs.
 		pi.on("agent_before_settle", async (event) => {
-			const { contextMessages } = event.context;
-			const last = contextMessages[contextMessages.length - 1];
-			if (asked || event.outcome !== "completed" || last?.role !== "assistant" || (last.stopReason !== "stop" && last.stopReason !== "length")) return undefined;
-			if (last.content.some((block) => block.type === "toolCall")) return undefined;
-			const text = last.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-			const reply = await host({ action: "reply-end", toolCallId: "reply-end", text });
-			if (!reply.ok || !reply.text) return undefined;
-			asked = true;
-			return { entries: [...event.entries, { type: "custom_message" as const, customType: MATTER_ASK_TYPE, content: reply.text, display: false }], continue: true };
+			const { llmMessages } = event.context;
+			const reply = llmMessages[llmMessages.length - 1];
+			if (!ask || event.outcome !== "completed" || reply?.role !== "assistant") return undefined;
+			const due = await host({ action: "reply-end" });
+			if (due.ok && due.text) await host({ action: "reply-line", answer: await ask(reply, due.text) });
+			return undefined;
 		});
 		pi.registerTool({
 			name: MANAGE_TOPIC_TOOL,

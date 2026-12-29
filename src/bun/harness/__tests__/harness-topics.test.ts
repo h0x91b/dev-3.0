@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { turnQuestions } from "../conversation";
+import { replyRecords } from "../reply-filing";
 import { type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, quotedMessage, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, userWrote, withoutUnheardWords, wordsForTask } from "../discussions";
 import { appendLedger, type LedgerRecord, type LedgerWords, readLedger } from "../ledger";
 import { hostEvent } from "../host-event";
@@ -103,6 +104,23 @@ describe("an older dev3's ledger", () => {
 		// Its words still decide a question, but no other topic quotes them.
 		expect(userWrote(first, "hi", [question(0)])?.from).toBe("chat:d-1");
 		expect(quotedMessage(first, "hi")).toBeNull();
+	});
+});
+
+describe("a filed reply", () => {
+	const topic = openedByAgent("d-1", 1, { title: "Build", text: "Checking.", next: "agent" });
+
+	it("leaves an existing topic when the message before it is edited", () => {
+		const records = [topic, start("r1", 3, [words("w-1", "And?")]), { type: "topic-post", at: at(5), id: "d-1", runId: "r1", toolCallId: "reply:e1", text: "Broken.", next: "none" } as LedgerRecord, end("r1")];
+		// pi stored the message after its run had started.
+		const { droppedDiscussions } = turnQuestions(records, { editedAt: at(4) }, []);
+		expect(texts([...records, start("r2", 6, [], { droppedDiscussions })])).toEqual([["d-1", ["Checking."]]]);
+	});
+
+	it("read back after a crash, does not move the topic off what its run said there since", () => {
+		const records = [topic, start("r1", 2), post("d-1", 5, "user", "Which branch?")];
+		const filed = replyRecords(records, "r1", { entryId: "e1", text: "Broken.\n<!-- dev3-matter: d-1; none -->", at: at(4), last: false }, at(9));
+		expect(shownDiscussions([...records, ...filed], idle, true).discussions[0]).toMatchObject({ turn: "user", messages: [{ text: "Checking." }, { text: "Which branch?" }, { text: "Broken." }] });
 	});
 });
 

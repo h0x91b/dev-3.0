@@ -72,6 +72,15 @@ function toldNotes(messages: readonly unknown[]): string[] {
 	});
 }
 
+/** The list the newest note that told one ends with: names are quoted on their own lines, so no heading is one. */
+function lastListed(messages: readonly unknown[]): string | undefined {
+	for (const text of toldNotes(messages).reverse()) {
+		const at = text.search(/^\[dev3\] (?:Open topics|Recently closed)/m);
+		if (at >= 0) return text.slice(at);
+	}
+	return undefined;
+}
+
 /** Whether the model still reads the questions of `note`: each open one, with the same rule of what answers it, and no dismissal it has not heard of. */
 export function questionsNoted(note: HarnessQuestionNote, messages: readonly unknown[]): boolean {
 	if (note.dismissed.length) return false;
@@ -89,9 +98,9 @@ export function questionNoteExtension(note: HarnessQuestionNote): ExtensionFacto
 			const { messages } = ctx.sessionManager.buildSessionProjection();
 			const noted = questionsNoted(note, messages);
 			// The topics are told with every message of the user's; a woken run repeats only a list that changed.
-			const listed = !note.topics || (note.woken && toldNotes(messages).some((text) => text.endsWith(topicsText(note.topics!))));
-			if (noted && listed && !note.held) return undefined;
-			return { message: { customType: QUESTION_NOTE_TYPE, content: questionNoteText(noted ? { ...note, open: [] } : note), display: false as const, details: { open: note.open.map((each) => each.id), dismissed: note.dismissed.map((each) => each.id) } } };
+			const topics = note.woken && note.topics && lastListed(messages) === topicsText(note.topics) ? undefined : note.topics;
+			if (noted && !topics && !note.held) return undefined;
+			return { message: { customType: QUESTION_NOTE_TYPE, content: questionNoteText({ ...note, ...(noted ? { open: [] } : {}), topics }), display: false as const, details: { open: note.open.map((each) => each.id), dismissed: note.dismissed.map((each) => each.id) } } };
 		});
 	};
 }

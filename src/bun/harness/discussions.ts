@@ -255,13 +255,14 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		const { next } = message as AgentMessage | ChatMessage;
 		return { ...stamp(), ...(next ? { next } : {}) };
 	};
-	const say = (id: string, message: DiscussionThread["messages"][number]) => {
+	const say = (id: string, message: DiscussionThread["messages"][number], late?: true) => {
 		const found = threads.get(resolve(id));
 		if (!found || found.messages.some((each) => each.id === message.id)) return;
 		const thread = writable(found.id);
 		// A quote is as old as the message it is from: it goes before what was said since.
 		const later = fromChat(message) && message.source ? thread.messages.findIndex((each) => each.at > message.at || (each.at === message.at && each.from === "agent")) : -1;
 		thread.messages.splice(later < 0 ? thread.messages.length : later, 0, message);
+		if (late) return;
 		thread.latest = latestOf(message);
 		// "none" settles the matter. The host refuses it while a linked request is still there.
 		if (thread.latest.next === "none") {
@@ -292,7 +293,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 	for (const [index, record] of records.entries()) {
 		recorded = record.at;
 		// A filed reply an edit took out of the chat is named among what it dropped (`filedRepliesAfter`).
-		if ("toolCallId" in record && dropped.has(record.toolCallId)) continue;
+		if ("toolCallId" in record && record.toolCallId && dropped.has(record.toolCallId)) continue;
 		if (record.type === "run-start") {
 			if (unreached.has(record.runId)) continue;
 			const kept = (words: LedgerWords) => index > (requeued.get(words.id) ?? -1);
@@ -323,7 +324,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				say(id, { id: record.messageId, at: record.at, from: "agent", text: record.text, ...(next ? { next } : {}) } as AgentMessage);
 			}
 		} else if (record.type === "topic-post") {
-			say(record.id, { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage);
+			say(record.id, { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage, record.late);
 		} else if (record.type === "topic-action") {
 			const id = resolve(record.id);
 			if (!threads.has(id)) continue;
@@ -346,7 +347,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			const source = writable(from);
 			const target = writable(into);
 			// Nothing unread may become read: the mark stays behind the oldest message either side had not seen.
-			const unseen = [source, target].flatMap(({ messages, readTo = "" }) => messages.flatMap((message) => (message.from === "agent" && message.at > readTo ? [message.at] : []))).sort()[0];
+			const unseen = [source, target].flatMap(({ messages, readTo = "" }) => messages.flatMap((message) => (message.from === "agent" && !message.quiet && message.at > readTo ? [message.at] : []))).sort()[0];
 			const seen = (source.readTo ?? "") > (target.readTo ?? "") ? source.readTo : target.readTo;
 			// What was still going on stays in sight, not among the done.
 			if (!source.resolvedAt) {

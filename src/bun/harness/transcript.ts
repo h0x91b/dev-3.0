@@ -16,7 +16,6 @@ import { EDIT_ENTRY_TYPE } from "./edit";
 import { IMAGES_LEFT_OUT_TYPE, type ImagesLeftOut } from "./image-refusal";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
 import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
-import { MATTER_ASK_TYPE } from "./topic-tool";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { failureOf } from "./provider-auth";
 import { removalOf } from "./removed-images";
@@ -57,12 +56,12 @@ export interface SessionEntry {
 	};
 }
 
-/** The messages and dev3's notes written from `from` up to `to`, oldest first, read from the end of the file. */
+/** The user's and the agent's messages written from `from` up to `to`, oldest first; no tool result is parsed. */
 export async function readEntriesBetween(file: string, from: number, to: number): Promise<SessionEntry[]> {
 	const found: SessionEntry[] = [];
 	for await (const line of linesFromEnd(file)) {
 		const { head } = headOf(line);
-		if (head?.type !== "message" && head?.type !== "custom_message") continue;
+		if (head?.type !== "message" || head.role === "toolResult") continue;
 		const entry = parseLine(line, true);
 		const at = Date.parse(entry?.timestamp ?? "");
 		if (at < from) break;
@@ -461,8 +460,6 @@ export async function readBranchLines(lines: AsyncIterable<Line>, dir: string, {
 	// The user message just walked past: an edit's marker is its parent (H8 item 8), or sits behind the model and
 	// thinking-level changes pi records at the start of a run (review 2683 W2).
 	let childUser: HarnessTranscriptMessage | null = null;
-	// The reply just walked past: dev3's request for a matter line, if it is the parent, was what it answered.
-	let childReply: Extract<HarnessTranscriptMessage, { role: "assistant" }> | null = null;
 	// A full page that ends on a user message waits for the entry before it, which says whether it was edited (N1).
 	let fullPage: boolean | null = null;
 	// The agent's context edits by target (H10a). An edit is written after its target, and the newest one wins.
@@ -519,8 +516,6 @@ export async function readBranchLines(lines: AsyncIterable<Line>, dir: string, {
 		}
 		const child = childUser;
 		childUser = null;
-		const answer = childReply;
-		childReply = null;
 		if (head.type === "custom" && child?.role === "user" && line.whole().includes(`"${EDIT_ENTRY_TYPE}"`)) {
 			if ((parsed ?? parseLine(line, true))?.customType === EDIT_ENTRY_TYPE) child.edited = true;
 		}
@@ -549,7 +544,6 @@ export async function readBranchLines(lines: AsyncIterable<Line>, dir: string, {
 				if (message?.role === "user" && questionNote) message.question = questionNote;
 				questionNote = null;
 			}
-			if (message?.role === "assistant") childReply = message;
 			if (message?.role === "user") {
 				const folds = blockFolds.get(head.id);
 				if (folds) message.folds = foldsOf(folds, entry?.message?.content);
@@ -569,11 +563,6 @@ export async function readBranchLines(lines: AsyncIterable<Line>, dir: string, {
 		} else if (head.type === "custom_message") {
 			const entry = parsed ?? parseLine(line, true);
 			if (entry?.customType === QUESTION_NOTE_TYPE) questionNote = storedQuestionNote(entry.details);
-			// What answered dev3's request for a reply's matter line was written for dev3 alone.
-			if (entry?.customType === MATTER_ASK_TYPE && answer && !answer.blocks.some((block) => block.kind === "tool")) {
-				newestFirst.splice(newestFirst.indexOf(answer), 1);
-				if (!emptyStop(answer)) counted--;
-			}
 			const message = entry ? toCustomMessage(entry) : null;
 			if (message) {
 				markTopic(message);

@@ -27,12 +27,18 @@ export interface HarnessAnswerTopic {
  */
 const HIDDEN_LINE = /<!--[ \t]*dev3-(topics?|matter)[ \t]*:([^\n]*?)(?:-->|(?=\n)|$)/gi;
 const OPENINGS = ["<!--dev3-topics:", "<!--dev3-matter:"];
-const FENCE = /^ {0,3}(?:```|~~~)/gm;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/gm;
 
 /** Whether the text up to `at` leaves a code fence or an inline code span open: there the line is only quoted. */
 function insideCode(text: string, at: number): boolean {
 	const before = text.slice(0, at);
-	if ((before.match(FENCE)?.length ?? 0) % 2 === 1) return true;
+	let fence = "";
+	// Only its own character, at least as many and with nothing after, closes a fence.
+	for (const [, marks, rest] of before.matchAll(FENCE)) {
+		if (!fence) fence = marks;
+		else if (marks[0] === fence[0] && marks.length >= fence.length && !rest.trim()) fence = "";
+	}
+	if (fence) return true;
 	return ((before.slice(before.lastIndexOf("\n") + 1).match(/`+/g)?.length ?? 0) % 2) === 1;
 }
 
@@ -65,8 +71,11 @@ function cut(text: string, streaming: boolean): { text: string; names: string[];
 			if (streaming) return { text: shown + text.slice(from, match.index), names, matters };
 		}
 		const [line, kind, body] = match;
+		const matter = kind.toLowerCase() === "matter";
+		// A matter line starts its line; further in, or in indented code, it is only quoted.
+		if (matter && !/(?:^|\n) {0,3}$/.test(shown + text.slice(from, match.index))) continue;
 		if (line.endsWith("-->")) {
-			if (kind.toLowerCase() === "matter") matters.push(body.trim());
+			if (matter) matters.push(body.trim());
 			else names.push(...body.split(/[,;]/).map((name) => name.trim()).filter(Boolean));
 		}
 		shown += text.slice(from, match.index);
