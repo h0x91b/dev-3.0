@@ -697,6 +697,8 @@ const kanban = {
 	"task.startAfterCancelled": "No se inició: la tarea #{seq}, a la que esperaba, fue cancelada.",
 	"task.startAfterNoPr": "No se inició: la tarea #{seq} se completó sin pull request, así que no hay fusión que esperar.",
 	"task.startAfterPrClosed": "No se inició: el pull request de la tarea #{seq} se cerró sin fusionarse.",
+	"task.movedAgentRunning": "Un agente de esta tarea sigue ejecutándose en otra sesión de tmux. Primero cierra su panel o devuélvelo a su sitio. No se detuvo nada.",
+	"task.movedAgentUnlisted": "tmux no mostró la lista de paneles, así que un agente de esta tarea podría seguir ejecutándose. No se detuvo nada. Inténtalo de nuevo.",
 	"task.cancelSchedule": "Cancelar programación",
 	"task.scheduleCancelFailed": "Error al cancelar la programación: {error}",
 	"task.unwatchTooltip": "Dejar de vigilar — detener notificaciones",

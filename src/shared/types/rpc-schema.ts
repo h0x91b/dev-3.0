@@ -3372,12 +3372,9 @@ export type AppRPCSchema = {
 				reason?: ColumnAgentFailureReason;
 			};
 			/**
-			 * Emitted when background worktree/PTY preparation for a task fails (e.g.
-			 * empty repo, missing base branch). The task is reverted to todo so it is
-			 * recoverable; the renderer surfaces this as a toast instead of leaving a
-			 * misleading "[session ended]" terminal.
+			 * Background preparation failed. The task is reverted to todo, or with `reopenRefused` back to the
+			 * finished column it was being reopened from.
 			 */
-			/** `reopenRefused`: the card went back to its finished column, not to To Do. */
 			taskPreparationFailed: { taskId: string; projectId: string; taskTitle: string; error: string; reopenRefused?: true };
 			/** Emitted after a global preference is saved. */
 			globalSettingsUpdated: GlobalSettings;

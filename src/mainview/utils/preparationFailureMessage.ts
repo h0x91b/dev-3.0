@@ -13,6 +13,7 @@ export function preparationFailureMessage(errorText: string, t: TFunction): stri
 	const failure = classifyPreparationFailure(errorText);
 	if (failure.kind === "unknown") return errorText;
 	if (failure.kind === "start-after-abandoned") return t(START_AFTER_KEYS[failure.reason], { seq: String(failure.seq) });
+	if (failure.kind === "moved-agent") return t(failure.reason === "running" ? "task.movedAgentRunning" : "task.movedAgentUnlisted");
 	const message = t("task.startBranchMissing", { branch: failure.branch });
 	return failure.rest ? `${message}\n${failure.rest}` : message;
 }

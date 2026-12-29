@@ -3292,7 +3292,7 @@ function App() {
 	}, []);
 
 	// Notify user when background worktree/PTY preparation fails (e.g. empty repo,
-	// missing base branch). The task is reverted to todo on the backend; surface
+	// missing base branch). The task is back in todo, or a refused reopen in its finished column; surface
 	// the real error so the user isn't left with a misleading "[session ended]".
 	useEffect(() => {
 		function onTaskPreparationFailed(e: Event) {

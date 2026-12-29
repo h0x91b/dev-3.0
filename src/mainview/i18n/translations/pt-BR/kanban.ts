@@ -695,6 +695,8 @@ const kanban = {
 	"task.startAfterCancelled": "Não iniciou: a tarefa #{seq}, que esta aguardava, foi cancelada.",
 	"task.startAfterNoPr": "Não iniciou: a tarefa #{seq} foi concluída sem pull request, então não há merge para aguardar.",
 	"task.startAfterPrClosed": "Não iniciou: o pull request da tarefa #{seq} foi fechado sem merge.",
+	"task.movedAgentRunning": "Um agente desta tarefa ainda está em execução em outra sessão do tmux. Primeiro feche o painel dele ou traga-o de volta. Nada foi interrompido.",
+	"task.movedAgentUnlisted": "O tmux não listou os painéis, então um agente desta tarefa ainda pode estar em execução. Nada foi interrompido. Tente novamente.",
 	"task.cancelSchedule": "Cancelar agendamento",
 	"task.scheduleCancelFailed": "Falha ao cancelar o agendamento: {error}",
 	"task.unwatchTooltip": "Parar de acompanhar — interromper notificações",

@@ -25,6 +25,7 @@ import { nativeTaskPaneCommandsStrict, nativeTaskPanesAlive, stopNativeTaskPanes
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import { agentLivenessUnder, agentPaneLiveness, processTable, taskLeftWithIdleShells, taskMainAgentLiveness } from "../../scheduled-message-author";
 import { isDev3Variant } from "../../../shared/dev3-agent";
+import { MOVED_AGENT_MESSAGES } from "../../../shared/preparation-failure";
 import { NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
 import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
@@ -876,7 +877,7 @@ export async function assertNoMovedAgentPane(task: Task): Promise<void> {
 		rows = await tmux.listPanes(PANE_SESSION_COMMAND_FORMAT, { scope: "server", socket });
 	} catch (err) {
 		if (isNoTmuxServerError(err)) return;
-		throw new Error("Cannot start this task's agents: tmux did not list its panes, so an agent of this task may still be running. Nothing was stopped. Try again.");
+		throw new Error(MOVED_AGENT_MESSAGES.unlisted);
 	}
 	const own = new Set(rows.flatMap((row) => (row.sessionName === taskSessionName(task.id) ? [row.paneId] : [])));
 	const agentScripts = ["run.", "cmd.", "spawn-", "resume-pane-", "bughunt-"].map((kind) => dev3TaskTempPath(task.id, kind));
@@ -885,7 +886,7 @@ export async function assertNoMovedAgentPane(task: Task): Promise<void> {
 	const processes = await processTable();
 	// An agent that provably ended left only its shell behind: nothing runs twice, whatever the user does in it.
 	if (moved.some((row) => agentLivenessUnder(task, row.paneId, row.panePid, processes) !== "exited")) {
-		throw new Error("Cannot start this task's agents: one of them still runs in another tmux session. Close its pane or move it back first. Nothing was stopped.");
+		throw new Error(MOVED_AGENT_MESSAGES.running);
 	}
 }
 

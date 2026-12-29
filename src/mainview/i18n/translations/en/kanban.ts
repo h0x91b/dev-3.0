@@ -695,6 +695,8 @@ const kanban = {
 	"task.startAfterCancelled": "Did not start: task #{seq}, which this task waited for, was cancelled.",
 	"task.startAfterNoPr": "Did not start: task #{seq} was completed without a pull request, so there is no merge to wait for.",
 	"task.startAfterPrClosed": "Did not start: the pull request of task #{seq} was closed without merging.",
+	"task.movedAgentRunning": "An agent of this task still runs in another tmux session. Close its pane or move it back first. Nothing was stopped.",
+	"task.movedAgentUnlisted": "tmux did not list its panes, so an agent of this task may still be running. Nothing was stopped. Try again.",
 	"task.cancelSchedule": "Cancel schedule",
 	"task.scheduleCancelFailed": "Failed to cancel schedule: {error}",
 	"task.unwatchTooltip": "Unwatch — stop notifications",
