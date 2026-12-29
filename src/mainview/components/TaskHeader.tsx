@@ -2,7 +2,7 @@ import { useChatSelected } from "../task-panels/dock-store";
 import { useState, useRef, useCallback, useEffect, type Dispatch, type MouseEvent as ReactMouseEvent } from "react";
 import { TaskRefText } from "./TaskRefText";
 import { toast } from "../toast";
-import { toastClearanceRef } from "../toast-clearance";
+import { toastClearanceRef, useToastClearance } from "../toast-clearance";
 import { confirm } from "../confirm";
 import type { Task, Project, PortInfo, ResourceUsage, TaskPRBadgeInfo } from "../../shared/types";
 import { isDev3Variant } from "../../shared/dev3-agent";
@@ -131,14 +131,7 @@ function TaskHeader({
 	const [copiedPath, setCopiedPath] = useState(false);
 	const [notesOverlayOpen, setNotesOverlayOpen] = useState(false);
 	const panelRef = useRef<HTMLDivElement>(null);
-	const setPanelRef = useCallback((node: HTMLDivElement | null) => {
-		panelRef.current = node;
-		const release = toastClearanceRef(node);
-		return () => {
-			release?.();
-			panelRef.current = null;
-		};
-	}, []);
+	const setPanelRef = useToastClearance(panelRef);
 	const panelWidth = useContainerWidth(panelRef);
 	const tight = panelWidth > 0 && panelWidth < TIGHT_PANEL_WIDTH;
 	const dragging = useRef(false);
