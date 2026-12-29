@@ -1365,7 +1365,7 @@ const harness = {
 	"subagentRoles.askSessionKey": "Este chat paga {provider} com uma chave de API. Pagar do mesmo jeito pelos subagentes?",
 	"subagentRoles.effortDefault": "Esforço padrão",
 	"subagentRoles.imagesHeading": "Qual modelo deve olhar as imagens?",
-	"subagentRoles.imagesWhy": "{model}, o modelo deste chat, não lê imagens. Sua escolha fica salva para a Visão, então o dev3 não pergunta de novo.",
+	"subagentRoles.imagesWhy": "{model}, o modelo deste chat, não lê imagens. O dev3 salva para a Visão o modelo que você escolher e ainda pergunta antes de usar uma chave de API paga.",
 	"subagentRoles.replaceHeading": "Quem substitui este subagente?",
 	"subagentRoles.replaceOnce": "Sua escolha vale só para esta tentativa.",
 	"subagentRoles.onlyChat": "Só neste chat",

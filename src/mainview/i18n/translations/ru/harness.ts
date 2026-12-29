@@ -1474,7 +1474,7 @@ const harness = {
 	"subagentRoles.askSessionKey": "Этот чат платит {provider} через API-ключ. Платить так же за сабагентов?",
 	"subagentRoles.effortDefault": "Рассуждения по умолчанию",
 	"subagentRoles.imagesHeading": "Какая модель посмотрит картинки?",
-	"subagentRoles.imagesWhy": "{model}, модель этого чата, не умеет читать картинки. Выбор сохранится для «Зрения», и dev3 больше не спросит.",
+	"subagentRoles.imagesWhy": "{model}, модель этого чата, не умеет читать картинки. dev3 сохранит выбранную модель для «Зрения», но перед оплатой по API-ключу всё равно спросит.",
 	"subagentRoles.replaceHeading": "Кем заменить этого сабагента?",
 	"subagentRoles.replaceOnce": "Выбор сработает только для этой попытки.",
 	"subagentRoles.onlyChat": "Только в этом чате",

@@ -254,6 +254,30 @@ describe("a role that runs on what its chat runs on", () => {
 		expect(made.routing.setup("chat-a")).toEqual([]);
 	});
 
+	it("asks about the chat's key again when its Always is taken back during a limit", async () => {
+		const made = setup();
+		made.state.accounts[1] = account("gpt", "openai", "api_key");
+		made.state.chosen = { "session:openai:gpt": { accountId: "gpt", payment: "api", pinned: true } };
+		noteHarnessAccountRefused("gpt", "openai", Date.now() + HOUR);
+		void made.routing.prepare(made.routed, spawn("1", "worker", { session: KEY }));
+		expect((await asks(made)).account).toMatchObject({ why: { code: "refused" }, waits: true });
+		await made.routing.forgetChatKey("openai", "gpt");
+		_resetUsageReadings();
+		await vi.waitFor(() => expect(made.routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "key", session: true }, waits: false } }]));
+	});
+
+	it("offers Vision only models with the effort its call names, and says so before it starts when there are none", async () => {
+		const { routing, routed, state } = setup();
+		state.accounts.push(account("deep", "google"));
+		state.models.deep = [{ provider: "google", id: "deep", name: "Deep", images: true, thinkingLevels: ["max"] }];
+		const call = { role: "vision" as const, effort: "max" as const, session: gpt };
+		expect(await routing.named(routed, call)).toMatchObject({ ok: true });
+		void routing.prepare(routed, spawn("1", "vision", { session: gpt, asked: { thinkingLevel: "max" } }));
+		await vi.waitFor(() => expect(routing.setup("chat-a")[0]?.images?.usable.map(({ name }) => name)).toEqual(["Deep"]));
+		state.models.deep = [];
+		expect(await routing.named(routed, call)).toMatchObject({ ok: false, error: expect.stringContaining('effort "max"') });
+	});
+
 	it("follows a role changed just before its question would appear", async () => {
 		const made = setup();
 		made.state.accounts[1] = account("gpt", "openai", "api_key");
@@ -391,6 +415,18 @@ describe("a wait for the account the user keeps to", () => {
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "refused" }, waits: true } }]));
 		state.accounts[0].signedIn = false;
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "signed-out" }, waits: false, options: [{ accountId: "other" }] } }]));
+	});
+
+	it("asks about the key left over when the subscription every job waits for is removed", async () => {
+		const { routing, routed, state, subscriptions } = setup({ shared: { worker: gpt } });
+		subscriptions("sub");
+		state.accounts.push(account("paid", "openai", "api_key"));
+		state.models.paid = [terraOption];
+		noteHarnessAccountRefused("sub", "openai", Date.now() + HOUR);
+		for (const id of ["1", "2", "3"]) void routing.prepare(routed, spawn(id, "worker"));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ jobs: [{}, {}, {}], account: { waits: true } }]));
+		state.accounts.shift();
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ jobs: [{}, {}, {}], account: { why: { code: "key" }, waits: false, options: [{ accountId: "paid" }] } }]));
 	});
 });
 
