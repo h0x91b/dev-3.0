@@ -620,7 +620,7 @@ Owner: `better-writing`, including sentence case as the default. dev3-specific:
 | Confirmation buttons | `confirmLabel` is **required** and repeats the consequence — the confirm service rejects a generic default so "OK" cannot come back |
 | Error messages | Every error ends with an imperative next step; `{error}` is a parenthetical detail, never the whole message. Reference shape: `en/kanban.ts` |
 | Empty states | Three parts: what this is → why useful → one action. "No X" alone is incomplete; search empty states name the query and offer an exit |
-| Settings paths in tips/help | Never spell a path in prose — declare the destination as data and let the carrier render the link. Tips set `Tip.settingsSection` (`SettingsRouteSectionId`, `tips/registry.ts`) and `TipCard` renders "Open the setting" via `OPEN_SETTINGS_SECTION_EVENT` |
+| Settings paths in tips/help | Never spell a path in prose — declare the destination as data and let the carrier render the link. Tips set `Tip.settingsSection` (`SettingsRouteSectionId`, `tips/registry.ts`) and `TipCard` renders "Open the setting" via `OPEN_SETTINGS_SECTION_EVENT`. In an agent's reply `<settings:NAME>` is that link, labelled by dev3 |
 | i18n defects | `(s)` is a defect — use `t.plural`. `...` is a defect — use `…` |
 
 ### 9a.5 Motion — `Proposed`

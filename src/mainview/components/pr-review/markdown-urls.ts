@@ -1,5 +1,6 @@
 import { parseRefUri } from "../../../shared/task-refs";
 import { parsePathRefUri } from "../../../shared/path-refs";
+import { parseSettingsRefUri } from "../../settings-refs";
 import { isDrivePath, isRelativeUrl } from "../../../shared/relative-url";
 
 /**
@@ -19,13 +20,13 @@ const NONCE = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
 	byte.toString(16).padStart(2, "0"),
 ).join("");
 const TOKEN_PREFIX = `https://dev3.invalid/${NONCE}/`;
-// `<seq:N>` / `<pr:N>` / `<path:…>` autolinks: rehype-sanitize strips their unknown
+// `<seq:N>` / `<pr:N>` / `<path:…>` / `<settings:…>` autolinks: rehype-sanitize strips their unknown
 // scheme, so they ride the same nonce trick and can only unwrap to a valid reference.
 const REF_TOKEN_PREFIX = `https://dev3.invalid/${NONCE}-ref/`;
 
-/** A task/PR reference or a path token: an in-app target with a scheme the sanitizer does not know. */
+/** A task/PR reference, a path token or a place in Settings: an in-app target with a scheme the sanitizer does not know. */
 function isAppRef(url: string): boolean {
-	return parseRefUri(url) !== null || parsePathRefUri(url) !== null;
+	return parseRefUri(url) !== null || parsePathRefUri(url) !== null || parseSettingsRefUri(url) !== null;
 }
 
 function safeDecode(value: string): string | undefined {

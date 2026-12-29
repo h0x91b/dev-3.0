@@ -5,6 +5,7 @@
  */
 import { parseFragment } from "parse5";
 import { findRefsInText, parseRefUri, type TaskPrRef } from "../../../shared/task-refs";
+import { parseSettingsRefUri } from "../../settings-refs";
 import { mediaKindOf, type MediaKind } from "../../../shared/inline-media-source";
 
 export const MAX_BLOCK_SOURCE_CHARS = 24_000;
@@ -85,6 +86,7 @@ export type BlockNode =
 	| { kind: "text"; text: string }
 	| { kind: "media"; media: BlockMedia }
 	| { kind: "ref"; ref: TaskPrRef }
+	| { kind: "settings"; name: string }
 	| { kind: "element"; tag: BlockTag; attrs: BlockAttrs; children: BlockNode[]; linkHost?: string };
 
 export type SanitizedBlock =
@@ -294,6 +296,14 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 				out.push(...walk(node.childNodes, inner));
 				continue;
 			}
+			// `<settings:accounts>` parses the same way. Its attributes and what follows it never become its label.
+			const settings = parseSettingsRefUri(name);
+			if (settings) {
+				if (at.refs) out.push({ kind: "settings", name: settings });
+				else out.push({ kind: "text", text: `<${name}>` });
+				out.push(...walk(node.childNodes, inner));
+				continue;
+			}
 			// HTML knows no void element of this name, so what follows `<media />` parses as its children: they are its siblings.
 			if (name === "media") {
 				const media = at.inControl || at.inChip ? null : keepMedia(node.attrs, drop);
@@ -354,5 +364,5 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 }
 
 function hasContent(nodes: BlockNode[]): boolean {
-	return nodes.some((node) => node.kind === "ref" || node.kind === "media" || (node.kind === "text" ? node.text.trim() !== "" : node.tag === "hr" || node.tag === "progress" || hasContent(node.children)));
+	return nodes.some((node) => node.kind === "ref" || node.kind === "settings" || node.kind === "media" || (node.kind === "text" ? node.text.trim() !== "" : node.tag === "hr" || node.tag === "progress" || hasContent(node.children)));
 }

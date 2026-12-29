@@ -1300,6 +1300,7 @@ const common = {
 	"mobile.backExitToast": "Pulsa Atrás de nuevo para salir",
 	"streamer.privateTitle": "Proyecto privado",
 	"streamer.projectLocked": "Proyecto sensible — bloqueado mientras el modo streamer está activo",
+	"settingsRef.open": "Abrir {path}",
 	"taskRef.notFound": "No hay nada que abrir en {ref}: no existe esa tarea o PR en ese tablero.",
 	"taskRef.prUnknownRepo": "No se encontró el repositorio de GitHub para {ref}.",
 	"taskRef.openFailed": "No se pudo abrir {ref}: {error}",
