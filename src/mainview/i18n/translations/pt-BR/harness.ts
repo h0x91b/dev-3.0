@@ -256,7 +256,7 @@ const harness = {
 	"harness.accountEmailUnknown": "e-mail desconhecido",
 	"harness.accountOwnName": "“{name}”",
 	"harness.accountAwsProfile": "perfil da AWS {profile}",
-	"harness.withoutSignIn": "Sem login do {provider}. Para usar esta conta, conecte {provider} ou escolha um modelo que ela ofereça.",
+	"harness.withoutSignIn": "Não pode usar {model}. Escolha outro modelo ou conecte {provider}.",
 	"harness.accountOffersOnBedrock": "Tem como {model} no Amazon Bedrock",
 	"harness.withoutModel": "{model} não está na lista de modelos dela. Escolha outro modelo para usar esta conta.",
 	"harness.routesNone": "Nenhuma conta disponível oferece este modelo agora.",
