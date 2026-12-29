@@ -146,16 +146,16 @@ export function HarnessUnroutedNotes({ unrouted, accounts, model, onSignIn }: Un
 				const provider = harnessProviderName(providerFamily(model.provider));
 				const serving = reason === "no-model" ? signInOf(account.signIns, model.provider) : null;
 				return (
-					<div key={account.id} className="flex items-center gap-2 py-0.5" data-testid="harness-account-without" data-reason={reason}>
-						<span className="flex min-w-0 flex-1 flex-col gap-0.5 opacity-80">
+					<div key={account.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-0.5" data-testid="harness-account-without" data-reason={reason}>
+						<span className="flex min-w-0 flex-[1_1_10rem] flex-col gap-0.5 opacity-80">
 							<HarnessAccountIdentity account={account} signIns={serving ? [serving] : (account.signIns ?? [])} ordinal={accountOrdinal(accounts, account, serving ? model.provider : null)} />
 							<span className="text-fg-2 text-pretty">
-								{reason === "signed-out" ? t("harness.accountRowSignedOut") : twin ? t("harness.accountOffersOnBedrock", { model: twin.name }) : reason === "no-sign-in" ? t("harness.withoutSignIn", { provider }) : t("harness.withoutModel", { model: model.label })}
+								{reason === "signed-out" ? t("harness.accountRowSignedOut") : twin ? t("harness.accountOffersOnBedrock", { model: twin.name }) : reason === "no-sign-in" ? t("harness.withoutSignIn", { model: model.label, provider }) : t("harness.withoutModel", { model: model.label })}
 							</span>
 						</span>
 						{reason !== "no-model" && (
 							<button type="button" onClick={() => onSignIn(account)} className={NOTE_BUTTON} data-testid="harness-account-without-fix">
-								{t(reason === "signed-out" ? "launch.dev3SignIn" : "harnessAccounts.addSignIn")}
+								{t(reason === "signed-out" ? "launch.dev3SignIn" : "harnessAccounts.connectProvider")}
 							</button>
 						)}
 					</div>
