@@ -34,12 +34,18 @@ const GH = `#!/bin/bash
 echo "gh $*" >> "$WORLD/calls"
 [ -n "$FAIL_ON" ] && [[ "$*" == *"$FAIL_ON"* ]] && { echo "HTTP 422: refused by the test" >&2; exit 1; }
 [[ "$*" == *actions/workflows/canary-publish.yml/runs* ]] && { echo "$RUNS"; exit 0; }
-[ "$1" = api ] && exit 0
+if [ "$1" = api ]; then
+  case "$3 $4" in
+    "DELETE $WORLD/"*) rm "$4" ;;
+    "PATCH $WORLD/"*) mv "$4" "$(dirname "$4")/\${6#name=}" ;;
+  esac
+  exit
+fi
 r="$WORLD/github/$3"
 case "$2" in
   view)
     [ -d "$r" ] || { echo "release not found" >&2; exit 1; }
-    if [[ "$*" == *--jq* ]]; then ls "$r/assets"; exit 0; fi
+    if [[ "$*" == *apiUrl* ]]; then for f in "$r"/assets/*; do echo "$(basename "$f") $f"; done; exit 0; fi
     sep=; printf '{"isDraft":%s,"assets":[' "$(cat "$r/draft")"
     for f in "$r"/assets/*; do [ -f "$f" ] || continue
       printf '%s{"name":"%s","digest":"sha256:%s"}' "$sep" "$(basename "$f")" "$(shasum -a 256 "$f" | cut -d' ' -f1)"; sep=,
@@ -47,7 +53,6 @@ case "$2" in
   create) [ -d "$r" ] && { echo "already exists" >&2; exit 1; }
     mkdir -p "$r/assets"; [[ "$*" == *--draft* ]] && echo true > "$r/draft" || echo false > "$r/draft" ;;
   upload) cp "$4" "$r/assets/" ;;
-  delete-asset) rm "$r/assets/$4" ;;
   edit) [[ "$*" == *--draft=false* ]] && echo false > "$r/draft"; exit 0 ;;
   *) exit 64 ;;
 esac
@@ -145,10 +150,30 @@ describe.skipIf(process.platform === "win32")("publish-release.ts", () => {
 
 	it("fills the Canary page although GitHub refuses to move its tag", () => {
 		const fixture: ReleaseFixture = { channel: "canary", version: `1.67.0+canary.${SHA.slice(0, 8)}`, sha: SHA, buildOrder: 200, build: "first" };
-		const result = publish(fixture, SHA, { failOn: "-X PATCH" });
+		const result = publish(fixture, SHA, { failOn: "git/refs/tags" });
 		expect(result.code, result.output).toBe(0);
 		expect(result.output).toContain("::warning title=Canary tag::");
 		expect(readdirSync(join(world, "github/canary/assets"))).toContain("canary-win-x64-dev-3.0-canary.zip");
+	}, 60_000);
+
+	it("keeps every Canary download reachable until its replacement has arrived", () => {
+		const first: ReleaseFixture = { channel: "canary", version: `1.67.0+canary.${SHA.slice(0, 8)}`, sha: SHA, buildOrder: 200, build: "first" };
+		const assets = join(world, "github/canary/assets");
+		const stored = () => Object.fromEntries(readdirSync(assets).filter((name) => !name.startsWith("incoming-")).map((name) => [name, bytes(join(assets, name))]));
+		expect(publish(first, SHA).code).toBe(0);
+		const before = stored();
+
+		const sha = "b".repeat(40);
+		const second: ReleaseFixture = { ...first, version: `1.67.0+canary.${sha.slice(0, 8)}`, sha, buildOrder: 201, build: "second" };
+		const failed = publish(second, sha, { failOn: "canary-win-x64-dev-3.0-canary.zip --repo" });
+		expect(failed.code, failed.output).toBe(1);
+		expect(stored()).toEqual(before);
+
+		// The feed already serves the second build, and a rerun of the same commit finishes the page.
+		const rerun = publish(second, sha);
+		expect(rerun.code, rerun.output).toBe(0);
+		expect(readdirSync(assets).sort()).toEqual(Object.keys(before).sort());
+		for (const [name, old] of Object.entries(before)) expect(bytes(join(assets, name)), name).not.toBe(old);
 	}, 60_000);
 
 	it("decides once for all platforms, and leaves a healthy older run alone", () => {
