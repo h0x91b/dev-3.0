@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const common = {
 	"secret.title": "Run once with a secret",
 	"secret.command": "Command to run (exact arguments)",
@@ -108,7 +110,7 @@ const common = {
 	"agentLaunch.initialPrompt": "Initial instructions",
 	"agentLaunch.spawnHandoff": "The new agent will also receive this task's latest conversation.",
 	"agentLaunch.spawnWindow": "Opens in a separate tab: {name}",
-	"agentLaunch.spawnJoinsDev3": "Opens in a terminal tab beside dev3 Agent, which stays primary.",
+	"agentLaunch.spawnJoinsDev3": `Opens in a terminal tab beside ${OWN_AGENT_NAME}, which stays primary.`,
 	"agentLaunch.title": "Agent wants to start this task",
 	"agentLaunch.titleJob": "Start this job?",
 	"agentLaunch.jobHint": "Here you can choose the model and how hard it thinks.",
@@ -214,8 +216,8 @@ const common = {
 	// Quit dialog
 	"quit.title": "Quit while agents work?",
 	"quit.titleStarts": "Quit while a task starts?",
-	"quit.chats_one": "{count} dev3 Agent chat is working. It goes on when you open dev3 again.",
-	"quit.chats_other": "{count} dev3 Agent chats are working. They go on when you open dev3 again.",
+	"quit.chats_one": `{count} ${OWN_AGENT_NAME} chat is working. It goes on when you open dev3 again.`,
+	"quit.chats_other": `{count} ${OWN_AGENT_NAME} chats are working. They go on when you open dev3 again.`,
 	"quit.subagents_one": "{count} subagent",
 	"quit.subagents_other": "{count} subagents",
 	"quit.commands_one": "{count} background command",
@@ -1105,7 +1107,7 @@ const common = {
 	"contextPanel.section.agents": "Subagents",
 	"contextPanel.section.memory": "Memory",
 	"contextPanel.none": "None loaded",
-	"contextPanel.noMemory": "No memory is loaded. A memory file shows here once dev3 Agent reads one.",
+	"contextPanel.noMemory": `No memory is loaded. A memory file shows here once ${OWN_AGENT_NAME} reads one.`,
 	"contextPanel.part.piBase": "pi base prompt and tool list",
 	"contextPanel.part.protocol": "dev3 protocol",
 	"contextPanel.part.progress": "Working updates",
@@ -1129,7 +1131,7 @@ const common = {
 	"contextPanel.skip.duplicate": "Not loaded: the same file is already listed under another path.",
 	"contextPanel.skip.outsideCheckout": "Not loaded: it links to a file outside this task's folder.",
 	"contextPanel.skip.userGlobalLink": "Not loaded here: it is your global AGENTS.md, listed once under yours.",
-	"contextPanel.skip.dev3BlockOnly": "Not loaded: it holds only dev3's terminal-agent block, which dev3 Agent leaves out.",
+	"contextPanel.skip.dev3BlockOnly": `Not loaded: it holds only dev3's terminal-agent block, which ${OWN_AGENT_NAME} leaves out.`,
 	"contextPanel.cutDev3Block": "dev3's terminal-agent block was left out; the rest is loaded.",
 	"contextPanel.openFile": "Show file",
 	"contextPanel.linksTo": "Links to",

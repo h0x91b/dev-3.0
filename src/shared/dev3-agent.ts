@@ -2,6 +2,7 @@ import { AUTO_ACCOUNT_ID, isAutoAccountId } from "./agent-accounts";
 import type { CodingAgent, LaunchVariant, Task, UserTerminal } from "./types";
 import type { TerminalBackendIdentity } from "./terminal-backend-identity";
 import type { HarnessModelRef } from "./harness-conversation";
+import { OWN_AGENT_NAME } from "./own-agent-name";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
  * The id is never written to `agents.json`: an older build would run it in a terminal. It resolves nowhere, so an
@@ -109,7 +110,7 @@ export function storedDev3Config(task: Dev3ModeHolder & { agentId?: string | nul
  */
 export const DEV3_AGENT: CodingAgent = {
 	id: DEV3_AGENT_ID,
-	name: "dev3 Agent",
+	name: OWN_AGENT_NAME,
 	baseCommand: "",
 	agentFamily: "none",
 	configurations: [

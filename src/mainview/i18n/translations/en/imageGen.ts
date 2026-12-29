@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const imageGen = {
 	"imageGen.heading": "Image generation",
 	"imageGen.editHeading": "Image edit",
@@ -16,7 +18,7 @@ const imageGen = {
 	"imageGen.replayed": "Shown again from an earlier identical request. Nothing was sent a second time.",
 	"imageGen.mayCount": "It may still count against your limits or be billed. dev3 does not send it again.",
 	"imageGen.notSent": "Nothing was sent.",
-	"imageGen.failed.off": "Image generation is off. Turn it on in Settings → Agents → dev3 Agent.",
+	"imageGen.failed.off": `Image generation is off. Turn it on in Settings → Agents → ${OWN_AGENT_NAME}.`,
 	"imageGen.failed.account": "The ChatGPT subscription picked for images is not usable any more. Pick one in Settings; dev3 does not switch by itself.",
 	"imageGen.failed.invalid": "dev3 could not use the images or the text the agent named.",
 	"imageGen.failed.limit": "Image limit reached on this subscription.",

@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const imageGen = {
 	"imageGen.heading": "Generación de imagen",
 	"imageGen.editHeading": "Edición de imagen",
@@ -16,7 +18,7 @@ const imageGen = {
 	"imageGen.replayed": "Se muestra de nuevo desde una solicitud idéntica anterior. No se envió nada por segunda vez.",
 	"imageGen.mayCount": "Aun así puede contar en tus límites o facturarse. dev3 no la vuelve a enviar.",
 	"imageGen.notSent": "No se envió nada.",
-	"imageGen.failed.off": "La generación de imágenes está desactivada. Actívala en Ajustes → Agentes → dev3 Agent.",
+	"imageGen.failed.off": `La generación de imágenes está desactivada. Actívala en Ajustes → Agentes → ${OWN_AGENT_NAME}.`,
 	"imageGen.failed.account": "La suscripción de ChatGPT elegida para imágenes ya no se puede usar. Elige una en Ajustes; dev3 no cambia por su cuenta.",
 	"imageGen.failed.invalid": "dev3 no pudo usar las imágenes o el texto que indicó el agente.",
 	"imageGen.failed.limit": "Se alcanzó el límite de imágenes de esta suscripción.",

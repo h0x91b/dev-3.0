@@ -27,6 +27,7 @@ import { DEV3_AGENT_ID } from "../shared/dev3-agent";
 import { listHarnessAccounts } from "./harness/accounts";
 import { createLogger } from "./logger";
 import type { AgentCheckResult, HarnessReadiness, HarnessReadinessReport, HarnessSignIn } from "../shared/types";
+import { OWN_AGENT_NAME } from "../shared/own-agent-name";
 
 const log = createLogger("harness-readiness");
 
@@ -209,7 +210,7 @@ export function withDev3Readiness(report: HarnessReadinessReport, on: boolean, a
 		const signedIn = listHarnessAccounts(accountsRoot).accounts.some((account) => account.signIns.length > 0);
 		return signedIn ? { ...report, usable: [...report.usable, DEV3_AGENT_ID] } : report;
 	} catch (err) {
-		log.warn("Could not read the dev3 Agent accounts", { error: String(err) });
+		log.warn(`Could not read the ${OWN_AGENT_NAME} accounts`, { error: String(err) });
 		return report;
 	}
 }

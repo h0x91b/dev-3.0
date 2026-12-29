@@ -4860,7 +4860,7 @@ describe("handlers.spawnAgentInTask", () => {
 		(data.getProject as any).mockResolvedValue(makeProject());
 		(data.getTask as any).mockResolvedValue(makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", agentId: "builtin-dev3", status: "in-progress" }));
 		await expect(handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default", asMain: true }))
-			.rejects.toThrow("dev3 Agent stays this task's primary agent");
+			.rejects.toThrow("stays this task's primary agent");
 		expect(mockSpawn).not.toHaveBeenCalled();
 		expect(data.updateTask).not.toHaveBeenCalled();
 	});

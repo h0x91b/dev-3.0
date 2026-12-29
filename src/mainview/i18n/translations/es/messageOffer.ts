@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const messageOffer = {
 	"messageOffer.heading": "Tu mensaje para otra tarea",
 	"messageOffer.textLabel": "Texto exacto que se enviará",
@@ -47,7 +49,7 @@ const messageOffer = {
 	"messageOffer.blocked.notStarted": "Aún no se puede enviar: la tarea no está en marcha.",
 	"messageOffer.blocked.hibernated": "Aún no se puede enviar: la tarea está hibernada. Despiértala primero.",
 	"messageOffer.blocked.stopping": "No se puede enviar: la tarea se está deteniendo.",
-	"messageOffer.blocked.harnessOff": "Aún no se puede enviar: dev3 Agent está desactivado.",
+	"messageOffer.blocked.harnessOff": `Aún no se puede enviar: ${OWN_AGENT_NAME} está desactivado.`,
 	"messageOffer.blocked.chatGone": "No se puede enviar: esa conversación ya no existe.",
 	"messageOffer.blocked.approvalOpen": "No se puede enviar ahora: el agente espera tu respuesta en la tarea.",
 	"messageOffer.blocked.sourceClosed": "No se puede enviar: esta tarea está cerrada.",

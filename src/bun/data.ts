@@ -33,6 +33,7 @@ import { coordinatorDev3Config } from "../shared/coordinator-launch";
 import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
 import { loadSettingsSync } from "./settings";
 import { traceBlocking } from "./stall-breadcrumbs";
+import { OWN_AGENT_NAME } from "../shared/own-agent-name";
 
 const log = createLogger("data");
 
@@ -1718,7 +1719,7 @@ export async function moveTaskToProject(
 	);
 }
 
-const OWN_HARNESS_OFF_ERROR = "dev3 Agent tasks are off. Turn on Settings → Advanced Experience → dev3 Agent (beta) first.";
+const OWN_HARNESS_OFF_ERROR = `${OWN_AGENT_NAME} tasks are off. Turn on Settings → Advanced Experience → ${OWN_AGENT_NAME} (beta) first.`;
 
 /**
  * Apply `updates` to `tasks[idx]` in place. `changed` tells the caller whether the

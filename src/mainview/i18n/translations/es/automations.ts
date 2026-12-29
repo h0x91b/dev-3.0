@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const automations = {
 	"automations.tabLabel": "Automatizaciones",
 	"automations.tabDesc": "Ejecuciones programadas de agentes: prompts recurrentes que crean tareas reales en este tablero.",
@@ -61,7 +63,7 @@ const automations = {
 	"automations.agentTerminalDefault": "Agente de terminal predeterminado",
 	"automations.agentPick": "Elegir para esta automatización",
 	"automations.agentNow": "Se ejecuta con {agent}.",
-	"automations.agentTerminalNote": "Se guardó antes de que las automatizaciones pudieran usar dev3 Agent, así que conserva su agente de terminal. Elige «Agente predeterminado» para seguir tu ajuste.",
+	"automations.agentTerminalNote": `Se guardó antes de que las automatizaciones pudieran usar ${OWN_AGENT_NAME}, así que conserva su agente de terminal. Elige «Agente predeterminado» para seguir tu ajuste.`,
 	"automations.apiKeyAllow": "Permitir que las ejecuciones gasten la clave API de esta cuenta",
 	"automations.apiKeyHint": "Una clave API pagaría cada ejecución sin que nadie la vigile. No se inicia ninguna hasta que lo permitas.",
 	"automations.blockedNow": "Ahora no se iniciaría: {reason}",
@@ -71,7 +73,7 @@ const automations = {
 	"automations.runBlocked": "no iniciada",
 	"automations.runWaitsApproval": "Pide permiso.",
 	"automations.runWaitsPayment": "Pagaría una clave API. Permítelo en el chat o inicia sesión de nuevo.",
-	"automations.blockDev3Off": "dev3 Agent está desactivado.",
+	"automations.blockDev3Off": `${OWN_AGENT_NAME} está desactivado.`,
 	"automations.blockNoAccount": "ninguna cuenta de dev3 tiene la sesión iniciada.",
 	"automations.blockAccountRemoved": "se eliminó la cuenta con la que se ejecutaba. Edita la automatización y guárdala para usar otra.",
 	"automations.blockSignedOut": "su cuenta de dev3 no tiene la sesión iniciada.",

@@ -5,6 +5,7 @@ vi.mock("../../logger", () => ({ createLogger: () => ({ info: (message: string, 
 
 import type { HarnessAccountWorker } from "../account-worker";
 import { HarnessWorkerPool } from "../worker-pool";
+import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
 
 /** A worker as the pool sees it, with its turns started and ended by hand. */
 class FakeWorker {
@@ -66,7 +67,7 @@ describe("the worker pool", () => {
 		logged.length = 0;
 		const { run } = world(2);
 		for (const chat of ["one", "two", "three"]) run("someone@example.com", chat);
-		expect(logged).toEqual([1, 2].map((workers) => ["Started a dev3 Agent worker", { account: expect.stringMatching(/^[0-9a-f]{8}$/), workers, maximum: 2 }]));
+		expect(logged).toEqual([1, 2].map((workers) => [`Started a ${OWN_AGENT_NAME} worker`, { account: expect.stringMatching(/^[0-9a-f]{8}$/), workers, maximum: 2 }]));
 	});
 
 	it("never shares a worker between accounts, extension sets or settings", () => {

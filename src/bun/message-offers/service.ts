@@ -28,6 +28,7 @@ import { agentName, bindTarget, checkTarget, type OfferCheck, taskBlock, termina
 import { type AttemptResult, bringBack, claimAttempt, heldElsewhere, isOfferId, isPutAway, lastAttempt, type OfferTarget, OWNER, putAway, readOffer, recentOffers, type StoredOffer, writeOffer, writeResult } from "./store";
 import { awaitSubmission } from "./submissions";
 import { canTypeIntoTerminals, typeIntoTerminal } from "./terminal";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 const log = createLogger("message-offers");
 
@@ -92,7 +93,7 @@ async function findRecipient(source: OfferSource, ref: unknown): Promise<{ proje
 
 const BLOCKED: Record<NonNullable<ReturnType<typeof taskBlock>>, string> = {
 	gone: "no longer exists", closed: "is closed", "not-started": "has not started", hibernated: "is hibernated: it must be woken first", stopping: "is stopping",
-	"harness-off": "takes no messages while dev3 Agent is off", "chat-gone": "no longer has that conversation", "approval-open": "waits for the user's Run or Don't run, which only its own card can decide",
+	"harness-off": `takes no messages while ${OWN_AGENT_NAME} is off`, "chat-gone": "no longer has that conversation", "approval-open": "waits for the user's Run or Don't run, which only its own card can decide",
 	"source-closed": "is closed",
 };
 

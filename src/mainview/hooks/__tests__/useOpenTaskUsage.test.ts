@@ -5,8 +5,9 @@ import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../../../sha
 import type { CodingAgent, Task } from "../../../shared/types";
 import { noteChatAccount } from "../../harness/chat-account";
 import { useOpenTaskUsage } from "../useOpenTaskUsage";
+import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
 
-const agents = [{ id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [] }, { id: "builtin-dev3", name: "dev3 Agent", baseCommand: "", configurations: [] }] as unknown as CodingAgent[];
+const agents = [{ id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [] }, { id: "builtin-dev3", name: OWN_AGENT_NAME, baseCommand: "", configurations: [] }] as unknown as CodingAgent[];
 vi.mock("../useAgents", () => ({ useAgents: () => agents }));
 
 const usage = (accountId: string, usedPercent: number, providerId?: string): AgentRateLimitSnapshot => ({

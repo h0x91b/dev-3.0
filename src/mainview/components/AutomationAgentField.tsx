@@ -13,6 +13,7 @@ import { prettifyModel } from "../utils/agentPicker";
 import { automationBlockReason } from "../utils/automationRuns";
 import AgentConfigPicker from "./AgentConfigPicker";
 import Select from "./Select";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 export function automationChoiceOf(automation: Automation | null): AutomationAgentChoice {
 	if (!automation) return { agentId: null, configId: null, defaultAgent: "launch" };
@@ -27,7 +28,7 @@ function launchName(agents: readonly CodingAgent[], { agentId, configId }: Pick<
 	const agent = agents.find((each) => each.id === agentId);
 	if (agentId === DEV3_AGENT_ID) {
 		const dev3 = parseDev3ConfigId(configId);
-		return [agent?.name ?? "dev3 Agent", dev3?.model && prettifyModel(dev3.model.id.replace(/(\d)-(\d{1,2})(?!\d)/, "$1.$2")), t(dev3?.mode === DEV3_MODE_ASK_CHANGES ? "harness.permissionsAsk" : "harness.permissionsBypass")].filter(Boolean).join(" · ");
+		return [agent?.name ?? OWN_AGENT_NAME, dev3?.model && prettifyModel(dev3.model.id.replace(/(\d)-(\d{1,2})(?!\d)/, "$1.$2")), t(dev3?.mode === DEV3_MODE_ASK_CHANGES ? "harness.permissionsAsk" : "harness.permissionsBypass")].filter(Boolean).join(" · ");
 	}
 	const config = agent && configId ? findAgentConfig(agent, configId) : undefined;
 	return [agent?.name ?? agentId, config && configNameWithGeo(config)].filter(Boolean).join(" · ");

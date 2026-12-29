@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const terminal = {
 	// TaskTerminal
 	"terminal.connecting": "Подключение...",
@@ -315,7 +317,7 @@ const terminal = {
 	"projectTerminal.endSession": "Завершить сессию",
 	"projectTerminal.endSessionTooltip": "Остановить оболочку. «Назад к доске» оставляет её работать.",
 	"userTerminal.new": "Новый терминал",
-	"userTerminal.newHint": "Ваша оболочка в worktree этой задачи. dev3 Agent может читать, что в ней видно.",
+	"userTerminal.newHint": `Ваша оболочка в worktree этой задачи. ${OWN_AGENT_NAME} может читать, что в ней видно.`,
 	"userTerminal.openFailed": "Не удалось открыть терминал: {error}",
 	"userTerminal.closeTitle": "Закрыть этот терминал?",
 	"userTerminal.closeBusy": "Ещё работает: {commands}. Закрытие терминала это остановит.",

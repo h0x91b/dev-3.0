@@ -43,6 +43,6 @@ describe("image generation in the product", () => {
 		setOwnHarnessEnabled(false);
 		expect(await harnessImageGenHandlers.getHarnessImageGen()).toBeNull();
 		expect(await host().enabled()).toBe(false);
-		await expect(harnessImageGenHandlers.setHarnessImageGen({ enabled: true, accountId: null })).rejects.toThrow("dev3 Agent is off");
+		await expect(harnessImageGenHandlers.setHarnessImageGen({ enabled: true, accountId: null })).rejects.toThrow("is off");
 	});
 });
