@@ -136,7 +136,7 @@ describe("a child's question goes to its coordinator", () => {
 		await vi.waitFor(() => expect(now(told.child)).toContain("It is not the user's word"));
 		expect(now(told.child)).toMatch(/^\[dev3\] Your coordinator answered your question/);
 		expect(askedCards()).toEqual([]);
-		expect(conversations.ownDecisions(project, boss)).toMatchObject([{ question: "One file or two?", options: ["One", "Two"], chosen: 1, recommended: 1, task: { seq: 24, title: "Banner" } }]);
+		expect((await conversations.awayList(project, boss)).entries).toMatchObject([{ kind: "decided", decision: { question: "One file or two?", options: ["One", "Two"], chosen: 1, recommended: 1, task: { seq: 24, title: "Banner" } } }]);
 		expect(await own(id)).toMatchObject({ ok: false });
 		await expect(conversations.answer(project, child, id, { option: 0 })).resolves.toEqual({ answered: false });
 	});
@@ -148,7 +148,7 @@ describe("a child's question goes to its coordinator", () => {
 		expect(await answer({ questionId: id, by: "user_words", answers: ["Two"], quote: "split everything in halves" })).toMatchObject({ ok: false });
 		expect(await answer({ questionId: id, by: "user_words", answers: ["Two"], quote: "keep every pull request small" })).toMatchObject({ ok: true });
 		await vi.waitFor(() => expect(now(told.child)).toContain('from what the user already said: "keep every pull request small"'));
-		expect(conversations.ownDecisions(project, boss)).toEqual([]);
+		expect((await conversations.awayList(project, boss)).entries).toEqual([]);
 	});
 
 	it.each(["late", "gone"] as const)("asks the user when the coordinator is %s, once, and it cannot decide after that", async (why) => {
