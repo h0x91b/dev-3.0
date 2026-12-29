@@ -101,7 +101,7 @@ export default function ExtensionsSettingsSection({ t, onOpenMcpServers }: {
 
 	const { start, busy: installing, dialog: installDialog } = useExtensionInstall({ origin: SETTINGS_ORIGIN, onSettled: refresh });
 	const install = useCallback(async () => {
-		const path = await openFolderPicker({ title: t("extensions.pickTitle") });
+		const path = await openFolderPicker({ title: t("extensions.pickTitle"), find: "extension" });
 		if (path) await start({ inspect: () => api.request.inspectExtension({ path }) });
 	}, [start, t]);
 

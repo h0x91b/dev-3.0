@@ -3,6 +3,7 @@
   "name": "TODO count",
   "version": "1.0.0",
   "publisher": "dev3 examples",
+  "description": "Gives the agent a tool that lists the TODO comments in a task's worktree.",
   "engines": { "dev3": "^1.4.0" },
   "agent": "agent.js"
 }

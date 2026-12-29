@@ -84,6 +84,7 @@ my-extension/
   "name": "Focus list",
   "version": "1.0.0",
   "publisher": "Your name",
+  "description": "The tasks that wait for you, in one short list.",
   "engines": { "dev3": "^1.0.0" },
   "contributes": { "boardViews": [{ "id": "focus", "label": "Focus list" }] },
   "main": "index.js"
@@ -94,6 +95,7 @@ my-extension/
 |---|---|
 | `id` | 2–64 chars of `a-z`, `0-9`, `-`, starting with a letter or digit. Becomes the install folder name. `builtin`, `dev3`, `third-party` and `third_party` are reserved |
 | `name`, `publisher` | Shown in Settings and in the consent dialog (max 80 chars) |
+| `description` | Optional: what it does, in one or two sentences, in the words of the person who installs it. Shown on the extension's card in the folder picker. Longer than 280 chars is cut; it never makes a manifest invalid, and an older dev3 ignores it |
 | `version` | Semver, e.g. `1.2.0` |
 | `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.4.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. A manifest that declares `commands` must admit nothing older than `1.2.0` (e.g. `^1.2.0`), one that declares a `harness*` kind nothing older than `1.3.0`, and one with an `agent` part nothing older than `1.4.0`, or it is refused as invalid |
 | `contributes.boardViews` | 0–16 views, each `{ id, label }`. The registered id must be `<extension id>:<view id>` |
@@ -328,8 +330,10 @@ export default function (pi) {
 
 ## Installing
 
-Settings → Extensions → **Install from folder…** (desktop app only), or **Review and install…** on the card a dev3 Agent puts in its reply
-for the folder it wrote; both open the same dialog. dev3 validates the manifest, shows what the
+Settings → Extensions → **Install from folder…** (desktop app only). Paste the path of the folder, or walk to it: the picker shows
+the extension as a card (name, version, publisher, `description`, what it adds, which version you have now, or what is wrong with it), and a
+folder of several as one card each. **Review and install…** leads to the consent dialog. The card a dev3 Agent
+puts in its reply for the folder it wrote opens the same dialog. dev3 validates the manifest, shows what the
 extension will be able to do, and copies `dev3-extension.json` and the code files it names (`index.js`, `agent.js`) into `~/.dev3.0/extensions/<id>/`.
 Trust is tied to the code: at consent dev3 records the SHA-256 of every one of those files in
 `~/.dev3.0/extensions-trust-hashes.json`, and any change asks for consent again, an update from the same publisher

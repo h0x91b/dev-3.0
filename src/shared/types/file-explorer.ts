@@ -1,9 +1,28 @@
+import type { ExtensionManifest } from "../extensions";
+
 // ---- Folder picker ----
+
+/**
+ * What a folder that holds a `dev3-extension.json` is, read from its files without running them. `problem`: it cannot
+ * be installed, and why.
+ */
+export type FolderExtension =
+	| {
+		manifest: ExtensionManifest;
+		problem?: undefined;
+		/** False: this app's extension API does not suit it, so it would stay off once installed. */
+		compatible: boolean;
+		/** The copy dev3 has of the same id. */
+		installed?: { version: string; sameCode: boolean };
+	}
+	| { manifest?: undefined; problem: string };
 
 export interface FolderEntry {
 	name: string;
 	path: string;
 	isDir: boolean;
+	/** Only with `markExtensions`, and only on a folder that holds an extension manifest. */
+	extension?: FolderExtension;
 }
 
 /** Children listed per directory before `ExplorerListing.truncated` is set. */
@@ -64,6 +83,14 @@ export interface FolderListing {
 	 * the single `/` root and omits the field.
 	 */
 	roots?: string[];
+	/** Files in the folder that `entries` leaves out because only folders were asked for. */
+	unlistedFiles?: number;
+	/** Dotfiles and dot-folders that `entries` leaves out; the Finder's own `.DS_Store` is not counted. */
+	unlistedHidden?: number;
+	/** The listed folder itself, under the same rule as `FolderEntry.extension`. */
+	extension?: FolderExtension;
 	/** Present when the requested path could not be read. `entries` is empty then. */
 	error?: string;
+	/** The causes the picker words itself; absent for any other `error`. */
+	errorKind?: "not-found" | "not-a-folder";
 }

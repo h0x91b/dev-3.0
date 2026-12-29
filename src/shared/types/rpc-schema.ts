@@ -376,7 +376,7 @@ export type AppRPCSchema = {
 				response: Task;
 			};
 			listDirectory: {
-				params: { path?: string | null; includeFiles?: boolean; showHidden?: boolean };
+				params: { path?: string | null; includeFiles?: boolean; showHidden?: boolean; markExtensions?: boolean };
 				response: FolderListing;
 			};
 			/** One level of the file explorer tree, gated to the task worktree or project checkout. */
