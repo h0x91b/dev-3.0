@@ -227,8 +227,10 @@ describe("a start cut off by the end of dev3 goes on", () => {
 		// Back in Completed, so the next start is a reopen again and brings the saved agents along.
 		const failure = after.effects.find((effect) => effect.type === "persistPreparationFailure")!;
 		await executeLifecycleEffect(failure, { project: project(), sourceTask: stored, task: stored, stateTask: stored, hooks: {} } as unknown as LifecycleExecutionContext);
-		expect(vi.mocked(data.updateTask).mock.lastCall?.[2]).toMatchObject({ status: "completed", preparing: false, pendingStart: null, worktreePath: null });
-		expect(vi.mocked(data.updateTask).mock.lastCall?.[2]).not.toHaveProperty("sessionState");
+		expect(vi.mocked(data.updateTask).mock.lastCall?.[2]).toMatchObject({ status: "completed", preparing: false, pendingStart: null });
+		// Its saved agents and the folder a finished Operations task keeps are not written over.
+		for (const kept of ["sessionState", "worktreePath", "branchName"]) expect(vi.mocked(data.updateTask).mock.lastCall?.[2]).not.toHaveProperty(kept);
+		expect(after.effects).toContainEqual(expect.objectContaining({ message: "taskPreparationFailed", payload: expect.objectContaining({ reopenRefused: true }) }));
 		await expect(boot(stored)).rejects.toThrow(/another tmux session/);
 		expect(launchTaskPty).not.toHaveBeenCalled();
 	});

@@ -48,6 +48,7 @@ const kanban = {
 	"kanban.awsProfilesChangedFromCli": "The dev3 CLI changed an agent's AWS profiles, which decide the AWS account its launches use. Check them in Settings → Agents.",
 	"kanban.badge.waitingForAnswer": "Waiting for your answer",
 	"kanban.taskPreparationFailed": "Couldn't prepare \"{taskTitle}\" — moved back to To Do: {error}",
+	"kanban.taskReopenRefused": "Couldn't reopen \"{taskTitle}\": {error}",
 	"task.launchFailed": "Launch failed: {error}",
 	"task.startBranchMissing": "The branch \"{branch}\" this task starts from no longer exists. It was probably deleted after its pull request merged.",
 	"kanban.failedReorderColumns": "Failed to reorder columns: {error}",

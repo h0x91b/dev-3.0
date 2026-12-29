@@ -51,6 +51,7 @@ const kanban = {
 	"kanban.awsProfilesChangedFromCli": "dev3 CLI изменил AWS-профили агента — они определяют, в каком AWS-аккаунте идут его запуски. Проверьте их в Настройках → Агенты.",
 	"kanban.badge.waitingForAnswer": "Ждёт вашего ответа",
 	"kanban.taskPreparationFailed": "Не удалось подготовить «{taskTitle}» — задача возвращена в To Do: {error}",
+	"kanban.taskReopenRefused": "Не удалось переоткрыть «{taskTitle}»: {error}",
 	"task.launchFailed": "Ошибка запуска: {error}",
 	"task.startBranchMissing": "Ветка «{branch}», с которой начинается эта задача, больше не существует. Скорее всего, её удалили после слияния pull request.",
 	"kanban.failedReorderColumns": "Не удалось изменить порядок колонок: {error}",

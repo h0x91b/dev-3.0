@@ -3377,7 +3377,8 @@ export type AppRPCSchema = {
 			 * recoverable; the renderer surfaces this as a toast instead of leaving a
 			 * misleading "[session ended]" terminal.
 			 */
-			taskPreparationFailed: { taskId: string; projectId: string; taskTitle: string; error: string };
+			/** `reopenRefused`: the card went back to its finished column, not to To Do. */
+			taskPreparationFailed: { taskId: string; projectId: string; taskTitle: string; error: string; reopenRefused?: true };
 			/** Emitted after a global preference is saved. */
 			globalSettingsUpdated: GlobalSettings;
 			/** Emitted after the agent presets are saved, carrying the merged list.

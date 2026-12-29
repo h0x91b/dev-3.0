@@ -48,6 +48,7 @@ const kanban = {
 	"kanban.awsProfilesChangedFromCli": "A CLI do dev3 alterou os perfis AWS de um agente, que definem a conta AWS usada nas execuções. Confira em Configurações → Agentes.",
 	"kanban.badge.waitingForAnswer": "Aguardando sua resposta",
 	"kanban.taskPreparationFailed": "Não foi possível preparar \"{taskTitle}\" — movida de volta para A fazer: {error}",
+	"kanban.taskReopenRefused": "Não foi possível reabrir \"{taskTitle}\": {error}",
 	"task.launchFailed": "Falha ao iniciar: {error}",
 	"task.startBranchMissing": "A branch \"{branch}\", de onde esta tarefa parte, não existe mais. Provavelmente foi excluída depois que o pull request foi mesclado.",
 	"kanban.failedReorderColumns": "Falha ao reordenar as colunas: {error}",

@@ -1276,6 +1276,7 @@ function preparationFailurePayload(ctx: LifecycleExecutionContext, effect: Extra
 		error: effect.message === "taskPreparationFailed"
 			? effect.payload.error ?? "Task preparation failed"
 			: "Task preparation failed",
+		...(effect.message === "taskPreparationFailed" && effect.payload.reopenRefused ? { reopenRefused: true as const } : {}),
 	};
 	return payload;
 }
@@ -1905,11 +1906,9 @@ export async function executeLifecycleEffect(
 		case "persistPreparationFailure": {
 			const preparationError = [effect.error, ctx.failureWorkspaceKept].filter(Boolean).join("\n") || null;
 			const failureUpdates: Partial<Task> = {
-				status: effect.column?.status ?? "todo",
 				...clearedPreparationFields(),
-				worktreePath: null,
-				branchName: null,
-				customColumnId: effect.column?.customColumnId ?? null,
+				// Back to a finished column: the folder a finished Operations task keeps on its card stays too.
+				...(effect.column ?? { status: "todo" as const, customColumnId: null, worktreePath: null, branchName: null }),
 				pendingHandoff: null,
 				preparationError,
 				runtimeState: runtimeState({ phase: "idle" }),

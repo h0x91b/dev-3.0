@@ -136,7 +136,7 @@ function preparationFailureEffects(
 		effects.push(effect({
 			type: "push",
 			message: "taskPreparationFailed",
-			payload: { error },
+			payload: { error, ...(returnTo ? { reopenRefused: true as const } : {}) },
 		}));
 	}
 	return effects;

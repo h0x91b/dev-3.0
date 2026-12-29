@@ -29,7 +29,7 @@ interface EffectPolicy {
 type LifecyclePushEffect = (
 	| { type: "push"; message: "taskUpdated"; view: "current" | "shuttingDown" }
 	| { type: "push"; message: "taskRemoved" }
-	| { type: "push"; message: "taskPreparationFailed"; payload: { error: string | null } }
+	| { type: "push"; message: "taskPreparationFailed"; payload: { error: string | null; reopenRefused?: true } }
 	| {
 		type: "push";
 		message: "branchMerged";
