@@ -100,6 +100,7 @@ export interface ToastEntry extends ToastOrigin, ToastDestinations {
 	quietWhileTaskInView?: boolean;
 	skipOverflowBell?: boolean;
 	background?: boolean;
+	keepsCorner?: boolean;
 }
 
 export interface ToastOpts extends ToastOrigin, ToastDestinations {
@@ -118,6 +119,8 @@ export interface ToastOpts extends ToastOrigin, ToastDestinations {
 	 * while a popup or a viewer is open. Leave it unset for the result of the user's own action.
 	 */
 	background?: boolean;
+	/** Stays in the top-right corner over a popup too, instead of moving to a measured free spot. */
+	keepsCorner?: boolean;
 }
 
 /** Compact source line for a task-scoped toast, e.g. "#804 · dev-3.0 · Task title". */
@@ -288,6 +291,7 @@ function emit(message: string, variant: ToastVariant, opts?: ToastOpts): void {
 		quietWhileTaskInView: opts?.quietWhileTaskInView,
 		skipOverflowBell: opts?.skipOverflowBell,
 		background: opts?.background,
+		keepsCorner: opts?.keepsCorner,
 	};
 	// Queue while immersive fullscreen suppresses toasts, and also while no host is
 	// subscribed yet: `ToastHost` subscribes from a passive effect, so a toast raised
@@ -461,7 +465,9 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 	const [popupOpen, setPopupOpen] = useState(false);
 	const [holding, setHolding] = useState(false);
 	const [pinnedFilled, setPinnedFilled] = useState(false);
-	const placement = useToastPlacement(transientRef, popupOpen && toasts.length > 0, toasts);
+	const cornerToasts = toasts.filter(({ entry }) => entry.keepsCorner);
+	const restToasts = toasts.filter(({ entry }) => !entry.keepsCorner);
+	const placement = useToastPlacement(transientRef, popupOpen && restToasts.length > 0, toasts);
 	tRef.current = t;
 	overflowHandlerRef.current = onTaskOverflow;
 	resolveOriginRef.current = resolveOrigin;
@@ -762,6 +768,61 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 		};
 	}, []);
 
+	// The slot outlives each replacing card, so the deck behind a burst settles in place
+	// instead of sliding in with every message. `order` keeps arrival order across the groups.
+	function renderSlot(view: RenderedToast) {
+		const { entry, paused, context, onClick, slotId, earlier, resumedMs } = view;
+		const covered = burstSize(earlier);
+		return (
+			<div key={slotId} className="relative isolate" style={{ order: toasts.indexOf(view) }}>
+				{covered > 0 && <ToastDeck depth={Math.min(covered, narrow ? 1 : 2)} covered={covered} />}
+				<ToastCard
+					key={entry.id}
+					entry={entry}
+					context={context}
+					onClick={onClick}
+					earlier={earlier}
+					resumedMs={resumedMs}
+					dismissLabel={covered > 0 ? t.plural("toast.agent.dismissBurst", covered + 1) : t("toast.dismiss")}
+					paused={paused}
+					onDismiss={removeToast}
+					onInteraction={setInteraction}
+				/>
+			</div>
+		);
+	}
+
+	// Centered under the stack, sized to its own content: the control belongs to the pile
+	// without pretending to be another card. It floats over app content, hence the border.
+	const clearAll = toasts.length > 1 && (
+		<div className="flex justify-center" style={{ order: toasts.length }}>
+			<button
+				type="button"
+				// A press must not pull focus out of the modal the toasts float over.
+				onMouseDown={(event) => event.preventDefault()}
+				onClick={dismissAll}
+				onMouseEnter={() => setStackInteraction("hovered", true)}
+				onMouseLeave={() => setStackInteraction("hovered", false)}
+				onFocus={() => setStackInteraction("focused", true)}
+				onBlur={() => setStackInteraction("focused", false)}
+				className="animate-slide-in-right pointer-events-auto group flex items-center gap-2 rounded-lg border border-edge glass-float px-3 py-1.5 text-xs font-medium text-fg-3 shadow-xl outline-none transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-edge-active hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/50 active:scale-[0.96]"
+			>
+				<svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+					<path
+						strokeLinecap="round"
+						strokeLinejoin="round"
+						strokeWidth={1.5}
+						d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+					/>
+				</svg>
+				<span>{t("toast.clearAll")}</span>
+				<span className="rounded-full bg-fg/10 px-1.5 py-0.5 text-micro tabular-nums text-fg-2 transition-colors group-hover:bg-fg/20 group-hover:text-fg">
+					{toasts.length}
+				</span>
+			</button>
+		</div>
+	);
+
 	// NO EARLY RETURN even with an empty stack: the pinned slot is a portal target, so
 	// it has to exist in the DOM before the update prompt can ask for it — and the
 	// prompt is at its most useful precisely when no toast is on screen.
@@ -771,11 +832,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 		<div
 			data-toast-stack=""
 			className="fixed right-0 flex flex-col gap-5 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-2 pb-4 pointer-events-none"
-			data-over-popup={placement ? "true" : undefined}
-			// Over a popup the box hugs its cards, so its padding stands outside the chosen spot.
-			style={placement
-				? { left: placement.left - 16, right: "auto", top: placement.top - 8, zIndex: Z_LAYER.toast }
-				: { top: stackTop, maxHeight: `calc(100dvh - ${stackTop}px)`, zIndex: Z_LAYER.toast }}
+			style={{ top: stackTop, maxHeight: `calc(100dvh - ${stackTop}px)`, zIndex: Z_LAYER.toast }}
 		>
 			{/* Pinned above the transient pile, separated by twice the intra-group gap so
 			    the two read as "a decision waiting for you" and "things that just
@@ -785,63 +842,29 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 				// The update prompt is news too: it steps aside, mounted, until the popup closes.
 				className={`flex flex-col gap-2.5 empty:hidden ${popupOpen ? "hidden" : ""}`}
 			/>
+			{/* Both groups always have their own wrapper, so a popup only restyles them and no card
+			    remounts. With no popup they are `contents` and the cards form one column. */}
 			{toasts.length > 0 && (
-			<div ref={transientRef} className="flex flex-col gap-2.5">
-			{toasts.map(({ entry, paused, context, onClick, slotId, earlier, resumedMs }) => {
-				const covered = burstSize(earlier);
-				return (
-					// The slot outlives each replacing card, so the deck behind a burst
-					// settles in place instead of sliding in with every message.
-					<div key={slotId} className="relative isolate">
-						{covered > 0 && <ToastDeck depth={Math.min(covered, narrow ? 1 : 2)} covered={covered} />}
-						<ToastCard
-							key={entry.id}
-							entry={entry}
-							context={context}
-							onClick={onClick}
-							earlier={earlier}
-							resumedMs={resumedMs}
-							dismissLabel={covered > 0 ? t.plural("toast.agent.dismissBurst", covered + 1) : t("toast.dismiss")}
-							paused={paused}
-							onDismiss={removeToast}
-							onInteraction={setInteraction}
-						/>
-					</div>
-				);
-			})}
-			{/* Centered under the stack, sized to its own content: the control belongs to
-			    the pile without pretending to be another card in it. The border is
-			    structural here — it floats over arbitrary app content, so it needs an
-			    edge of its own to stay a readable object. */}
-			{toasts.length > 1 && (
-				<div className="flex justify-center">
-					<button
-						type="button"
-						// A press must not pull focus out of the modal the toasts float over.
-						onMouseDown={(event) => event.preventDefault()}
-						onClick={dismissAll}
-						onMouseEnter={() => setStackInteraction("hovered", true)}
-						onMouseLeave={() => setStackInteraction("hovered", false)}
-						onFocus={() => setStackInteraction("focused", true)}
-						onBlur={() => setStackInteraction("focused", false)}
-						className="animate-slide-in-right pointer-events-auto group flex items-center gap-2 rounded-lg border border-edge glass-float px-3 py-1.5 text-xs font-medium text-fg-3 shadow-xl outline-none transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-edge-active hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/50 active:scale-[0.96]"
-					>
-						<svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-							<path
-								strokeLinecap="round"
-								strokeLinejoin="round"
-								strokeWidth={1.5}
-								d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-							/>
-						</svg>
-						<span>{t("toast.clearAll")}</span>
-						<span className="rounded-full bg-fg/10 px-1.5 py-0.5 text-micro tabular-nums text-fg-2 transition-colors group-hover:bg-fg/20 group-hover:text-fg">
-							{toasts.length}
-						</span>
-					</button>
+				<div className="flex flex-col gap-2.5">
+					{cornerToasts.length > 0 && (
+						<div key="corner" className={popupOpen ? "flex flex-col gap-2.5" : "contents"}>
+							{cornerToasts.map(renderSlot)}
+							{restToasts.length === 0 && clearAll}
+						</div>
+					)}
+					{restToasts.length > 0 && (
+						<div
+							key="rest"
+							ref={transientRef}
+							className={popupOpen ? `flex flex-col gap-2.5 ${placement ? "fixed" : ""}` : "contents"}
+							style={placement ? { left: placement.left, top: placement.top } : undefined}
+							data-over-popup={placement ? "true" : undefined}
+						>
+							{restToasts.map(renderSlot)}
+							{clearAll}
+						</div>
+					)}
 				</div>
-			)}
-			</div>
 			)}
 		</div>
 	);

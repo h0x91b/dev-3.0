@@ -17,6 +17,7 @@ import { heldBehindPrompt } from "../../shared/agent-prompt-delivery";
 import { api } from "../rpc";
 import { confirm } from "../confirm";
 import { toast } from "../toast";
+import { toastClearanceRef } from "../toast-clearance";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
 import Tooltip from "./Tooltip";
@@ -2039,6 +2040,15 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 	const t = useT();
 	const resolvedTheme = useResolvedTheme();
 	const toolbarRef = useRef<HTMLDivElement | null>(null);
+	// The toolbar also registers as chrome the toast stack starts below.
+	const setToolbarNode = useCallback((node: HTMLDivElement | null) => {
+		toolbarRef.current = node;
+		const release = toastClearanceRef(node);
+		return () => {
+			release?.();
+			toolbarRef.current = null;
+		};
+	}, []);
 	const scrollRegionRef = useRef<HTMLDivElement | null>(null);
 	const sectionsRootRef = useRef<HTMLDivElement | null>(null);
 	const scrollAnchorRef = useRef<ReturnType<typeof anchorScrollRegion> | null>(null);
@@ -2651,7 +2661,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 				// Held behind the agent's open prompt: the host's toast says so instead.
 				if (!heldBehindPrompt(result)) toast.success(result?.spilledPath
 					? t("infoPanel.diffReviewSendCommentSuccessFile", { path: result.spilledPath })
-					: t("infoPanel.diffReviewSendCommentSuccess"), { taskId: task.id });
+					: t("infoPanel.diffReviewSendCommentSuccess"), { taskId: task.id, keepsCorner: true });
 			})
 			.catch((err) => {
 				toast.error(t("infoPanel.diffReviewSendCommentFailed", { error: String(err) }), { taskId: task.id });
@@ -2705,7 +2715,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 				// Held behind the agent's open prompt: the host's toast says so instead.
 				if (!heldBehindPrompt(result)) toast.success(result?.spilledPath
 					? t("infoPanel.diffReviewSendCommentSuccessFile", { path: result.spilledPath })
-					: t("infoPanel.diffReviewSendCommentSuccess"), { taskId: task.id });
+					: t("infoPanel.diffReviewSendCommentSuccess"), { taskId: task.id, keepsCorner: true });
 			})
 			.catch((err) => {
 				toast.error(t("infoPanel.diffReviewSendCommentFailed", { error: String(err) }), { taskId: task.id });
@@ -3897,7 +3907,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 			data-inline-diff="true"
 			data-holds-toasts=""
 		>
-			<div ref={toolbarRef} className="sticky top-0 z-20 border-b border-edge bg-glass-panel px-4 py-2" data-testid="inline-diff-toolbar">
+			<div ref={setToolbarNode} className="sticky top-0 z-20 border-b border-edge bg-glass-panel px-4 py-2" data-testid="inline-diff-toolbar">
 				{narrow ? (
 					<div className="flex flex-col gap-2">
 						{/* Row 1: nav + identity + entry points. The full "Back to Terminal"
