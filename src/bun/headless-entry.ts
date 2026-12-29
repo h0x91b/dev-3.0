@@ -58,6 +58,8 @@ import { configureClonefileWorker } from "./cow-clone";
 import { configureSpawnThreads } from "./spawn-thread";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { cardMovesSettled } from "./pending-card-moves";
+import { flushUnsentTextNow } from "./unsent-text-service";
+import { flushUsageReadingsNow } from "./harness/usage-readings";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 import { scheduleBrokenUploadCleanup } from "./uploaded-files";
@@ -584,6 +586,10 @@ startMemoryLog(harnessWorkerHeapsHereMb);
 // ── Model proxy: the catalog's providers are served as in the desktop app ──
 // On every exit, a self-update's included: an orphan would keep the user's provider keys in memory.
 process.on("exit", killModelSidecarNow);
+process.on("exit", () => {
+	flushUnsentTextNow();
+	flushUsageReadingsNow();
+});
 void autostartModelSidecar();
 
 // ── Agent rate-limit monitor (Claude dump / Codex rollouts + monthly credits) ──

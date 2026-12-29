@@ -46,7 +46,7 @@ import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
 import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
 import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../../auto-account";
-import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
+import { _usageReadingsWritten, forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
 import { RestartGate } from "../../../restart-gate";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
 import { type HarnessSignInState, paymentNow } from "../../../../shared/harness-accounts";
@@ -1561,7 +1561,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const readings = [one, two, paid].map((id) => readUsageReadings(id).anthropic?.windows.map(({ id: window, usedPercent }) => `${window} ${usedPercent}`) ?? null);
 			const lowest = [await launch([variant("auto")]), wire()];
 			// Six hours old, every window reset since, a week still full, then nothing kept at all.
-			const rewrite = (change: (reading: { capturedAt: number; windows: { id?: string; usedPercent?: number; resetsAt: number | null; windowMinutes?: number }[] }) => void) => {
+			const rewrite = async (change: (reading: { capturedAt: number; windows: { id?: string; usedPercent?: number; resetsAt: number | null; windowMinutes?: number }[] }) => void) => {
+				await _usageReadingsWritten();
 				for (const id of [one, two]) {
 					const file = join(harnessAccountDir(root, id), "dev3-limits.json");
 					const reading = JSON.parse(readFileSync(file, "utf8"));
@@ -1570,19 +1571,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				}
 			};
 			const HOUR = 3_600_000;
-			rewrite((reading) => void (reading.capturedAt = Date.now() - 6 * HOUR));
+			await rewrite((reading) => void (reading.capturedAt = Date.now() - 6 * HOUR));
 			const old = [await launch([variant("auto")]), wire()];
-			rewrite((reading) => {
+			await rewrite((reading) => {
 				reading.capturedAt = Date.now() - HOUR;
 				for (const window of reading.windows) window.resetsAt = Date.now() - 1000;
 			});
 			const reset = [await launch([variant("auto")]), wire()];
-			rewrite((reading) => {
+			await rewrite((reading) => {
 				reading.capturedAt = Date.now() - 20 * HOUR;
 				reading.windows = [{ id: "five_hour", usedPercent: 5, resetsAt: Date.now() - HOUR, windowMinutes: 300 }, { id: "seven_day", usedPercent: 100, resetsAt: Date.now() + 48 * HOUR, windowMinutes: 10_080 }];
 			});
 			const weekFull = [await launch([variant("auto")]), wire()];
-			for (const id of [one, two]) forgetUsageReadings(id);
+			for (const id of [one, two]) await forgetUsageReadings(id);
 			tracking = false;
 			await launch([variant(one), variant(two)]);
 			wire();
@@ -1608,7 +1609,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			await launch([variant(one)]);
 			wire();
 			const none = [await launch([variant("auto")]), wire()];
-			forgetUsageReadings(two);
+			await forgetUsageReadings(two);
 			const signedInAgain = readUsageReadings(two);
 			// Two chats on one account: the first asks, the second asks and is refused, and only then is the first answered.
 			let answerFirst = () => {};

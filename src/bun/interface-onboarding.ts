@@ -45,7 +45,7 @@ export async function interfaceOnboarding(request: InterfaceOnboardingRequest) {
 		}
 		await writeFile(statePath, JSON.stringify(result.state), "utf8");
 		return result.response;
-	});
+	}, { offThread: true });
 }
 
 export async function noteInterfaceModeChange(previousEnabled: boolean, enabled: boolean, fresh: boolean): Promise<void> {

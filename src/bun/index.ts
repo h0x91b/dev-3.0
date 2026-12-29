@@ -1,5 +1,7 @@
 import { recordHarnessQuit } from "./harness/run-turn";
 import { noteHarnessQuit } from "./harness/harness-thread";
+import { flushUsageReadingsNow } from "./harness/usage-readings";
+import { flushUnsentTextNow } from "./unsent-text-service";
 import { stopAgentMessageLogWatches } from "./agent-message-log-watch";
 import { probeDevServer, resolveMainViewUrl } from "./main-view-url";
 import { startBoardCopy, stopBoardCopy } from "./board-copy";
@@ -924,6 +926,9 @@ void refreshStalePaneHooks().catch((err) => log.warn("Refreshing stale pane-exit
 
 function runGlobalQuitCleanup(): void {
 	writeLogOnTheSpot();
+	// First: nothing below may keep typed text from the disk, and an update's restart comes this way too.
+	flushUnsentTextNow();
+	flushUsageReadingsNow();
 	restartGate.commitPaused();
 	recordHarnessQuit();
 	noteHarnessQuit(isUpdateRelaunch() ? "app-update" : "app-quit");
