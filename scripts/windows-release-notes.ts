@@ -19,6 +19,12 @@ export interface WindowsDownloadFacts {
 	/** Full URL the file will be downloadable from. */
 	zipUrl: string;
 	zipBytes: number;
+	/** Published name of the one-file installer, e.g. `dev3-setup.exe`. */
+	installerName: string;
+	installerUrl: string;
+	installerBytes: number;
+	/** What Windows calls the installed app: `dev3`, or `dev3 Canary`. */
+	displayName: string;
 	/** The zip's single top-level folder, e.g. `dev-3.0` or `dev-3.0-canary`. */
 	bundleRoot: string;
 	/** Entry point relative to `bundleRoot`, POSIX-separated as the proof records it. */
@@ -53,11 +59,12 @@ const windowsPath = (posixRelative: string) => posixRelative.split("/").join("\\
  */
 export function renderWindowsReleaseNotes(facts: WindowsDownloadFacts): string {
 	return [
-		"### Windows (x64) — unsigned, and there is no installer yet",
+		"### Windows (x64) — unsigned",
 		"",
-		`- [\`${facts.zipName}\`](${facts.zipUrl}) (${megabytes(facts.zipBytes)})`,
+		`- [\`${facts.installerName}\`](${facts.installerUrl}) (${megabytes(facts.installerBytes)}): run it, and ${facts.displayName} opens. Later you find it in Start.`,
+		`- [\`${facts.zipName}\`](${facts.zipUrl}) (${megabytes(facts.zipBytes)}): the same app without an installation.`,
 		"",
-		`Extract the zip (right-click → **Extract All**; nothing else needed), open the \`${facts.bundleRoot}\` folder and double-click \`${windowsPath(facts.launcherRelative)}\`.`,
+		`For the zip: extract it (right-click → **Extract All**; nothing else needed), open the \`${facts.bundleRoot}\` folder and double-click \`${windowsPath(facts.launcherRelative)}\`.`,
 		"",
 		WINDOWS_UNSIGNED_WARNING,
 		"",
@@ -70,7 +77,9 @@ export function renderWindowsRunSummary(facts: WindowsDownloadFacts): string {
 		"",
 		`## Windows build (${facts.channel})`,
 		"",
-		`**Download:** ${facts.zipUrl} (${megabytes(facts.zipBytes)})`,
+		`**Installer:** ${facts.installerUrl} (${megabytes(facts.installerBytes)})`,
+		"",
+		`**Zip:** ${facts.zipUrl} (${megabytes(facts.zipBytes)})`,
 		"",
 		"1. Download the `.zip`, right-click it → **Extract All**. No other tool is needed.",
 		`2. Open the extracted \`${facts.bundleRoot}\` folder and double-click \`${windowsPath(facts.launcherRelative)}\`.`,

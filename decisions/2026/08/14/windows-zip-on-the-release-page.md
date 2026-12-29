@@ -1,5 +1,7 @@
 # The Windows zip is attached to every tagged release, unsigned, and the release notes carry the warning
 
+> Superseded in part on 2026-12-29 by `decisions/2026/12/29/windows-one-file-installer.md`: the release also carries `dev3-setup.exe`, and the zip is the second link.
+
 ## Context
 
 `windows-ships-through-canary-first.md` decided Windows would publish to the canary channel and
