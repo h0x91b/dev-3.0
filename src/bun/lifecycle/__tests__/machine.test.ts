@@ -70,7 +70,7 @@ describe("task lifecycle transition table", () => {
 			"clearMergeThrottle",
 			"prepareTask",
 		]);
-		expect(result.effects[0]).toMatchObject({
+		expect(result.effects[1]).toMatchObject({
 			column: { status: "in-progress", customColumnId: "custom-review" },
 		});
 
