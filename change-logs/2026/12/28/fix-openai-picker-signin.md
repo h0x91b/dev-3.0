@@ -1,5 +1,5 @@
 Short: Clearer dev3 Agent sign-ins
 
-The model picker now suggests choosing a compatible model when a signed-in account cannot run the selected model, instead of asking you to sign in again. In Settings → Accounts, Connect a provider opens the provider chooser for that dev3 Agent account.
+When a dev3 Agent account has no sign-in for the selected model's provider, the model picker now says so and offers two ways on: connect that provider, or choose a model the account offers. The button is called Connect a provider, in the picker and in Settings → Accounts.
 
 Contributed by @fallenfuzz (h0x91b/dev-3.0#3277)
