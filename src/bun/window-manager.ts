@@ -4,7 +4,7 @@ import { BrowserView, BrowserWindow, Screen } from "electrobun/bun";
 import type { AppRPCSchema } from "../shared/types";
 import { createLogger } from "./logger";
 import { composeWindowTitle } from "./app-utils";
-import { loadWindowStates, saveWindowStates, resolveRestoreFrame, displayContaining, offscreenFrameClamp, nativeFrameToGlobal, globalFrameToNative, type DisplayLike, type Rect, type WindowState } from "./window-state";
+import { loadWindowStates, saveWindowStates, resolveRestoreFrame, displayContaining, offscreenFrameClamp, isUsableFrame, nativeFrameToGlobal, globalFrameToNative, type DisplayLike, type Rect, type WindowState } from "./window-state";
 import { isFreshStartMode } from "./fresh-start";
 import { isQuitConfirmed } from "./quit-manager";
 import { restoreFullScreen as startFullScreenRestore } from "./fullscreen-restore";
@@ -51,13 +51,18 @@ function writeFrame(win: BrowserWindow, frame: Rect, displays: DisplayLike[]): v
 	win.setFrame(native.x, native.y, native.width, native.height);
 }
 
+/** Windows only: too small to hold a page, which is what a minimised window reports. */
+function isUnusableOnWindows(frame: Rect): boolean {
+	return process.platform === "win32" && !isUsableFrame(frame);
+}
+
 function entryState(entry: WindowEntry): WindowState | null {
 	try {
 		const win = entry.window;
 		const fullscreen = win.isFullScreen();
 		const displays = Screen.getAllDisplays();
 		const frame = readFrame(win, displays);
-		if (!fullscreen) entry.lastWindowedFrame = frame;
+		if (!fullscreen && !isUnusableOnWindows(frame)) entry.lastWindowedFrame = frame;
 		const windowed = entry.lastWindowedFrame ?? frame;
 		const disp = displayContaining(fullscreen ? frame : windowed, displays) ?? Screen.getPrimaryDisplay();
 		return { frame: windowed, fullscreen, displayId: disp.id, displayBounds: disp.bounds };
@@ -135,7 +140,7 @@ export function handleDisplayConfigurationChange(reason: string, displays: Displ
 				host: host ? host.id : null,
 			});
 			// macOS owns a fullscreen window's frame; setFrame would fight it.
-			if (fullscreen) continue;
+			if (fullscreen || isUnusableOnWindows(frame)) continue;
 			const pullBack = offscreenFrameClamp(frame, displays);
 			if (!pullBack) continue;
 			log.info("Pulling window back onto a screen", {
@@ -257,7 +262,8 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 		// ~95% of the primary display work area, centered. Additional windows are
 		// offset so they don't land exactly on top of each other.
 		const primary = Screen.getPrimaryDisplay();
-		const wa = primary.workArea;
+		// Windows answers `{}` when it finds no primary monitor.
+		const wa = primary.workArea ?? { x: 0, y: 0, width: 0, height: 0 };
 		const RATIO = 0.95;
 		const width = Math.round(wa.width * RATIO);
 		const height = Math.round(wa.height * RATIO);
@@ -267,6 +273,7 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 		const x = Math.min(wa.x + Math.round((wa.width - width) / 2) + offset, wa.x + wa.width - width);
 		const y = Math.min(wa.y + Math.round((wa.height - height) / 2) + offset, wa.y + wa.height - height);
 		frame = { x, y, width, height };
+		if (isUnusableOnWindows(frame)) frame = { x: 0, y: 0, width: 1280, height: 800 };
 	}
 
 	const background = opts.background === true;
