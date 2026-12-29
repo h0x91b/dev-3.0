@@ -11,7 +11,7 @@ below 56px.
 
 Chrome the stack must never cover registers itself with a stable callback ref,
 `toastClearanceRef` (`src/mainview/toast-clearance.ts`): the app `<header>`, `TaskInfoPanel`,
-the `ProjectTerminal` bar and `LabelFilterBar`. The terminal window strip (`TerminalWindowNav`)
+the `ProjectTerminal` bar, `LabelFilterBar` and the diff toolbar (`TaskDiffViewer`). The terminal window strip (`TerminalWindowNav`)
 deliberately does not register: it is mostly empty on the right, and clearing it cost a whole
 row of terminal for nothing. Its tabs can sit under a toast when there are many windows. `ToastHost`
 (`useToastStackTop` in `src/mainview/toast.tsx`) takes the lowest bottom edge of the registered
