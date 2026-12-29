@@ -119,6 +119,7 @@ vi.mock("../shared-pure", async (importOriginal) => ({
 	writeLaunchScript: mocks.writeLaunchScript,
 }));
 
+import { claimDev3TypedPrompt } from "../../agent-typed-prompt-claims";
 import { tmuxPtyHandlers } from "../tmux-pty";
 
 const TASK_ID = "abcdef12-0000-0000-0000-000000000002";
@@ -169,6 +170,14 @@ describe("spawnAgentInTask without a handoff", () => {
 		expect(await spawn()).toMatchObject({ paneId: "%42", backend: "native", handoff: null });
 		expect(mocks.prepareTaskHandoff).not.toHaveBeenCalled();
 		expect(mocks.deliverAgentPrompt).not.toHaveBeenCalled();
+	});
+});
+
+describe("spawnAgentInTask with a brief", () => {
+	it("leaves a receipt, so the brief is not logged as the user's words", async () => {
+		const brief = "Check the parser for leaks";
+		await tmuxPtyHandlers.spawnAgentInTask({ taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-claude", configId: null, prompt: brief });
+		expect(claimDev3TypedPrompt(TASK_ID, brief)).toBe(true);
 	});
 });
 

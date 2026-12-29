@@ -61,7 +61,7 @@ interface Entry extends OpenQuestion {
 	askedFor?: string;
 	waited: boolean;
 	timeout?: { notice: string };
-	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; option?: number; beside?: string[]; held?: true; handedOver?: true; fromChat?: true; by?: HarnessAnswerBy };
+	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[]; option?: number; terminalOf?: number; beside?: string[]; held?: true; handedOver?: true; fromChat?: true; by?: HarnessAnswerBy };
 }
 
 /** What the records say, before it is shown. */
@@ -135,7 +135,7 @@ function foldQuestions(base: QuestionFold | null, records: readonly LedgerRecord
 			if (record.type === "question-timeout") {
 				entry.timeout = { notice: record.notice };
 				entry.timedOut = true;
-			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.option === undefined ? {} : { option: record.option }), ...(record.beside ? { beside: record.beside } : {}), ...(record.held ? { held: true as const } : {}), ...(record.fromChat ? { fromChat: true as const } : {}), ...(record.by ? { by: record.by } : {}) };
+			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}), ...(record.option === undefined ? {} : { option: record.option }), ...(record.beside ? { beside: record.beside } : {}), ...(record.held ? { held: true as const } : {}), ...(record.fromChat ? { fromChat: true as const } : {}), ...(record.terminalOf ? { terminalOf: record.terminalOf } : {}), ...(record.by ? { by: record.by } : {}) };
 			else if (record.type === "question-closed") entry.settled = { outcome: record.by === "user" ? "dismissed" : "withdrawn", at: record.at, reason: record.reason, notice: record.notice };
 			delete entry.deadline;
 		}
@@ -171,6 +171,7 @@ function buildState(records: readonly LedgerRecord[]): QuestionState {
 			...(settled.handedOver ? { handedOver: true as const } : {}),
 			...(topicId ? { topicId, question: entry.question } : {}),
 			...(settled.fromChat ? { fromChat: true as const } : {}),
+			...(settled.terminalOf ? { terminalOf: settled.terminalOf } : {}),
 			...(settled.by ? { by: settled.by } : {}),
 			...(untold && settled.outcome === "answered" ? { undelivered: true as const } : {}),
 		});

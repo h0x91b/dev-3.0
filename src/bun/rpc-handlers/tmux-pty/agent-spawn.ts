@@ -1,5 +1,6 @@
 import { isSetupPending } from "../../setup-failure-watch";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
+import { noteDev3TypedPrompt } from "../../agent-typed-prompt-claims";
 import { ACTIVE_STATUSES, getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";
 import * as data from "../../data";
 import * as git from "../../git";
@@ -148,6 +149,12 @@ async function spawnAgentInTaskOnce(params: {
 		worktreePath: task.worktreePath,
 	};
 
+	// A takeover replaces the brief: the retelling already carries the original
+	// request, so re-launching on the raw description would start the work twice.
+	const brief = params.agentId || handoff || params.prompt !== undefined ? ctx.taskDescription : task.description;
+	// Its prompt-submit hook reports the brief as typed: without a receipt it is logged as the user's.
+	noteDev3TypedPrompt(task.id, brief);
+
 	let tmuxCmd: string;
 	let extraEnv: Record<string, string>;
 	let resolvedBaseCmd = "";
@@ -199,9 +206,7 @@ async function spawnAgentInTaskOnce(params: {
 		const resolved = await agents.resolveCommandForProject(
 			rootProject,
 			task.title,
-			// A takeover replaces the brief: the retelling already carries the original
-			// request, so re-launching on the raw description would start the work twice.
-			handoff || params.prompt !== undefined ? ctx.taskDescription : task.description,
+			brief,
 			task.worktreePath,
 			undefined,
 			cmdOptions,

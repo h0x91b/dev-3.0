@@ -316,6 +316,7 @@ const defaultDeps: ConversationDeps = {
 		const task = (await data.loadTasks(await data.getProject(projectId))).find((each) => each.seq === seq);
 		return task ? { seq, title: getTaskTitle(task) } : null;
 	},
+	typedInTerminal: async (about, since) => (await import("../terminal-words")).typedInTerminal(about, since),
 	coordinatorFor: async (ids) => (await import("../question-coordinator")).coordinatorFor(ids),
 	chatNow: async (ids) => (await import("../question-coordinator")).chatNow(ids),
 	chatDeleted: async (ids) => (await import("../question-coordinator")).chatDeleted(ids),

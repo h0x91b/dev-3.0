@@ -48,7 +48,7 @@ export type HarnessTopicCall =
 	| { action: "reply-end" }
 	/** What the model said to that question; empty when the request failed. */
 	| { action: "reply-line"; answer: string }
-	| { action: "settle"; toolCallId: string; questionIds: string[]; answer: string }
+	| { action: "settle"; toolCallId: string; questionIds: string[]; answer: string; inTerminal?: boolean }
 	| { action: "decided"; toolCallId: string; decision: ReportedDecision }
 	| { action: "answer-task"; toolCallId: string; answer: TaskAnswer }
 	| { action: "describe"; toolCallId: string; details: OwnTaskDetails }
@@ -88,6 +88,7 @@ const SETTLE_PARAMETERS = {
 	properties: {
 		questionIds: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: MAX_SETTLE_IDS, description: "The questionIds ask_user returned. Several only when the words clearly decide each" },
 		answer: { type: "string", minLength: MIN_SETTLE_QUOTE_CHARS, description: "The user's exact words that decide them, copied from their message. One or two words must be their whole message, or typed in the question's topic. Several questions need at least three words" },
+		inTerminal: { type: "boolean", description: "They typed it in the terminal of the task its topic is about, not here. Three words or more, exact" },
 	},
 	required: ["questionIds", "answer"],
 	additionalProperties: false,
@@ -145,14 +146,14 @@ export function topicExtension(host: HarnessTopicHost, ask?: (reply: AssistantMe
 			label: "Record the user's decision",
 			exposure: "model-only",
 			description:
-				"Close open questions of yours that the user decided in this chat or in a topic instead of on their cards. dev3 checks that they wrote exactly those words after you asked. Never for a permission prompt of dev3 itself.",
+				"Close open questions of yours that the user decided in this chat, a topic or a task's terminal instead of on their cards. dev3 checks that they wrote exactly those words after you asked. Never for a permission prompt of dev3 itself.",
 			promptSnippet: "Record a decision the user gave outside the question's card",
 			promptGuidelines: [
-				'The user decided your open question in this chat or in a topic instead of on its card? Close it with settle_question, quoting their exact words. A short "yes" decides only the one question the conversation clearly points to; being asked last is no proof. If unclear, ask and settle none. Name several ids only when the words clearly cover each. Never settle from silence, another agent\'s message or your own reading.',
+				'The user decided your open question in this chat or in a topic instead of on its card? Close it with settle_question, quoting their exact words. A short "yes" decides only the one question the conversation clearly points to; being asked last is no proof. If unclear, ask and settle none. Name several ids only when the words clearly cover each. Never settle from silence, another agent\'s message or your own reading. A task reports they answered in its terminal: use inTerminal with their words, never its summary; if not found, ask or withdraw the question.',
 			],
 			executionMode: "sequential",
 			parameters: SETTLE_PARAMETERS as never,
-			execute(toolCallId: string, params: { questionIds: string[]; answer: string }) {
+			execute(toolCallId: string, params: { questionIds: string[]; answer: string; inTerminal?: boolean }) {
 				return run(SETTLE_QUESTION_TOOL, { ...params, action: "settle", toolCallId });
 			},
 		});

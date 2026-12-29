@@ -61,7 +61,7 @@ interface TranscriptLocator {
 	 * stores that are NOT derivable from the worktree path (codex date-buckets,
 	 * gemini aliased dirs). Returns null for path-keyed stores (claude).
 	 */
-	buildIndex?(home: string): WorktreeIndex | null;
+	buildIndex?(home: string, changedSince?: number): WorktreeIndex | null;
 	/**
 	 * Transcript files for one worktree path (may use the prebuilt index). `task` is set by the search, for a store
 	 * keyed by task instead of path (dev3's own conversation folder).
@@ -82,6 +82,16 @@ interface TaskStoreContext {
 }
 
 // ---- shared fs helpers ----
+
+/** Whether the file was written at or after `since` (ms); every file when `since` is absent. */
+function changed(path: string, since: number | undefined): boolean {
+	if (since === undefined) return true;
+	try {
+		return statSync(path).mtimeMs >= since;
+	} catch {
+		return false;
+	}
+}
 
 function jsonlFilesIn(dir: string): string[] {
 	if (!existsSync(dir)) return [];
@@ -229,7 +239,7 @@ export function codexRolloutCwd(file: string): string | null {
 
 const codexLocator: TranscriptLocator = {
 	kind: "codex",
-	buildIndex(home) {
+	buildIndex(home, changedSince) {
 		const index: WorktreeIndex = new Map();
 		let scanned = false;
 		for (const root of codexSessionRoots(home)) {
@@ -243,6 +253,8 @@ const codexLocator: TranscriptLocator = {
 			for (const rel of entries) {
 				if (!rel.endsWith(".jsonl")) continue;
 				const file = `${root}/${rel}`;
+				// Before the header read: there are thousands of rollouts.
+				if (!changed(file, changedSince)) continue;
 				const cwd = codexRolloutCwd(file);
 				if (cwd === null) continue;
 				const list = index.get(cwd);
@@ -493,14 +505,14 @@ export interface TranscriptFile {
 /**
  * Every transcript file belonging to one worktree, across all locators. Shared
  * with the conversation parser so discovery lives in exactly one place — a new
- * locator here is immediately visible to both search and parsing.
+ * locator here is immediately visible to both search and parsing. `changedSince` (ms) leaves out older files.
  */
-export function transcriptFilesForWorktree(worktreePath: string, home: string = homedir()): TranscriptFile[] {
+export function transcriptFilesForWorktree(worktreePath: string, home: string = homedir(), changedSince?: number): TranscriptFile[] {
 	const found: TranscriptFile[] = [];
 	for (const locator of LOCATORS) {
-		const index = locator.buildIndex ? locator.buildIndex(home) : null;
+		const index = locator.buildIndex ? locator.buildIndex(home, changedSince) : null;
 		for (const path of locator.filesForWorktree(worktreePath, home, index)) {
-			found.push({ kind: locator.kind, path });
+			if (changed(path, changedSince)) found.push({ kind: locator.kind, path });
 		}
 	}
 	return found;

@@ -103,7 +103,7 @@ function SettledQuestion({ question, discussion, projectId, taskId }: { question
 					{reason && <> · <TaskRefText text={reason} pathLinks={false} /></>}
 				</p>
 			)}
-			{question.fromChat && <RecordedAnswerNote taskId={taskId} sourceTopicId={source} className="self-end text-end" />}
+			{question.fromChat && <RecordedAnswerNote taskId={taskId} sourceTopicId={source} terminalOf={question.terminalOf} className="self-end text-end" />}
 		</div>
 	);
 }

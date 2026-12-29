@@ -1914,6 +1914,25 @@ describe("a coordinator's topics", () => {
 		await ended(1);
 	});
 
+	it("settles from the terminal of the topic's task, and takes the same passage for no second question", async () => {
+		const typedInTerminal = vi.fn(async () => ({ messages: [{ id: "terminal:t4:m1", at: new Date().toISOString(), pieces: ["yes, open the pull request"] }] }));
+		const { conversations } = coordinator(undefined, true, { typedInTerminal });
+		await conversations.send(project, task, "work");
+		await ask();
+		await askTo({ action: "ask", toolCallId: "c2", question: "Tag the release?", options: ["Yes", "No"], wait: false, context: "The build is green.", task: 4 });
+		const [first, second] = await asked(conversations);
+		vi.setSystemTime(Date.now() + 1_000);
+		const settle = (id: string, answer: string) => topicTo({ action: "settle", toolCallId: "s", questionIds: [id], answer, inTerminal: true });
+		expect(await settle(first.id, "open the pull request")).toMatchObject({ ok: true });
+		expect(typedInTerminal).toHaveBeenCalledWith({ projectId: project.id, seq: 4 }, expect.any(String));
+		expect((await conversations.conversation(project, task)).questions?.settled).toMatchObject([{ id: first.id, answer: "open the pull request", fromChat: true, terminalOf: 4 }]);
+		expect(await settle(second.id, "open the pull request")).toMatchObject({ ok: false });
+		expect(await settle(second.id, "yes, open")).toMatchObject({ ok: false });
+		expect(await askTo({ action: "withdraw", questionId: second.id, reason: "Answered in the task" })).toMatchObject({ ok: true });
+		release();
+		await ended(1);
+	});
+
 	it("opens a closed topic again for news, unless the same call closes it", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "work");

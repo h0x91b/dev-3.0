@@ -144,6 +144,37 @@ function withReceipt(row: AgentMessageLogRow, receipts: ReadonlyMap<string, Agen
 	return { ...kept, status: receipt.status, deliveredVia: receipt.deliveredVia, deliveredAt: receipt.at, ...(receipt.detail ? { detail: receipt.detail } : {}) };
 }
 
+/** One day-file's rows and receipts in the order written; null when it cannot be read. */
+function dayLines(path: string): Array<AgentMessageLogRow | AgentMessageLogReceipt> | null {
+	let content: string;
+	try {
+		content = readFileSync(path, "utf8");
+	} catch {
+		return null;
+	}
+	const lines: Array<AgentMessageLogRow | AgentMessageLogReceipt> = [];
+	for (const line of content.split("\n")) {
+		const row = parseAgentMessageLogRow(line) ?? (line.includes('"receiptFor"') ? parseAgentMessageLogReceipt(line) : null);
+		if (row) lines.push(row);
+	}
+	return lines;
+}
+
+/** Rows addressed to `taskId`, oldest first, from the day-files of the local day before `since` onwards. */
+export function messagesToTask(project: Project, taskId: string, since: Date): AgentMessageLogRow[] {
+	const dir = messageLogDir(project);
+	const dayBefore = new Date(since);
+	dayBefore.setDate(dayBefore.getDate() - 1);
+	const first = `${dayStamp(dayBefore)}.jsonl`;
+	let days: string[];
+	try {
+		days = readdirSync(dir).filter((name) => parseDay(name) !== null && name >= first).sort();
+	} catch {
+		return [];
+	}
+	return days.flatMap((name) => (dayLines(`${dir}/${name}`) ?? []).flatMap((row) => (!("receiptFor" in row) && row.toTaskId === taskId ? [row] : [])));
+}
+
 /**
  * Read recent history, newest first. Torn and unparseable lines are skipped:
  * losing one row beats losing the day it lives in. A receipt is folded into the row
@@ -168,18 +199,8 @@ export function readAgentMessageLog(project: Project, limit = 500): AgentMessage
 			hasMore = true;
 			break;
 		}
-		let content: string;
-		try {
-			content = readFileSync(`${dir}/${name}`, "utf8");
-		} catch {
-			continue;
-		}
-		const dayRows: Array<AgentMessageLogRow | AgentMessageLogReceipt> = [];
-		for (const line of content.split("\n")) {
-			const row = parseAgentMessageLogRow(line) ?? (line.includes('"receiptFor"') ? parseAgentMessageLogReceipt(line) : null);
-			if (row) dayRows.push(row);
-		}
-		dayRows.reverse();
+		const dayRows = dayLines(`${dir}/${name}`)?.reverse();
+		if (!dayRows) continue;
 		for (const row of dayRows) if ("receiptFor" in row) receipts.set(row.receiptFor, row);
 		for (const row of dayRows) {
 			if ("receiptFor" in row) continue;

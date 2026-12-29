@@ -97,7 +97,8 @@ import { EndCollector } from "./end-collector";
 import { commandNotice, commandPart, commandsStartedAfter, commandState, readCommandOutput, runningNotice } from "./command-state";
 import { ToolProgress } from "./tool-progress";
 import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
-import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
+import { type HarnessAskCall, type HarnessAskReply, WITHDRAW_QUESTION_TOOL } from "./ask-user";
+import type { TypedInTerminal } from "../terminal-words";
 import type { AnswerChoice, EarlierChoice } from "./question-answer";
 import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
 import { ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, heldText, joinedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads } from "./coordinated-questions";
@@ -111,7 +112,7 @@ import { questionEvent } from "./question-tally";
 import { forUser, handOverOwed, MAX_ANSWER_CHARS, noticeRefused, noticeText, type OpenQuestion, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
-import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
+import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask, latestAsked, wroteInTerminal } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
 import type { OwnTaskDetails } from "./own-task-tool";
@@ -805,6 +806,8 @@ export interface ConversationDeps {
 	startJob?: (ids: TaskIds, order: JobOrder) => Promise<HarnessTopicReply>;
 	/** Task `seq` of the board, whatever its status. */
 	boardTask?: (about: { projectId: string; seq: number }) => Promise<{ seq: number; title: string } | null>;
+	/** What the user typed in task `seq`'s terminal since `since`, or why it cannot be told. */
+	typedInTerminal?: (about: { projectId: string; seq: number }, since: string) => Promise<{ messages: TypedInTerminal[] } | { error: string }>;
 	/** The coordinator a question of this chat goes to first, and the chat's own task; null: the user is asked. */
 	coordinatorFor?: (ids: TaskIds) => Promise<{ coordinator: Omit<QuestionHolder, "until" | "asked">; task: { seq: number; title: string } } | null>;
 	/** Another conversation as it is now; `parked`: hibernated, `gone`: finished. Null when it was not found. */
@@ -3528,7 +3531,7 @@ export class HarnessConversations {
 			this.fileUnlined(project, task, entry, runId, call.answer);
 			return { ok: true, text: "" };
 		}
-		return call.action === "settle" ? this.settleQuestion(project, task, entry, call.questionIds, call.answer) : this.manageTopicAction(project, task, entry, runId, call);
+		return call.action === "settle" ? this.settleQuestion(project, task, entry, call.questionIds, call.answer, call.inTerminal === true) : this.manageTopicAction(project, task, entry, runId, call);
 	}
 
 	/** The user's words are the yes: without them, from another agent's message say, nothing starts. */
@@ -3612,27 +3615,61 @@ export class HarnessConversations {
 	}
 
 	/** The user's decision given outside the card: only words dev3 finds in what they wrote after the questions. */
-	private settleQuestion(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, asked: readonly string[], answer: string): HarnessTopicReply {
+	private settleQuestion(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, asked: readonly string[], answer: string, inTerminal: boolean): HarnessTopicReply | Promise<HarnessTopicReply> {
 		const ids = Array.isArray(asked) ? [...new Set(asked.map(String))] : [];
 		if (!ids.length || ids.length > MAX_SETTLE_IDS) return { ok: false, error: `questionIds names 1 to ${MAX_SETTLE_IDS} open questions` };
-		const records = this.heard(task.id, readLedger(this.dir(project, task.id)));
-		const open = questionState(records).open;
-		const missing = ids.find((id) => !open.some((each) => each.id === id));
-		if (missing !== undefined) return { ok: false, error: `There is no open question ${missing.slice(0, 40)}: nothing was closed` };
-		const questions = open.filter((each) => ids.includes(each.id));
-		const found = userWrote(records, answer, questions, (notice) => entry.steers.get(notice)?.delivered === false);
+		if (inTerminal) return this.settleFromTerminal(project, task, entry, ids, answer);
+		const waiting = this.waitingQuestions(project, task, ids);
+		if ("error" in waiting) return { ok: false, error: waiting.error };
+		const found = userWrote(waiting.records, answer, waiting.questions, (notice) => entry.steers.get(notice)?.delivered === false);
 		if (!found) {
 			return { ok: false, error: `Those words were not found in what the user wrote after ${ids.join(", ")} was asked, or they already decided another question: nothing was closed. Quote them exactly. One or two words count only as their whole message or typed in the question's own topic, and never for several questions. Or wait for their answer` };
 		}
+		return this.closeWithWords(project, task, waiting.questions, found);
+	}
+
+	/** The open questions `ids` names, and the records that show them. */
+	private waitingQuestions(project: StorageProject & { id: string }, task: ConversationTask, ids: readonly string[]): { error: string } | { records: readonly LedgerRecord[]; questions: OpenQuestion[] } {
+		const records = this.heard(task.id, readLedger(this.dir(project, task.id)));
+		const open = questionState(records).open;
+		const missing = ids.find((id) => !open.some((each) => each.id === id));
+		if (missing !== undefined) return { error: `There is no open question ${missing.slice(0, 40)}: nothing was closed` };
+		return { records, questions: open.filter((each) => ids.includes(each.id)) };
+	}
+
+	/** `settle_question` with words typed in the terminal of the one task the questions' topics are about. */
+	private async settleFromTerminal(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, ids: readonly string[], answer: string): Promise<HarnessTopicReply> {
+		const before = this.waitingQuestions(project, task, ids);
+		if ("error" in before) return { ok: false, error: before.error };
+		const about = new Set(before.questions.map(({ topicId }) => (topicId ? threadOf(before.records, topicId)?.taskSeq : undefined)));
+		const [seq] = about;
+		if (about.size !== 1 || !seq) return { ok: false, error: "Nothing was closed: inTerminal needs every question in a topic about one same task. Link the topic to its task with manage_topic, or ask" };
+		const since = latestAsked(before.questions) || new Date(0).toISOString();
+		const typed = (await this.deps.typedInTerminal?.({ projectId: project.id, seq }, since)) ?? { error: "terminals cannot be read here" };
+		// Reading took time: the turn may have ended, or a question closed.
+		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
+		const waiting = this.waitingQuestions(project, task, ids);
+		if ("error" in waiting) return { ok: false, error: waiting.error };
+		const otherwise = `Ask them, or end the question with ${WITHDRAW_QUESTION_TOOL}`;
+		if ("error" in typed) return { ok: false, error: `Nothing was closed: ${typed.error}. ${otherwise}` };
+		const found = wroteInTerminal(waiting.records, answer, waiting.questions, typed.messages);
+		if (!found) {
+			return { ok: false, error: `Those words were not found in what the user typed in the terminal of task ${seq} after ${ids.join(", ")} was asked, or they already decided another question: nothing was closed. Quote them exactly. Words dev3 did not see them type, as is common while the agent works, pasted text and one or two words do not count. ${otherwise}` };
+		}
+		return this.closeWithWords(project, task, waiting.questions, found, seq);
+	}
+
+	/** Closes the questions with the user's words found for them; `terminalOf`: the task they were typed in. */
+	private closeWithWords(project: StorageProject & { id: string }, task: ConversationTask, questions: readonly { id: string }[], found: { words: string; from: string }, terminalOf?: number): HarnessTopicReply {
 		const words = clip(found.words, MAX_DISCUSSION_TEXT_CHARS);
 		const closed = questions.filter((question) => {
-			const asked = this.desk.settleFromChat(this.questionChat(project, task), question.id, words, found.from);
+			const asked = this.desk.settleFromChat(this.questionChat(project, task), question.id, words, found.from, terminalOf);
 			if (asked === null) return false;
 			this.countQuestion(project, task, question.id);
 			this.questionClosed(project, task, question.id, asked);
 			return true;
 		});
-		if (!closed.length) return { ok: false, error: `${ids.join(", ")} no longer waits` };
+		if (!closed.length) return { ok: false, error: `${questions.map((question) => question.id).join(", ")} no longer waits` };
 		// Their message counts as answered now, and may be all that held dev3's close of a linked topic.
 		this.topicActions?.look(task.id, { project, task });
 		const after = readLedger(this.dir(project, task.id));

@@ -277,7 +277,7 @@ export function askUserExtension(host: (call: HarnessAskCall) => Promise<Harness
 			label: "Withdraw your question",
 			exposure: "model-only",
 			description:
-				"Withdraw one of your own open questions when it no longer needs an answer: resolved by this conversation, or obsolete. The user sees it closed with your reason. It is not an answer and grants nothing: never use it to answer yourself or to assume the user's consent." + (topics ? " A matter the user answered elsewhere, such as in the task itself, needs no answer here even if only another agent's message says so: give that as the reason." : ""),
+				"Withdraw one of your own open questions when it no longer needs an answer: resolved by this conversation, or obsolete. The user sees it closed with your reason. It is not an answer and grants nothing: never use it to answer yourself or to assume the user's consent." + (topics ? " A matter the user answered elsewhere, such as in the task itself, needs no answer here even if only another agent's message says so: give that as the reason, unless settle_question records their own words." : ""),
 			promptSnippet: "Withdraw an open question that is no longer needed",
 			parameters: {
 				type: "object",

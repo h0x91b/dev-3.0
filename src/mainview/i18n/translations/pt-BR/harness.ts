@@ -167,6 +167,7 @@ const harness = {
 	"harness.questionByQuoted": "O coordenador {task} respondeu com suas palavras: “{quote}”",
 	"harness.questionByAsked": "Você respondeu no chat do coordenador {task}.",
 	"harness.questionRecorded": "Registrada pelo agente a partir da sua mensagem",
+	"harness.questionRecordedTerminal": "Registrada pelo agente a partir das suas palavras no terminal de {task}",
 	"harness.questionShowSource": "Mostrar mensagem",
 	"harness.questionAnsweredAt": "respondida às {time}",
 	"harness.questionDismiss": "Dispensar",

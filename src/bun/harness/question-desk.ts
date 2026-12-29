@@ -153,7 +153,7 @@ export class QuestionDesk {
 	 * The agent records what the user decided in their own words; the question's text when this counts. No notice reaches
 	 * the agent: a waiting call gets it as its result, otherwise it is marked told.
 	 */
-	settleFromChat(chat: QuestionChat, id: string, text: string, quotedFrom?: string): string | null {
+	settleFromChat(chat: QuestionChat, id: string, text: string, quotedFrom?: string, terminalOf?: number): string | null {
 		const records = this.read(chat);
 		const open = questionState(records).open.find((each) => each.id === id);
 		if (!open) return null;
@@ -161,7 +161,7 @@ export class QuestionDesk {
 		const beside = besideAnswer(records, { id, at, answer: text, topicId: open.topicId, quotedFrom });
 		const waited = this.waits.has(keyOf(chat.key, id));
 		let told = "";
-		const settled = this.settle(chat, id, (notice) => ({ type: "question-answered", at, id, text, notice: (told = notice), fromChat: true, ...beside, ...(quotedFrom ? { quotedFrom } : {}) }));
+		const settled = this.settle(chat, id, (notice) => ({ type: "question-answered", at, id, text, notice: (told = notice), fromChat: true, ...beside, ...(quotedFrom ? { quotedFrom } : {}), ...(terminalOf ? { terminalOf } : {}) }));
 		if (!settled) return null;
 		if (!waited) appendLedger(chat.dir, { type: "question-told", at: this.at(), notice: told });
 		return open.question;

@@ -578,7 +578,7 @@ const OPTION_CHIP = "inline-flex max-w-full items-center gap-1.5 rounded-full px
  * the question and when it was answered, its options as chips (the chosen one marked, the rest struck through) or the
  * user's own words under them. A question nobody answered keeps its options plain.
  */
-export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "option" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks" | "fromChat" | "by" | "sourceTopicId"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
+export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "option" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks" | "fromChat" | "terminalOf" | "by" | "sourceTopicId"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const headingId = `harness-question-${question.toolCallId}`;
@@ -645,7 +645,7 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 				</div>
 			)}
 			{settled?.by && <AnsweredBy by={settled.by} />}
-			{settled?.fromChat && <RecordedAnswerNote taskId={taskId} sourceTopicId={settled.sourceTopicId} />}
+			{settled?.fromChat && <RecordedAnswerNote taskId={taskId} sourceTopicId={settled.sourceTopicId} terminalOf={settled.terminalOf} />}
 		</section>
 		</TaskRefScopeContext.Provider>
 	);

@@ -170,6 +170,7 @@ const harness = {
 	"harness.questionByQuoted": "Координатор {task} ответил вашими словами: «{quote}»",
 	"harness.questionByAsked": "Вы ответили в чате координатора {task}.",
 	"harness.questionRecorded": "Агент записал из вашего сообщения",
+	"harness.questionRecordedTerminal": "Агент записал из ваших слов в терминале {task}",
 	"harness.questionShowSource": "Показать сообщение",
 	"harness.questionAnsweredAt": "ответ в {time}",
 	"harness.questionDismiss": "Закрыть",

@@ -23,6 +23,7 @@ import {
 import { WITHDRAW_QUESTION_TOOL } from "./ask-user";
 import { handOverCall, sourceOfQuestion } from "./coordinated-questions";
 import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
+import type { TypedInTerminal } from "../terminal-words";
 import { currentConversation, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, openRetryWait, sameEvent, pendingApproval, returnedSteers, runStartOf, steerReturned } from "./ledger";
 import { ledgerCursor, requireFullFold } from "./ledger-cursor";
 import type { HarnessQuestionNote, NotedTopic } from "./question-note";
@@ -962,6 +963,40 @@ export function quotedMessage(records: readonly LedgerRecord[], quote: string): 
 	return null;
 }
 
+/** When the last of these questions was asked. */
+export const latestAsked = (asked: readonly { at?: string }[]) => asked.reduce((latest, question) => ((question.at ?? "") > latest ? (question.at ?? "") : latest), "");
+
+/** What earlier decisions were read from: a reply that settled one question settles no other. */
+function decisions(current: readonly LedgerRecord[], except?: string): { quotedFrom?: string; text: string }[] {
+	const spent = current.flatMap((record) => (record.type === "words-used" && record.questionId !== except ? [record] : []));
+	return [...answerRecords(current).filter((record) => record.fromChat), ...spent];
+}
+
+/** The first place of the words in `message` that no decision was read from; `used`: one was read elsewhere in it. */
+function freePlace(message: { from: string; text: string; pieces?: readonly string[] }, pattern: RegExp, decided: readonly { quotedFrom?: string; text: string }[]): { words: string; used: boolean } | null {
+	const earlier = decided.filter((record) => record.quotedFrom === message.from);
+	const taken = earlier.flatMap((record) => {
+		const words = wholeWords(record.text);
+		return words ? places(message, words) : [];
+	});
+	const free = places(message, pattern).find((place) => !taken.some((other) => other.piece === place.piece && other.start < place.end && place.start < other.end));
+	return free ? { words: free.words, used: earlier.length > 0 } : null;
+}
+
+/** `userWrote` for what was typed in a task's terminal, which counts in three words or more. */
+export function wroteInTerminal(records: readonly LedgerRecord[], quote: string, asked: readonly { at?: string }[], messages: readonly TypedInTerminal[]): { words: string; from: string } | null {
+	const pattern = wholeWords(quote);
+	if (!pattern || wordCount(unquoted(quote)) <= 2) return null;
+	const since = latestAsked(asked);
+	const decided = decisions(currentConversation(records));
+	const found = messages.flatMap(({ id, at, pieces }) => {
+		const free = at > since ? freePlace({ from: id, text: "", pieces }, pattern, decided) : null;
+		return free ? [{ ...free, from: id, wrote: at }] : [];
+	});
+	const [best] = found.sort((a, b) => Number(a.used) - Number(b.used) || b.wrote.localeCompare(a.wrote));
+	return best ? { words: best.words, from: best.from } : null;
+}
+
 /**
  * The user's words for `quote` that decide every question of `asked`, from one message a run has read, written after the
  * last of them was asked (`unheard`: a notice still on its way). A message typed in a topic decides that topic's
@@ -974,7 +1009,7 @@ export function userWrote(records: readonly LedgerRecord[], quote: string, asked
 	const pattern = wholeWords(quote);
 	const short = wordCount(wanted) <= 2;
 	if (!pattern || wanted.length < MIN_SETTLE_QUOTE_CHARS || (short && asked.length > 1)) return null;
-	const since = asked.reduce((latest, question) => ((question.at ?? "") > latest ? (question.at ?? "") : latest), "");
+	const since = latestAsked(asked);
 	const inTopic = (id: string) => asked.every((question) => question.topicId === id);
 	const current = currentConversation(records);
 	const { said, resolve } = foldThreads(current);
@@ -990,19 +1025,13 @@ export function userWrote(records: readonly LedgerRecord[], quote: string, asked
 			),
 		),
 	];
-	// A reply that settled one question settles no other; what was said before a task asked stays free.
-	const spent = current.flatMap((record) => (record.type === "words-used" && record.questionId !== task?.questionId ? [record] : []));
-	const decided = standing === undefined ? [...answerRecords(current).filter((record) => record.fromChat), ...spent] : [];
+	// What was said before a task asked stays free.
+	const decided = standing === undefined ? decisions(current, task?.questionId) : [];
 	const found = messages.flatMap((message) => {
 		if (message.wrote <= since || (standing !== undefined && message.wrote > standing)) return [];
-		const earlier = decided.filter((record) => record.quotedFrom === message.from);
-		const taken = earlier.flatMap((record) => {
-			const words = wholeWords(record.text);
-			return words ? places(message, words) : [];
-		});
-		const free = places(message, pattern).find((place) => !taken.some((other) => other.piece === place.piece && other.start < place.end && place.start < other.end));
+		const free = freePlace(message, pattern, decided);
 		if (!free || (short && !message.near && (message.pieces || bare(message.text) !== free.words))) return [];
-		return [{ words: free.words, from: message.from, wrote: message.wrote, used: earlier.length > 0, rank: message.near ? (message.waits ? 2 : 1) : 0 }];
+		return [{ words: free.words, from: message.from, wrote: message.wrote, used: free.used, rank: message.near ? (message.waits ? 2 : 1) : 0 }];
 	});
 	// A message no decision was read from yet; then one in the question's own topic, waiting first; then the newest.
 	const [best] = found.sort((a, b) => Number(a.used) - Number(b.used) || b.rank - a.rank || b.wrote.localeCompare(a.wrote));

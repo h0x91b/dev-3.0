@@ -658,6 +658,8 @@ export interface HarnessSettledQuestion {
 	question?: string;
 	/** The agent recorded it from the user's own words. */
 	fromChat?: true;
+	/** Those words were typed in the terminal of this task. */
+	terminalOf?: number;
 	/** It came through the task's coordinator. */
 	by?: HarnessAnswerBy;
 	/** The thread holding the message those words came from, merges followed; absent when unknown. */
