@@ -1,6 +1,6 @@
 import * as data from "./data";
 import { createLogger } from "./logger";
-import { findPathRefsInText, qualifyPathsFor, rewriteRelativePaths } from "../shared/path-refs";
+import { findPathRefsInText, LAUNCH_ANNOTATION_MAX_ADDED_CHARS, qualifyPathsFor, rewriteRelativePaths } from "../shared/path-refs";
 import { annotateWithProjects, stripWithProjects, underRoot, writerOnly } from "./path-ref-resolve";
 
 const log = createLogger("path-refs");
@@ -15,6 +15,9 @@ export async function withAbsolutePaths(text: string, maxAdded?: number): Promis
 		return text;
 	}
 }
+
+/** A launch brief as the command line carries it, which is also what the prompt-submit hook reports. */
+export const launchBrief = (text: string): Promise<string> => withAbsolutePaths(text, LAUNCH_ANNOTATION_MAX_ADDED_CHARS);
 
 /** Text about to be stored: the absolute paths dev3 printed for an agent come back out. */
 export async function withoutAbsolutePaths(text: string): Promise<string> {

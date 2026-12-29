@@ -111,10 +111,12 @@ vi.mock("../agent-system-prompt-file", async () => {
 
 // Path tokens gain their absolute path in the launch prompt. A worst-case resolver
 // (a long Windows path for every token) shows the capped annotation still fits.
-vi.mock("../path-refs-agent", async () => {
+vi.mock("../path-ref-resolve", async () => {
+	const actual = await vi.importActual<typeof import("../path-ref-resolve")>("../path-ref-resolve");
 	const refs = await vi.importActual<typeof import("../../shared/path-refs")>("../../shared/path-refs");
 	return {
-		withAbsolutePaths: async (text: string, maxAdded?: number) => refs.annotatePathRefs(text, () => `C:\\Users\\${"x".repeat(180)}\\file.md`, maxAdded),
+		...actual,
+		annotateWithProjects: (text: string, _projects: unknown, maxAdded?: number) => refs.annotatePathRefs(text, () => `C:\\Users\\${"x".repeat(180)}\\file.md`, maxAdded),
 	};
 });
 

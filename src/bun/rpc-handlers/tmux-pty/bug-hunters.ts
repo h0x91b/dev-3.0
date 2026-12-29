@@ -21,7 +21,8 @@ import { focusNativeTaskPane, nativeTaskPaneLayout, nativeTaskPanesState, setNat
 import { readMainHalfWindow } from "../../main-half-layout";
 import { setSplitRatio, splitCreatedBySplitting } from "../../../shared/split-tree";
 import { deliverAgentPrompt } from "../../agent-prompt-delivery";
-import { noteDev3LaunchBrief } from "../../agent-launch-receipt";
+import { noteDev3TypedPrompt } from "../../agent-typed-prompt-claims";
+import { launchBrief } from "../../path-refs-agent";
 import { agentPromptMayHaveLanded, type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
 import { closeTaskPane, hasStablePaneIdentity, splitTaskPane, type AuxPaneHandle, type AuxPanePlacement } from "../../task-aux-panes";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildCmdScript, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
@@ -139,7 +140,7 @@ async function spawnSingleBugHunterPane(opts: {
 		launchedConfigId = resolved.config?.id ?? opts.configId;
 	} else {
 		// This launch carries the task's description, which the hunter's hook would report as typed.
-		await noteDev3LaunchBrief(opts.task.id, opts.task.description);
+		noteDev3TypedPrompt(opts.task.id, await launchBrief(opts.task.description));
 		const resolved = await agents.resolveCommandForProject(
 			opts.project,
 			opts.task.title,

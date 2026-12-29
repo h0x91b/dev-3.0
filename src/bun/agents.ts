@@ -3,8 +3,7 @@ import { mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { claudeTranscriptDir } from "../shared/conversation-search-core";
-import { withAbsolutePaths } from "./path-refs-agent";
-import { LAUNCH_ANNOTATION_MAX_ADDED_CHARS } from "../shared/path-refs";
+import { launchBrief } from "./path-refs-agent";
 import { claudeConfigDirHasSession } from "./agent-transcripts";
 import type { AgentConfiguration, AgentFamily, CodingAgent, LlmProvider, Project, ProtocolMode } from "../shared/types";
 import { DEFAULT_AGENTS, remapRetiredConfigId } from "../shared/types";
@@ -794,7 +793,7 @@ export async function resolveAgentCommandDetails(
 		? { body: `${bareProtocol.body}\n\n${profile}`, fileName: profilePromptFileName(bareProtocol.fileName, options?.foreignCode === true) }
 		: bareProtocol;
 	// The launch prompt is the first place an agent reads its description: tokens carry their path.
-	const described = { ...ctx, taskDescription: await withAbsolutePaths(ctx.taskDescription, LAUNCH_ANNOTATION_MAX_ADDED_CHARS) };
+	const described = { ...ctx, taskDescription: await launchBrief(ctx.taskDescription) };
 	const foldered = !options?.skipSystemPrompt && !adapter.skillFamily && options?.protocolMode === "shared-folder"
 		? { ...described, taskDescription: withSharedFolderNotice(described.taskDescription) }
 		: described;
