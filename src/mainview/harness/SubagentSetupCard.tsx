@@ -6,6 +6,7 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, SUBAGENT_SETUP_DECISION } from "./DecisionDock";
+import { modelKey } from "./model-routes";
 import { ROLE_BUTTON } from "./role-buttons";
 import { SubagentAccountFacts, SubagentAccountSelect } from "./SubagentAccountSelect";
 import { ROLE_DESCRIPTION, ROLE_NAME, RouteProblemText, useSubagentRoles } from "./subagent-roles";
@@ -37,7 +38,12 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	const inFlight = useRef(false);
 	const roles = items.filter((item) => !item.account);
 	const saves = roles.some((item) => !item.replaces);
-	const pickOf = (item: SubagentSetupItem) => (item.key in picks ? picks[item.key] : (item.images ? firstUsable(item.images.usable) : item.replaces?.current ?? suggestedPick(item.role, launch)));
+	// Another job may have joined that needs more of the model than the one picked.
+	const offered = ({ key, images }: SubagentSetupItem) => {
+		const pick = picks[key];
+		return !images || !pick || images.usable.some(({ model }) => modelKey(model) === modelKey(pick.model));
+	};
+	const pickOf = (item: SubagentSetupItem) => (item.key in picks && offered(item) ? picks[item.key] : (item.images ? firstUsable(item.images.usable) : item.replaces?.current ?? suggestedPick(item.role, launch)));
 	const choose = (key: string, pick: SubagentRolePick | null) => {
 		setPicks((current) => ({ ...current, [key]: pick }));
 		setProblems(({ [key]: _changed, ...rest }) => rest);

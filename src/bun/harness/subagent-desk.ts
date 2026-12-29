@@ -464,7 +464,7 @@ export class SubagentDesk {
 			const at = new Date(this.deps.now()).toISOString();
 			const child = this.child({
 				...rest, ...(paid ? {} : { route }), chat, id, handle, label, role, ...(own ? { own } : {}), run, startedAt: at, request, lease,
-				spawn: { childId: id, label, role, continues: true, ...(paid ? { goesOn: route, ...(own ? { own: { ...own, choice: null } } : {}) } : {}) },
+				spawn: { childId: id, label, role, ...(paid ? { goesOn: route, ...(own ? { own: { ...own, choice: null } } : {}) } : {}) },
 			});
 			child.unanswered = unanswered;
 			appendLedger(chat.dir, { type: "subagent-started", at, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), run, sessionId, pid: process.pid, instance: DEV3_INSTANCE });

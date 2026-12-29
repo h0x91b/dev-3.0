@@ -65,6 +65,18 @@ describe("SubagentSetupCard", () => {
 		expect(request.answerHarnessSubagentSetup).toHaveBeenCalledExactlyOnceWith({ projectId: "p", taskId: "t", scope: "shared", answers: [{ key: "role:vision", pick: expect.objectContaining(OPUS) }] });
 	});
 
+	it("drops a picked model once another job joined that it cannot do", async () => {
+		request.listHarnessModels.mockResolvedValue([model("anthropic", "opus", "Opus"), model("anthropic", "deep", "Deep")]);
+		const offer = (...names: string[]): SubagentSetupItem => ({ ...items[0], images: { model: "Terra", usable: names.map((name) => ({ model: { provider: "anthropic", id: name.toLowerCase() }, name })) } });
+		const { rerender } = card([offer("Deep", "Opus")]);
+		await waitFor(() => expect(start()).toBeEnabled());
+		await userEvent.click(screen.getByLabelText("Model"));
+		await userEvent.click(await screen.findByRole("option", { name: /Opus/ }));
+		rerender(<I18nProvider><SubagentSetupCard projectId="p" taskId="t" items={[offer("Deep")]} /></I18nProvider>);
+		await userEvent.click(start());
+		expect(request.answerHarnessSubagentSetup.mock.calls[0]?.[0].answers).toEqual([{ key: "role:vision", pick: expect.objectContaining({ model: { provider: "anthropic", id: "deep" } }) }]);
+	});
+
 	it("keeps the choice in this chat when that is ticked", async () => {
 		card();
 		await waitFor(() => expect(start()).toBeEnabled());
