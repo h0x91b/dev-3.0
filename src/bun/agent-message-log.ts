@@ -172,7 +172,13 @@ export function messagesToTask(project: Project, taskId: string, since: Date): A
 	} catch {
 		return [];
 	}
-	return days.flatMap((name) => (dayLines(`${dir}/${name}`) ?? []).flatMap((row) => (!("receiptFor" in row) && row.toTaskId === taskId ? [row] : [])));
+	const rows: AgentMessageLogRow[] = [];
+	for (const name of days) {
+		for (const row of dayLines(`${dir}/${name}`) ?? []) {
+			if (!("receiptFor" in row) && row.toTaskId === taskId) rows.push(row);
+		}
+	}
+	return rows;
 }
 
 /**

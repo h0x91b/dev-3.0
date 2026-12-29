@@ -602,6 +602,17 @@ const clipPrompt = (text: string) => clipBoardsWhole(text, MAX_PUSHED_PROMPT_CHA
 /** The board names a subagent that asks, so a helper's question never reads as the agent's own (review 2674 N3). */
 const subagentQuestion = ({ subagent, calls }: HarnessApproval) => `subagent “${subagent?.label ?? ""}”: ${approvalSummary(calls) ?? ""}`;
 
+/** The one task whose terminal may answer all of them: their topics' and, of a question asked for a task, its asker; else null. */
+function terminalTaskOf(projectId: string, { records, questions }: { records: readonly LedgerRecord[]; questions: readonly OpenQuestion[] }): number | null {
+	const about = new Set(questions.map(({ id, topicId }) => {
+		const seq = topicId ? threadOf(records, topicId)?.taskSeq : undefined;
+		const from = sourceOfQuestion(records, id);
+		return from && (from.projectId !== projectId || from.seq !== seq) ? undefined : seq;
+	}));
+	const [seq] = about;
+	return about.size === 1 && seq ? seq : null;
+}
+
 function clip(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
@@ -3641,15 +3652,16 @@ export class HarnessConversations {
 	private async settleFromTerminal(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, ids: readonly string[], answer: string): Promise<HarnessTopicReply> {
 		const before = this.waitingQuestions(project, task, ids);
 		if ("error" in before) return { ok: false, error: before.error };
-		const about = new Set(before.questions.map(({ topicId }) => (topicId ? threadOf(before.records, topicId)?.taskSeq : undefined)));
-		const [seq] = about;
-		if (about.size !== 1 || !seq) return { ok: false, error: "Nothing was closed: inTerminal needs every question in a topic about one same task. Link the topic to its task with manage_topic, or ask" };
+		const seq = terminalTaskOf(project.id, before);
+		const noTask = "Nothing was closed: inTerminal needs every question in a topic about one same task, and one asked for a task in a topic about that task. Link the topic with manage_topic, or ask";
+		if (!seq) return { ok: false, error: noTask };
 		const since = latestAsked(before.questions) || new Date(0).toISOString();
 		const typed = (await this.deps.typedInTerminal?.({ projectId: project.id, seq }, since)) ?? { error: "terminals cannot be read here" };
 		// Reading took time: the turn may have ended, or a question closed.
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
 		const waiting = this.waitingQuestions(project, task, ids);
 		if ("error" in waiting) return { ok: false, error: waiting.error };
+		if (terminalTaskOf(project.id, waiting) !== seq) return { ok: false, error: noTask };
 		const otherwise = `Ask them, or end the question with ${WITHDRAW_QUESTION_TOOL}`;
 		if ("error" in typed) return { ok: false, error: `Nothing was closed: ${typed.error}. ${otherwise}` };
 		const found = wroteInTerminal(waiting.records, answer, waiting.questions, typed.messages);
@@ -3663,7 +3675,7 @@ export class HarnessConversations {
 	private closeWithWords(project: StorageProject & { id: string }, task: ConversationTask, questions: readonly { id: string }[], found: { words: string; from: string }, terminalOf?: number): HarnessTopicReply {
 		const words = clip(found.words, MAX_DISCUSSION_TEXT_CHARS);
 		const closed = questions.filter((question) => {
-			const asked = this.desk.settleFromChat(this.questionChat(project, task), question.id, words, found.from, terminalOf);
+			const asked = this.desk.settleFromWords(this.questionChat(project, task), question.id, words, found.from, terminalOf);
 			if (asked === null) return false;
 			this.countQuestion(project, task, question.id);
 			this.questionClosed(project, task, question.id, asked);

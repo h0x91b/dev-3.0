@@ -9,11 +9,15 @@
  * for the user's Enter in the pane he spawned from (seq 1775).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
 
 const mocks = vi.hoisted(() => ({
 	getProject: vi.fn(),
 	getTask: vi.fn(),
 	updateTask: vi.fn(),
+	loadProjects: vi.fn(async (): Promise<unknown[]> => []),
 	splitExtraAgentPane: vi.fn(),
 	resolveCommandForAgent: vi.fn(),
 	writeLaunchScript: vi.fn(async () => {}),
@@ -34,6 +38,7 @@ vi.mock("../../data", () => ({
 	getProject: mocks.getProject,
 	getTask: mocks.getTask,
 	updateTask: mocks.updateTask,
+	loadProjects: mocks.loadProjects,
 }));
 
 vi.mock("../../conversation-handoff", () => ({
@@ -174,10 +179,12 @@ describe("spawnAgentInTask without a handoff", () => {
 });
 
 describe("spawnAgentInTask with a brief", () => {
-	it("leaves a receipt, so the brief is not logged as the user's words", async () => {
-		const brief = "Check the parser for leaks";
-		await tmuxPtyHandlers.spawnAgentInTask({ taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-claude", configId: null, prompt: brief });
-		expect(claimDev3TypedPrompt(TASK_ID, brief)).toBe(true);
+	it("leaves a receipt for the text the launch expands, so the brief is not logged as the user's words", async () => {
+		const root = mkdtempSync(`${tmpdir()}/dev3-brief-`);
+		writeFileSync(`${root}/notes.md`, "");
+		mocks.loadProjects.mockResolvedValue([{ id: "a1c9fe4e-0000-4000-8000-000000000000", name: "notes", path: root }]);
+		await tmuxPtyHandlers.spawnAgentInTask({ taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-claude", configId: null, prompt: "Check path:a1c9fe4e/notes.md for leaks" });
+		expect(claimDev3TypedPrompt(TASK_ID, `Check path:a1c9fe4e/notes.md (${resolve(root, "notes.md")}) for leaks`)).toBe(true);
 	});
 });
 

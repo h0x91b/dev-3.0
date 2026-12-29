@@ -505,11 +505,13 @@ export interface TranscriptFile {
 /**
  * Every transcript file belonging to one worktree, across all locators. Shared
  * with the conversation parser so discovery lives in exactly one place — a new
- * locator here is immediately visible to both search and parsing. `changedSince` (ms) leaves out older files.
+ * locator here is immediately visible to both search and parsing. `changedSince` (ms) leaves out older files;
+ * `kinds` leaves out the other stores, whose index is then not built.
  */
-export function transcriptFilesForWorktree(worktreePath: string, home: string = homedir(), changedSince?: number): TranscriptFile[] {
+export function transcriptFilesForWorktree(worktreePath: string, home: string = homedir(), { changedSince, kinds }: { changedSince?: number; kinds?: readonly string[] } = {}): TranscriptFile[] {
 	const found: TranscriptFile[] = [];
 	for (const locator of LOCATORS) {
+		if (kinds && !kinds.includes(locator.kind)) continue;
 		const index = locator.buildIndex ? locator.buildIndex(home, changedSince) : null;
 		for (const path of locator.filesForWorktree(worktreePath, home, index)) {
 			if (changed(path, changedSince)) found.push({ kind: locator.kind, path });

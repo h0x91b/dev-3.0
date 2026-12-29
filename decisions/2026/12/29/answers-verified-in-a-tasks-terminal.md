@@ -11,7 +11,7 @@ The user often answers a coordinator's question in the task itself. `settle_ques
 
 ## Decision
 
-Both must agree (`src/bun/terminal-words.ts`): the log row says who typed, a transcript record of the same task with the same preview within two minutes gives the text. `settle_question` takes `inTerminal`, only for questions whose topics are about one same task. Refused: words dev3 sent to the task, messages that open with a tag, `<pasted_content>` blocks, one or two words, a message with no log row (typed while the agent worked, or no hook), a task number shared by variants. No fallback runs between chat and terminal, and the record keeps `terminalOf`.
+Both must agree (`src/bun/terminal-words.ts`): the log row says who typed, a transcript record of the same task with the same preview within two minutes gives the text. The record must itself be later than the question, and a row whose preview fits two different texts proves neither. A launch brief's receipt is taken from the expanded text the launch sends (`src/bun/agent-launch-receipt.ts`). `settle_question` takes `inTerminal`, only for questions whose topics are about one same task, which is also the asking task of a question asked for one. Refused: words dev3 sent to the task, messages that open with a tag, `<pasted_content>` blocks, one or two words, a message with no log row (typed while the agent worked, or no hook), a task number shared by variants. No fallback runs between chat and terminal, and the record keeps `terminalOf`.
 
 ## Risks
 

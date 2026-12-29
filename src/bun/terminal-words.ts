@@ -125,8 +125,8 @@ export async function typedInTerminal(about: { projectId: string; seq: number },
 	const sessions = taskSessionIds(project, task, workingDir);
 	const said: HumanMessage[] = [];
 	let read = false;
-	for (const { kind, path } of transcriptFilesForWorktree(workingDir, home, Date.parse(since))) {
-		if ((kind !== "claude" && kind !== "codex") || !transcriptInSessions(path, sessions)) continue;
+	for (const { kind, path } of transcriptFilesForWorktree(workingDir, home, { changedSince: Date.parse(since), kinds: ["claude", "codex"] })) {
+		if (!transcriptInSessions(path, sessions)) continue;
 		let transcript: string;
 		try {
 			transcript = readTranscriptWindow(path, READ_BUDGET_BYTES).text;
@@ -145,12 +145,14 @@ export async function typedInTerminal(about: { projectId: string; seq: number },
 	// By log row: Claude may store one message twice.
 	const messages: TypedInTerminal[] = [];
 	const used = new Set<HumanMessage>();
+	const sinceMs = Date.parse(since);
 	for (const row of typed) {
 		const at = Date.parse(row.at);
 		const apart = (message: HumanMessage) => Math.abs(message.at - at);
-		const [match] = said
-			.filter((message) => !used.has(message) && apart(message) <= SAME_PROMPT_MS && terminalPromptPreview(message.text) === row.body)
-			.sort((a, b) => apart(a) - apart(b));
+		const near = said.filter((message) => apart(message) <= SAME_PROMPT_MS && terminalPromptPreview(message.text) === row.body);
+		// The preview is cut: two texts under it, and the row proves neither.
+		if (new Set(near.map((message) => message.text)).size > 1) continue;
+		const [match] = near.filter((message) => !used.has(message) && message.at > sinceMs).sort((a, b) => apart(a) - apart(b));
 		if (!match) continue;
 		used.add(match);
 		const pieces = typedPieces(match.text);

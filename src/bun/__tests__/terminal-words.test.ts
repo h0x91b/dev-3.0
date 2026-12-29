@@ -14,6 +14,7 @@ vi.mock("../agent-message-log-watch", () => ({ noteLocalMessageLogAppend: vi.fn(
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
 import { claudeEncodePath } from "../../shared/conversation-search-core";
+import { terminalPromptPreview } from "../../shared/agent-terminal-prompt";
 import { resolveDev3Home } from "../../shared/dev3-home";
 import type { Project } from "../../shared/types";
 import { appendAgentMessageLog } from "../agent-message-log";
@@ -49,8 +50,14 @@ describe("typedInTerminal", () => {
 		const early = "release it on friday morning";
 		const elsewhere = "close the other branch too";
 		const picked = "<send_user_message_question_reply>merge the second branch";
+		// Two texts each that one cut preview stands for.
+		const opening = "as we discussed about the release ".repeat(8);
+		const old = `${opening}ship it`;
+		const unrecorded = `${opening}hold it`;
+		const long = "about the migration and its rollback plan ".repeat(7);
+		const [yes, no] = [`${long}merge it`, `${long}do not merge`];
 		write(`${home}/.claude/projects/${claudeEncodePath(task.worktreePath)}`, "11111111-1111-4111-8111-111111111111", [
-			claude(-900, early), claude(-500, typed), claude(-400, agents), claude(-300, miswritten), claude(-200, pasted), claude(-150, picked),
+			claude(-900, early), claude(-630, old), claude(-500, typed), claude(-500, typed), claude(-80, yes), claude(-70, no), claude(-400, agents), claude(-300, miswritten), claude(-200, pasted), claude(-150, picked),
 		]);
 		write(`${home}/.claude/projects/${claudeEncodePath(worktree("t2"))}`, "22222222-2222-4222-8222-222222222222", [claude(-100, elsewhere)]);
 		write(`${home}/.codex/sessions/2026/01/01`, "rollout-33333333-3333-4333-8333-333333333333", [
@@ -58,7 +65,9 @@ describe("typedInTerminal", () => {
 			{ type: "response_item", timestamp: at(-450), payload: { type: "message", role: "user", content: [{ type: "input_text", text: inCodex }] } },
 		]);
 		row(-900, early, "user");
+		row(-590, terminalPromptPreview(unrecorded), "user");
 		row(-500, typed, "user");
+		row(-75, terminalPromptPreview(yes), "user");
 		row(-450, inCodex, "user");
 		row(-301, miswritten);
 		row(-300, miswritten, "user");

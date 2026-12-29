@@ -1921,8 +1921,11 @@ describe("a coordinator's topics", () => {
 		await ask();
 		await askTo({ action: "ask", toolCallId: "c2", question: "Tag the release?", options: ["Yes", "No"], wait: false, context: "The build is green.", task: 4 });
 		const [first, second] = await asked(conversations);
+		// Asked for task 9 in the topic of task 4: words in task 4's terminal answer no other task.
+		appendLedger(taskDir(), { type: "question-asked", at: new Date().toISOString(), id: "q-other", toolCallId: "c3", question: "Ship it?", options: [], topicId: first.topicId, from: { projectId: project.id, taskId: "t9", questionId: "q9", seq: 9, title: "Other" } });
 		vi.setSystemTime(Date.now() + 1_000);
 		const settle = (id: string, answer: string) => topicTo({ action: "settle", toolCallId: "s", questionIds: [id], answer, inTerminal: true });
+		expect(await settle("q-other", "open the pull request")).toMatchObject({ ok: false, error: expect.stringContaining("one same task") });
 		expect(await settle(first.id, "open the pull request")).toMatchObject({ ok: true });
 		expect(typedInTerminal).toHaveBeenCalledWith({ projectId: project.id, seq: 4 }, expect.any(String));
 		expect((await conversations.conversation(project, task)).questions?.settled).toMatchObject([{ id: first.id, answer: "open the pull request", fromChat: true, terminalOf: 4 }]);

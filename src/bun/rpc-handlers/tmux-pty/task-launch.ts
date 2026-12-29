@@ -33,7 +33,7 @@ import { quoteIfUnsafe } from "../../../shared/agent-adapters/shell";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { tmux, DEFAULT_TMUX_SOCKET, TmuxError, taskSessionName } from "../../tmux";
 import { markAgentPane } from "../../agent-prompt";
-import { noteDev3TypedPrompt } from "../../agent-typed-prompt-claims";
+import { noteDev3LaunchBrief } from "../../agent-launch-receipt";
 import { launchRunScriptPath, retryAgentScriptPath, setupAgentScriptPath } from "../../launch-script-paths";
 import { clearSetupExitCode, clearSetupHandoff, dev3TaskTempPath, setupAgentPanePath, setupExitCodePath, setupSuccessPath } from "../../temp-paths";
 import { beginForeignSetup, isSetupPending, stopSetupFailureWatch, watchSetupFailure } from "../../setup-failure-watch";
@@ -642,7 +642,7 @@ async function launchTaskPtyOnce(
 	// UserPromptSubmit for it exactly as if the user had typed it. Leave the
 	// receipt here or every task's own description is recorded as the user's
 	// first message.
-	noteDev3TypedPrompt(task.id, ctx.taskDescription);
+	await noteDev3LaunchBrief(task.id, ctx.taskDescription);
 
 	let tmuxCmd: string;
 	let extraEnv: Record<string, string>;
@@ -1276,7 +1276,7 @@ export async function launchColumnAgent(
 	};
 	// A column agent runs in the same worktree, so its own launch prompt reaches
 	// the prompt-submit hook under this task's id too.
-	noteDev3TypedPrompt(task.id, prompt);
+	await noteDev3LaunchBrief(task.id, prompt);
 
 	let tmuxCmd: string;
 	let extraEnv: Record<string, string>;
