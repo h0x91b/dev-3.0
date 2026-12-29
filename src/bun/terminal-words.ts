@@ -97,17 +97,11 @@ function codexMessages(transcript: string): HumanMessage[] {
 	return found;
 }
 
-/** The text outside pasted blocks and `>` quoted lines, each part alone; an unclosed block drops everything after it. */
+/** The text outside pasted blocks and `>` quoted lines, each part alone; an unclosed block runs to the end. */
 function typedPieces(text: string): string[] {
-	const pieces: string[] = [];
-	// Blocks come out first: a quoted line must not take a block's opening tag with it.
-	for (const part of text.split(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\b[^>]*>/u)) {
-		const open = part.search(/<pasted_content\b/u);
-		const typed = open < 0 ? part : part.slice(0, open);
-		pieces.push(...typed.split(/^>.*$/mu).map((piece) => piece.trim()).filter(Boolean));
-		if (open >= 0) break;
-	}
-	return pieces;
+	// A block becomes one mark first, so a quoted line stays whole around it.
+	const marked = text.replace(/<pasted_content\b[^>]*>(?:[\s\S]*?<\/pasted_content\b[^>]*>|[\s\S]*$)/gu, "\0");
+	return marked.split(/^>.*$|\0/mu).map((piece) => piece.trim()).filter(Boolean);
 }
 
 /** What the user typed in the terminal of task `seq` since `since`, or why it cannot be told. */
