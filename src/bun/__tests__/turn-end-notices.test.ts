@@ -21,7 +21,7 @@ vi.mock("../pr-watch-runner", () => ({ holdMergeOffer: vi.fn() }));
 vi.mock("../scheduled-message-scheduler", () => ({ deliverReleasedNotices: vi.fn(), releaseDueAfterTurn: vi.fn() }));
 
 import { wrapPrStatusMessage } from "../../shared/agent-message-envelope";
-import type { ScheduledMessageAuthor, Task } from "../../shared/types";
+import type { Task } from "../../shared/types";
 import { rememberTurn, resetExtraAgentExitStateForTests } from "../extra-agent-exit-state";
 import { resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
 import { deliverReleasedNotices } from "../scheduled-message-scheduler";
@@ -93,12 +93,10 @@ describe("notices that wait for a terminal agent's turn to end", () => {
 	it("go to the idle agent when their subscriber's old pane and a parked reviewer still look busy", async () => {
 		event({ type: "task_started" });
 		rememberTurn("t1:%0", "UserPromptSubmit");
-		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: false, reason: "not-running" } as never);
-		env.task = { ...task(), sessionState: { panes: [
-			{ paneId: "%1", agentCmd: "claude", sessionId: "main", main: true },
-			{ paneId: null, agentCmd: "codex", sessionId: SESSION, main: false, parked: true },
-		] } };
-		const subscriber = { paneId: "%0" } as ScheduledMessageAuthor;
+		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: false, detail: "not running" });
+		// The live agent in %1 is not recorded yet.
+		env.task = { ...task(), sessionState: { panes: [{ paneId: null, agentCmd: "codex", sessionId: SESSION, main: false, parked: true }] } };
+		const subscriber = { paneId: "%0", sessionId: null, paneToken: "old", agentProcess: "1@old" };
 		fileTurnEndNotice(task(), { id: "a", text: "PR 7 merged", target: pane }, { about: "pr:7", subscriber });
 		await releaseTurnEndNotices();
 		expect(handedOver()).toHaveLength(1);
