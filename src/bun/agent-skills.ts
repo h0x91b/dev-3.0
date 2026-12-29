@@ -981,9 +981,22 @@ every right dev3 has.
 
 ## 5. Install and trust
 
-**This is a click of the user, not something you can do.** In a dev3 Agent chat write \`<settings:extensions-installed>\`: it draws a button
-that opens the right page. Then tell the user: Settings → Extensions → **Install from folder…** → pick the folder → read the consent dialog →
-**Trust and install**. dev3 validates the manifest, copies it and every file it names (\`index.js\`, \`agent.js\`) into
+**This is a click of the user, not something you can do.** Bring them as close to it as you can:
+
+- **In a dev3 Agent chat** put this in your reply, with the absolute path of the folder that holds \`dev3-extension.json\`:
+
+  \`\`\`\`
+  \`\`\`dev3
+  <extension path="/absolute/path/to/my-view" />
+  \`\`\`
+  \`\`\`\`
+
+  dev3 draws a card with the extension's name, the full path and **Review and install…**, which opens the consent dialog without the folder
+  picker. The card also says when this code is installed already, when it is an update, and what is wrong with a bad folder. dev3 offers no
+  install on someone else's code. Do not add your own description of what the button does.
+- **In a terminal**, or when the card cannot be used: Settings → Extensions → **Install from folder…** → pick the folder.
+
+Then they read the consent dialog and press **Trust and install**. dev3 validates the manifest, copies it and every file it names (\`index.js\`, \`agent.js\`) into
 \`~/.dev3.0/extensions/<id>/\`, and records trust in \`~/.dev3.0/extensions-state.json\` plus the SHA-256 of each of those files in
 \`~/.dev3.0/extensions-trust-hashes.json\`. Then switch the board to
 the view: the view switcher in the board's filter row, \`V\` then \`1\`–\`9\`, or View → Board View.
@@ -1567,7 +1580,7 @@ Charts and Mermaid diagrams in dev3 Agent replies are already built in. The agen
 - **Kept for dev3 on purpose:** the message box, approvals, answers to the agent's questions, secret prompts, and the account and model pickers.
 - That list is what dev3 supports, not a fence: extension code could reach further, and that breaks without warning. For something here, suggest a feature request or a contribution to dev3, and offer the nearest supported option.
 
-**Trust comes first.** An extension is **not sandboxed**: it can do anything dev3 can, and an agent part can also read dev3 Agent's credentials and run commands without asking, whatever the chat's Permissions say. So an agent may write one, but the user installs it: Settings → Extensions → **Install from folder…** → read the dialog → **Trust and install**, in the desktop app only. Never edit dev3's trust files for them. Any code change turns it **Not trusted** until reviewed again. A remote browser runs what is already trusted and can only switch things off.
+**Trust comes first.** An extension is **not sandboxed**: it can do anything dev3 can, and an agent part can also read dev3 Agent's credentials and run commands without asking, whatever the chat's Permissions say. So an agent may write one, but the user installs it: Settings → Extensions → **Install from folder…** → read the dialog → **Trust and install**, in the desktop app only. A dev3 Agent shortens this to one card in its reply, \`<extension path="/absolute/folder" />\` in a \`dev3\` block, whose button opens that dialog. Never edit dev3's trust files for them. Any code change turns it **Not trusted** until reviewed again. A remote browser runs what is already trusted and can only switch things off.
 
 **Check that it works.** Its row in Settings → Extensions should say **Active**, with no red error under it; an agent can ask the same with \`dev3 extension status\`. Then look where it lives: the board's view switcher, ⇧⌘P, ⇧⌘P → "Open …" on a dev3 Agent task for a panel, a new message for an agent part. If it broke dev3: turn off **Third-party extensions** there, or start dev3 with \`DEV3_EXTENSIONS=off\`.
 

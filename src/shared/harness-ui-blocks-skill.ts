@@ -72,9 +72,9 @@ dev3 draws a fenced block tagged \`dev3\` as real UI in your reply, in the user'
 - \`<settings:NAME>\`, here and in plain prose, is a button that opens that place in dev3's Settings; dev3 writes its label. Use it whenever you send the user there. NAME: \`accounts\`, \`extensions\`, \`agents\`, \`dev3-agent\`, \`harness-mcp-servers\`, \`appearance\`; load \`ask-dev3\` for the rest. An unknown name stays text.
 - It is drawn as you write it: put what matters most first.
 
-Tags: \`div span p br hr section header footer h2 h3 h4 strong b em i u s small sub sup abbr code kbd pre blockquote a ul ol li dl dt dd table caption thead tbody tfoot tr th td progress details summary media\`
+Tags: \`div span p br hr section header footer h2 h3 h4 strong b em i u s small sub sup abbr code kbd pre blockquote a ul ol li dl dt dd table caption thead tbody tfoot tr th td progress details summary media extension\`
 
-Attributes: \`class\`, \`title\`, \`aria-label\`, \`dir\` anywhere; \`href\` on \`a\`; \`start\` on \`ol\`; \`colspan\`/\`rowspan\` on cells; \`scope\` on \`th\`; \`value\`/\`max\` on \`progress\`; \`open\` on \`details\`; \`src\`, \`alt\`, \`type\` on \`media\`.
+Attributes: \`class\`, \`title\`, \`aria-label\`, \`dir\` anywhere; \`href\` on \`a\`; \`start\` on \`ol\`; \`colspan\`/\`rowspan\` on cells; \`scope\` on \`th\`; \`value\`/\`max\` on \`progress\`; \`open\` on \`details\`; \`src\`, \`alt\`, \`type\` on \`media\`; \`path\` on \`extension\`.
 
 ## Classes
 
@@ -103,6 +103,10 @@ A plain \`<table>\` gets its own frame.
 - Refused: a link that redirects to another host (GitHub attachments do), \`http:\`, bare IPs, local network names, \`data:\`, \`file:\`. A dev-server page is a link, not media. A signed link expires: save the file into the worktree if it should last.
 - A worktree picture over 4 MB is not shown. At most 24 files in a block. Not inside a link, \`summary\` or pill.
 - A worktree file you show is also kept in the task's Media: no \`dev3 show-image\` or \`show-media\` for it, except to call the user from outside the chat.
+
+## Extension
+
+\`<extension path="/absolute/folder" />\` is how the user installs a dev3 extension that lies in that folder: a card with its name, the full path and one button to dev3's own consent dialog. dev3 writes all of it and knows whether it is new, an update or installed already. Offer it once the extension works. Not on someone else's code; at most 4 in a block.
 
 ## Groups
 

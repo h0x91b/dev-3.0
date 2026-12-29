@@ -2,6 +2,7 @@
  * The conversation view's RPC (H2b): a harness task's transcript, composer and turns. Every
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
+import { chatExtension } from "../chat-extension";
 import { currentPrStatuses } from "../waited-pr-statuses";
 import type { UnsentSend } from "../../shared/unsent-text";
 import { takingUnsentText } from "../unsent-text-service";
@@ -950,6 +951,11 @@ export const harnessConversationHandlers = {
 		// Pinned to the path just checked: a symlink swapped in later serves nothing.
 		const path = mintFileLink({ kind: "file", path: file }, { resolved: true });
 		return { url: ptyHttpUrl(getPtyPort(), path), path, version: await clipVersion(file) };
+	},
+	/** Reads a folder an agent named, so like every other step of an install it is for the desktop app only (D12). */
+	async checkHarnessExtension(params: { projectId: string; taskId: string; path: string }) {
+		if (isRemoteRpcCall()) return null;
+		return chatExtension((await harnessTask(params)).task, params.path);
 	},
 	/** Whether a reply's `<media>` names a 3D model in the worktree, and the version its stored copy will carry. */
 	async findHarnessModel(params: { projectId: string; taskId: string; src: string }) {

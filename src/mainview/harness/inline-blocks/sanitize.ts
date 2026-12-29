@@ -12,6 +12,7 @@ export const MAX_BLOCK_SOURCE_CHARS = 24_000;
 export const MAX_BLOCK_ELEMENTS = 2_000;
 export const MAX_BLOCK_DEPTH = 32;
 export const MAX_BLOCK_MEDIA = 24;
+export const MAX_BLOCK_EXTENSIONS = 4;
 
 const KEPT_TAGS = [
 	"div", "span", "p", "br", "hr", "section", "header", "footer", "h2", "h3", "h4",
@@ -48,6 +49,7 @@ const MAX_CLASS_TOKENS = 12;
 const MAX_TEXT_ATTR = 300;
 const MAX_SPAN = 50;
 const MAX_MEDIA_SRC = 8_192;
+const MAX_EXTENSION_PATH = 4_096;
 
 /** Text inside these is never turned into a task or PR link: it is code, or already a link. */
 const NO_REFS = new Set(["a", "code", "kbd", "pre"]);
@@ -87,6 +89,7 @@ export type BlockNode =
 	| { kind: "media"; media: BlockMedia }
 	| { kind: "ref"; ref: TaskPrRef }
 	| { kind: "settings"; name: string }
+	| { kind: "extension"; path: string }
 	| { kind: "element"; tag: BlockTag; attrs: BlockAttrs; children: BlockNode[]; linkHost?: string };
 
 export type SanitizedBlock =
@@ -259,6 +262,7 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 	let elements = 0;
 	let stripped = 0;
 	let mediaCount = 0;
+	let extensionCount = 0;
 	const drop = () => void stripped++;
 
 	const walk = (nodes: P5Node[] | undefined, at: WalkContext): BlockNode[] => {
@@ -313,6 +317,16 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 				out.push(...walk(node.childNodes, at));
 				continue;
 			}
+			// Names a folder and nothing else: what stands on the card is dev3's.
+			if (name === "extension") {
+				const path = node.attrs?.find((attr) => !attr.prefix && attr.name === "path")?.value.trim();
+				if ((node.attrs?.length ?? 0) > (path ? 1 : 0)) drop();
+				if (!path || path.length > MAX_EXTENSION_PATH || at.inControl || at.inChip) drop();
+				else if (++extensionCount > MAX_BLOCK_EXTENSIONS) throw new TooLarge();
+				else out.push({ kind: "extension", path });
+				out.push(...walk(node.childNodes, at));
+				continue;
+			}
 			const tag = RENAMED[name] ?? (KEPT.has(name) ? (name as BlockTag) : null);
 			if (!tag || (TABLE_PARTS.has(tag) && !at.inTable)) {
 				drop();
@@ -364,5 +378,5 @@ export function sanitizeBlock(source: string): SanitizedBlock {
 }
 
 function hasContent(nodes: BlockNode[]): boolean {
-	return nodes.some((node) => node.kind === "ref" || node.kind === "settings" || node.kind === "media" || (node.kind === "text" ? node.text.trim() !== "" : node.tag === "hr" || node.tag === "progress" || hasContent(node.children)));
+	return nodes.some((node) => node.kind === "ref" || node.kind === "settings" || node.kind === "extension" || node.kind === "media" || (node.kind === "text" ? node.text.trim() !== "" : node.tag === "hr" || node.tag === "progress" || hasContent(node.children)));
 }
