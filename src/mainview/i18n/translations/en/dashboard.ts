@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
 
 const dashboard = {
 	// Dashboard
@@ -15,8 +15,8 @@ const dashboard = {
 	"dashboard.firstRun.sandboxHint": "dev-3.0 makes a small throwaway repository of its own — none of your work involved.",
 	"dashboard.firstRun.sandboxFailed": "Unable to create the sandbox repository. ({error})",
 	"dashboard.firstRun.connectAgentAction": "Connect an agent first",
-	"dashboard.firstRun.noAgentInstalled": `No agent CLI found on this machine. Sign in to ${OWN_AGENT_NAME}, the agent built into dev-3.0, or install a CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode or GitHub Copilot.`,
-	"dashboard.firstRun.noAgentSignedIn": `An agent CLI is installed but not signed in. Run it once in a terminal and log in, or sign in to ${OWN_AGENT_NAME}, the agent built into dev-3.0.`,
+	"dashboard.firstRun.noAgentInstalled": `No agent CLI found on this machine. Sign in to ${OWN_AGENT_FULL_NAME.en}, or install a CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode or GitHub Copilot.`,
+	"dashboard.firstRun.noAgentSignedIn": `An agent CLI is installed but not signed in. Run it once in a terminal and log in, or sign in to ${OWN_AGENT_FULL_NAME.en}.`,
 	// The first start: three steps instead of an empty dashboard.
 	"firstStart.title": "Give your AI a job",
 	"firstStart.body": "It works with files in a folder on your computer. The result comes back here.",
@@ -532,7 +532,7 @@ const dashboard = {
 	"usage.app": "The app itself",
 	"usage.appWithEngine": `The app and the ${OWN_AGENT_NAME} engine`,
 	"usage.engine": `${OWN_AGENT_NAME} engine`,
-	"usage.engineHint": `Runs the ${OWN_AGENT_NAME} chats inside the app. What their commands use is on the tasks.`,
+	"usage.engineHint": `Runs the chats with ${OWN_AGENT_FULL_NAME.en}, inside the app. What their commands use is on the tasks.`,
 	"usage.moreTasks_one": "{count} more task",
 	"usage.moreTasks_other": "{count} more tasks",
 	"usage.unknown": "Started from dev-3.0, task unknown",

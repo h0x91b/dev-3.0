@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME } from "../../../../shared/own-agent-name";
 
 // Rich tooltip details (`ttip.*`) — Spanish.
 export const tooltips = {
@@ -66,9 +66,9 @@ export const tooltips = {
 	"ttip.infoPanel.changesSummaryBranch": "Ahead / behind cuenta commits respecto a {branch}. El árbol de trabajo está limpio, así que se abre el diff de la rama con commits.",
 	"ttip.infoPanel.showDiff": "Los cambios con commit de este archivo en la rama, comparados con la rama base.",
 	"ttip.infoPanel.spawnAgent":
-		`Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en un panel. Elige ${OWN_AGENT_NAME} para abrir un chat en otra pestaña.`,
+		`Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en un panel. Elige ${OWN_AGENT_FULL_NAME.es}, para abrir un chat en otra pestaña.`,
 	"ttip.infoPanel.spawnAgentDev3":
-		`Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en una pestaña de terminal junto a ${OWN_AGENT_NAME}, que sigue siendo el principal.`,
+		`Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en una pestaña de terminal junto a ${OWN_AGENT_FULL_NAME.es}, que sigue siendo el principal.`,
 	"ttip.infoPanel.bugHunters":
 		"Lanza varios agentes de solo lectura que peinan este worktree en paralelo buscando bugs y reportan lo que encuentran. No pueden modificar archivos.",
 	"ttip.infoPanel.worktreeConfig": "Ajustes específicos de cómo se prepara el worktree de esta tarea.",

@@ -1,4 +1,4 @@
-# TODO count — a sample dev3 agent part
+# TODO count — a sample agent part for Bobr, dev3's built-in agent
 
 An agent-only extension: it adds a `count_todos` tool to the agent of every dev3 task (the ones that show a
 conversation instead of a terminal), except tasks on someone else's code, such as PR reviews.

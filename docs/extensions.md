@@ -263,7 +263,7 @@ export default {
   from the agent's text — an `<img src>` or an `<a href>` built out of `block.code` or `call.output` — skips those
   checks, and the agent's text may come from a web page it read. Prefer `block.Markdown` for anything that is
   Markdown, and never load a URL from the conversation on view.
-- The consent dialog says an extension with any of these kinds reads dev3 agent conversations.
+- The consent dialog says an extension with any of these kinds reads chats with Bobr, dev3's built-in agent.
 
 ### Answering the agent (API 1.5.0)
 
@@ -377,7 +377,7 @@ export default function (pi) {
 
 Settings → Extensions → **Install from folder or zip…** (desktop app only). Paste the path of the folder or the zip, or walk to it: the picker
 shows the extension as a card (name, version, publisher, `description`, what it adds, which version you have now, or what is wrong with it),
-and a folder of several as one card each. Or drop the folder or the zip anywhere on that page. The card a dev3 Agent puts in its reply
+and a folder of several as one card each. Or drop the folder or the zip anywhere on that page. The card Bobr puts in its reply
 for the folder it wrote is one more way. All of them lead to the same consent dialog, which names the source.
 
 dev3 validates the manifest, shows what the

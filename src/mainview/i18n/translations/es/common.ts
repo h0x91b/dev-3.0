@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
 
 const common = {
 	"secret.title": "Ejecutar una vez con un secreto",
@@ -110,7 +110,7 @@ const common = {
 	"agentLaunch.initialPrompt": "Instrucciones iniciales",
 	"agentLaunch.spawnHandoff": "El nuevo agente también recibirá la última conversación de esta tarea.",
 	"agentLaunch.spawnWindow": "Se abrirá en una pestaña aparte: {name}",
-	"agentLaunch.spawnJoinsDev3": `Se abrirá en una pestaña de terminal junto a ${OWN_AGENT_NAME}, que sigue siendo el principal.`,
+	"agentLaunch.spawnJoinsDev3": `Se abrirá en una pestaña de terminal junto a ${OWN_AGENT_FULL_NAME.es}, que sigue siendo el principal.`,
 	"agentLaunch.title": "El agente quiere iniciar esta tarea",
 	"agentLaunch.titleJob": "¿Empezar este trabajo?",
 	"agentLaunch.jobHint": "Aquí puedes elegir el modelo y cuánto razona.",
@@ -229,8 +229,8 @@ const common = {
 	// Quit dialog
 	"quit.title": "¿Salir mientras trabajan los agentes?",
 	"quit.titleStarts": "¿Salir mientras se inicia una tarea?",
-	"quit.chats_one": `{count} chat de ${OWN_AGENT_NAME} está trabajando. Continuará cuando vuelvas a abrir dev3.`,
-	"quit.chats_other": `{count} chats de ${OWN_AGENT_NAME} están trabajando. Continuarán cuando vuelvas a abrir dev3.`,
+	"quit.chats_one": `{count} chat de ${OWN_AGENT_FULL_NAME.es}, está trabajando. Continuará cuando vuelvas a abrir dev3.`,
+	"quit.chats_other": `{count} chats de ${OWN_AGENT_FULL_NAME.es}, están trabajando. Continuarán cuando vuelvas a abrir dev3.`,
 	"quit.subagents_one": "{count} subagente",
 	"quit.subagents_other": "{count} subagentes",
 	"quit.commands_one": "{count} comando en segundo plano",

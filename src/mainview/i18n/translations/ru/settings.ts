@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_LINE, OWN_AGENT_NAME, OWN_AGENT_WHAT } from "../../../../shared/own-agent-name";
 
 const settings = {
 	// GlobalSettings
@@ -38,10 +38,10 @@ const settings = {
 	"settings.categoryTerminal": "Терминал",
 	"settings.categoryTerminalDesc": "Сочетания клавиш и прокрутка терминала.",
 	"settings.categoryAgents": "Агенты",
-	"settings.categoryAgentsDesc": `Выберите, кто выполняет работу: ${OWN_AGENT_NAME} или терминальный агент.`,
+	"settings.categoryAgentsDesc": `Выберите, кто выполняет работу: ${OWN_AGENT_FULL_NAME.ru}, или терминальный агент.`,
 	"settings.allAgents": "Все агенты",
 	"settings.agentsBuiltIn": "Встроен в dev3",
-	"settings.dev3AgentRowDesc": "Работает в чате. Использует свои аккаунты, ничего устанавливать не нужно.",
+	"settings.dev3AgentRowDesc": `${OWN_AGENT_LINE.ru}. Работает в чате на своих аккаунтах, ничего устанавливать не нужно.`,
 	"settings.dev3AgentRowOpen": "Настройки",
 	"settings.dev3AgentAccounts_one": "{count} аккаунт",
 	"settings.dev3AgentAccounts_few": "{count} аккаунта",
@@ -399,7 +399,7 @@ const settings = {
 	"settings.returnToBoardOnActiveTaskClick": "Возвращаться на доску при клике по открытой задаче",
 	"settings.returnToBoardOnActiveTaskClickDesc": "Если выключить, клик по текущей задаче в «Активных задачах» не помешает продолжить ввод.",
 	"settings.artifactPopup": "Открывать артефакты во всплывающем окне",
-	"settings.artifactPopupDesc": `Выключено: HTML-артефакт открывается в боковой панели рядом с терминалом задачи. Включено: открывается всплывающим окном по центру поверх задачи. Попробуйте всплывающее окно, если с панелью приложение подвисает, — это альтернативный режим показа, а не исправление подвисания. В задачах ${OWN_AGENT_NAME} артефакты и так открываются всплывающим окном; кнопка боковой панели в шапке артефакта меняет это для всех таких задач.`,
+	"settings.artifactPopupDesc": `Выключено: HTML-артефакт открывается в боковой панели рядом с терминалом задачи. Включено: открывается всплывающим окном по центру поверх задачи. Попробуйте всплывающее окно, если с панелью приложение подвисает, — это альтернативный режим показа, а не исправление подвисания. В задачах ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) артефакты и так открываются всплывающим окном; кнопка боковой панели в шапке артефакта меняет это для всех таких задач.`,
 	"settings.artifactPopupAutoEnabled": "Артефакты теперь открываются во всплывающем окне. Прошлая сессия перестала отвечать, когда был открыт артефакт, поэтому dev3 сменил режим — откройте настройки артефактов, чтобы вернуть прежний.",
 	"settings.artifactTemplate": "Артефакты dev3",
 	"settings.artifactTemplateDesc": "HTML-отчёты, которые агенты публикуют внутри dev3. Выберите, из чего агенты их собирают, или выключите их. Действует для агентов, запущенных или возобновлённых после изменения; проект может переопределить настройку.",
@@ -484,7 +484,7 @@ const settings = {
 	"settings.preventSleepDesc": "Не даёт системе уснуть, пока открыт dev-3.0 (форсится при активном удалённом доступе). Также переключается из шапки.",
 	"settings.preventSleepNotAvailable": "Инструмент для блокировки сна не найден (caffeinate на macOS, systemd-inhibit на Linux).",
 	"settings.autoCleanupTaskHistory": "Чистить старые файлы задач",
-	"settings.autoCleanupTaskHistoryDesc": `Раз в сутки удалять diffs, логи и оставшиеся worktree задач, завершённых больше 14 дней назад, — на неслитой ветке через 60 дней, сама ветка остаётся. Картинки и видео от 15 МБ удаляются через 60 дней, сохранённые ZIP артефактов — через 30. Картинки в чатах ${OWN_AGENT_NAME} удаляются через 30 дней после закрытия задачи, текст остаётся. Открытые задачи не трогаются.`,
+	"settings.autoCleanupTaskHistoryDesc": `Раз в сутки удалять diffs, логи и оставшиеся worktree задач, завершённых больше 14 дней назад, — на неслитой ветке через 60 дней, сама ветка остаётся. Картинки и видео от 15 МБ удаляются через 60 дней, сохранённые ZIP артефактов — через 30. Картинки в чатах ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) удаляются через 30 дней после закрытия задачи, текст остаётся. Открытые задачи не трогаются.`,
 	"settings.logRetention": "История сообщений и уведомлений",
 	"settings.logRetentionDesc": "Сколько dev3 хранит журнал сообщений агентов и журнал уведомлений. Более старые дни удаляются.",
 	"settings.logRetentionOption_one": "{count} день",
@@ -510,14 +510,14 @@ const settings = {
 	"settings.logRetentionSaveFailed": "Не удалось подтвердить изменение срока хранения. Проверьте показанное значение.",
 	"settings.logRetentionChangedElsewhere": "Срок хранения изменился в другом месте. Выберите заново.",
 	"settings.rateLimitTracking": "Отслеживание лимитов агентов",
-	"settings.rateLimitTrackingDesc": `Показывает в шапке живое использование лимитов Claude/Codex, а в чатах ${OWN_AGENT_NAME} лимиты подписки Claude. Данные Claude собираются через statusLine сессии, маршрутизируемый через dev3; ваш собственный statusLine продолжает работать, dev3 лишь дописывает свой сегмент.`,
+	"settings.rateLimitTrackingDesc": `Показывает в шапке живое использование лимитов Claude/Codex, а в чатах ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) лимиты подписки Claude. Данные Claude собираются через statusLine сессии, маршрутизируемый через dev3; ваш собственный statusLine продолжает работать, dev3 лишь дописывает свой сегмент.`,
 	"settings.statusLineShowAccount": "Показывать аккаунт в statusline",
 	"settings.statusLineShowAccountDesc": "Начинать сегмент dev3 в statusline с аккаунта Claude, под которым идёт сессия, например work · 7d 30%. Берётся метка аккаунта, а если её нет — email. Нужен учёт лимитов.",
 	"settings.statusLineHideUsage": "Скрывать сегмент dev3 в statusline",
 	"settings.statusLineHideUsageDesc": "Показывать только ваш собственный statusline Claude, без лимитов и аккаунта, которые дописывает dev3. Использование в шапке продолжает обновляться. Действует для вновь запущенных агентов. Нужен учёт лимитов.",
 	"settings.harnessResponseStyle": "Стиль ответов",
 	"settings.harnessResponseStyleDesc": `Как ${OWN_AGENT_NAME} оформляет ответы: насколько часто использует карточки, метрики и чек-листы вместо простого текста. Действует со следующего ответа; терминальных агентов не затрагивает.`,
-	"settings.dev3AgentSectionDesc": "Агент, встроенный в dev3. Эти настройки действуют в его чатах, какой бы агент ни был выбран по умолчанию.",
+	"settings.dev3AgentSectionDesc": `${OWN_AGENT_LINE.ru}. Эти настройки действуют в его чатах, какой бы агент ни был выбран по умолчанию.`,
 	"settings.harnessResponseStyleMinimal": "Минимальный",
 	"settings.harnessResponseStyleMinimalDesc": "В основном текст. Визуальные блоки — только когда они явно помогают.",
 	"settings.harnessResponseStyleBalanced": "Сбалансированный",
@@ -818,7 +818,7 @@ const settings = {
 	"projectSettings.autoAccountsApiNote": "API-профили Авто не использует никогда.",
 	"projectSettings.autoAccountsExcludedEverywhere": "Выключен в Настройки → Аккаунты",
 	"projectSettings.artifactTemplate": "Артефакты dev3",
-	"projectSettings.artifactTemplateDesc": `Как агенты этого проекта делают HTML-отчёты. Действует для агентов, запущенных или возобновлённых после изменения. Чаты ${OWN_AGENT_NAME} учитывают настройку со следующего сообщения.`,
+	"projectSettings.artifactTemplateDesc": `Как агенты этого проекта делают HTML-отчёты. Действует для агентов, запущенных или возобновлённых после изменения. Чаты ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) учитывают настройку со следующего сообщения.`,
 	"projectSettings.artifactTemplateInherit": "Как в глобальных настройках ({value})",
 	"projectSettings.groupGitWorkflow": "Git-процесс",
 	"projectSettings.groupGitWorkflowDesc": "Отдельный worktree для каждой задачи или работа прямо в папке проекта.",
@@ -928,7 +928,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Аккаунты агентов",
 	"settings.agentAccountsDesc": "Храните несколько логинов на агента и переключайте активный без повторного входа.",
-	"settings.agentAccountsDescWithHarness": `Входы для ${OWN_AGENT_NAME} и несколько логинов на агента с переключением без повторного входа.`,
+	"settings.agentAccountsDescWithHarness": `Входы для ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) и несколько логинов на агента с переключением без повторного входа.`,
 	"settings.accountsDefaultLogin": "Вход по умолчанию ({dir})",
 	"settings.accountsProjectLogin": "Вход проекта ({dir})",
 	"settings.accountsNotSignedIn": "Вход не выполнен",
@@ -1092,9 +1092,9 @@ const settings = {
 		"Смотрите, что агенты пишут друг другу: реальные задачи и сообщения за последние сутки, с доступом к более ранней сохранённой истории. Открывается по ⇧⌘M, внутри выбирается представление — Эксперимент 2, плоский граф карточек, или Эксперимент 1, трёхмерная орбита.",
 	"settings.agentTrafficCaveat":
 		"Пока выключено, от функции не остаётся следа — ни кнопки в шапке, ни горячей клавиши, ни пункта меню, ни команды палитры. Сообщения пишутся на диск в любом случае, поэтому при включении вы увидите уже накопленную историю. Отметка о прочтении хранится в браузере, так что прочитанное на десктопе оставит значок на телефоне зажжённым.",
-	"settings.ownHarness": `${OWN_AGENT_NAME} (бета)`,
+	"settings.ownHarness": `${OWN_AGENT_FULL_NAME.ru} (бета)`,
 	"settings.ownHarnessDesc":
-		`${OWN_AGENT_NAME} — агент, встроенный в dev3: задача запускает его как чат, а не в терминале. Включён по умолчанию. ${OWN_AGENT_NAME} есть в выборе агента, в Настройки → Агенты — раздел ${OWN_AGENT_NAME}, а в Настройки → Аккаунты — аккаунты ${OWN_AGENT_NAME}, где выполняется вход.`,
+		`Задача запускает его как чат, а не в терминале. Включён по умолчанию. ${OWN_AGENT_NAME} появляется в выборе агента, его страница — в Настройки → Агенты, а его аккаунты, где выполняется вход, — в Настройки → Аккаунты.`,
 	"settings.ownHarnessCaveat":
 		`Пока выключено, задачи ${OWN_AGENT_NAME} остаются на диске, но скрыты везде: на доске, в поиске, в dev3 CLI и в уведомлениях. Включите снова, чтобы их увидеть.`,
 	"settings.ownHarnessHiddenCount_one": `{count} задача ${OWN_AGENT_NAME} хранится на диске и скрыта.`,
@@ -1419,7 +1419,7 @@ const settings = {
 	"boardCopy.failed.unsupportedCopy": "Копия доски для {name} не записана: её сделал более новый dev3.",
 	"boardCopy.failed.other": "Копия доски для {name} не записана. dev3 повторит через 30 секунд.",
 	// Settings → Extensions (board-view extensions)
-	"extensions.mcpMoved": `MCP-серверы ${OWN_AGENT_NAME} находятся на его странице в разделе «Агенты».`,
+	"extensions.mcpMoved": `MCP-серверы ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) находятся на его странице в разделе «Агенты».`,
 	"extensions.mcpOpen": "Открыть MCP-серверы",
 	"settings.categoryExtensions": "Расширения",
 	"settings.categoryExtensionsDesc": "Встроенные виды доски и расширения, которые добавляют виды, команды палитры, отрисовку разговоров и инструменты для агентов.",
@@ -1539,8 +1539,8 @@ const settings = {
 	"extensions.consent.commands_few": "Добавляет {count} команды в палитру команд",
 	"extensions.consent.commands_many": "Добавляет {count} команд в палитру команд",
 	"extensions.consent.commands_other": "Добавляет {count} команды в палитру команд",
-	"extensions.consent.harness": `Читает чаты ${OWN_AGENT_NAME} и рисует их части: ответы, вызовы инструментов, боковые панели`,
-	"extensions.consent.agent": `Добавляет агентскую часть: она работает в каждом ходе ${OWN_AGENT_NAME}, кроме ходов по чужому коду`,
+	"extensions.consent.harness": `Читает чаты ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) и рисует их части: ответы, вызовы инструментов, боковые панели`,
+	"extensions.consent.agent": `Добавляет агентскую часть: она работает в каждом ходе ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}), кроме ходов по чужому коду`,
 	"extensions.consent.agentTitle": "Его агентская часть также сможет:",
 	"extensions.consent.agentOnlyTitle": "Его агентская часть сможет:",
 	"extensions.consent.agentRuns": "Работать внутри процесса dev3, без песочницы",

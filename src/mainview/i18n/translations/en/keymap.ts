@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
 
 const keymap = {
 	// Keyboard shortcuts reference overlay (KeyboardShortcutsModal)
@@ -56,7 +56,7 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Toggle terminal immersive fullscreen (task terminal only)",
 	"keymap.shortcut.artifactSearch": "Find in the focused HTML artifact",
 	"keymap.shortcut.filePreviewSearch": "Find in the open file preview",
-	"keymap.shortcut.harnessChatSearch": `Search the whole ${OWN_AGENT_NAME} chat you are in`,
+	"keymap.shortcut.harnessChatSearch": `Search the whole open chat with ${OWN_AGENT_FULL_NAME.en}`,
 	"keymap.shortcut.harnessPreviousOwnMessage": `Go to your previous message in a ${OWN_AGENT_NAME} chat`,
 	"keymap.shortcut.harnessNextOwnMessage": `Go to your next message in a ${OWN_AGENT_NAME} chat`,
 	"keymap.shortcut.harnessEditLast": `Edit your last message, or take back the last one you queued (${OWN_AGENT_NAME} chat, empty message box)`,

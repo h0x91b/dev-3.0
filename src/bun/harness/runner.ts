@@ -14,7 +14,7 @@ import { createLogger } from "../logger";
 import { noteOutputFile } from "../leftover-sweep";
 import { logSessionOpened, logWorkerStall, workerHealthLog } from "./worker-health-log";
 import { HarnessWorkerPool, MAX_HARNESS_WORKERS, MAX_STARTING_WORKERS } from "./worker-pool";
-import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
 const log = createLogger("harness");
 const logCatalogError = (reason: string) => log.warn("Could not read the ChatGPT model list; using the cached or bundled one", { reason });
@@ -86,7 +86,7 @@ export function harnessRuntimePaths(): HarnessRuntimePaths | null {
 /** A live worker for `account`, spawned when none will do. Throws while the harness is unavailable. */
 export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWorker {
 	if (!isOwnHarnessEnabled()) {
-		throw new HarnessUnavailableError("disabled", `${OWN_AGENT_NAME} is off (Settings → Advanced Experience)`);
+		throw new HarnessUnavailableError("disabled", `${OWN_AGENT_OFF} (Settings → Advanced Experience)`);
 	}
 	if (!paths) throw new HarnessUnavailableError("not-configured", "The harness runtime paths were never configured");
 	const kind = { accountId: account.id, extensionSet: account.extensionSet ?? "", config: accountConfig(account) };
@@ -123,7 +123,7 @@ function spawnWorker(account: HarnessAccount): HarnessAccountWorker {
  */
 export function harnessSignInWorker(account: HarnessAccount): HarnessAccountWorker {
 	if (!isOwnHarnessEnabled()) {
-		throw new HarnessUnavailableError("disabled", `${OWN_AGENT_NAME} is off (Settings → Advanced Experience)`);
+		throw new HarnessUnavailableError("disabled", `${OWN_AGENT_OFF} (Settings → Advanced Experience)`);
 	}
 	if (!paths) throw new HarnessUnavailableError("not-configured", "The harness runtime paths were never configured");
 	if (!existsSync(paths.chunkPath) || !existsSync(paths.workerPath)) {

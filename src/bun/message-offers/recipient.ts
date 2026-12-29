@@ -17,7 +17,7 @@ import { chatContextChange } from "../harness/offer-context";
 import { harnessOfferTarget } from "../rpc-handlers/harness-conversation";
 import type { OfferTarget, TerminalOfferContext } from "./store";
 import { canTypeIntoTerminals, mainTerminalAgent } from "./terminal";
-import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { OWN_AGENT_NAME, OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
 export interface OfferCheck {
 	verdict: { kind: "ready" } | { kind: "changed"; reason: OfferChangeReason } | { kind: "blocked"; reason: OfferBlockReason };
@@ -53,7 +53,7 @@ export async function bindTarget(projectId: string, task: Task, handle: string |
 	if (chatId && !hasChat(task, chatId)) throw new Error("That dev3 conversation is not on this task");
 	const conversationId = chatId ? harnessConversationKey(task.id, chatId) : handle === undefined ? mainConversation(task) : null;
 	if (conversationId) {
-		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off, so that task takes no messages`);
+		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_OFF}, so that task takes no messages`);
 		const { context } = await harnessOfferTarget({ projectId, taskId: conversationId });
 		return { ...common, kind: "chat", conversationId, context };
 	}

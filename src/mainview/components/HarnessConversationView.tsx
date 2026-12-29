@@ -1823,6 +1823,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
+							<p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyWho")}</p>
 							{composer.choice && <p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyBody", { model })}</p>}
 							{/* The first message is the likeliest to be refused before it runs: its reason shows here too (review 2595 W2). */}
 							{shownEnd && <div className="mt-3"><TurnEndLine end={shownEnd} /></div>}

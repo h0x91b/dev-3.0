@@ -120,7 +120,7 @@ dev3 dev-server restart --wait --env DEV3_QA_SCOPE=seeded --env DEV3_QA_AGENTS_D
 
 `claude` now runs your script with the scope's HOME; every other agent stays refused. A file with any
 other name works as a custom agent's base command. The folder must not be on PATH, and a link out of
-it is refused. For the built-in dev3 Agent, add an account in the scope that points at a local fake
+it is refused. For Bobr, dev3's built-in agent, add an account in the scope that points at a local fake
 server.
 
 `--env HOME=...` is refused by `dev3 dev-server` for every project, because the wrapper itself needs

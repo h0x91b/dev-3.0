@@ -5,7 +5,7 @@
  */
 import type { ExtensionFactory, PiModule } from "./turn";
 import { SKILL_LOAD_TOOL } from "./skill-lifecycle";
-import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 
 /**
  * In place of pi's "Use read to examine files instead of cat or sed", which GPT followed with one file per call: each
@@ -25,7 +25,7 @@ export function basePromptExtension(engine: Pick<PiModule, "createEditToolDefini
 		pi.on("before_agent_start", (event) => {
 			const { sections, toolGuidelines, selectedTools = [], skills = [] } = event.systemPromptOptions;
 			sections.tools = "They are described in the request's own tool list.";
-			sections.docs = `${OWN_AGENT_NAME} runs on the pi engine. Only when the user asks about pi itself (its SDK, extensions, themes, models), read ${engine.getReadmePath()} and the docs/ and examples/ beside it.`;
+			sections.docs = `You are ${OWN_AGENT_FULL_NAME.en}. Only when asked about pi, your engine (SDK, extensions, themes, models), read ${engine.getReadmePath()} and the docs/ and examples/ beside it.`;
 			for (const [name, rules] of Object.entries(toolGuidelines)) toolGuidelines[name] = rules.filter((rule) => !repeated.has(rule));
 			if (toolGuidelines.bash) toolGuidelines.bash = toolGuidelines.bash.map((rule) => (rule === PI_ENV_RULE ? "PI_* environment variables name the current model and session." : rule));
 			if (selectedTools.includes("read")) toolGuidelines.read = [TOGETHER_RULE + (selectedTools.includes("bash") ? SHELL_READS : ""), ...(toolGuidelines.read ?? []).filter((rule) => rule !== PI_READ_RULE)];

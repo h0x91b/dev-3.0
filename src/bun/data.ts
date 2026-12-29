@@ -33,7 +33,7 @@ import { coordinatorDev3Config } from "../shared/coordinator-launch";
 import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
 import { loadSettingsSync } from "./settings";
 import { traceBlocking } from "./stall-breadcrumbs";
-import { OWN_AGENT_NAME } from "../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_OFF } from "../shared/own-agent-name";
 
 const log = createLogger("data");
 
@@ -1728,7 +1728,7 @@ export async function moveTaskToProject(
 	);
 }
 
-const OWN_HARNESS_OFF_ERROR = `${OWN_AGENT_NAME} tasks are off. Turn on Settings → Advanced Experience → ${OWN_AGENT_NAME} (beta) first.`;
+const OWN_HARNESS_OFF_ERROR = `${OWN_AGENT_OFF}. Turn it on in Settings → Advanced Experience first.`;
 
 /**
  * Apply `updates` to `tasks[idx]` in place. `changed` tells the caller whether the
@@ -1771,7 +1771,7 @@ function applyTaskUpdate(
 	// The other way is refused once the task has a workspace (its tmux session would be orphaned) or while the
 	// setting is off (the card would vanish).
 	if (!isDev3Variant(currentTask) && updates.agentId === DEV3_AGENT_ID) {
-		if (!isUnstartedTask(currentTask)) throw new Error(`Task ${currentTask.seq} already ran in a terminal; it cannot move to dev3's own harness`);
+		if (!isUnstartedTask(currentTask)) throw new Error(`Task ${currentTask.seq} already ran in a terminal; it cannot move to ${OWN_AGENT_FULL_NAME.en}`);
 		if (!isOwnHarnessEnabled()) throw new Error(OWN_HARNESS_OFF_ERROR);
 	}
 	// Authoritative guard check (runs inside the file lock).

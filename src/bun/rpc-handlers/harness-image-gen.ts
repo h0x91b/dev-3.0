@@ -10,7 +10,7 @@ import type { HarnessImageGenHost } from "../harness/image-gen-tool";
 import { harnessAccountWorker } from "../harness/runner";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { DEV3_HOME } from "../paths";
-import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
 /** A sign-in that will not renew in this time fails the call before anything is sent. */
 const RENEW_TIMEOUT_MS = 30_000;
@@ -55,7 +55,7 @@ export const harnessImageGenHandlers = {
 		return isOwnHarnessEnabled() ? imageGenService().view() : null;
 	},
 	async setHarnessImageGen(params: { enabled: boolean; accountId: string | null }): Promise<HarnessImageGenView> {
-		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off`);
+		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_OFF}`);
 		// Only a literal true turns it on.
 		return imageGenService().change({ enabled: params.enabled === true, accountId: typeof params.accountId === "string" ? params.accountId : null });
 	},

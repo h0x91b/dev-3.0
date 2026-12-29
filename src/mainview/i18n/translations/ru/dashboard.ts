@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_NAME, OWN_AGENT_WHAT } from "../../../../shared/own-agent-name";
 
 const dashboard = {
 	// Dashboard
@@ -13,8 +13,8 @@ const dashboard = {
 	"dashboard.firstRun.sandboxHint": "dev-3.0 создаст свой маленький одноразовый репозиторий — ваши проекты не затрагиваются.",
 	"dashboard.firstRun.sandboxFailed": "Не удалось создать репозиторий-песочницу. ({error})",
 	"dashboard.firstRun.connectAgentAction": "Сначала подключите агента",
-	"dashboard.firstRun.noAgentInstalled": `На этой машине не найден ни один CLI-агент. Войдите в ${OWN_AGENT_NAME}, встроенного агента dev-3.0, или установите CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode или GitHub Copilot.`,
-	"dashboard.firstRun.noAgentSignedIn": `CLI-агент установлен, но вход не выполнен. Запустите его один раз в терминале и войдите или войдите в ${OWN_AGENT_NAME}, встроенного агента dev-3.0.`,
+	"dashboard.firstRun.noAgentInstalled": `На этой машине не найден ни один CLI-агент. Войдите в ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) или установите CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode или GitHub Copilot.`,
+	"dashboard.firstRun.noAgentSignedIn": `CLI-агент установлен, но вход не выполнен. Запустите его один раз в терминале и войдите или войдите в ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}).`,
 	// The first start: three steps instead of an empty dashboard.
 	"firstStart.title": "Поручите дело своему ИИ",
 	"firstStart.body": "Он работает с файлами в папке на вашем компьютере. Результат появится здесь.",
@@ -576,7 +576,7 @@ const dashboard = {
 	"usage.app": "Само приложение",
 	"usage.appWithEngine": `Приложение и движок ${OWN_AGENT_NAME}`,
 	"usage.engine": `Движок ${OWN_AGENT_NAME}`,
-	"usage.engineHint": `Ведёт чаты ${OWN_AGENT_NAME} внутри приложения. Нагрузка их команд записана на задачи.`,
+	"usage.engineHint": `Ведёт чаты ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) внутри приложения. Нагрузка их команд записана на задачи.`,
 	"usage.moreTasks_one": "ещё {count} задача",
 	"usage.moreTasks_few": "ещё {count} задачи",
 	"usage.moreTasks_many": "ещё {count} задач",

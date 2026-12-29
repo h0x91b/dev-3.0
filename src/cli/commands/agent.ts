@@ -1,4 +1,5 @@
 import type { AgentConfiguration, CodingAgent } from "../../shared/types";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { formatTaskRef } from "../../shared/task-refs";
 import type { SpawnAgentResult } from "../../shared/conversation-handoff-model";
 import type { CliResumeOutcome, ResumePaneReport } from "../../shared/agent-resume";
@@ -24,6 +25,7 @@ import { sendRequest } from "../socket-client";
 import { readStdin } from "../stdin";
 import { singleTextInput } from "../text-input";
 import { exitOnSenderError, readSenderFlag } from "./sender";
+import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 
 export async function handleAgent(subcommand: string | undefined, args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	if (subcommand === "list") {
@@ -35,7 +37,7 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
 			process.stdout.write(`${JSON.stringify(agents, null, 2)}\n`);
 		} else {
 			for (const agent of agents) {
-				process.stdout.write(`${agent.id}  ${agent.name}\n`);
+				process.stdout.write(`${agent.id}  ${isDev3Variant({ agentId: agent.id }) ? OWN_AGENT_FULL_NAME.en : agent.name}\n`);
 				for (const config of agent.configurations) process.stdout.write(`  ${config.id}  ${config.name}\n`);
 			}
 		}

@@ -7,6 +7,7 @@ import { harnessComposerAccounts } from "./harness/accounts";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 import { createLogger } from "./logger";
 import { loadSettings } from "./settings";
+import { OWN_AGENT_FULL_NAME } from "../shared/own-agent-name";
 
 const log = createLogger("dev3-suggestion");
 
@@ -35,14 +36,14 @@ async function noAccountRuns(model: HarnessModelRef, accounts: Accounts): Promis
 export async function dev3LaunchSuggestion(configId: string | null | undefined, target: SuggestionTarget = {}): Promise<LaunchVariant> {
 	if (!isOwnHarnessEnabled()) throw new Error(DEV3_LAUNCH_OFF_ERROR);
 	if (target.status && !isDev3Variant(target) && !isUnstartedTask({ status: target.status, worktreePath: target.worktreePath ?? null })) {
-		throw new Error(`Task ${target.seq} already ran in a terminal, so it cannot start on ${DEV3_AGENT.name}. Pick another agent.`);
+		throw new Error(`Task ${target.seq} already ran in a terminal, so it cannot start on ${OWN_AGENT_FULL_NAME.en}. Pick another agent.`);
 	}
 	const named = configId ? parseDev3ConfigId(configId) : null;
 	if (configId && !named) throw new Error(`Unknown config "${configId}" for agent "${DEV3_AGENT.id}" — see dev3 agent list.`);
 	const signedIn = readAccounts()?.filter((account) => account.signedIn);
-	if (signedIn && !signedIn.length) throw new Error(`${DEV3_AGENT.name} is not signed in. Add an account in Settings → Accounts → ${DEV3_AGENT.name}, or pick another agent.`);
+	if (signedIn && !signedIn.length) throw new Error(`${OWN_AGENT_FULL_NAME.en}, is not signed in. Add an account in Settings → Accounts, or pick another agent.`);
 	if (named?.model && signedIn && await noAccountRuns(named.model, signedIn)) {
-		throw new Error(`No ${DEV3_AGENT.name} account offers the model "${named.model.provider}/${named.model.id}".`);
+		throw new Error(`No account of ${OWN_AGENT_FULL_NAME.en}, offers the model "${named.model.provider}/${named.model.id}".`);
 	}
 	const start = dev3Start(await loadSettings(), { coordinator: isCoordinatorTask(target), foreignCode: target.foreignCode });
 	return { agentId: DEV3_AGENT.id, configId: configId ?? storedDev3Config(target) ?? start.configId };

@@ -1,4 +1,5 @@
 import type { Task } from "../../../shared/types";
+import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
 import type { TaskQueryContext } from "../taskSearch";
 import { parseTaskQuery, matchesTaskQuery, facetToken, pruneStaleFacetTokens } from "../taskSearch";
 
@@ -107,6 +108,12 @@ describe("matchesTaskQuery — facets", () => {
 		expect(matchesTaskQuery(makeTask(), "is:hibernated", ctx({ isHibernated: false }))).toBe(false);
 		expect(matchesTaskQuery(makeTask(), "is:hibernated", ctx({ isHidden: true }))).toBe(false);
 		expect(matchesTaskQuery(makeTask(), "is:hidden", ctx({ isHibernated: true }))).toBe(false);
+	});
+
+	it("still finds dev3's own agent by a filter written with its former name", () => {
+		const matches = (query: string, agentName: string) => matchesTaskQuery(makeTask(), query, ctx({ agentName }));
+		expect(matches('agent:"dev3 Agent"', OWN_AGENT_NAME)).toBe(true);
+		expect(matches('agent:"dev3 Agent"', "Codex")).toBe(false);
 	});
 
 	it("ANDs across facets", () => {

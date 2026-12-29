@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import type { TFunction } from "../../i18n";
+import { withFormerAgentNames } from "../../../shared/own-agent-name";
 import type { ShortcutOverride, ShortcutOverrides, ShortcutSlot } from "../../../shared/types";
 import {
 	appShortcutsForMode,
@@ -67,7 +68,7 @@ export default function KeyboardSettingsSection({
 		// you remember the keys and not the wording.
 		const visible = appShortcutsForMode(remote).filter((spec) => {
 			if (!normalized) return true;
-			const haystack = `${t(spec.descKey)} ${shortcutKeysForMode(spec, isMac(), remote)}`;
+			const haystack = `${withFormerAgentNames(t(spec.descKey))} ${shortcutKeysForMode(spec, isMac(), remote)}`;
 			return haystack.toLocaleLowerCase().includes(normalized);
 		});
 		return SHORTCUT_CATEGORY_ORDER.map((category) => ({

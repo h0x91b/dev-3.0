@@ -41,7 +41,7 @@ vi.mock("../../rpc", () => ({
 }));
 
 import { api } from "../../rpc";
-import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
+import { OWN_AGENT_NAME, OWN_AGENT_WHAT } from "../../../shared/own-agent-name";
 const mockedApi = vi.mocked(api, true);
 
 // ---- Fixtures ----
@@ -424,7 +424,7 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 		});
 		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
 		await selectOption(user, getHarnessButtons()[0], "Claude");
-		await selectOption(user, getHarnessButtons()[0], OWN_AGENT_NAME);
+		await selectOption(user, getHarnessButtons()[0], `${OWN_AGENT_NAME} ${OWN_AGENT_WHAT.en}`);
 		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
 	});
 });

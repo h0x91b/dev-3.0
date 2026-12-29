@@ -54,7 +54,7 @@ import { listNativeTaskAgents, writeNativeAgentAttribution } from "../../native-
 import { prepareOpenCodeLaunch, startOpenCodePrompt, stopOpenCodeServer, writeOpenCodeLaunchScript } from "../../opencode-server";
 import { commandWithoutProfile } from "../../../shared/user-profile";
 import { beginTaskLaunch, isCurrentTaskLaunch } from "../../task-launch-generation";
-import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME } from "../../../shared/own-agent-name";
 
 const MAIN_AGENT_PANE_CAPTURE_ATTEMPTS = 10;
 
@@ -509,7 +509,7 @@ async function rollbackOpenCodeLaunch(
 	return errors;
 }
 
-export const HARNESS_TASK_HAS_NO_TERMINAL_ERROR = `A ${OWN_AGENT_NAME} task runs as a chat and has no terminal session`;
+export const HARNESS_TASK_HAS_NO_TERMINAL_ERROR = `A task of ${OWN_AGENT_FULL_NAME.en}, runs as a chat and has no terminal session`;
 
 type LaunchTaskPtyArgs = Parameters<typeof launchTaskPtyOnce> extends [unknown, ...infer Rest] ? Rest : never;
 

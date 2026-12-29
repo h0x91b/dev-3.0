@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
 
 const common = {
 	"secret.title": "Run once with a secret",
@@ -110,7 +110,7 @@ const common = {
 	"agentLaunch.initialPrompt": "Initial instructions",
 	"agentLaunch.spawnHandoff": "The new agent will also receive this task's latest conversation.",
 	"agentLaunch.spawnWindow": "Opens in a separate tab: {name}",
-	"agentLaunch.spawnJoinsDev3": `Opens in a terminal tab beside ${OWN_AGENT_NAME}, which stays primary.`,
+	"agentLaunch.spawnJoinsDev3": `Opens in a terminal tab beside ${OWN_AGENT_FULL_NAME.en}, which stays primary.`,
 	"agentLaunch.title": "Agent wants to start this task",
 	"agentLaunch.titleJob": "Start this job?",
 	"agentLaunch.jobHint": "Here you can choose the model and how hard it thinks.",
@@ -216,8 +216,8 @@ const common = {
 	// Quit dialog
 	"quit.title": "Quit while agents work?",
 	"quit.titleStarts": "Quit while a task starts?",
-	"quit.chats_one": `{count} ${OWN_AGENT_NAME} chat is working. It goes on when you open dev3 again.`,
-	"quit.chats_other": `{count} ${OWN_AGENT_NAME} chats are working. They go on when you open dev3 again.`,
+	"quit.chats_one": `{count} chat with ${OWN_AGENT_FULL_NAME.en}, is working. It goes on when you open dev3 again.`,
+	"quit.chats_other": `{count} chats with ${OWN_AGENT_FULL_NAME.en}, are working. They go on when you open dev3 again.`,
 	"quit.subagents_one": "{count} subagent",
 	"quit.subagents_other": "{count} subagents",
 	"quit.commands_one": "{count} background command",

@@ -189,7 +189,7 @@ export interface CommandWhere {
 	readonly projectId: string | null;
 	readonly taskId: string | null;
 	readonly locale: Locale;
-	/** The open task runs dev3 Agent, so it shows a conversation. */
+	/** The open task runs Bobr, dev3's built-in agent, so it shows a conversation. */
 	readonly harnessTask: boolean;
 }
 
@@ -276,7 +276,7 @@ export interface ConversationPanel {
 	/** 1-40 characters per locale. The palette offers "Open <title>". */
 	title: Title;
 	order?: number;
-	/** Offered only when this returns exactly `true`; without it, on every dev3 Agent task. */
+	/** Offered only when this returns exactly `true`; without it, on every Bobr task. */
 	when?(scope: ConversationScope): boolean;
 	component: Component<ConversationPanelProps>;
 }
