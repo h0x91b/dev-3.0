@@ -3705,7 +3705,7 @@ export class HarnessConversations {
 		entry.previews?.accepted(call.toolCallId);
 		const after = readLedger(dir);
 		const left = leftToAnswer(after, runId, pending).filter((id) => !call.rest?.includes(id));
-		const only = (entry.replied ?? this.discussionsOnly(dir, after, runId, shown)) && [...entry.steers.values()].every((steer) => steer.delivered);
+		const only = (entry.replied ?? this.discussionsOnly(dir, after, runId, shown)) && [...entry.steers.values()].every((steer) => steer.delivered || steer.recalled);
 		// An answer owed in any topic keeps the run: another reply of the same batch may have just named it.
 		const done = only && left.length === 0 && !call.moreWork && !heldAnswers(after).length;
 		const more = left.length ? ` Still to answer: ${left.join(", ")}.` : done ? "" : " Go on with the rest of your work, if any is left.";
