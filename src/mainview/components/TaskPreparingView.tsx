@@ -6,6 +6,8 @@ import { getPreparingStageProgress } from "../../shared/types";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { useT } from "../i18n";
+import { formatClock } from "../harness/turn-figures";
+import { useSharedClockValue } from "../hooks/useNow";
 
 /** How often the running setup script's output is read again. */
 export const SETUP_OUTPUT_POLL_MS = 2000;
@@ -26,6 +28,13 @@ export function preparingLabels(task: Task, t: ReturnType<typeof useT>): { title
 	const tries = task.pendingStart?.tries ?? 1;
 	if (tries < 2) return { title: t("task.preparing"), stage };
 	return { title: t("task.startingAgain"), stage: t("task.startingAgainStage", { stage, n: String(tries), total: String(MAX_START_TRIES) }) };
+}
+
+/** How long the current step has run, so a slow one is seen to be going on. */
+export function PreparingStepTime({ since }: { since: string }) {
+	const startedAt = Date.parse(since);
+	const elapsed = useSharedClockValue(1_000, (now) => (Number.isFinite(startedAt) ? formatClock(now - startedAt) : ""));
+	return <span className="shrink-0 text-xs font-normal tabular-nums text-fg-3">{elapsed}</span>;
 }
 
 interface TaskPreparingViewProps {
@@ -76,7 +85,10 @@ function TaskPreparingView({ task, project, onCancelled }: TaskPreparingViewProp
 					<div className="w-4 h-4 border-2 border-fg-muted/30 border-t-accent rounded-full animate-spin" />
 					<span>{title}</span>
 				</div>
-				<div className="text-fg-2 text-sm">{stageLabel}</div>
+				<div className="flex items-baseline justify-between gap-3 text-fg-2 text-sm">
+					<span>{stageLabel}</span>
+					{task.preparingStartedAt && <PreparingStepTime since={task.preparingStartedAt} />}
+				</div>
 				<div
 					className="h-1.5 w-full overflow-hidden rounded-full bg-fg/10"
 					role="progressbar"

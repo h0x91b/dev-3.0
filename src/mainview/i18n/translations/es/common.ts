@@ -824,8 +824,11 @@ const common = {
 	"folderPicker.outsideRoot": "Esa ruta está fuera del proyecto — este campo solo acepta rutas dentro de él.",
 
 	// Stuck preparation popover (clone hangs on Fetching origin — macOS FDA)
-	"stuckPrep.popoverTitle": "¿Atascado en Fetching origin?",
-	"stuckPrep.popoverBody": "En macOS esto casi siempre es un problema de Acceso completo al disco — git y tmux pierden silenciosamente el acceso a .git. Concede Acceso completo al disco a dev-3.0 y la clonación se reanudará.",
+	"stuckPrep.popoverTitle": "«{stage}» está tardando",
+	"stuckPrep.popoverBody": "Puede deberse a un repositorio grande o a un equipo ocupado. Es posible que git siga trabajando, así que puedes seguir esperando.",
+	"stuckPrep.popoverAccessHint": "Si no termina nunca, puede que macOS esté bloqueando git: comprueba que dev-3.0 tiene Acceso completo al disco.",
+	"stuckPrep.popoverBodyAccessGranted": "Lo más probable es que el repositorio sea grande o el equipo esté ocupado: dev-3.0 ya tiene Acceso completo al disco. Es posible que git siga trabajando, así que puedes seguir esperando.",
+	"stuckPrep.popoverKeepWaiting": "Seguir esperando",
 	"stuckPrep.popoverCancel": "Cancelar tarea",
 	"stuckPrep.popoverOpenSettings": "Abrir Acceso completo al disco",
 

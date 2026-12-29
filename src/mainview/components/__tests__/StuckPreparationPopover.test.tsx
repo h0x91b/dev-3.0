@@ -1,18 +1,19 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import StuckPreparationPopover, { pickStuckTask } from "../StuckPreparationPopover";
+import StuckPreparationPopover from "../StuckPreparationPopover";
 import { I18nProvider } from "../../i18n";
 import type { Task } from "../../../shared/types";
-import { STUCK_PREPARATION_FETCH_THRESHOLD_MS } from "../../../shared/types";
+import { STUCK_PREPARATION_THRESHOLD_MS } from "../../../shared/types";
 
 vi.mock("../../rpc", () => ({
 	api: {
 		request: {
 			openSystemSettings: vi.fn().mockResolvedValue({ ok: true }),
 			cancelTaskPreparation: vi.fn().mockResolvedValue({}),
-			// Default 60_000 mirrors STUCK_PREPARATION_FETCH_THRESHOLD_MS — kept
+			// Default 60_000 mirrors STUCK_PREPARATION_THRESHOLD_MS — kept
 			// inline because vi.mock hoists and cannot reference imports.
 			getStuckPreparationThresholdMs: vi.fn().mockResolvedValue({ ms: 60_000 }),
+			hasFullDiskAccess: vi.fn().mockResolvedValue({ granted: false }),
 			resolveTaskPrRef: vi.fn().mockResolvedValue(null),
 		},
 	},
@@ -58,10 +59,10 @@ function makeAnchor(taskId: string) {
 	return el;
 }
 
-function renderPopover(tasks: Task[], forcePlatformMac = true) {
+function renderPopover(tasks: Task[]) {
 	return render(
 		<I18nProvider>
-			<StuckPreparationPopover tasks={tasks} forcePlatformMac={forcePlatformMac} />
+			<StuckPreparationPopover tasks={tasks} forcePlatformMac />
 		</I18nProvider>,
 	);
 }
@@ -73,20 +74,10 @@ beforeEach(() => {
 	mockedApi.request.getStuckPreparationThresholdMs.mockClear();
 });
 
-describe("pickStuckTask", () => {
-	const now = Date.parse("2026-05-18T12:00:00Z");
-	const stuckStart = new Date(now - STUCK_PREPARATION_FETCH_THRESHOLD_MS - 30_000).toISOString();
-
-	it("returns the task when stuck past threshold", () => {
-		const task = makeTask({ preparing: true, preparingStage: "fetching-origin", preparingStartedAt: stuckStart });
-		expect(pickStuckTask([task], now, new Set())?.id).toBe(task.id);
-	});
-});
-
 describe("StuckPreparationPopover", () => {
 	it("calls cancelTaskPreparation when the Cancel button is clicked", async () => {
 		makeAnchor("task-aaaaaaaa");
-		const task = makeTask({ preparing: true, preparingStage: "fetching-origin", preparingStartedAt: isoAgoMs(STUCK_PREPARATION_FETCH_THRESHOLD_MS + 30_000) });
+		const task = makeTask({ preparing: true, preparingStage: "fetching-origin", preparingStartedAt: isoAgoMs(STUCK_PREPARATION_THRESHOLD_MS + 30_000) });
 		const user = userEvent.setup();
 		renderPopover([task]);
 		const btn = await screen.findByTestId("stuck-prep-popover-cancel");
@@ -98,5 +89,50 @@ describe("StuckPreparationPopover", () => {
 		await waitFor(() => {
 			expect(document.querySelector("[data-stuck-preparation-popover]")).toBeNull();
 		});
+	});
+
+	it.each([
+		["the X", (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByTestId("stuck-prep-popover-close"))],
+		["Escape", (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}")],
+		["Keep waiting", (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByTestId("stuck-prep-popover-keep-waiting"))],
+	])("%s closes it for this preparation only, and leaves the preparation alone", async (_name, close) => {
+		makeAnchor("task-aaaaaaaa");
+		makeAnchor("task-bbbbbbbb");
+		const slow = (id: string, runId: string, over: Partial<Task> = {}) => makeTask({
+			id, title: `${id} ${runId}`, preparing: true, preparingStage: "fetching-origin",
+			preparingStartedAt: isoAgoMs(STUCK_PREPARATION_THRESHOLD_MS + 30_000),
+			runtimeState: { runtime: "preparing", runId, updatedAt: 0 }, ...over,
+		});
+		const user = userEvent.setup();
+		const view = (tasks: Task[]) => <I18nProvider><StuckPreparationPopover tasks={tasks} forcePlatformMac /></I18nProvider>;
+		const { rerender } = render(view([slow("task-aaaaaaaa", "run-1")]));
+		await screen.findByRole("dialog");
+		await close(user);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(mockedApi.request.cancelTaskPreparation).not.toHaveBeenCalled();
+
+		// The next git step of the same attempt stays quiet; another task does not.
+		const later = slow("task-aaaaaaaa", "run-1", { preparingStage: "creating-worktree" });
+		rerender(view([later, slow("task-bbbbbbbb", "run-9")]));
+		expect((await screen.findByRole("dialog")).textContent).toContain("task-bbbbbbbb");
+		await close(user);
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		rerender(view([slow("task-aaaaaaaa", "run-2")]));
+		expect((await screen.findByRole("dialog")).textContent).toContain("run-2");
+	});
+
+	it("leaves Escape to the field the user is typing in", async () => {
+		makeAnchor("task-aaaaaaaa");
+		const user = userEvent.setup();
+		renderPopover([makeTask({ preparing: true, preparingStage: "fetching-origin", preparingStartedAt: isoAgoMs(STUCK_PREPARATION_THRESHOLD_MS + 30_000) })]);
+		await screen.findByRole("dialog");
+		const field = document.body.appendChild(document.createElement("textarea"));
+		const pressed = vi.fn();
+		field.addEventListener("keydown", pressed);
+		field.focus();
+		await user.keyboard("{Escape}");
+		expect(pressed).toHaveBeenCalledOnce();
+		expect(screen.getByRole("dialog")).toBeTruthy();
 	});
 });

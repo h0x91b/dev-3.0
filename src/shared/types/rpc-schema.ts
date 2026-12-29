@@ -2739,13 +2739,18 @@ export type AppRPCSchema = {
 			};
 			/**
 			 * Resolved threshold (ms) for the stuck-preparation popover.
-			 * Defaults to {@link STUCK_PREPARATION_FETCH_THRESHOLD_MS} and can be
+			 * Defaults to {@link STUCK_PREPARATION_THRESHOLD_MS} and can be
 			 * overridden by setting `DEV3_STUCK_PREP_THRESHOLD_SEC` when launching
 			 * the app. Read once by the renderer on startup.
 			 */
 			getStuckPreparationThresholdMs: {
 				params: void;
 				response: { ms: number };
+			};
+			/** Whether macOS lets this dev3 process read protected files. False also when it cannot tell. */
+			hasFullDiskAccess: {
+				params: void;
+				response: { granted: boolean };
 			};
 			getAvailableApps: {
 				params: void;
