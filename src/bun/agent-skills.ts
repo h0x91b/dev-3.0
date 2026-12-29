@@ -899,8 +899,30 @@ that one call. A throw in other handlers, \`turn_start\` for example, is swallow
 
 **Imports**: node builtins, \`@earendil-works/pi-*\`, \`typebox\` and \`@sinclair/typebox\`. Bundle anything else into the file.
 
+**Keys.** An API key from the user's shell is not in your \`process.env\`: dev3 removes every variable that looks like a credential
+(\`*_API_KEY\`, \`*_TOKEN\`, \`*_SECRET\`, \`AWS_*\`, \`ANTHROPIC_*\` and alike) from agent parts. A script you run yourself still has it, so it works there
+and fails once installed. Read the key from a file of your own in the home folder, and refuse one that others can read (on Windows the mode says nothing).
+When it is missing, throw an error with the command for the user to run, in a code fence. Never print the key or put it into an error.
+
+\`\`\`js
+const file = join(homedir(), ".example_api_key");
+// The user runs: (umask 077; printenv EXAMPLE_API_KEY > ~/.example_api_key) && chmod 600 ~/.example_api_key
+if (process.platform !== "win32" && statSync(file).mode & 0o077) throw new Error("Run: chmod 600 ~/.example_api_key");
+const key = readFileSync(file, "utf8").trim();
+\`\`\`
+
+**Files, pictures and sound.** Save under \`ctx.cwd\` with \`{ flag: "wx" }\`, which never overwrites, and name the path in the result. A tool cannot
+show media itself: put this fence into the result's text and tell the agent to copy it into its reply, where dev3 draws a picture or a player.
+
+\`\`\`\`
+\`\`\`dev3
+<media src="generated/door.mp3" alt="A door creaks" />
+\`\`\`
+\`\`\`\`
+
 **Checking it.** \`dev3 extension dev\` does not run \`agent.js\`. Call the default export from a small script with a fake \`pi\` that
-records what it registers, and run \`execute\` there. Then the user installs it and asks a dev3 Agent task to use the tool.
+records what it registers, and run \`execute\` there, with \`bun\`: dev3 runs the part on Bun, not Node. Unset your keys for one run, as dev3 does.
+Then the user installs it and asks a dev3 Agent task to use the tool.
 
 ## 4. Run it: \`dev3 extension dev\`
 

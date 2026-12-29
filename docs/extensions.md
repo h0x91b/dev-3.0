@@ -313,6 +313,12 @@ export default function (pi) {
   conversation. `ctx.ui` does not: `confirm` answers no and a notice is never shown. A tool named `bash` is ignored, one named
   `read` replaces dev3's, and two extensions with the same tool name fail the turn. Top-level variables start again every turn.
   A subagent's turn loads the part too.
+- **Keys.** dev3 removes every variable that looks like a credential (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `AWS_*`, `ANTHROPIC_*` and
+  alike) from the part's `process.env`; only the commands the agent runs get them. A script you run yourself still has them, so test once
+  without. Read a key from a file of your own in the home folder with mode 600, and never print it.
+- **Files and media.** Save under `ctx.cwd`, the task's worktree, and do not overwrite. A tool cannot show media itself: return a `dev3` fence
+  with `<media src="generated/door.mp3" alt="A door creaks" />` in the result's text and tell the agent to copy it into its reply.
+- **It runs on Bun**, not Node: run your test script with `bun`.
 - **Workers of its own.** A worker serves one account and one set of agent parts, so an extension's module state never
   reaches a turn that did not load them, a PR review's included. One set may have several workers at once, and a chat's
   next turn may run in another of them. Disabling, updating or removing one, or the kill
