@@ -1168,7 +1168,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		onPageMove(direction);
 	}, [onPageMove]);
 	const extent = { held: paging.window?.messages.length ?? 0, hasOlder, hasNewer, older: paging.window?.older ?? null, newer: paging.window?.newer ?? 0 };
-	const { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, jumpToLatest, rest, hold, release, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
+	const { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, jumpToLatest, rest, hold, release, keepHolds, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
 	const shownSteps = useMemo(() => new Set<string>(), [taskId]);
 	// `stuck` renews it: a run that waited while the reader was in the history rolls once they are back at the end.
 	const storyPlace = useMemo<StoryPlace>(() => ({ following: isFollowing, shown: shownSteps }), [isFollowing, shownSteps, stuck]);
@@ -1208,7 +1208,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	}, [topics, taskId, chatSession, paging.nav]);
 	const settleView = useCallback(() => rest(false), [rest]);
 	const discussions = useDiscussions({
-		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, offer: offered, hold, release, reload, composerInput,
+		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, offer: offered, hold, release, keepHolds, reload, composerInput,
 		discussions: state.status === "ready" ? state.conversation.discussions : undefined,
 		writable: state.status === "ready" && !state.conversation.newerVersion && !hibernated,
 		loaded: state.status === "ready",
@@ -1227,10 +1227,13 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	const clickedInside = useRef(false);
 	// Out of sight, the page and its keys belong to the terminal.
 	if (shown === false) clickedInside.current = false;
-	// Not on the scroller: after a click on plain chat text the focus is on the page.
+	// Not on the scroller: after a click on plain chat text the focus is on the page. The view's other parts scroll themselves.
 	useEffect(() => {
 		const onKey = (e: globalThis.KeyboardEvent) => {
-			if (isKeyInChat(e, viewRef.current, clickedInside.current)) onScrollKey(e);
+			if (!isKeyInChat(e, viewRef.current, clickedInside.current)) return;
+			const onPage = e.target === document.body || e.target === document.documentElement;
+			if (onPage ? document.querySelector('[aria-modal="true"]') : !scrollRef.current?.contains(e.target as Node)) return;
+			onScrollKey(e);
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);

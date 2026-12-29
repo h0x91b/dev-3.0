@@ -59,7 +59,15 @@ function chat() {
 	const newerEdge = document.createElement("div");
 	newerEdge.setAttribute("data-page-edge", "newer");
 	const extent = (from: number, to: number, newer: number, older = from): ChatExtent => ({ held: to - from, hasOlder: from > 0, hasNewer: newer > 0, older, newer });
-	const hook = renderHook(({ from, to, newer, live, older }: { from: number; to: number; newer: number; live: number; older?: number }) => {
+	interface Props {
+		from: number;
+		to: number;
+		newer: number;
+		live: number;
+		older?: number;
+	}
+	const initialProps: Props = { from: 100, to: 140, newer: 0, live: 0 };
+	const hook = renderHook(({ from, to, newer, live, older }: Props) => {
 		const scroll = useTranscriptScroll({ messages: `${from}:${to}`, newest: `m${to - 1}`, live, tools: null, ended: null, textScale: 1, extent: extent(from, to, newer, older), onMove: () => {} });
 		if (!scroll.scrollRef.current) {
 			(scroll.scrollRef as { current: HTMLDivElement | null }).current = scroller;
@@ -67,7 +75,7 @@ function chat() {
 			scroll.contentRef(stream);
 		}
 		return scroll;
-	}, { initialProps: { from: 100, to: 140, newer: 0, live: 0 } });
+	}, { initialProps });
 	written.length = 0;
 	const row = (id: string) => stream.querySelector(`[data-entry-id="${id}"]`)!;
 	return {
@@ -90,6 +98,8 @@ function chat() {
 		text: (from: number) => hook.rerender({ from, to: 140, newer: 0, live: 1 }),
 		/** The host says how many older messages there are. */
 		older: (count: number) => hook.rerender({ from: 100, to: 140, newer: 0, live: 0, older: count }),
+		/** Rows the content has and no settle has seen yet. */
+		lay: (to: number) => draw(100, to),
 		/** New rows land at the newest end. */
 		grow: (to: number) => {
 			draw(100, to);
@@ -103,8 +113,11 @@ function chat() {
 			range.selectNodeContents(row(id));
 			selection.addRange(range);
 		}),
-		hold: (id: string) => act(() => hook.result.current.hold(id)),
+		hold: (id: string) => act(() => {
+			hook.result.current.hold(id);
+		}),
 		release: (id: string) => act(() => hook.result.current.release(id)),
+		keepHolds: (openAs: (id: string) => string | undefined) => act(() => hook.result.current.keepHolds(openAs)),
 		centre: (id: string) => act(() => hook.result.current.centre(row(id))),
 		following: () => hook.result.current.isFollowing(),
 		rest: () => act(() => hook.result.current.rest(false)),
@@ -187,6 +200,14 @@ describe("useTranscriptScroll", () => {
 		act(() => void vi.advanceTimersByTime(200));
 		expect(view.left()).toBe(0);
 		expect(view.following()).toBe(true);
+		view.wheel(-300);
+		view.flick(-300);
+		// The scroll event comes before anything saw these rows.
+		view.lay(143);
+		view.wheel(300);
+		view.flick(300);
+		act(() => void vi.advanceTimersByTime(200));
+		expect(view.left()).toBe(0);
 	});
 
 	it("stays put while text is selected, and follows again once it is not", () => {
@@ -262,6 +283,14 @@ describe("useTranscriptScroll", () => {
 		view.rest();
 		view.release("a");
 		expect(view.following()).toBe(false);
+	});
+
+	it("follows again once the card that held it is gone", () => {
+		const view = chat();
+		view.hold("a");
+		view.grow(141);
+		view.keepHolds(() => undefined);
+		expect(view.left()).toBe(0);
 	});
 
 	it("tops the room up only when it runs low or is far off, and takes it away at the chat's start", () => {

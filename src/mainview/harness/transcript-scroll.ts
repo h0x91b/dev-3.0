@@ -95,6 +95,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	const frozen = useRef(false);
 	/** The reader's last scroll input, and until when a pointer on the scroller itself (its scrollbar) speaks for a scroll. */
 	const input = useRef({ up: false, at: 0, pressedUntil: 0 });
+	/** The view was scrolled under the pointer now down on the scroller. */
+	const dragged = useRef(false);
 	const writtenAt = useRef(0);
 	/** The end the last settle saw, and the ones before it with the time each stopped being the end. */
 	const seenEnd = useRef(0);
@@ -119,13 +121,21 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		setNear(false);
 		setStuck(next);
 	}, [holding, setNear]);
+	/** A released scrollbar speaks for nothing more; a pointer still down does. */
+	const endPress = useCallback(() => {
+		if (input.current.pressedUntil !== Infinity) input.current.pressedUntil = 0;
+	}, []);
+	/** Input from before must not speak for what moves the view from here on. */
+	const forgetInput = useCallback(() => {
+		input.current.at = 0;
+		endPress();
+	}, [endPress]);
 	const leave = useCallback(() => {
 		jumped.current = true;
-		// A wheel just before the jump must not speak for the scroll the jump makes.
-		input.current.at = 0;
+		forgetInput();
 		held.current.resume = false;
 		follow(false);
-	}, [follow]);
+	}, [follow, forgetInput]);
 	const markNear = useCallback((el: HTMLElement) => setNear(!jumped.current && end.current && !following.current && toEnd(el) <= STICK_PX), [setNear]);
 
 	const edge = (side: "older" | "newer") => scrollRef.current?.querySelector<HTMLElement>(`:scope > [${PAGE_EDGE_ATTR}="${side}"]`) ?? null;
@@ -256,13 +266,17 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		const el = scrollRef.current;
 		if (!el || !end.current || following.current) return;
 		const since = Date.now() - RECENT_END_MS;
-		if (toEnd(el) > END_PX && !pastEnds.current.some((each) => each.until > since && el.scrollTop >= each.top - END_PX)) return;
+		// The end settle last saw counts too: text can land before the ResizeObserver, and the scroll event comes first.
+		const ends = [seenEnd.current, ...pastEnds.current.filter((each) => each.until > since).map((each) => each.top)];
+		if (toEnd(el) > END_PX && !ends.some((top) => top > 0 && el.scrollTop >= top - END_PX)) return;
+		// A jump back right after a drag to the bottom is not the reader going up.
+		endPress();
 		held.current.cards.clear();
 		// A selection still holds: the bottom they reached is owed to them.
 		held.current.resume = held.current.selection;
 		follow(true);
 		settle();
-	}, [follow, settle]);
+	}, [endPress, follow, settle]);
 
 	const onScroll = useCallback(() => {
 		const el = scrollRef.current;
@@ -271,7 +285,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		const { up, at, pressedUntil } = input.current;
 		const fresh = Date.now() - at < INPUT_MS;
 		const pressed = Date.now() < pressedUntil;
-		if (pressed && moved !== 0) jumped.current = false;
+		if (pressedUntil === Infinity && moved !== 0) dragged.current = true;
+		if ((pressed && moved !== 0) || (fresh && !up && moved > 0)) jumped.current = false;
 		// Asked before the early return: settle may have recorded the position before this event.
 		if (moved >= 0 && ((fresh && !up) || (pressed && moved > 0))) arrive();
 		if (moved === 0) return;
@@ -317,13 +332,13 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	}, []);
 	/** The reader's own input. On the way down no scroll event comes if they are at the stop already. */
 	const steer = useCallback((up: boolean, target: EventTarget | null) => {
-		// Scrolling down inside a discussion card is reading the card, not moving the chat.
+		input.current = { up, at: Date.now(), pressedUntil: 0 };
+		// An end from before the reader turned back is no longer on their way.
+		if (up) pastEnds.current = [];
+		// Down over a discussion card may only read the card: the chat's own scroll event tells if it moved.
 		if (up || !(target instanceof Element && target.closest(".harness-discussions"))) {
 			jumped.current = false;
-			input.current = { up, at: Date.now(), pressedUntil: 0 };
-			// An end from before the reader turned back is no longer on their way.
-			if (up) pastEnds.current = [];
-			else arrive();
+			if (!up) arrive();
 		}
 		onMove(up ? "up" : "down");
 	}, [arrive, onMove]);
@@ -362,6 +377,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	}, [yieldToReader, steer]);
 	const onPointerDown = useCallback((event: PointerEvent) => {
 		input.current.pressedUntil = event.target === scrollRef.current ? Infinity : 0;
+		dragged.current = false;
 	}, []);
 
 	/** Something keeps the view where it is from now on: the line stays, and a followed bottom is owed back. */
@@ -379,18 +395,27 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		follow(true);
 		settle();
 	}, [follow, holding, settle]);
-	/** The reader is in this discussion: the bottom lets go until every card is released. */
+	/** The reader is in this discussion: the bottom lets go while its card is open. True for a hold that is new. */
 	const hold = useCallback((id: string) => {
 		// The trailing scroll of a wheel just before must not count as reaching the end.
-		input.current.at = 0;
+		forgetInput();
+		const added = !held.current.cards.has(id);
 		held.current.cards.add(id);
 		stay();
-	}, [stay]);
-	/** `heir` takes the hold over: the same discussion under its real id. */
-	const release = useCallback((id: string, heir?: string) => {
+		return added;
+	}, [forgetInput, stay]);
+	/** `nextId` takes the hold over: the same discussion under its real id. */
+	const release = useCallback((id: string, nextId?: string) => {
 		if (!held.current.cards.delete(id)) return;
-		if (heir) held.current.cards.add(heir);
+		if (nextId) held.current.cards.add(nextId);
 		else resume();
+	}, [resume]);
+	/** Keeps each hold under the id its card is still open as, and drops the rest: a card can go without its own controls. */
+	const keepHolds = useCallback((openAs: (id: string) => string | undefined) => {
+		const { cards } = held.current;
+		if (!cards.size) return;
+		held.current.cards = new Set([...cards].flatMap((id) => openAs(id) ?? []));
+		if (!held.current.cards.size) resume();
 	}, [resume]);
 
 	/** The words selected in the transcript; a field's or a card's are not the transcript's. */
@@ -414,8 +439,9 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 			if (scrollRef.current?.contains(event.target as Node)) leave();
 		};
 		const lift = () => {
-			// A click on the scrollbar's track, or a quick drag, scrolls only after the release.
-			if (input.current.pressedUntil === Infinity) input.current.pressedUntil = Date.now() + INPUT_MS;
+			if (input.current.pressedUntil !== Infinity) return;
+			// A click on the track, or a quick drag, scrolls only after the release. A drag that ended following has nothing left.
+			input.current.pressedUntil = dragged.current && following.current ? 0 : Date.now() + INPUT_MS;
 		};
 		document.addEventListener("selectionchange", onSelection);
 		document.addEventListener(LEAVE_BOTTOM_EVENT, onLeave);
@@ -482,13 +508,13 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		held.current = { selection: false, cards: new Set(), resume: false };
 		jumped.current = false;
 		// An upward flick just before must not end the following this starts.
-		input.current.at = 0;
+		forgetInput();
 		dropped.current = selectedText();
 		// The newest messages are being put in: the view is at the end once they are.
 		end.current = true;
 		follow(true);
 		settle();
-	}, [follow, selectedText, settle]);
+	}, [follow, forgetInput, selectedText, settle]);
 
 	const isFollowing = useCallback(() => following.current, []);
 	const landOn = useCallback((entryId: string) => {
@@ -528,5 +554,5 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		settle();
 	}, [follow, markNear, settle]);
 
-	return { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, jumpToLatest, rest, hold, release, isFollowing, centre, landOn, room };
+	return { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, jumpToLatest, rest, hold, release, keepHolds, isFollowing, centre, landOn, room };
 }
