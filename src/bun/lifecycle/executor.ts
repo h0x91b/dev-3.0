@@ -1905,11 +1905,11 @@ export async function executeLifecycleEffect(
 		case "persistPreparationFailure": {
 			const preparationError = [effect.error, ctx.failureWorkspaceKept].filter(Boolean).join("\n") || null;
 			const failureUpdates: Partial<Task> = {
-				status: "todo",
+				status: effect.column?.status ?? "todo",
 				...clearedPreparationFields(),
 				worktreePath: null,
 				branchName: null,
-				customColumnId: null,
+				customColumnId: effect.column?.customColumnId ?? null,
 				pendingHandoff: null,
 				preparationError,
 				runtimeState: runtimeState({ phase: "idle" }),

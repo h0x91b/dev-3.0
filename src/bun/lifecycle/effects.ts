@@ -138,7 +138,7 @@ export type LifecycleEffect =
 		completedDiffStats?: CompletedDiffStats;
 	} & EffectPolicy)
 	| ({ type: "persistPreparationStage"; stage: string; runId: string } & EffectPolicy)
-	| ({ type: "persistPreparationFailure"; error: string | null } & EffectPolicy)
+	| ({ type: "persistPreparationFailure"; error: string | null; column?: LifecycleColumn } & EffectPolicy)
 	| ({ type: "persistMergePrompt"; fingerprint: string; precise: boolean; promptedAt?: string } & EffectPolicy)
 	| ({ type: "persistMergeDismissal"; fingerprint: string; precise: boolean; dismissedAt: string } & EffectPolicy)
 	// Same dismissal, but for the head only the executor can fingerprint because

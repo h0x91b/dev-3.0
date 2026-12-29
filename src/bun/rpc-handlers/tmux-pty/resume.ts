@@ -24,6 +24,7 @@ import { openTaskPaneInNamedWindow } from "../../task-aux-panes";
 import { nativeTaskPaneCommandsStrict, nativeTaskPanesAlive, stopNativeTaskPanes } from "../../native-task-panes";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import { agentLivenessUnder, agentPaneLiveness, processTable, taskLeftWithIdleShells, taskMainAgentLiveness } from "../../scheduled-message-author";
+import { isDev3Variant } from "../../../shared/dev3-agent";
 import { NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
 import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
@@ -865,11 +866,12 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
  * conversation a second time. Pane ids are reused after a tmux server restart, so the pane must run an agent script of the task.
  */
 export async function assertNoMovedAgentPane(task: Task): Promise<void> {
-	if (taskTerminalBackendIdentity(task) !== "tmux") return;
+	// Nothing starts the terminal agents of a dev3 Agent task again: they only assist.
+	if (taskTerminalBackendIdentity(task) !== "tmux" || isDev3Variant(task)) return;
 	const recorded = new Set((task.sessionState?.panes ?? []).flatMap((pane) => (pane.paneId && !pane.parked && !pane.columnAgent ? [pane.paneId] : [])));
 	if (!recorded.size) return;
 	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
-	let rows: Array<{ paneId: string; panePid: number; sessionName: string; startCommand: string }>;
+	let rows: Array<{ paneId: string; panePid: number; dead: boolean; sessionName: string; startCommand: string }>;
 	try {
 		rows = await tmux.listPanes(PANE_SESSION_COMMAND_FORMAT, { scope: "server", socket });
 	} catch (err) {
@@ -878,7 +880,7 @@ export async function assertNoMovedAgentPane(task: Task): Promise<void> {
 	}
 	const own = new Set(rows.flatMap((row) => (row.sessionName === taskSessionName(task.id) ? [row.paneId] : [])));
 	const agentScripts = ["run.", "cmd.", "spawn-", "resume-pane-", "bughunt-"].map((kind) => dev3TaskTempPath(task.id, kind));
-	const moved = rows.filter((row) => recorded.has(row.paneId) && !own.has(row.paneId) && agentScripts.some((script) => row.startCommand.includes(script)));
+	const moved = rows.filter((row) => !row.dead && recorded.has(row.paneId) && !own.has(row.paneId) && agentScripts.some((script) => row.startCommand.includes(script)));
 	if (!moved.length) return;
 	const processes = await processTable();
 	// An agent that provably ended left only its shell behind: nothing runs twice, whatever the user does in it.

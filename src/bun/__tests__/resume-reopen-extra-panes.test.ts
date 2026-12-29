@@ -114,7 +114,7 @@ import * as data from "../data";
 import * as agents from "../agents";
 import { releaseAutoReservation } from "../auto-selector";
 import { chooseTaskCodexConversations, CodexSelectionRefusal } from "../codex-task-selection";
-import { resolveResumeTargets, restoreReopenedExtraPanes } from "../rpc-handlers/tmux-pty/resume";
+import { assertNoMovedAgentPane, resolveResumeTargets, restoreReopenedExtraPanes } from "../rpc-handlers/tmux-pty/resume";
 import { log } from "../rpc-handlers/shared-pure";
 import { pushCliAttention } from "../rpc-handlers/shared";
 import { resolveResumableSessionIds } from "../agent-transcripts";
@@ -306,7 +306,7 @@ it("refuses to open a conversation twice while its pane runs in another tmux ses
 	saved = panes;
 	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
 	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
-	const pane2 = (sessionName: string, startCommand: string) => vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%2", sessionName, startCommand }] as never);
+	const pane2 = (sessionName: string, startCommand: string, dead = false) => vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%2", panePid: 2, dead, sessionName, startCommand }] as never);
 
 	pane2("mine", "bash /tmp/spawn-1.sh");
 	await expect(resumeTaskSession("t1")).rejects.toThrow(/another tmux session/);
@@ -317,6 +317,11 @@ it("refuses to open a conversation twice while its pane runs in another tmux ses
 	// Its agent ended and left a shell behind: nothing would run twice.
 	vi.mocked(agentLivenessUnder).mockReturnValueOnce("exited");
 	await expect(resumeTaskSession("t1")).resolves.toMatchObject({ kind: "resumed" });
+	pane2("mine", "bash /tmp/spawn-1.sh", true);
+	await expect(resumeTaskSession("t1"), "a dead pane kept on screen").resolves.toMatchObject({ kind: "resumed" });
+	// A dev3 Agent task never starts its terminal agents again.
+	pane2("mine", "bash /tmp/spawn-1.sh");
+	await expect(assertNoMovedAgentPane({ ...task, agentId: "builtin-dev3", sessionState: { panes } })).resolves.toBeUndefined();
 	// In its own session it was never moved; after a tmux server restart the id may be another task's agent or this task's dev server.
 	for (const [session, command] of [["dev3-t1", "bash /tmp/spawn-1.sh"], ["dev3-other", "bash /tmp/dev3-other-spawn-1.sh"], ["dev3-dev-t1", "bash /tmp/dev.sh"]]) {
 		pane2(session, command);

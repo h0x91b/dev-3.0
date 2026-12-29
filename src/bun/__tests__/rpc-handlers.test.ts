@@ -6249,7 +6249,7 @@ describe("wakeTaskShell parks the saved panes", () => {
 		const { project, task } = arrange();
 		const listed = vi.spyOn(tmux, "listPanes");
 		// An agent moved to another tmux session still runs: the shell must not make the task forget its pane.
-		listed.mockResolvedValueOnce([{ paneId: "%9002", sessionName: "mine", startCommand: `bash "${dev3TaskTempPath(task.id, "spawn-1.sh")}"` }] as never);
+		listed.mockResolvedValueOnce([{ paneId: "%9002", panePid: 900, dead: false, sessionName: "mine", startCommand: `bash "${dev3TaskTempPath(task.id, "spawn-1.sh")}"` }] as never);
 		await expect(handlers.wakeTaskShell({ taskId: task.id })).rejects.toThrow(/another tmux session/);
 		listed.mockResolvedValueOnce([]);
 		await handlers.wakeTaskShell({ taskId: task.id });
@@ -6703,7 +6703,7 @@ describe("reopening a completed task whose agent pane was moved to another tmux 
 		const task = makeTask({ status: "completed", worktreePath: null, branchName: null, sessionState: { panes: [{ ...extra, sessionId: "s-main", paneId: "%6", main: true }, extra] } });
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		mockTaskWrites(task);
-		const listed = vi.spyOn(tmux, "listPanes").mockResolvedValue([{ paneId: "%7", sessionName: "mine", startCommand: `bash "${dev3TaskTempPath(task.id, "spawn-1.sh")}"` }] as never);
+		const listed = vi.spyOn(tmux, "listPanes").mockResolvedValue([{ paneId: "%7", panePid: 700, dead: false, sessionName: "mine", startCommand: `bash "${dev3TaskTempPath(task.id, "spawn-1.sh")}"` }] as never);
 		const killed = vi.spyOn(tmux, "killPane");
 		try {
 			await expect(handlers.moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress" })).rejects.toThrow(/another tmux session/);

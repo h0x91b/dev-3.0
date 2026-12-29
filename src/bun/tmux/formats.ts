@@ -174,6 +174,7 @@ export const PANE_START_COMMAND_FORMAT = tmuxFormat()
 export const PANE_SESSION_COMMAND_FORMAT = tmuxFormat()
 	.string("paneId", "pane_id")
 	.number("panePid", "pane_pid")
+	.flag("dead", "pane_dead")
 	.string("sessionName", "session_name")
 	.tail("startCommand", "pane_start_command")
 	.build();

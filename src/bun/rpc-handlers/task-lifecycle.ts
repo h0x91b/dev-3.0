@@ -529,7 +529,7 @@ async function launchOnAccounts(
 	const { agentId, configId, accountId, bedrockProfile } = first;
 	const effort = dev3Choice(first);
 	// The lifecycle refuses this reopen too, but only after the picks below are saved.
-	if (TERMINAL_STATUSES.includes(stored.status)) await assertNoMovedAgentPane(stored);
+	if (TERMINAL_STATUSES.includes(stored.status) && isActive(params.targetStatus)) await assertNoMovedAgentPane(stored);
 	rememberVariantBedrockProfile(params.projectId, variants);
 
 	// Priority lands before the move so the card never appears in the wrong sort

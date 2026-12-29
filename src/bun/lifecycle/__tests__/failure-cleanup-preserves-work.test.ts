@@ -222,8 +222,13 @@ describe("a start cut off by the end of dev3 goes on", () => {
 		const refused = errorEvent(goOn.effects.find((effect) => effect.type === "refuseMovedAgent")!, new Error("still runs in another tmux session"))!;
 		// Cleaning up the folder or the terminal would stop the very agent the refusal is about.
 		const after = transition(goOn.next, refused);
-		expect(after.next).toMatchObject({ column: { status: "todo" }, runtime: { phase: "idle" } });
+		expect(after.next).toMatchObject({ column: { status: "completed" }, runtime: { phase: "idle" } });
 		expect(after.effects.map((effect) => effect.type).filter((type) => ["gracefulAgentExit", "destroyTaskPty", "runCleanupScript", "reapWorktreeProcesses", "removeWorktree"].includes(type))).toEqual([]);
+		// Back in Completed, so the next start is a reopen again and brings the saved agents along.
+		const failure = after.effects.find((effect) => effect.type === "persistPreparationFailure")!;
+		await executeLifecycleEffect(failure, { project: project(), sourceTask: stored, task: stored, stateTask: stored, hooks: {} } as unknown as LifecycleExecutionContext);
+		expect(vi.mocked(data.updateTask).mock.lastCall?.[2]).toMatchObject({ status: "completed", preparing: false, pendingStart: null, worktreePath: null });
+		expect(vi.mocked(data.updateTask).mock.lastCall?.[2]).not.toHaveProperty("sessionState");
 		await expect(boot(stored)).rejects.toThrow(/another tmux session/);
 		expect(launchTaskPty).not.toHaveBeenCalled();
 	});
