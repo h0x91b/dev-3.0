@@ -18,13 +18,11 @@ import type { CodingAgent } from "../../shared/types";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import type {
 	AgentRateLimitSnapshot,
-	AgentRateLimitsReport,
 	ClaudeLoginScope,
 	RateLimitWindow,
 	SpendLimit,
 } from "../../shared/rate-limits";
 import {
-	RATE_LIMIT_DANGER_PERCENT,
 	findAgySnapshotByEmail,
 	findRateLimitSnapshot,
 	formatResetDelta,
@@ -35,6 +33,7 @@ import { api } from "../rpc";
 import { toast } from "../toast";
 import { useT, type TranslationKey } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
+import { useAgentRateLimitsReport } from "../hooks/useAgentRateLimitsReport";
 import { useDialogPanelPosition } from "../utils/useDialogPanelPosition";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import { useStreamerMode } from "../streamer-mode";
@@ -153,16 +152,8 @@ function sameClaudeLaunch(a: ClaudePickLaunch | undefined, b: ClaudePickLaunch):
 	return !!a && a.projectFolder === b.projectFolder && a.backend === b.backend;
 }
 
-/**
- * Which Claude login the screen's project uses, for scoping usage to it. Undefined
- * (every login) with no project in scope or until the pin and accounts are known.
- * A managed account overrides any pin, so the scope is then the switchable set.
- */
-export function useClaudeLoginScope(
-	projectId: string | null | undefined,
-	accounts: AgentAccountsState | null,
-	refreshKey?: unknown,
-): ClaudeLoginScope | undefined {
+/** The folder a project pins its Claude to: null for none, undefined until known or without a project. */
+export function useProjectClaudePin(projectId: string | null | undefined, refreshKey?: unknown): string | null | undefined {
 	const [pin, setPin] = useState<{ projectId: string; configDir: string | null } | null>(null);
 	useEffect(() => {
 		if (!projectId) return;
@@ -177,8 +168,17 @@ export function useClaudeLoginScope(
 			cancelled = true;
 		};
 	}, [projectId, refreshKey]);
-	if (!projectId || !accounts || pin?.projectId !== projectId) return undefined;
-	return { configDir: accounts.claude.accounts.length > 0 ? null : pin.configDir };
+	return projectId && pin?.projectId === projectId ? pin.configDir : undefined;
+}
+
+/**
+ * Which Claude login the screen's project uses, for scoping usage to it. Undefined
+ * (every login) with no project in scope or until the pin and accounts are known.
+ * A managed account overrides any pin, so the scope is then the switchable set.
+ */
+export function claudeLoginScope(pin: string | null | undefined, accounts: AgentAccountsState | null): ClaudeLoginScope | undefined {
+	if (pin === undefined || !accounts) return undefined;
+	return { configDir: accounts.claude.accounts.length > 0 ? null : pin };
 }
 
 /** Every login a project pins via `CLAUDE_CONFIG_DIR`, for global surfaces that
@@ -200,26 +200,6 @@ export function usePinnedClaudeLogins(enabled = true): PinnedClaudeLogin[] {
 		};
 	}, [enabled]);
 	return logins;
-}
-
-/** Rate-limit report, fetched lazily (popover open) + refreshed by push. */
-function useAgentRateLimits(enabled: boolean): AgentRateLimitsReport | null {
-	const [report, setReport] = useState<AgentRateLimitsReport | null>(null);
-	useEffect(() => {
-		if (!enabled) return;
-		// Promise.resolve wrapper also absorbs a synchronously-missing RPC method
-		// (plain-object api mocks in tests); rows just render without usage.
-		Promise.resolve()
-			.then(() => api.request.getAgentRateLimits())
-			.then(setReport)
-			.catch(() => {});
-		function onUpdate(e: Event) {
-			setReport((e as CustomEvent).detail as AgentRateLimitsReport);
-		}
-		window.addEventListener("rpc:agentRateLimitsUpdated", onUpdate);
-		return () => window.removeEventListener("rpc:agentRateLimitsUpdated", onUpdate);
-	}, [enabled]);
-	return enabled ? report : null;
 }
 
 /** One row's rate-limit reading, joined from the report by source + account. */
@@ -297,7 +277,7 @@ function RowQuota({ usage, now }: { usage: RowUsage; now: number }) {
 	const lines = quotaLines(usage.snap, labelOf, spendDetail);
 	if (lines.length === 0) return null;
 	const launchLines = usage.agyFamily ? quotaLines(narrowAgySnapshot(usage.snap, usage.agyFamily), labelOf, spendDetail) : lines;
-	const exhausted = launchLines.some((line) => line.usedPercent >= RATE_LIMIT_DANGER_PERCENT);
+	const exhausted = launchLines.some((line) => line.usedPercent >= 100);
 	return (
 		<span className="mt-1 block">
 			{lines.map((line) => {
@@ -617,7 +597,7 @@ export default function AgentAccountIndicator({
 	const [anchor, setAnchor] = useState<DOMRect | null>(null);
 	const [busy, setBusy] = useState(false);
 	// Usage rings only matter while the popover is open — fetch lazily then.
-	const report = useAgentRateLimits(anchor !== null);
+	const report = useAgentRateLimitsReport(anchor !== null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const routable = allowAuto && isRoutableAccountKind(kind);
 	const autoDefault = routable && !!state && state[kind].autoDefault === true;

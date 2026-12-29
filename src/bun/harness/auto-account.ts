@@ -3,12 +3,14 @@
  * It never takes an API key, never another model or provider, and never an account that was never measured while there
  * is a choice. A reading counts at any age: a window past its reset is free, one before it keeps its last value. Rules and why: decisions/2026/12/23/dev3-auto-account-by-usage.md.
  */
-import { type AccountPickReason, type AccountReservation, ROUTING_PARAMS, routeAccount } from "../../shared/account-routing";
+import type { AccountPickReason, RoutableAccount } from "../../shared/account-routing";
 import { harnessProviderName, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../shared/harness-conversation";
 import { currentWindows, type HarnessAutoAccount, type HarnessAutoPick, type HarnessAutoPreview, type HarnessAutoRefusal, type HarnessAutoRequest, type HarnessUsageReading, lastMeasuredAt, spentUntil, withKnownResets } from "../../shared/harness-usage";
-import { harnessComposerAccounts } from "./accounts";
-import { harnessAccountRefusedUntil, subscriptionReading } from "./usage-readings";
+import { defaultHarnessAccountsRoot, harnessComposerAccounts, harnessSubscriptionKeys } from "./accounts";
+import { _resetAutoSelector, excludedSubscriptions, releaseAutoReservation, reserveAutoAccount, selectAutoAccount } from "../auto-selector";
+import { subscriptionReading } from "../subscription-usage";
+import { harnessAccountRefusedUntil } from "./usage-readings";
 
 export { isHarnessAccountRefused, noteHarnessAccountRefused } from "./usage-readings";
 
@@ -16,6 +18,9 @@ export interface HarnessAutoDeps {
 	accounts: () => Promise<{ accounts: HarnessComposerAccount[] }>;
 	models: (accountId: string) => Promise<HarnessModelOption[]>;
 	reading: (accountId: string, provider: string) => HarnessUsageReading | null;
+	/** Which subscription a sign-in spends, when the provider's ids are known. */
+	subscription: (accountId: string, provider: string) => string | null;
+	excluded: (kind: "claude" | "codex", projectId?: string | null) => Promise<ReadonlySet<string>>;
 	now: () => number;
 }
 
@@ -23,21 +28,20 @@ const defaultDeps: HarnessAutoDeps = {
 	accounts: async () => harnessComposerAccounts(),
 	models: async (accountId) => (await import("../rpc-handlers/harness-conversation")).harnessConversationHandlers.listHarnessModels({ accountId }),
 	reading: (accountId, provider) => subscriptionReading(accountId, provider),
+	subscription: (accountId, provider) => harnessSubscriptionKeys(defaultHarnessAccountsRoot(), accountId)[provider] ?? null,
+	excluded: excludedSubscriptions,
 	now: () => Date.now(),
 };
 let deps = defaultDeps;
 
-/** Launches that have started and not yet shown in a reading, so a burst does not land on one account. */
-let reservations: (AccountReservation & { key: string; provider: string })[] = [];
-const cooling = new Map<string, Set<string>>();
-
 export function _setHarnessAutoDeps(overrides: Partial<HarnessAutoDeps>): void {
 	deps = { ...defaultDeps, ...overrides };
-	reservations = [];
-	cooling.clear();
+	_resetAutoSelector();
 }
 
-type Candidates = { subscriptions: HarnessComposerAccount[]; candidates: HarnessComposerAccount[]; unread: number };
+type Candidates = { subscriptions: HarnessComposerAccount[]; candidates: HarnessComposerAccount[]; unread: number; excluded: boolean };
+
+const kindOf = (provider: string) => (provider === "anthropic" ? "claude" as const : "codex" as const);
 
 const serves = (option: HarnessModelOption, request: HarnessAutoRequest) =>
 	option.provider === request.model.provider && option.id === request.model.id && !option.unlisted && (!option.unconfirmed || request.takeUnconfirmed)
@@ -46,12 +50,15 @@ const serves = (option: HarnessModelOption, request: HarnessAutoRequest) =>
 async function candidatesFor(request: HarnessAutoRequest): Promise<Candidates> {
 	const { provider } = request.model;
 	const subscriptions = (await deps.accounts()).accounts.filter((account) => account.signIns?.some((signIn) => signIn.provider === provider && isSubscriptionSignIn(provider, signIn.type)));
-	const lists = await Promise.all(subscriptions.map((account) => deps.models(account.id).catch(() => null)));
+	const out = await deps.excluded(kindOf(provider), request.projectId);
+	const allowed = subscriptions.filter((account) => !out.has(deps.subscription(account.id, provider) ?? ""));
+	const lists = await Promise.all(allowed.map((account) => deps.models(account.id).catch(() => null)));
 	return {
 		subscriptions,
-		candidates: subscriptions.filter((_, i) => lists[i]?.some((option) => serves(option, request))),
+		candidates: allowed.filter((_, i) => lists[i]?.some((option) => serves(option, request))),
 		// A list nobody could read, or could not confirm, is no answer either way.
 		unread: lists.filter((list) => list === null || list.some((option) => option.unconfirmed && !request.takeUnconfirmed && option.provider === provider && option.id === request.model.id)).length,
+		excluded: allowed.length === 0 && subscriptions.length > 0,
 	};
 }
 
@@ -83,6 +90,7 @@ function refusal(why: HarnessAutoRefusal, request: HarnessAutoRequest, earliestR
 	const name = `${harnessProviderName(request.model.provider)} subscription`;
 	const messages: Record<HarnessAutoRefusal, string> = {
 		"no-account": `Auto found no ${name} that runs ${request.model.id} with these settings. Pick another account or model.`,
+		excluded: `Every ${name} is kept out of Auto in Settings or in this project. Pick an account yourself.`,
 		limits: `Every ${name} Auto may use for ${request.model.id} is at its limit${earliestResetAt ? ` until ${at(earliestResetAt)}` : ""}. Pick an account yourself or start later.`,
 		"no-reading": `Auto never measured a ${name} with room for ${request.model.id}, and it does not guess. Pick an account for this launch.`,
 		"unread-models": `Auto could not read which models your ${name} accounts serve. Try again or pick an account.`,
@@ -91,53 +99,44 @@ function refusal(why: HarnessAutoRefusal, request: HarnessAutoRequest, earliestR
 }
 
 /** The decision, with nothing awaited in it: launches that start together each see what the one before reserved. */
-function decide(request: HarnessAutoRequest, { subscriptions, candidates, unread }: Candidates, reservationKey: string | null): HarnessAutoPreview {
+function decide(request: HarnessAutoRequest, { subscriptions, candidates, unread, excluded }: Candidates, reservationKey: string | null): HarnessAutoPreview {
 	const { provider } = request.model;
 	const now = deps.now();
 	const weighed = candidates.map((account) => weigh(account, provider, now));
-	if (weighed.length === 0) return { ...refusal(subscriptions.length && unread ? "unread-models" : "no-account", request), accounts: [] };
-	const reserve = (accountId: string) => {
-		if (reservationKey !== null) reservations.push({ key: reservationKey, provider, accountId, at: now, short: ROUTING_PARAMS.reserveShort, weekly: ROUTING_PARAMS.reserveWeekly });
-	};
-	const pick = (account: HarnessComposerAccount, reason: AccountPickReason, basis: "usage" | "only", accounts: HarnessAutoAccount[]): HarnessAutoPreview => {
-		reserve(account.id);
-		return { ok: true, accountId: account.id, label: account.label, reason, basis, accounts };
-	};
+	if (weighed.length === 0) return { ...refusal(excluded ? "excluded" : subscriptions.length && unread ? "unread-models" : "no-account", request), accounts: [] };
+	const scope = kindOf(provider);
+	const routable = ({ account, reading, outUntil }: Weighed): RoutableAccount => ({
+		id: account.id, label: account.label, metered: false, excluded: false, dedupeKey: deps.subscription(account.id, provider), refusedUntil: outUntil,
+		snapshot: reading && { source: scope, capturedAt: lastMeasuredAt(reading, now) ?? reading.capturedAt, windows: withKnownResets(reading), creditsBalance: null, monthlyCredits: null, planType: null },
+	});
+	const pick = (account: HarnessComposerAccount, reason: AccountPickReason, basis: "usage" | "only", accounts: HarnessAutoAccount[]): HarnessAutoPreview =>
+		({ ok: true, accountId: account.id, label: account.label, reason, basis, accounts });
 	const earliest = (accounts: HarnessAutoAccount[]) => {
 		const resets = accounts.flatMap((account) => (account.state === "full" && account.resetsAt ? [account.resetsAt] : []));
 		return resets.length ? Math.min(...resets) : null;
 	};
-	// Nothing to choose between: the one account runs unless it is known to refuse.
-	if (weighed.length === 1 && !unread) {
-		const [only] = weighed;
-		const accounts = [shown(only, only.outUntil ? "full" : only.reading ? "room" : "unread", null, now)];
-		return only.outUntil ? { ...refusal("limits", request, only.outUntil), accounts } : pick(only.account, { code: "only", short: null }, "only", accounts);
+	const [only] = weighed;
+	const alone = weighed.length === 1 && !unread;
+	// The one account there is, not used yet: it runs, and its first reply measures it.
+	if (alone && !only.reading && !only.outUntil) {
+		if (reservationKey !== null) reserveAutoAccount(scope, routable(only), reservationKey, now);
+		return pick(only.account, { code: "only", short: null }, "only", [shown(only, "unread", null, now)]);
 	}
-	reservations = reservations.filter((entry) => now - entry.at < ROUTING_PARAMS.reservationMs);
-	const known = weighed.filter((entry) => entry.reading && !entry.outUntil);
-	const routed = routeAccount({
-		accounts: known.map(({ account, reading }) => ({
-			id: account.id, label: account.label, metered: false, excluded: false, dedupeKey: null,
-			snapshot: { source: provider === "anthropic" ? "claude" as const : "codex" as const, capturedAt: lastMeasuredAt(reading!, now) ?? reading!.capturedAt, windows: withKnownResets(reading!), creditsBalance: null, monthlyCredits: null, planType: null },
-		})),
-		reservations: reservations.filter((entry) => entry.provider === provider),
-		now,
-		cooling: cooling.get(provider),
-	});
-	const left = new Set(known.map(({ account }) => account.id));
-	if (reservationKey !== null) {
-		const kept = [...(cooling.get(provider) ?? [])].filter((key) => !left.has(key.slice(0, key.lastIndexOf(":"))));
-		cooling.set(provider, new Set([...kept, ...routed.cooling]));
-	}
+	// Never measured is not room: Auto does not guess. Of two sign-ins of one subscription the one that works stands for both.
+	const measured = weighed.filter((entry) => entry.reading || entry.outUntil).sort((a, b) => Number(!!a.outUntil) - Number(!!b.outUntil));
+	const routed = selectAutoAccount({ scope, accounts: measured.map(routable), now, reserveAs: reservationKey });
 	const accounts = weighed.map((entry) => {
-		const assessed = routed.assessed.find((item) => item.id === entry.account.id);
+		// A second sign-in of one subscription stands where the first does.
+		const mine = routed.assessed.find((item) => item.id === entry.account.id);
+		const key = mine?.status === "duplicate" ? deps.subscription(entry.account.id, provider) : null;
+		const assessed = key ? routed.assessed.find((item) => item.status !== "duplicate" && item.id !== null && deps.subscription(item.id, provider) === key) : mine;
 		if (entry.outUntil) return shown(entry, "full", null, now);
 		if (!assessed) return shown(entry, "unread", null, now);
 		if (assessed.status === "eligible") return shown(entry, "room", null, now);
 		return shown(entry, "full", assessed.status === "weekly-floor" ? assessed.weeklyResetsAt : assessed.shortResetsAt, now);
 	});
-	const chosen = routed.picked ? known.find(({ account }) => account.id === routed.accountId) : undefined;
-	if (chosen) return pick(chosen.account, routed.reason, "usage", accounts);
+	const chosen = routed.picked ? measured.find(({ account }) => account.id === routed.accountId) : undefined;
+	if (chosen) return pick(chosen.account, routed.reason, alone ? "only" : "usage", accounts);
 	const why = !accounts.some((account) => account.state === "unread") ? "limits" : accounts.length === 1 ? "unread-models" : "no-reading";
 	return { ...refusal(why, request, earliest(accounts)), accounts };
 }
@@ -161,7 +160,4 @@ export function harnessAccountOut(accountId: string, provider: string): { until:
 	return spent || refused ? { until: Math.max(spent ?? 0, refused ?? 0), spent: !!spent } : null;
 }
 
-/** The start it was reserved for never happened. */
-export function releaseHarnessAutoReservation(reservationKey: string): void {
-	reservations = reservations.filter((entry) => entry.key !== reservationKey);
-}
+export { releaseAutoReservation as releaseHarnessAutoReservation };

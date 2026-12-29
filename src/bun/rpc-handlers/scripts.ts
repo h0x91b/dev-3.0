@@ -18,7 +18,7 @@ import { runScript as runScriptInTmux } from "../script-runner";
 import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { getPushMessage, log } from "./shared-pure";
 import type { Project, Task } from "../../shared/types";
-import type { Dev3RunKind, Dev3RunLog, Dev3RunView } from "../../shared/dev3-task-runs";
+import type { Dev3RunKind, Dev3RunLog, Dev3RunLogCursor, Dev3RunView } from "../../shared/dev3-task-runs";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import * as git from "../git";
 import { resolveRunnerCommand } from "../package-scripts";
@@ -146,12 +146,12 @@ function isRunKind(kind: unknown): kind is Dev3RunKind {
 	return kind === "dev-server" || kind === "script";
 }
 
-async function readDev3RunLogHandler(params: { taskId: string; projectId: string; kind: Dev3RunKind; name: string; lines?: number }): Promise<Dev3RunLog> {
+async function readDev3RunLogHandler(params: { taskId: string; projectId: string; kind: Dev3RunKind; name: string; after: Dev3RunLogCursor | null; flood?: boolean }): Promise<Dev3RunLog> {
 	if (!isRunKind(params.kind) || typeof params.name !== "string") throw new Error("invalid run");
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
-	const lines = Math.min(Math.max(Math.floor(params.lines ?? 400), 1), 2000);
-	return readDev3RunLog(git.taskDir(project, task), params.kind, params.name, lines) ?? { exists: false, text: "", bytes: 0 };
+	const after = params.after && Number.isSafeInteger(params.after.offset) ? params.after : null;
+	return readDev3RunLog(git.taskDir(project, task), params.kind, params.name, after, params.flood === true);
 }
 
 /** Stops a script run. A dev server is stopped through `stopDevServer`, which also waits for its ports. */

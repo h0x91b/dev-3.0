@@ -132,7 +132,7 @@ export type RouteProblem =
 	| ({ code: "refused" | "limit"; until?: number | null } & ProblemAccount)
 	| ({ code: "model" | "api-key"; model: string } & ProblemAccount)
 	| ({ code: "effort"; model: string; effort: HarnessThinkingLevel } & ProblemAccount)
-	| { code: "images" | "auto-none" | "auto-no-data"; model: string }
+	| { code: "images" | "auto-none" | "auto-no-data" | "auto-excluded"; model: string }
 	| { code: "auto-limits"; model: string; resetsAt: number | null };
 
 /** Why the user is asked for an account: Auto has none it may take, only a key would pay, or the one they keep to cannot work. */

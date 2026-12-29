@@ -66,6 +66,7 @@ export const subagentRoutesOf = (ids: ChatIds, extensionSet: string, asked: (ask
 export function routedChat(ids: ChatIds, asked: (asks: SetupAsk[]) => void = () => {}): RoutedChat {
 	return {
 		id: ids.taskId,
+		projectId: ids.projectId,
 		account: async () => (await harnessTask(ids)).task.accountId ?? null,
 		choices: async () => parseRoleChoices((await harnessTask(ids)).task.harnessSubagentRoles),
 		saveChoices: async (change) => {

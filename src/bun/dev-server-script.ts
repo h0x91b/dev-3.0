@@ -50,6 +50,8 @@ export interface DevServerScriptOptions {
 	 * is what the run's own exit code then reports.
 	 */
 	headless?: boolean;
+	/** Tell the script to print colours: its output is drawn by dev3, not by a terminal. */
+	forceColour?: boolean;
 }
 
 const EXIT_CODE_VAR = "EXIT_CODE";
@@ -129,6 +131,12 @@ function appendScriptArgs(devScript: string, quotedArgs: string): string {
 }
 
 /** The wrapper text for one dev-server pane, in the current platform's dialect. */
+/**
+ * A server without a terminal prints no colours unless told to. Level 1 is the 16 named ones, which the app's theme maps;
+ * a choice the project, the server or the caller made in either variable wins.
+ */
+const FORCE_COLOUR_LINE = 'if [ -z "${NO_COLOR+x}${FORCE_COLOR+x}" ]; then export FORCE_COLOR=1 CLICOLOR_FORCE=1; fi';
+
 export function buildDevServerScript(options: DevServerScriptOptions): string {
 	const d = launchDialect();
 	const envParagraphs = options.envGroups
@@ -142,6 +150,7 @@ export function buildDevServerScript(options: DevServerScriptOptions): string {
 	return [
 		...d.header(),
 		...envParagraphs,
+		...(options.forceColour ? [FORCE_COLOUR_LINE] : []),
 		// Only the user's command is traced: the exports above are dev3's business.
 		d.traceOn(),
 		options.scriptArgs?.length

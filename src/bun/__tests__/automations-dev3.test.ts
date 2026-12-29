@@ -23,7 +23,7 @@ vi.mock("../harness-visibility", () => ({ isOwnHarnessEnabled: () => world.on })
 vi.mock("../settings", () => ({ loadSettingsSync: () => world.settings }));
 vi.mock("../harness/accounts", () => ({ harnessComposerAccounts: () => ({ accounts: world.accounts, activeId: world.activeId }) }));
 vi.mock("../coordinator-dev3-readiness", () => ({ accountModels: async () => world.models }));
-vi.mock("../harness/usage-readings", () => ({ harnessAccountSpentUntil: () => world.spentUntil }));
+vi.mock("../subscription-usage", () => ({ harnessAccountSpentUntil: () => world.spentUntil }));
 vi.mock("../harness/auto-account", () => ({
 	previewHarnessAutoAccount: async () => world.auto,
 	pickHarnessAutoAccount: async () => world.auto,
@@ -99,7 +99,7 @@ beforeEach(() => {
 describe("what an automation runs on", () => {
 	it("runs a new default on the user's real default agent, with its mode, model and account", async () => {
 		const launch = vi.fn(async (_variant: unknown) => "ok");
-		const started = await launchAutomation(DEFAULT, launch);
+		const started = await launchAutomation(DEFAULT, "p", launch);
 		expect(started).toMatchObject({ dev3: true, defaultAccountId: "sub" });
 		expect(launch.mock.calls[0][0]).toMatchObject({ agentId: "builtin-dev3", configId: MODEL, accountId: "sub", harnessPayment: { accountId: "sub", provider: "anthropic", kind: "subscription" } });
 	});
@@ -108,7 +108,7 @@ describe("what an automation runs on", () => {
 describe("a dev3 run that must not start", () => {
 	const blockOf = async (choice: AutomationAgentChoice) => {
 		const launch = vi.fn(async () => "started");
-		const error = await launchAutomation(choice, launch).then(() => null, (reason: unknown) => reason);
+		const error = await launchAutomation(choice, "p", launch).then(() => null, (reason: unknown) => reason);
 		expect(launch).not.toHaveBeenCalled();
 		expect(error).toBeInstanceOf(AutomationBlockedError);
 		return (error as AutomationBlockedError).block;

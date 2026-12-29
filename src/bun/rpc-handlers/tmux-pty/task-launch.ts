@@ -12,7 +12,8 @@ import * as pty from "../../pty-server";
 import * as agents from "../../agents";
 import { codexAccountIdForHome } from "../../agent-accounts";
 import { taskSessionEnv } from "../../task-session-env";
-import { autoRoutingContext, releaseAccountReservation } from "../../account-router";
+import { autoRoutingContext } from "../../account-router";
+import { releaseAutoReservation } from "../../auto-selector";
 import { getAgentAdapter } from "../../../shared/agent-adapters/registry";
 import { agentKey } from "../../../shared/agent-adapters/families";
 import { evaluateCodexModelSupport } from "../../../shared/agent-model-cli-requirements";
@@ -882,7 +883,7 @@ async function launchTaskPtyOnce(
 
 		log.info("Command resolved", { tmuxCmd: commandWithoutProfile(tmuxCmd), envKeys: Object.keys(extraEnv) });
 	} catch (err) {
-		releaseAccountReservation(reservationKey);
+		releaseAutoReservation(reservationKey);
 		log.error("Failed to resolve command", {
 			taskId: task.id.slice(0, 8),
 			error: String(err),
@@ -1312,7 +1313,7 @@ export async function launchColumnAgent(
 		openCodeLaunch = resolved.openCodeLaunch;
 		if (resolved.bedrockProfileMissing) await notifyBedrockProfileMissing(task);
 	} catch (err) {
-		releaseAccountReservation(reservationKey);
+		releaseAutoReservation(reservationKey);
 		log.error("launchColumnAgent: failed to resolve command", { error: String(err) });
 		throw err;
 	}

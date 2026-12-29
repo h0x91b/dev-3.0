@@ -22,11 +22,12 @@ import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
  * `waits`: a subagent waits for the user, to approve a call or to choose who runs it, which keeps it there too.
  * `beside`: the turn ended with subagents or background commands at work, or their results on the way, so the task still
  * works: what they bring starts its next turn.
+ * `reminder`: dev3 alone started the turn, to remind the agent of what still runs: no news for the user, so the card stays.
  * `retrying`: the turn failed on something that passes, and dev3 goes on with it by itself.
  */
 export type HarnessTurnChange =
 	/** `waits`: a subagent still asks the user, who was told of it. */
-	| { kind: "started"; open?: string[]; waits?: true }
+	| { kind: "started"; open?: string[]; waits?: true; reminder?: true }
 	/** Subagents wait until the user says who runs them; `reason` is the badge. */
 	| { kind: "setup"; reason: string }
 	/** Those questions are gone, answered or not: their badges go down. */
@@ -37,7 +38,7 @@ export type HarnessTurnChange =
 	| { kind: "asked"; question: string }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
 	| { kind: "confirm"; approval: string }
-	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; failure?: HarnessProviderFailure; open?: string[]; approval?: string; beside?: true; retrying?: true; waits?: true }
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; failure?: HarnessProviderFailure; open?: string[]; approval?: string; beside?: true; retrying?: true; waits?: true; reminder?: true }
 	/** `question` was answered, dismissed or withdrawn; `approval`: a batch still waits for the user's decision. */
 	| { kind: "question-closed"; question: string; open?: string[]; approval?: string; running?: true; waits?: true }
 	/**
@@ -90,6 +91,7 @@ const ACCOUNT_REASONS: Record<AccountAsk["code"], (name: string) => string> = {
 	effort: (name) => `the ${name} account they use does not have that effort`,
 	images: () => "the model takes no images",
 	"auto-none": (name) => `no ${name} subscription has the model`,
+	"auto-excluded": (name) => `the ${name} accounts are kept out of Auto`,
 	"auto-no-data": (name) => `the usage of the ${name} accounts is unknown`,
 	"auto-limits": (name) => `every ${name} subscription is at its limit`,
 	failed: (name) => `the ${name} account they use could not be checked`,
@@ -135,6 +137,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	if (change.kind === "setup-closed") return null;
 	if (change.kind === "payment") return { status: "user-questions", attention: "Nothing was sent: an API key would now pay for this chat. Choose whether to use it" };
 	if (change.kind === "started") {
+		if (change.reminder) return null;
 		if (change.open?.length || change.waits) return { status: "user-questions" };
 		const target = getAgentHookTargetStatus("UserPromptSubmit", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
@@ -147,6 +150,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 		const failure = harnessTurnFailure(change);
 		if (failure) return { status: "user-questions", attention: failure };
 		if (change.approval) return { status: "user-questions", attention: approvalReason(change.approval) };
+		if (change.reminder && status !== "in-progress") return null;
 		// The user was told about each question as it was asked: the card stays on them with no second alert.
 		if (change.open?.length || change.waits) return { status: "user-questions" };
 		if (change.beside || change.retrying) return { status: "in-progress" };

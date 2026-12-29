@@ -291,8 +291,8 @@ export async function getLsofOutput(): Promise<string> {
  * Returns a Map of parent PID → child PIDs.
  * Replaces per-PID `pgrep -P` calls with one O(1) spawn.
  */
-export async function buildProcessTree(): Promise<Map<number, number[]>> {
-	return (await collectProcessInfo()).tree;
+export async function buildProcessTree(options?: { maxAgeMs?: number }): Promise<Map<number, number[]>> {
+	return (await collectProcessInfo(options)).tree;
 }
 
 /**

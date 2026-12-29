@@ -16,6 +16,7 @@ import { harnessIdleState, type HarnessTurnChange } from "../../board";
 import type { CommandEnd, CommandSpec } from "../../command-process";
 import type { CommandRunner } from "../../command-thread";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
+import { fileNotice, inboxFileIds } from "../../inbox";
 import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
 import { findHarnessSessionFile } from "../../transcript";
@@ -94,6 +95,9 @@ class ScriptedRunner implements CommandRunner {
 	async read(id: string) {
 		return this.live.has(id) ? { text: "so far\n", bytes: 7, dropped: 0 } : null;
 	}
+	async check(id: string) {
+		return this.live.has(id) ? { quietMs: 0 } : null;
+	}
 	readonly moved: string[] = [];
 	detach(id: string, moved: (output: { text: string; bytes: number; dropped: number }) => void): void {
 		setImmediate(() => {
@@ -119,13 +123,14 @@ interface Options {
 	running?: number;
 	updateWaitMs?: number;
 	silenceMs?: number;
+	reminderMs?: number;
 	runner?: ScriptedRunner;
 	workers?: Workers;
 	/** How long a call waits for its command, and while the user's message waits. */
 	limits?: { foregroundLimitMs: number; userWaitMs: number };
 }
 
-function chat(id: string, script: Script, { ask, running, updateWaitMs, silenceMs, runner = new ScriptedRunner(), workers: own = workers, limits }: Options = {}) {
+function chat(id: string, script: Script, { ask, running, updateWaitMs, silenceMs, reminderMs, runner = new ScriptedRunner(), workers: own = workers, limits }: Options = {}) {
 	scripts.set(id, script);
 	const task = { id, worktreePath: worktree, foreignCode: false, projectTrusted: true, accountId: "contract", accountLabel: "Contract", configId: dev3ConfigId(ask ? DEV3_MODE_ASK_CHANGES : DEV3_MODE_NEVER_ASK, model) };
 	const gate = new RestartGate();
@@ -150,7 +155,7 @@ function chat(id: string, script: Script, { ask, running, updateWaitMs, silenceM
 		liveTask: async ({ taskId }) => (taskId === id ? task : null),
 		saveMode: async (_, change) => Object.assign(task, change(task)),
 		subagentRoutes: { chat: () => fixedRoutes(async () => own.place({ chat: id })), userSpoke: () => {} },
-		commands: { runner, ...limits, ...(running ? { running } : {}), ...(updateWaitMs !== undefined ? { updateWaitMs } : {}), ...(silenceMs !== undefined ? { silenceMs } : {}) },
+		commands: { runner, ...limits, ...(running ? { running } : {}), ...(updateWaitMs !== undefined ? { updateWaitMs } : {}), ...(silenceMs !== undefined ? { silenceMs } : {}), ...(reminderMs !== undefined ? { reminderMs } : {}) },
 	};
 	const conversations = new HarnessConversations(deps);
 	const records = () => (existsSync(dir) ? readLedger(dir) : []);
@@ -225,6 +230,56 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		stopped.conversations.stopCommands(stopped.task);
 		await settle();
 		return { served: served.moves(), servedStill: await served.active(), held, silent: silent.moves(), silentStill: await silent.active(), silentShown: silent.shown(), stopped: stopped.moves(), runs: stopped.ends() };
+	},
+
+	/** A reminder wakes an idle agent and moves no card; one a busy agent has not read gives way to the newer; after a restart only the end is told. */
+	async remind() {
+		const reminders = (messages: Message[]) => messages.filter((message) => message.role === "user" && message.text.includes("[dev3] Still running")).length;
+		let read = 0;
+		const idle = chat("remind", (step, messages) => {
+			read = Math.max(read, reminders(messages));
+			return step === 0 ? background("hangs") : { text: "waiting" };
+		}, { reminderMs: 600 });
+		await idle.send();
+		await idle.quiet(2);
+		idle.conversations.stopCommands(idle.task);
+		await settle();
+		const woken = { read: read > 0, moves: idle.moves().slice(0, 4) };
+
+		// Two are due while one step lasts.
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		let seen = 0;
+		const busy = chat("busy", async (step, messages) => {
+			if (step === 0) return background("hangs");
+			if (step === 1) await held;
+			seen = reminders(messages);
+			return step === 1 ? { calls: [{ name: "bash", args: { command: "next" } }] } : { text: "ok" };
+		}, { reminderMs: 400 });
+		await busy.send();
+		await until("two were handed over", () => busy.count("steer") === 2);
+		release();
+		await until("it goes on", () => busy.runner.running.includes("next"));
+		busy.runner.end("next");
+		await until("it read one", () => seen > 0);
+		const once = { seen, runs: busy.count("run-start") };
+		busy.conversations.stopCommands(busy.task);
+
+		// dev3 goes with a reminder filed and unread.
+		const gone = chat("gone", idles, { reminderMs: 60_000 });
+		await gone.send();
+		await gone.quiet(1);
+		const [command] = gone.records().filter((record) => record.type === "command-started");
+		fileNotice(gone.dir, "old-reminder", "[dev3] Still running in the background: old", { kind: "commands-running", commands: [{ commandId: command.id, handle: command.handle, command: "serve", elapsedMs: 600_000 }] });
+		const ledger = join(gone.dir, "runs.jsonl");
+		writeFileSync(ledger, readFileSync(ledger, "utf8").replace(/("type":"command-started".*?"instance":")[^"]*/g, "$1gone"));
+		const next = new HarnessConversations({ ...gone.deps, restartGate: new RestartGate(), commands: { runner: new ScriptedRunner() } });
+		await next.recoverAtBoot(project, gone.task);
+		await next.drain(project, gone.task, { quiet: true });
+		await gone.quiet(2);
+		await settle();
+		const session = readFileSync(findHarnessSessionFile(gone.dir, harnessSessionId(gone.task.id, gone.records()))!, "utf8");
+		return { woken, once, restarted: { runs: gone.ends(), ends: gone.stored().length, old: session.includes("Still running in the background: old"), filed: inboxFileIds(gone.dir) } };
 	},
 
 	/** The user's Stop of the turn leaves commands alone, and their end wakes nobody until the user speaks. */

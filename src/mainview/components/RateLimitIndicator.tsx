@@ -3,36 +3,61 @@ import { api } from "../rpc";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { useT } from "../i18n";
 import { useAgentRateLimitsReport } from "../hooks/useAgentRateLimitsReport";
+import { type OpenTaskUsage, useOpenTaskUsage } from "../hooks/useOpenTaskUsage";
 import { useHeaderFlyout } from "../hooks/useHeaderFlyout";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import BottomSheet from "./BottomSheet";
 import HeaderFlyoutPanel from "./HeaderFlyoutPanel";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
-import type { AgentRateLimitsReport } from "../../shared/rate-limits";
+import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../../shared/rate-limits";
 import {
 	RATE_LIMIT_DANGER_PERCENT,
 	RATE_LIMIT_WARN_PERCENT,
 	formatResetDelta,
+	hasReportedLimits,
 	headerPillWindows,
 	isUnlimitedRateLimitSnapshot,
 	latestRateLimitSnapshot,
 	scopeRateLimitSnapshots,
 	worstSnapshotWindow,
 } from "../../shared/rate-limits";
+import type { Task } from "../../shared/types";
 import type { AgentAccountsState } from "../../shared/agent-accounts";
-import { AGENT_ACCOUNTS_CHANGED_EVENT, useClaudeLoginScope, usePinnedClaudeLogins } from "./AgentAccountIndicator";
-import { LimitMiniBars, SOURCE_NAMES, useWindowLabel } from "./rate-limit-ui";
+import { AGENT_ACCOUNTS_CHANGED_EVENT, claudeLoginScope, useProjectClaudePin, usePinnedClaudeLogins } from "./AgentAccountIndicator";
+import { LimitMiniBars, resolveAccount, SOURCE_NAMES, useWindowLabel } from "./rate-limit-ui";
 import AgentUsagePanel from "./AgentUsagePanel";
 
 /** Panel width in px — wide enough for a "label · bar · % · reset" line. */
 const PANEL_WIDTH = 26 * 16;
 
+/** Whose figures the pill shows, once there are several to mix up: the team, or the account's name where two share a team. */
+function pillAccount(shown: AgentRateLimitSnapshot | null, all: AgentRateLimitSnapshot[], accounts: AgentAccountsState | null): string | null {
+	const accountOf = (snapshot: AgentRateLimitSnapshot) => (snapshot.source === "kimi" || snapshot.configDir ? null : resolveAccount(snapshot.source, accounts, snapshot.accountId));
+	const mine = shown && accountOf(shown);
+	if (!mine) return null;
+	const same = (other: ReturnType<typeof accountOf>) => other?.email === mine.email && other?.organization === mine.organization;
+	const others = all.filter(hasReportedLimits).map(accountOf).filter((other) => !same(other));
+	if (others.length === 0) return null;
+	return mine.organization && !others.some((other) => other?.organization === mine.organization) ? mine.organization : (mine.email ?? mine.name);
+}
+
+/** The open task's account goes by its name once there is another to take it for, or no figure to show. */
+function openTaskName(open: OpenTaskUsage, report: AgentRateLimitsReport, accounts: AgentAccountsState | null): string | null {
+	const measured = [...report.snapshots, ...(report.dev3Agent ?? [])].filter(hasReportedLimits);
+	const figures = new Set(measured.map((snapshot) => `${snapshot.source}:${snapshot.windows.map((w) => `${w.id}=${w.usedPercent}@${w.resetsAt}`).join()}`));
+	if (open.snap && figures.size <= 1) return null;
+	const people = accounts ? [accounts.claude.systemIdentity, accounts.codex.currentIdentity, ...accounts.claude.accounts.map((a) => a.identity), ...accounts.codex.accounts.map((a) => a.identity)] : [];
+	const sharedTeam = people.some((other) => other?.organization === open.team && other?.email !== open.name);
+	return open.team && !sharedTeam ? open.team : open.name;
+}
+
 /**
  * Ambient agent rate-limit indicator (global header, stateful-indicators zone).
  * "Battery gauge" for the account-wide Claude/Codex limit windows so a
  * dev running many parallel agents is never blindsided by hitting a limit.
- * Hidden until usable data exists; shows the most constrained window for the
- * most recently active account and treats unlimited credits as 0% used.
+ * Hidden until usable data exists. With a task open it shows the account that
+ * task spends, the same as the chat's own meter; with none open, the most
+ * recently active account. Unlimited credits count as 0% used.
  * Hovering drops its panel below the pill — read-only while it is merely
  * hovered. A click PINS it, and only then do its per-account cards become the
  * settings screen's radio control for the default account: a durable setting
@@ -45,10 +70,13 @@ const PANEL_WIDTH = 26 * 16;
 function RateLimitIndicator({
 	compact = false,
 	projectId = null,
+	task,
 	onOpenSessions,
 }: {
 	compact?: boolean;
 	projectId?: string | null;
+	/** The task on screen. */
+	task?: Task;
 	onOpenSessions?: () => void;
 }) {
 	const t = useT();
@@ -60,7 +88,7 @@ function RateLimitIndicator({
 	const flyout = useHeaderFlyout({ variant: "bar", isNarrow, repositionKey: report });
 	// Re-read on every open: a project's pin lives in its config files, which
 	// change without any push.
-	const pinnedLogins = usePinnedClaudeLogins(flyout.open);
+	const pinnedLogins = usePinnedClaudeLogins(flyout.open || !!task);
 
 	useEffect(() => {
 		function reload() {
@@ -78,12 +106,14 @@ function RateLimitIndicator({
 	}, []);
 
 	// Re-resolved on every open, like the pinned logins: the pin lives in config files.
-	const scope = useClaudeLoginScope(projectId, accounts, flyout.open);
+	const pin = useProjectClaudePin(projectId, flyout.open);
+	const scope = claudeLoginScope(pin, accounts);
 	const labelOf = useWindowLabel();
+	const open = useOpenTaskUsage(task, report, accounts, pinnedLogins.find((login) => login.configDir === pin) ?? null);
 	const scoped: AgentRateLimitsReport | null = report
 		? { ...report, snapshots: scopeRateLimitSnapshots(report.snapshots, scope) }
 		: null;
-	const latestSnapshot = scoped ? latestRateLimitSnapshot(scoped) : null;
+	const latestSnapshot = open ? open.snap : scoped ? latestRateLimitSnapshot(scoped) : null;
 	// The pill spells out only headerPillWindows, so its colour, percent and label follow the
 	// fullest of THOSE: a window it hides (agy's other models) must not colour what it shows.
 	const latestWindow = latestSnapshot ? worstSnapshotWindow({ ...latestSnapshot, windows: headerPillWindows(latestSnapshot) }) : null;
@@ -93,7 +123,8 @@ function RateLimitIndicator({
 	// gets a reading, so it does not hold an empty pill up; Settings says why.
 	// A credits-only reading has nothing to draw either, so it counts as none.
 	const reading = latestSnapshot && (latestSnapshot.windows.length > 0 || unlimited) ? latestSnapshot : null;
-	const noReading = !reading && (scoped?.usageProviders ?? []).some((p) => !p.missingKey);
+	const anyReading = !!report && [...report.snapshots, ...(report.dev3Agent ?? [])].length > 0;
+	const noReading = !reading && ((open && anyReading) || (scoped?.usageProviders ?? []).some((p) => !p.missingKey));
 	if (!scoped || (!reading && !noReading)) return null;
 
 	const now = Date.now();
@@ -113,7 +144,8 @@ function RateLimitIndicator({
 		: unlimited
 		? `${t("rateLimits.panelTitle")}: ${SOURCE_NAMES[reading.source] ?? reading.source} ${t("rateLimits.unlimited")}`
 		: `${t("rateLimits.panelTitle")}: ${SOURCE_NAMES[reading.source] ?? reading.source}${latestLabel ? ` ${latestLabel}` : ""} ${t("rateLimits.percentUsed", { percent })}${latestReset ? `, ${t("rateLimits.resetsIn", { time: latestReset })}` : ""}`;
-	const interactiveAriaLabel = `${ariaLabel}. ${t("rateLimits.openAccounts")}`;
+	const account = open && report ? openTaskName(open, report, accounts) : pillAccount(reading, scoped.snapshots, accounts);
+	const interactiveAriaLabel = `${account ? `${account} · ` : ""}${ariaLabel}. ${t("rateLimits.openAccounts")}`;
 
 
 	const colorClasses = danger
@@ -165,6 +197,8 @@ function RateLimitIndicator({
 				    success bar (matching the ∞ chip) instead of a fake 0%. In compact
 				    mode the bars ARE the whole pill. */}
 				<LimitMiniBars windows={unlimited ? [null] : pillWindows} />
+				{!compact && account && <span className="streamer-private max-w-[7rem] truncate text-micro" data-testid="rate-limit-account">{account}</span>}
+				{!compact && noReading && open && <span className="text-micro">{t("rateLimits.noRecentData")}</span>}
 				{!compact && !noReading && (
 					<span className="text-micro font-medium tabular-nums">
 						{unlimited ? (

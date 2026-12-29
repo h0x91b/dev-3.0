@@ -14,7 +14,7 @@ import type { SpawnAgentResult, TaskHandoffOptions } from "../conversation-hando
 import type { TaskConversationView } from "../task-conversation-model";
 import type { AgentRateLimitsReport } from "../rate-limits";
 import type { LibraryReport } from "../library";
-import type { Dev3RunKind, Dev3RunLog, Dev3RunView } from "../dev3-task-runs";
+import type { Dev3RunKind, Dev3RunLog, Dev3RunLogCursor, Dev3RunView } from "../dev3-task-runs";
 import type { AutoAccountPreview } from "../account-routing";
 import type { AccountLoginState, AgentAccount, AgentAccountKind, AgentAccountsState, ClaudePickLaunches, ClaudeSlotModels, PinnedClaudeLogin, ProjectClaudeLogin } from "../agent-accounts";
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
@@ -1848,7 +1848,7 @@ export type AppRPCSchema = {
 				response: Dev3RunView[];
 			};
 			readDev3RunLog: {
-				params: { taskId: string; projectId: string; kind: Dev3RunKind; name: string; lines?: number };
+				params: { taskId: string; projectId: string; kind: Dev3RunKind; name: string; after: Dev3RunLogCursor | null; flood?: boolean };
 				response: Dev3RunLog;
 			};
 			stopDev3Script: {
@@ -3189,7 +3189,7 @@ export type AppRPCSchema = {
 			};
 			/** What a run with this agent choice would start on now, and what would keep it from starting. */
 			checkAutomationLaunch: {
-				params: { choice: import("./automations").AutomationAgentChoice };
+				params: { choice: import("./automations").AutomationAgentChoice; projectId: string };
 				response: import("./automations").AutomationLaunchCheck;
 			};
 			createAutomation: {

@@ -1,14 +1,13 @@
 /** The usage of one subscription, joined across a terminal agent and dev3 Agent. Invented accounts only. */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { claudeSubscriptionKey } from "../../shared/claude-config-dir";
 import { type AgentRateLimitSnapshot, withElapsedResets } from "../../shared/rate-limits";
 import { fillProfiles } from "../harness/account-profile";
 import { createHarnessAccountDir, harnessAccountDir, harnessSubscriptionKeys, registerHarnessAccount } from "../harness/accounts";
-import { subscriptionReading } from "../harness/usage-readings";
-import { joinSubscriptionUsage, type LoginUsage, noteTerminalUsage } from "../subscription-usage";
+import { accountUsage, joinSubscriptionUsage, type LoginUsage, noteTerminalUsage, subscriptionReading } from "../subscription-usage";
 
 const NOW = Date.now();
 const MIN = 60_000;
@@ -69,6 +68,25 @@ describe("one usage figure per subscription", () => {
 		expect(shown(joined)).toEqual([["terminal", 95, 70], ["dev3", 95, 70]]);
 		// The age shown is never fresher than the older of the two.
 		expect(joined[0].capturedAt).toBe(NOW - 5 * MIN);
+	});
+
+	it("joins a sign-in whose profile an older dev3 stored without the ids, so an old terminal figure gives way", async () => {
+		const mine = await signedIn({ uuid: "org-1", name: "Acme" });
+		const other = await signedIn({ uuid: "org-2", name: "Acme" });
+		const dir = harnessAccountDir(mine.root, mine.id);
+		const file = join(dir, "dev3-profile.json");
+		const { subscriptions: _dropped, ...older } = JSON.parse(readFileSync(file, "utf8"));
+		writeFileSync(file, JSON.stringify(older));
+		const ask = vi.fn(async () => new Response(JSON.stringify({ account: { uuid: "person-1", email: "sam@example.com" }, organization: { uuid: "org-1", name: "Acme" } })));
+		for (const _start of [1, 2]) await fillProfiles(mine.id, dir, new Set(), ask as unknown as typeof fetch);
+		expect(ask).toHaveBeenCalledOnce();
+
+		const terminal = (id: string, organizationId: string) => usage(id, claudeSubscriptionKey({ accountId: "person-1", organizationId }), [27, 51, 120], [72, 51, 6000]);
+		noteTerminalUsage([terminal("t-1", "org-1"), terminal("t-2", "org-2")]);
+		const { own } = usage(mine.id, null, [99, 2, 120], [80, 2, 6000], true);
+		const all = accountUsage([own!], [mine.id, other.id], NOW, mine.root);
+		expect(shown(all.terminal)).toEqual([["t-1", 99, 80], ["t-2", 27, 72]]);
+		expect(shown(all.dev3Agent)).toEqual([[mine.id, 99, 80], [other.id, 27, 72]]);
 	});
 
 	it("reads a window that has reset since as unknown, never as 0%", () => {

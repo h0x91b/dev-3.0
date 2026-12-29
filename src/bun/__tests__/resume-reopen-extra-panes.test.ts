@@ -26,9 +26,9 @@ vi.mock("../agents", () => ({
 	claudeLaunchKeepsProjectFolder: vi.fn(() => false),
 	getAllAgentsWithStoreState: vi.fn(),
 }));
-vi.mock("../account-router", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../account-router")>();
-	return { ...actual, releaseAccountReservation: vi.fn(actual.releaseAccountReservation) };
+vi.mock("../auto-selector", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../auto-selector")>();
+	return { ...actual, releaseAutoReservation: vi.fn(actual.releaseAutoReservation) };
 });
 vi.mock("../agent-accounts", () => ({
 	codexAccountIdForHome: vi.fn(() => "codex-acct"),
@@ -109,7 +109,7 @@ vi.mock("../rpc-handlers/tmux-pty/task-state", () => ({
 
 import * as data from "../data";
 import * as agents from "../agents";
-import { releaseAccountReservation } from "../account-router";
+import { releaseAutoReservation } from "../auto-selector";
 import { chooseTaskCodexConversations, CodexSelectionRefusal } from "../codex-task-selection";
 import { resolveResumeTargets, restoreReopenedExtraPanes } from "../rpc-handlers/tmux-pty/resume";
 import { log } from "../rpc-handlers/shared-pure";
@@ -448,7 +448,7 @@ describe("the Auto reservation of an extra Claude pane", () => {
 	const pick = { accountId: "acct-b", label: "B", reason: { code: "lowest-short", short: 20, nextShort: 60 } };
 	const routed = (afterResolve?: () => void) => (async () => { afterResolve?.(); return { command: "claude --resume", extraEnv: {}, resolvedAccountId: "acct-b", accountPick: pick }; }) as never;
 	const reservationKeys = () => vi.mocked(agents.resolveCommandForAgent).mock.calls.map((call) => call[3]?.autoRouting?.reservationKey);
-	const released = () => vi.mocked(releaseAccountReservation).mock.calls.map((call) => call[0]);
+	const released = () => vi.mocked(releaseAutoReservation).mock.calls.map((call) => call[0]);
 
 	it("is given back when a spawned pane is discarded because the session was replaced at the lock", async () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);

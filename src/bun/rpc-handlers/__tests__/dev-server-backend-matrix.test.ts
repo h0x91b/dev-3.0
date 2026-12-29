@@ -131,6 +131,7 @@ vi.mock("../../native-task-panes", () => ({
 
 const runs = vi.hoisted(() => ({ live: new Map<string, number>() }));
 const dev3Runs = vi.hoisted(() => ({
+	dev3RunsKeepColour: () => true,
 	startDev3Run: vi.fn(async (start: { name: string }) => {
 		runs.live.set(start.name, 900);
 		return {};
@@ -270,6 +271,7 @@ describe("dev server of a dev3 task", () => {
 		mocks.getPortAssignments.mockReturnValue([5173, 5174]);
 		mocks.findPortHolders.mockResolvedValue([{ pid: 4242, port: 5174 }, { pid: 7777, port: 5173 }] as never);
 		mocks.getPidCwd.mockResolvedValue("/repo/wt");
+		mocks.buildProcessTree.mockResolvedValue(new Map([[1, [process.pid, 7777]]]));
 		mocks.collectDescendants.mockImplementation((pid: number) => (pid === process.pid ? [900, 4242] : []));
 
 		await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id });

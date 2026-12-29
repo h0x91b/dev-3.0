@@ -18,8 +18,8 @@ async function listAutomations(params: { projectId: string }): Promise<Automatio
 	return loadAutomations(project);
 }
 
-async function checkAutomationLaunch(params: { choice: AutomationAgentChoice }): Promise<AutomationLaunchCheck> {
-	return checkLaunch(params.choice);
+async function checkAutomationLaunch(params: { choice: AutomationAgentChoice; projectId: string }): Promise<AutomationLaunchCheck> {
+	return checkLaunch(params.choice, params.projectId);
 }
 
 /** The user saw and saved this choice, so the default account of now is the one it means. */

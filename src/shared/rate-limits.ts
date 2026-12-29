@@ -39,6 +39,8 @@ export interface RateLimitWindow {
 	measuredAt?: number;
 	/** The window has reset since it was measured, so nobody knows how much of it is used now. `usedPercent` is then 0 and must not be shown. */
 	expired?: true;
+	/** The reply that reported it as full was still served within the plan, so full is not spent. */
+	served?: true;
 }
 
 export interface MonthlyCreditLimit {

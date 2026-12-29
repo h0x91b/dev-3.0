@@ -27,7 +27,7 @@ import { dev3CliExecutable } from "../../task-pane-runs";
 import { resolveOperationalProjectConfig } from "../settings-config";
 import { rootProjectFor } from "../../ops-worktree";
 import { isDev3Variant } from "../../../shared/dev3-agent";
-import { dev3RunPid, dev3RunRunning, listDev3Runs, startDev3Run, stopDev3Run } from "../../dev3-task-runs";
+import { dev3RunPid, dev3RunRunning, dev3RunsKeepColour, listDev3Runs, startDev3Run, stopDev3Run } from "../../dev3-task-runs";
 
 export const devViewerPaneIds = new Map<string, string>();
 
@@ -338,16 +338,18 @@ export async function reapDevServerTree(pids: number[], devSession: string): Pro
 // the port is a foreign process — reported, never killed. Ownership is checked
 // via `lsof -d cwd` because env/args inspection (`ps -E`) is blocked for other
 // PIDs under the packaged `.app` hardened runtime (see decisions 095/099).
+//
+// `listeners` must be read BEFORE `knownPids`: a server that starts in between
+// is then either absent from the first or present in the second.
 async function findOrphanedPortHolders(
-	taskId: string,
 	worktreePath: string | undefined,
 	knownPids: Set<number>,
-	ports?: number[],
+	ports: number[],
+	listeners: string,
 ): Promise<{ orphanPids: number[]; foreignHolders: PortInfo[] }> {
-	const assignedPorts = ports ?? portPool.getPortAssignments(taskId);
-	if (assignedPorts.length === 0 || !worktreePath) return { orphanPids: [], foreignHolders: [] };
+	if (ports.length === 0 || !worktreePath) return { orphanPids: [], foreignHolders: [] };
 
-	const holders = await findPortHolders(assignedPorts);
+	const holders = await findPortHolders(ports, listeners);
 	if (holders.length === 0) return { orphanPids: [], foreignHolders: [] };
 
 	// lsof resolves symlinks in cwd paths (e.g. /tmp → /private/tmp).
@@ -398,6 +400,13 @@ export async function killDevServerSession(
 	const native = hostedInNativePane(task);
 	const headless = isDev3Variant(task);
 	const taskSession = taskSessionName(taskId);
+	// Order matters: listeners first, then processes, then live servers. A sibling
+	// that is just starting must never hold a port here and be unknown below. The
+	// fresh `ps` also refills the shared cache every pid walk below reads.
+	const listening = worktreePath && portPool.getPortAssignments(taskId).length > 0 ? await getLsofOutput() : "";
+	const processTree = await buildProcessTree({ maxAgeMs: 0 });
+	// `ps` failed: every child of a sibling would look detached, so sweep nothing.
+	const listeners = processTree.size > 0 ? listening : "";
 	const live = await liveDevServerNames(task, socket);
 	// A teardown names no server, so it takes whatever is live — plus the default
 	// one unconditionally. Discovery can come back empty when the listing itself
@@ -433,7 +442,7 @@ export async function killDevServerSession(
 	// panes) are excluded: an agent-launched server on a pool port is not the
 	// dev server's to kill.
 	const ownedPorts = devServerOwnedPorts(taskId, targets, survivors.length === 0);
-	const { orphanPids, foreignHolders } = await findOrphanedPortHolders(taskId, worktreePath ?? undefined, protectedPids, ownedPorts);
+	const { orphanPids, foreignHolders } = await findOrphanedPortHolders(worktreePath ?? undefined, protectedPids, ownedPorts, listeners);
 	if (orphanPids.length > 0) {
 		log.warn("Reaping detached dev-server processes found via port ownership", { taskId: taskId.slice(0, 8), orphanPids });
 	}
@@ -834,7 +843,7 @@ async function startOneDevServer(
 	server: ResolvedDevServer,
 	env: Record<string, string> | undefined,
 	args: string[] | undefined,
-	{ opId, focus = false }: { opId?: string; focus?: boolean } = {},
+	{ opId, focus = false, restarted = false }: { opId?: string; focus?: boolean; restarted?: boolean } = {},
 ): Promise<void> {
 	const { task, project, native, headless, socket } = ctx;
 	const worktreePath = assertTaskWorkspacePresent(project, task.worktreePath, task);
@@ -851,7 +860,8 @@ async function startOneDevServer(
 	const devScriptPath = devServerScriptPath(task.id, server.name);
 	const exitCodePath = devServerExitCodePath(task.id, server.name);
 
-	if (await isDevServerRunning(task, socket, server.name)) {
+	const replaces = await isDevServerRunning(task, socket, server.name);
+	if (replaces) {
 		if (isSelfHostedByTask(task.id, server.name)) {
 			throw new Error(
 				"The running dev server hosts the dev3 app instance serving this request "
@@ -923,6 +933,7 @@ async function startOneDevServer(
 		tmuxDetachCommand,
 		exitCodePath,
 		headless: ctx.headless,
+		forceColour: ctx.headless && dev3RunsKeepColour(),
 	});
 	// A restart must never see the previous run's code.
 	rmSync(exitCodePath, { force: true });
@@ -941,6 +952,7 @@ async function startOneDevServer(
 			cwd,
 			env: paneEnv,
 			logPath: logPath ?? devServerLogPath(git.taskDir(project, task), server.name),
+			restarted: restarted || replaces,
 		});
 		log.info("← startOneDevServer done (headless)", { taskId: task.id.slice(0, 8), server: server.name, ...(opId ? { opId } : {}) });
 		return;
@@ -1206,6 +1218,7 @@ export async function restartDevServer(params: { taskId: string; projectId: stri
 		server.name,
 		params.args ?? readDevServerArgs(params.taskId, server.name),
 	]));
+	const live = new Set(ctx.headless ? await liveDevServerNames(ctx.task, ctx.socket) : []);
 	await stopDevServer({
 		taskId: params.taskId,
 		projectId: params.projectId,
@@ -1214,7 +1227,7 @@ export async function restartDevServer(params: { taskId: string; projectId: stri
 	await new Promise((resolve) => setTimeout(resolve, DEV_SERVER_RESTART_DELAY_MS));
 	await ensureDevServerPorts(ctx);
 	for (const server of targets) {
-		await startOneDevServer(ctx, server, envs.get(server.name), argsByServer.get(server.name), { focus: params.focus === true });
+		await startOneDevServer(ctx, server, envs.get(server.name), argsByServer.get(server.name), { focus: params.focus === true, restarted: live.has(server.name) });
 	}
 	refreshBoardDevServer(params.taskId);
 	log.info("← restartDevServer done");

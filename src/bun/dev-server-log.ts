@@ -11,11 +11,12 @@
  * never take down the pane it is watching.
  */
 
-import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
 	DEV_SERVER_LOG_KEEP_BYTES,
 	DEV_SERVER_LOG_MAX_BYTES,
+	DEV_SERVER_LOG_READ_BYTES,
 	DevServerLogFilter,
 	tailLines,
 	trimLogContent,
@@ -51,10 +52,12 @@ export interface DevServerLogWriterOptions {
 	maxBytes?: number;
 	/** What a trim keeps. */
 	keepBytes?: number;
+	/** Leave colours and text styles in: the copy the Output tab draws. */
+	keepStyles?: boolean;
 }
 
 export class DevServerLogWriter {
-	private readonly filter = new DevServerLogFilter();
+	private readonly filter: DevServerLogFilter;
 	private readonly decoder = new TextDecoder("utf8");
 	private readonly maxBytes: number;
 	private readonly keepBytes: number;
@@ -63,6 +66,7 @@ export class DevServerLogWriter {
 	private closed = false;
 
 	constructor(private readonly path: string, opts: DevServerLogWriterOptions = {}) {
+		this.filter = new DevServerLogFilter(opts.keepStyles);
 		this.maxBytes = opts.maxBytes ?? DEV_SERVER_LOG_MAX_BYTES;
 		this.keepBytes = opts.keepBytes ?? DEV_SERVER_LOG_KEEP_BYTES;
 	}
@@ -153,4 +157,50 @@ export function readDevServerLogTail(path: string, lines: number): DevServerLogT
 		return { exists: false, text: "", bytes: 0 };
 	}
 	return { exists: true, text: tailLines(content, lines), bytes: Buffer.byteLength(content, "utf8") };
+}
+
+export interface DevServerLogChunk {
+	exists: boolean;
+	/** What was written after the asked offset, at most `maxBytes` of it. */
+	text: string;
+	/** Where the next read goes on. */
+	offset: number;
+	/** Output before `text` was left out: the read jumped ahead, or the writer trimmed the file. */
+	skipped: boolean;
+}
+
+/** Length of `buf` without a UTF-8 character its end cuts in half: those bytes come with the next read. */
+function wholeCharsLength(buf: Buffer): number {
+	for (let back = 1; back <= Math.min(3, buf.length); back++) {
+		const byte = buf[buf.length - back];
+		if ((byte & 0xc0) === 0x80) continue;
+		const size = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+		return size > back ? buf.length - back : buf.length;
+	}
+	return buf.length;
+}
+
+/** Reads only what the log gained since `offset`; without one, or once the file got shorter, its last `maxBytes`. */
+export function readDevServerLogFrom(path: string, offset: number | null, maxBytes = DEV_SERVER_LOG_READ_BYTES): DevServerLogChunk {
+	let fd: number;
+	try {
+		fd = openSync(path, "r");
+	} catch {
+		return { exists: false, text: "", offset: 0, skipped: false };
+	}
+	try {
+		const size = fstatSync(fd).size;
+		const known = offset !== null && offset >= 0 && offset <= size;
+		const wanted = known ? offset : 0;
+		const from = Math.max(wanted, size - maxBytes);
+		const buf = Buffer.alloc(size - from);
+		const got = buf.subarray(0, readSync(fd, buf, 0, buf.length, from));
+		const whole = got.subarray(0, wholeCharsLength(got));
+		const jumped = from > wanted;
+		// A jump lands inside a line: start at the next one.
+		const text = jumped ? whole.subarray(whole.indexOf(10) + 1).toString("utf8") : whole.toString("utf8");
+		return { exists: true, text, offset: from + whole.length, skipped: jumped || (offset !== null && !known) };
+	} finally {
+		closeSync(fd);
+	}
 }

@@ -20,9 +20,11 @@ const BRIGHT_COLORS = [
 	"#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec",
 ];
 
-function color256(n: number): string {
-	if (n < 8) return STANDARD_COLORS[n];
-	if (n < 16) return BRIGHT_COLORS[n - 8];
+/** A palette index (0-15 are the theme's to pick), or a fixed colour. */
+export type AnsiColor = number | readonly [number, number, number];
+
+/** The fixed colour of an index from 16 up. */
+export function paletteRgb(n: number): readonly [number, number, number] {
 	if (n < 232) {
 		// 6x6x6 color cube
 		const idx = n - 16;
@@ -30,25 +32,38 @@ function color256(n: number): string {
 		const g = Math.floor((idx % 36) / 6);
 		const b = idx % 6;
 		const toHex = (v: number) => (v === 0 ? 0 : 55 + v * 40);
-		return `rgb(${toHex(r)},${toHex(g)},${toHex(b)})`;
+		return [toHex(r), toHex(g), toHex(b)];
 	}
 	// Grayscale ramp (232-255)
 	const level = 8 + (n - 232) * 10;
-	return `rgb(${level},${level},${level})`;
+	return [level, level, level];
 }
 
-interface State {
+function cssColor(color: AnsiColor): string {
+	if (typeof color !== "number") return `rgb(${color.join(",")})`;
+	if (color < 8) return STANDARD_COLORS[color];
+	if (color < 16) return BRIGHT_COLORS[color - 8];
+	return cssColor(paletteRgb(color));
+}
+
+/** A colour of the program's own: a missing or absurd number would be no colour at all. */
+function indexed(code: number): number {
+	return Math.min(255, Math.max(0, Math.floor(code) || 0));
+}
+
+/** The text styles in force at one point of a stream. */
+export interface AnsiStyle {
 	bold: boolean;
 	dim: boolean;
 	italic: boolean;
 	underline: boolean;
 	inverse: boolean;
 	strikethrough: boolean;
-	fg: string | null;
-	bg: string | null;
+	fg: AnsiColor | null;
+	bg: AnsiColor | null;
 }
 
-function defaultState(): State {
+export function plainStyle(): AnsiStyle {
 	return {
 		bold: false, dim: false, italic: false,
 		underline: false, inverse: false, strikethrough: false,
@@ -56,12 +71,12 @@ function defaultState(): State {
 	};
 }
 
-function stateToStyle(s: State): string {
+function stateToStyle(s: AnsiStyle): string {
 	const parts: string[] = [];
 	const fg = s.inverse ? s.bg : s.fg;
 	const bg = s.inverse ? s.fg : s.bg;
-	if (fg) parts.push(`color:${fg}`);
-	if (bg) parts.push(`background:${bg}`);
+	if (fg !== null) parts.push(`color:${cssColor(fg)}`);
+	if (bg !== null) parts.push(`background:${cssColor(bg)}`);
 	if (s.bold) parts.push("font-weight:bold");
 	if (s.dim) parts.push("opacity:0.5");
 	if (s.italic) parts.push("font-style:italic");
@@ -77,12 +92,12 @@ function escapeHtml(text: string): string {
 		.replace(/>/g, "&gt;");
 }
 
-function parseSgr(codes: number[], state: State): void {
+function parseSgr(codes: number[], state: AnsiStyle): void {
 	let i = 0;
 	while (i < codes.length) {
 		const c = codes[i];
 		if (c === 0) {
-			Object.assign(state, defaultState());
+			Object.assign(state, plainStyle());
 		} else if (c === 1) {
 			state.bold = true;
 		} else if (c === 2) {
@@ -107,35 +122,35 @@ function parseSgr(codes: number[], state: State): void {
 		} else if (c === 29) {
 			state.strikethrough = false;
 		} else if (c >= 30 && c <= 37) {
-			state.fg = STANDARD_COLORS[c - 30];
+			state.fg = c - 30;
 		} else if (c === 38) {
 			// Extended foreground
 			if (codes[i + 1] === 5 && codes[i + 2] !== undefined) {
-				state.fg = color256(codes[i + 2]);
+				state.fg = indexed(codes[i + 2]);
 				i += 2;
 			} else if (codes[i + 1] === 2 && codes[i + 4] !== undefined) {
-				state.fg = `rgb(${codes[i + 2]},${codes[i + 3]},${codes[i + 4]})`;
+				state.fg = [indexed(codes[i + 2]), indexed(codes[i + 3]), indexed(codes[i + 4])];
 				i += 4;
 			}
 		} else if (c === 39) {
 			state.fg = null;
 		} else if (c >= 40 && c <= 47) {
-			state.bg = STANDARD_COLORS[c - 40];
+			state.bg = c - 40;
 		} else if (c === 48) {
 			// Extended background
 			if (codes[i + 1] === 5 && codes[i + 2] !== undefined) {
-				state.bg = color256(codes[i + 2]);
+				state.bg = indexed(codes[i + 2]);
 				i += 2;
 			} else if (codes[i + 1] === 2 && codes[i + 4] !== undefined) {
-				state.bg = `rgb(${codes[i + 2]},${codes[i + 3]},${codes[i + 4]})`;
+				state.bg = [indexed(codes[i + 2]), indexed(codes[i + 3]), indexed(codes[i + 4])];
 				i += 4;
 			}
 		} else if (c === 49) {
 			state.bg = null;
 		} else if (c >= 90 && c <= 97) {
-			state.fg = BRIGHT_COLORS[c - 90];
+			state.fg = c - 90 + 8;
 		} else if (c >= 100 && c <= 107) {
-			state.bg = BRIGHT_COLORS[c - 100];
+			state.bg = c - 100 + 8;
 		}
 		i++;
 	}
@@ -186,45 +201,30 @@ function expandSgrCodes(raw: string): number[] {
 	return out;
 }
 
-export function ansiToHtml(input: string): string {
-	// First, strip all non-SGR escape sequences
-	let text = input.replace(OTHER_ESC_RE, "");
+export interface AnsiRun {
+	text: string;
+	style: AnsiStyle;
+}
 
-	const state = defaultState();
-	const result: string[] = [];
+/** Splits text into runs of one style, going on from `from`; every escape that is not a colour or a style is dropped. */
+export function parseAnsi(input: string, from: AnsiStyle = plainStyle()): { runs: AnsiRun[]; style: AnsiStyle } {
+	const text = input.replace(OTHER_ESC_RE, "");
+	const style = { ...from };
+	const runs: AnsiRun[] = [];
 	let lastIndex = 0;
-
-	SGR_RE.lastIndex = 0;
-	let match: RegExpExecArray | null;
-
-	while ((match = SGR_RE.exec(text)) !== null) {
-		// Flush text before this SGR sequence
-		if (match.index > lastIndex) {
-			const chunk = escapeHtml(text.slice(lastIndex, match.index));
-			const style = stateToStyle(state);
-			if (style) {
-				result.push(`<span style="${style}">${chunk}</span>`);
-			} else {
-				result.push(chunk);
-			}
-		}
-
-		// Parse SGR codes (handles both `;` and colon-form `:` sub-parameters)
-		parseSgr(expandSgrCodes(match[1]), state);
-
+	for (const match of text.matchAll(SGR_RE)) {
+		if (match.index > lastIndex) runs.push({ text: text.slice(lastIndex, match.index), style: { ...style } });
+		// Both `;` and colon-form `:` sub-parameters.
+		parseSgr(expandSgrCodes(match[1]), style);
 		lastIndex = match.index + match[0].length;
 	}
+	if (lastIndex < text.length) runs.push({ text: text.slice(lastIndex), style: { ...style } });
+	return { runs, style };
+}
 
-	// Flush remaining text
-	if (lastIndex < text.length) {
-		const chunk = escapeHtml(text.slice(lastIndex));
-		const style = stateToStyle(state);
-		if (style) {
-			result.push(`<span style="${style}">${chunk}</span>`);
-		} else {
-			result.push(chunk);
-		}
-	}
-
-	return result.join("");
+export function ansiToHtml(input: string): string {
+	return parseAnsi(input).runs.map((run) => {
+		const css = stateToStyle(run.style);
+		return css ? `<span style="${css}">${escapeHtml(run.text)}</span>` : escapeHtml(run.text);
+	}).join("");
 }

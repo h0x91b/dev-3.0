@@ -7,11 +7,7 @@ import type { HarnessModelRef } from "./harness-conversation";
 import type { RateLimitWindow } from "./rate-limits";
 
 /** `measuredAt` when a later reply left this window out; absent means the reading's own time. */
-export type HarnessUsageWindow = RateLimitWindow & {
-	measuredAt?: number;
-	/** The reply that reported it as full was still served within the plan, so full is not spent. */
-	served?: true;
-};
+export type HarnessUsageWindow = RateLimitWindow;
 
 export interface HarnessUsageReading {
 	/** The oldest of its windows, so an age shown for the whole reading is never too fresh. */
@@ -152,7 +148,7 @@ export interface HarnessAutoAccount {
 	resetsAt: number | null;
 }
 
-export type HarnessAutoRefusal = "no-account" | "limits" | "no-reading" | "unread-models";
+export type HarnessAutoRefusal = "no-account" | "excluded" | "limits" | "no-reading" | "unread-models";
 
 export type HarnessAutoPick =
 	| { ok: true; accountId: string; label: string; reason: AccountPickReason; basis: "usage" | "only" }
@@ -164,6 +160,8 @@ export interface HarnessAutoRequest {
 	thinkingLevel?: string | null;
 	/** Takes a model list the provider could not confirm just now at its word: for work nobody is there to answer for. */
 	takeUnconfirmed?: true;
+	/** The project the work is for: it can keep accounts out of Auto. */
+	projectId?: string | null;
 }
 
 export type HarnessAutoPreview = HarnessAutoPick & { accounts: HarnessAutoAccount[] };

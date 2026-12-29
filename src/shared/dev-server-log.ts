@@ -27,6 +27,16 @@ export const DEV_SERVER_LOG_KEEP_BYTES = 8 * 1024 * 1024;
 /** The line the writer leaves where it dropped the head of the file. */
 export const DEV_SERVER_LOG_TRIM_NOTICE = "[dev3] earlier output dropped (log exceeded its size cap)";
 
+/** The coloured copy is only for the screen, which shows its end: a small one is enough. */
+export const DEV_SERVER_COLOUR_LOG_MAX_BYTES = 4 * 1024 * 1024;
+export const DEV_SERVER_COLOUR_LOG_KEEP_BYTES = 1024 * 1024;
+
+/** The most one read of the Output tab takes from a log: a flood skips ahead to the newest output instead of queueing up. */
+export const DEV_SERVER_LOG_READ_BYTES = 64 * 1024;
+
+/** The same while output keeps coming faster than it is read: nobody reads a flood, and laying it out stalls the page. */
+export const DEV_SERVER_LOG_FLOOD_BYTES = 16 * 1024;
+
 /** Default tail length for `dev3 dev-server logs`. */
 export const DEV_SERVER_LOG_DEFAULT_LINES = 200;
 
@@ -76,6 +86,9 @@ const CHARSET = new RegExp(CHARSET_PATTERN, "g");
 const FINISHED_AT_START = new RegExp(`^(?:${CSI_PATTERN}|${CHARSET_PATTERN}|${SINGLE_ESCAPE_PATTERN}|${OSC_PATTERN})`);
 /** Everything unprintable except tab and newline — a log is text, not a terminal. */
 const OTHER_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
+/** The same but for a colour or style code (SGR), the one escape a coloured copy keeps. */
+const OTHER_CONTROLS_BUT_STYLES = /[\u0000-\u0008\u000b-\u001a\u001c-\u001f\u007f]|\u001b(?!\[[0-9;:]*m)/g;
+const STYLE = /\u001b\[[0-9;:]*m/g;
 
 /**
  * True when `text` ends mid-escape, so the writer holds it back instead of letting
@@ -93,8 +106,10 @@ function endsMidEscape(text: string): boolean {
  * survives the last `\r` turns 4 000 redraws of one line back into one line.
  */
 function collapseCarriageReturns(line: string): string {
-	const parts = line.split("\r");
-	return parts[parts.length - 1] ?? "";
+	const start = line.lastIndexOf("\r") + 1;
+	if (start === 0) return line;
+	// A colour set before the rewrite still holds after it.
+	return (line.slice(0, start).match(STYLE)?.join("") ?? "") + line.slice(start);
 }
 
 /**
@@ -103,9 +118,12 @@ function collapseCarriageReturns(line: string): string {
  * Stateful on purpose: a PTY hands over arbitrary chunks, so escape sequences and
  * lines both straddle them. Complete lines are emitted as they finish; a partial
  * tail is held until it completes or {@link DevServerLogFilter.flush} is called.
+ * `keepStyles` leaves colours and text styles in, for a copy that is only shown; every other escape goes either way.
  */
 export class DevServerLogFilter {
 	private pending = "";
+
+	constructor(private readonly keepStyles = false) {}
 
 	/** Feed one chunk; returns the complete lines it finished (often empty). */
 	push(chunk: string): string {
@@ -129,7 +147,7 @@ export class DevServerLogFilter {
 	private render(text: string): string {
 		const stripped = text
 			.replace(OSC, "")
-			.replace(CSI, "")
+			.replace(CSI, (code) => (this.keepStyles && code.replace(STYLE, "") === "" ? code : ""))
 			.replace(CHARSET, "")
 			.replace(SINGLE_ESCAPE, "")
 			.replace(/\r\n/g, "\n");
@@ -137,7 +155,7 @@ export class DevServerLogFilter {
 		const endedWithNewline = lines[lines.length - 1] === "";
 		if (endedWithNewline) lines.pop();
 		const rendered = lines
-			.map((line) => collapseCarriageReturns(line).replace(OTHER_CONTROLS, "").trimEnd())
+			.map((line) => collapseCarriageReturns(line).replace(this.keepStyles ? OTHER_CONTROLS_BUT_STYLES : OTHER_CONTROLS, "").trimEnd())
 			.join("\n");
 		return endedWithNewline ? `${rendered}\n` : rendered;
 	}

@@ -77,7 +77,7 @@ import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_E
 import { TopicLineFilter, withoutTopicLine } from "../../shared/harness-answer-topics";
 import type { KnowledgeLevel, ProfileTopic } from "../../shared/user-profile";
 import { levelNote } from "./level-notes";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, openRetryWait, runMcpProblems, runTopics, sameEvent, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
+import { appendLedger, conversationGeneration, currentConversation, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, openRetryWait, runMcpProblems, runTopics, sameEvent, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { answers, approvalDetail, type LiveApproval, liveApproval, sameBatch } from "./approval-view";
@@ -85,11 +85,11 @@ import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
 import { type LiveQuestion, type SubagentChat, type SubagentCommands, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "./subagent-desk";
 import { namedSubagent } from "./subagent-kind-launch";
 import { readSubagentKinds } from "./subagent-kind-store";
-import { carriedNotices, readSubagentAnswer, type SubagentNotice, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState } from "./subagent-state";
+import { carriedNotices, readSubagentAnswer, type SubagentNotice, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState, toldNotices } from "./subagent-state";
 import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, type SubagentMessage, subagentNotice, subagentSpend, subagentWaitsNotice } from "./subagents";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandChat, CommandDesk, type CommandDeskDeps } from "./command-desk";
-import { commandNotice, commandPart, commandsStartedAfter, commandState, readCommandOutput } from "./command-state";
+import { commandNotice, commandPart, commandsStartedAfter, commandState, readCommandOutput, runningNotice } from "./command-state";
 import { ToolProgress } from "./tool-progress";
 import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
@@ -217,6 +217,8 @@ interface TaskTurn {
 	planned?: PlannedRestart;
 	/** Started by messages in discussions alone: its answers go to their cards, so nothing in the chat itself is due. */
 	discussing?: boolean;
+	/** Started by a reminder of running commands, and nothing else came since: its card stays where it is. */
+	reminder?: true;
 	/** A coordinator's primary conversation, known once the turn's context is read. */
 	coordinator?: true;
 	/** Its topics are on too. */
@@ -548,7 +550,7 @@ export interface SetupAsk {
 /** What waits to reach the agent outside the queue: about a question, the user's message in a discussion, a subagent's result, or a background command's end. */
 interface AgentNotice {
 	notice: string;
-	kind: QuestionNotice["kind"] | "discussion" | "subagent" | "subagent-restart" | "subagent-waits" | "command";
+	kind: QuestionNotice["kind"] | "discussion" | "subagent" | "subagent-restart" | "subagent-waits" | "command" | "commands-running";
 	/** The user stopped it, or everything: it wakes nobody. */
 	quiet?: boolean;
 	/** What the subagent spent. */
@@ -559,6 +561,8 @@ interface AgentNotice {
 
 /** Work that ended beside the conversation: long, and it wakes the agent unless the user stopped it. */
 const isResult = (kind: AgentNotice["kind"] | HarnessUserPart["kind"]) => kind === "subagent" || kind === "command";
+
+const remindsOnly = (parts: readonly HarnessUserPart[] | undefined) => !!parts?.length && parts.every((part) => part.kind === "commands-running");
 
 /** The user's own words wake the conversation, even past a Stop; the rest waits for a turn or an open chat. */
 const usersOwn = (notice: AgentNotice) => notice.kind === "answered" || notice.kind === "discussion" || notice.kind === "subagent-restart";
@@ -585,7 +589,7 @@ function clip(text: string, max: number): string {
 }
 
 function clipPart(part: HarnessUserPart): HarnessUserPart {
-	if (part.kind === "pasted" || part.kind === "subagent" || part.kind === "subagent-restart" || part.kind === "subagent-waits" || part.kind === "command") return part;
+	if (part.kind === "pasted" || part.kind === "subagent" || part.kind === "subagent-restart" || part.kind === "subagent-waits" || part.kind === "command" || part.kind === "commands-running") return part;
 	if (part.kind === "question") return part.answer === undefined ? part : { ...part, answer: clip(part.answer, MAX_PUSHED_PROMPT_CHARS) };
 	if (part.kind === "discussion") return { ...part, text: clip(part.text, MAX_PUSHED_PROMPT_CHARS) };
 	return part.kind === "text" ? { ...part, text: clipPrompt(part.text) } : { ...part, body: clip(part.body, MAX_PUSHED_PROMPT_CHARS) };
@@ -1851,6 +1855,10 @@ export class HarnessConversations {
 		entry.steers.set(message.id, steer);
 		// A worker that no longer runs it never takes it: its run-end names it undelivered and it waits again.
 		entry.worker.steer(runId, { id: message.id, text: message.text, ...(message.images?.length ? { images: message.images } : {}), ...(steer.agent || steer.notice ? { from: "agent" as const } : {}), ...(steer.spend?.length ? { spend: steer.spend } : {}), ...(levels ? { levelNote: levels.text } : {}) });
+		if (entry.reminder && !remindsOnly(steer.parts)) {
+			entry.reminder = undefined;
+			this.boardWorks(project, task);
+		}
 		if (!steer.agent) this.commands.userSpoke(task.id);
 		return true;
 	}
@@ -2571,8 +2579,22 @@ export class HarnessConversations {
 				this.settleCard(project, task);
 			},
 			released: () => this.settleCard(project, task),
+			remind: () => void this.remindOfCommands(project, task),
 			userWaits: () => userWaits(this.turns.get(task.id)),
 		};
+	}
+
+	/** The newest reminder goes to the agent, in place of one it has not read yet. */
+	private async remindOfCommands(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		const entry = this.turns.get(task.id);
+		for (const [id, steer] of entry?.steers ?? []) {
+			if (!entry?.worker || !entry.runId || entry.closed || steer.delivered || steer.recalled || !remindsOnly(steer.parts)) continue;
+			// Being read right now: this one would only repeat it.
+			if ((await entry.worker.cancelSteer(entry.runId, id).catch(() => "taken" as const)) !== "cancelled") return this.commands.skipReminder(task.id);
+			steer.recalled = true;
+			removeInboxMessages(this.dir(project, task.id), [id]);
+		}
+		await this.deliverNotices(project, task);
 	}
 
 	/** A subagent's commands, on a ledger of its own: they are its business, and end with its run. */
@@ -3720,7 +3742,10 @@ export class HarnessConversations {
 			notice: command.end.notice, kind: "command", quiet: command.end.quiet, part: commandPart(dir, command),
 			text: () => commandNotice(command, readCommandOutput(dir, command.id), commandState(readLedger(dir)).commands.filter((each) => !each.end)),
 		}));
-		return [...questions, ...discussions, ...waiting, ...subagents, ...commands].filter((notice) => !claimed?.has(notice.notice));
+		const due = this.commands.reminder(task.id);
+		const reminders = due && !toldNotices(currentConversation(readLedger(dir))).has(due.notice)
+			? [{ notice: due.notice, kind: "commands-running" as const, part: { kind: "commands-running" as const, commands: due.commands }, text: () => runningNotice(due.commands) }] : [];
+		return [...questions, ...discussions, ...waiting, ...subagents, ...commands, ...reminders].filter((notice) => !claimed?.has(notice.notice));
 	}
 
 	/** Brings what the agent has not heard about its questions, discussions and subagents to it: into the running turn, or as the turn that wakes it. */
@@ -3761,7 +3786,7 @@ export class HarnessConversations {
 	/** The notices that may start a turn: the user's own words always, a timeout or a result only while nothing holds the conversation. */
 	private wakingNotices(project: StorageProject & { id: string }, task: ConversationTask, answersOnly: boolean): AgentNotice[] {
 		const records = readLedger(this.dir(project, task.id));
-		return this.outstandingNotices(project, task).filter((notice) => (usersOwn(notice) || ((notice.kind === "timeout" || notice.kind === "subagent-waits" || (isResult(notice.kind) && !notice.quiet)) && !answersOnly)) && !noticeRefused(records, notice.notice));
+		return this.outstandingNotices(project, task).filter((notice) => (usersOwn(notice) || ((notice.kind === "timeout" || notice.kind === "subagent-waits" || notice.kind === "commands-running" || (isResult(notice.kind) && !notice.quiet)) && !answersOnly)) && !noticeRefused(records, notice.notice));
 	}
 
 	/**
@@ -3782,12 +3807,15 @@ export class HarnessConversations {
 		const claimed = this.claimed.get(live.id) ?? new Set<string>();
 		this.claimed.set(live.id, claimed);
 		for (const id of inboxIds) claimed.add(id);
+		const parts = batchParts(batch, readInboxLog(dir));
+		// A chat that cannot send now would tell the user so with every reminder.
+		const silent = quiet || remindsOnly(parts);
 		try {
-			await this.send(project, live, inboxPrompt(batch), { inboxIds, parts: batchParts(batch, readInboxLog(dir)), quiet });
+			await this.send(project, live, inboxPrompt(batch), { inboxIds, parts, quiet: silent });
 			return "stop";
 		} catch (error) {
 			if (error instanceof RestartSealedError) this.drainAfterRestart(project, task);
-			else if (!(error instanceof HarnessTaskBusyError || error instanceof HarnessInboxTakenError || error instanceof HarnessApprovalHeldError || error instanceof HarnessPaymentQuestionError) && !quiet) {
+			else if (!(error instanceof HarnessTaskBusyError || error instanceof HarnessInboxTakenError || error instanceof HarnessApprovalHeldError || error instanceof HarnessPaymentQuestionError) && !silent) {
 				const reason = String((error as Error)?.message ?? error);
 				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome: "error", error: reason }));
 			}
@@ -4106,6 +4134,7 @@ export class HarnessConversations {
 		entry.keptTopics = kept;
 		const topicsShown = kept ?? this.deps.hasTopics?.(task) ?? false;
 		entry.discussing = resumed ? this.discussionsOnly(dir, readLedger(dir), resumed, topicsShown) : !!inboxIds && !!parts?.length && parts.every((part) => !owesChat(part, topicsShown));
+		if (!resumed && remindsOnly(parts)) entry.reminder = true;
 		entry.retry = options.retry;
 		entry.goOn = options.goOn;
 		entry.planned = options.planned;
@@ -4531,6 +4560,8 @@ export class HarnessConversations {
 						const filed = readInboxMessage(dir, id);
 						if (!filed) continue;
 						const about = noticePartOf(history.get(id));
+						// What it is about died with the dev3 that sent it.
+						if (about?.kind === "commands-running") continue;
 						const agent = filed.from !== "user" && !about;
 						const result = about?.kind === "subagent" ? children.find((child) => child.end?.notice === id)?.end : undefined;
 						const spend = result && subagentSpend(result.details);
@@ -4550,7 +4581,7 @@ export class HarnessConversations {
 						}),
 				);
 				entry.stats = { tracker, usage, push, before };
-				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started", ...openNow(), ...(this.subagentAsks(task.id) ? { waits: true as const } : {}) }));
+				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started", ...openNow(), ...(this.subagentAsks(task.id) ? { waits: true as const } : {}), ...(entry.reminder ? { reminder: true as const } : {}) }));
 				const at = new Date().toISOString();
 				if (entry.shown) entry.shown = { ...entry.shown, at };
 				this.deps.push({
@@ -4779,7 +4810,7 @@ export class HarnessConversations {
 		release();
 		// A send refused before its run started has nothing to end: the caller got the error.
 		if (!entry.runId) return;
-		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome, error: failed ? agentExtensionFailure(failed) : error, ...status }));
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome, error: failed ? agentExtensionFailure(failed) : error, ...status, ...(entry.reminder ? { reminder: true as const } : {}) }));
 		const extension = failed ? { id: failed.id, name: failed.name } : null;
 		this.deps.push({
 			...ids,

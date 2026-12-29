@@ -8,13 +8,13 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HarnessActiveCommand } from "../../shared/harness-conversation";
+import type { HarnessActiveCommand, HarnessRunningCommand } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { createLogger } from "../logger";
 import { COMMAND_UPDATE_WAIT_MS, type Lease } from "../restart-gate";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
-import { type CommandEnd, loggedOutput } from "./command-process";
-import { COMMAND_SILENCE_MS, COMMAND_TEXT_CHARS, COMMAND_WAIT_MS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, shortCommand, spokenDuration } from "./command-state";
+import { type CommandEnd, loggedOutput, NO_OUTPUT } from "./command-process";
+import { COMMAND_REMINDER_MS, COMMAND_SILENCE_MS, COMMAND_TEXT_CHARS, COMMAND_WAIT_MS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, shortCommand, spokenDuration } from "./command-state";
 import { type CommandRunner, commandThread } from "./command-thread";
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
@@ -31,6 +31,8 @@ export const FOREGROUND_USER_WAIT_MS = 10_000;
 const MOVED_OUTPUT_CHARS = 2_000;
 /** An answer to the agent that stops a command waits this long for its end. */
 const STOP_ANSWER_MS = 8_000;
+/** A reminder waits this long for the look at each command. */
+const CHECK_ANSWER_MS = 10_000;
 /** The end of a turn waits this long for the commands it held. */
 const TURN_END_MS = 3_000;
 
@@ -46,6 +48,8 @@ export interface CommandChat {
 	ended: () => Promise<void>;
 	/** The card waits for a running command no longer. */
 	released?: () => void;
+	/** A new reminder of what still runs (`reminder`) is due: the agent hears of it, in place of an older one it has not read. */
+	remind?: () => void;
 	/** The user's own message waits for the agent's next step. */
 	userWaits?: () => boolean;
 	/** A subagent's own: it is woken by nobody, and hears of an end as its turn ends (`next`). */
@@ -61,6 +65,7 @@ export interface CommandDeskDeps {
 	userWaitMs?: number;
 	/** Without any output, the card waits for a command this long. */
 	silenceMs?: number;
+	reminderMs?: number;
 }
 
 interface LiveCommand {
@@ -76,6 +81,10 @@ interface LiveCommand {
 	timeoutMs?: number;
 	/** It never ends by itself: the card does not wait for it. */
 	service?: true;
+	/** Only dev3 called it a service: the agent is still reminded of it. */
+	released?: true;
+	/** Its end is being recorded. */
+	ending?: true;
 	/** Looks at it again when the card may have waited long enough. */
 	patience?: ReturnType<typeof setTimeout>;
 	/** Its result is with the agent, so the agent knows it runs. */
@@ -99,7 +108,16 @@ async function within(work: Promise<unknown>, ms: number): Promise<void> {
 
 const logFolder = () => join(tmpdir(), `dev3-commands-${process.getuid?.() ?? "user"}`);
 
+/** A chat's one reminder of all its running commands. In memory only: a restart ends the commands with it. */
+interface Reminder {
+	timer?: ReturnType<typeof setTimeout>;
+	/** When the last one was due. */
+	last?: number;
+	due?: { notice: string; commands: HarnessRunningCommand[] };
+}
+
 export class CommandDesk {
+	private readonly reminders = new Map<string, Reminder>();
 	private readonly chats = new Map<string, LiveCommand[]>();
 	/** Commands a call waits for, by id. */
 	private readonly foreground = new Map<string, LiveCommand>();
@@ -173,6 +191,70 @@ export class CommandDesk {
 		const { chat, startedAt: at, id, runId, toolCallId, handle, command, log, service, timeoutMs } = live;
 		appendLedger(chat.dir, { type: "command-started", at, id, runId, toolCallId, handle, command, log, pid: process.pid, instance: DEV3_INSTANCE, ...(service ? { service } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
 		this.watchPatience(live);
+		this.planReminder(chat);
+	}
+
+	private reminded(key: string): LiveCommand[] {
+		return this.of(key).filter((each) => !each.ending && (!each.service || each.released));
+	}
+
+	/** The next one comes a step after the oldest command's start, or after the last one. */
+	private planReminder(chat: CommandChat): void {
+		// A subagent has a time limit of its own.
+		if (chat.subagent) return;
+		const plan = this.reminders.get(chat.key) ?? {};
+		clearTimeout(plan.timer);
+		const [oldest] = this.reminded(chat.key).map((each) => Date.parse(each.startedAt)).sort((a, b) => a - b);
+		if (oldest === undefined) {
+			this.reminders.delete(chat.key);
+			return;
+		}
+		const step = this.deps.reminderMs ?? COMMAND_REMINDER_MS;
+		const at = Math.max(oldest, plan.last ?? 0) + step;
+		plan.timer = setTimeout(() => {
+			// A computer that slept missed some: they are not made up for.
+			plan.last = at + Math.max(0, Math.floor((this.deps.now() - at) / step)) * step;
+			this.planReminder(chat);
+			void this.remind(chat, plan).catch((error) => log.warn("A reminder of running commands failed", { chat: chat.key.slice(0, 8), error: String(error) }));
+		}, Math.max(0, at - this.deps.now()));
+		plan.timer.unref?.();
+		this.reminders.set(chat.key, plan);
+	}
+
+	private async remind(chat: CommandChat, plan: Reminder): Promise<void> {
+		const looks = await Promise.all(this.reminded(chat.key).map(async (command) => {
+			let pulse: Awaited<ReturnType<CommandRunner["check"]>> | undefined;
+			await within(this.runner.check(command.id).then((found) => (pulse = found)), CHECK_ANSWER_MS);
+			if (pulse === null) await this.missedEnd(command);
+			return { command, pulse };
+		}));
+		const live = new Set(this.reminded(chat.key));
+		const commands = looks.flatMap(({ command, pulse }) => (pulse === null || !live.has(command) ? [] : [{
+			commandId: command.id, handle: command.handle, command: command.command, elapsedMs: Math.max(0, this.deps.now() - Date.parse(command.startedAt)), ...(pulse ? pulse : {}),
+		}]));
+		if (!commands.length || this.reminders.get(chat.key) !== plan) return;
+		plan.due = { notice: randomUUID(), commands };
+		chat.remind?.();
+	}
+
+	/** Its runner knows it no more: its end is on the way here, or was lost. */
+	private async missedEnd(command: LiveCommand): Promise<void> {
+		await within(command.done, STOP_ANSWER_MS);
+		if (!command.ending) await this.finish(command, { cause: "lost", gone: true, exitCode: null, durationMs: Math.max(0, this.deps.now() - Date.parse(command.startedAt)), output: NO_OUTPUT });
+	}
+
+	/** The newest reminder of a chat, with what of it still runs. Whether the agent has read it, its ledger says. */
+	reminder(key: string): { notice: string; commands: HarnessRunningCommand[] } | null {
+		const due = this.reminders.get(key)?.due;
+		if (!due) return null;
+		const live = new Set(this.reminded(key).map(({ id }) => id));
+		const commands = due.commands.filter(({ commandId }) => live.has(commandId));
+		return commands.length ? { notice: due.notice, commands } : null;
+	}
+
+	skipReminder(key: string): void {
+		const plan = this.reminders.get(key);
+		if (plan) plan.due = undefined;
 	}
 
 	/** One the agent never called a service, and which has no time limit, holds the card only so long: silent, or in all. */
@@ -193,7 +275,7 @@ export class CommandDesk {
 	}
 
 	private asService(command: LiveCommand, by: "agent" | "dev3"): void {
-		if (command.service) return;
+		if (command.service && !(command.released && by === "agent")) return;
 		clearTimeout(command.patience);
 		try {
 			appendLedger(command.chat.dir, { type: "command-service", at: this.at(), id: command.id, by });
@@ -203,6 +285,8 @@ export class CommandDesk {
 			return;
 		}
 		command.service = true;
+		command.released = by === "dev3" ? true : undefined;
+		this.planReminder(command.chat);
 		command.chat.changed();
 		command.chat.released?.();
 	}
@@ -331,14 +415,18 @@ export class CommandDesk {
 		if (left.length) this.chats.set(chat.key, left);
 		else this.chats.delete(chat.key);
 		clearTimeout(command.patience);
+		this.planReminder(chat);
 		command.settle();
 	}
 
-	private async finish(command: LiveCommand, { cause, exitCode, durationMs, output: seen }: CommandEnd): Promise<void> {
+	private async finish(command: LiveCommand, { cause, exitCode, durationMs, output: seen, gone }: CommandEnd): Promise<void> {
+		if (command.ending) return;
+		command.ending = true;
 		const { chat, id, stop } = command;
 		const output = cause === "lost" ? loggedOutput(command.log) : seen;
 		const details: CommandEndDetails = {
 			cause: cause === "lost" ? "interrupted" : cause,
+			...(gone ? { gone } : {}),
 			...(cause === "stopped" && stop ? { by: stop.by } : {}),
 			...(cause === "exited" && exitCode !== null ? { exitCode } : {}),
 			durationMs, bytes: output.bytes, dropped: output.dropped,

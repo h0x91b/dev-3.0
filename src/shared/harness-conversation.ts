@@ -182,6 +182,22 @@ export interface HarnessCommandPart {
 	output: string;
 }
 
+/** A background command that still runs, as a reminder names it. */
+export interface HarnessRunningCommand {
+	commandId: string;
+	handle: string;
+	command: string;
+	elapsedMs: number;
+	/** Since its last output; null when it printed nothing yet, absent when dev3 could not tell. */
+	quietMs?: number | null;
+}
+
+/** dev3's reminder that the agent's background commands still run. */
+export interface HarnessCommandsRunningPart {
+	kind: "commands-running";
+	commands: HarnessRunningCommand[];
+}
+
 /** The user's Restart of a failed subagent, delivered to the agent as a message dev3 wrote. */
 export interface HarnessSubagentRestartPart {
 	kind: "subagent-restart";
@@ -313,7 +329,7 @@ export interface HarnessTextPart {
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessSubagentWaitsPart | HarnessCommandPart;
+export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessSubagentWaitsPart | HarnessCommandPart | HarnessCommandsRunningPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -1247,7 +1263,7 @@ export function editableMessageId(messages: readonly HarnessTranscriptMessage[])
 		const message = messages[index];
 		if (message.role === "compaction") return null;
 		if (message.role !== "user") continue;
-		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion" || part.kind === "subagent" || part.kind === "subagent-restart" || part.kind === "subagent-waits" || part.kind === "command") ? null : message.id;
+		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion" || part.kind === "subagent" || part.kind === "subagent-restart" || part.kind === "subagent-waits" || part.kind === "command" || part.kind === "commands-running") ? null : message.id;
 	}
 	return null;
 }

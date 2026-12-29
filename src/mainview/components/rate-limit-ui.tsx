@@ -38,6 +38,12 @@ export interface AccountLine {
 	isApi: boolean;
 }
 
+/** A label made of an email stays as it was when the account was added. Once the login names another email, that one is shown. */
+const currentName = (label: string, email: string | null | undefined): string => {
+	const [labelled] = /^[^\s@]+@[^\s@]+(?= \(.+\)$|$)/.exec(label) ?? [];
+	return email && labelled && labelled.toLowerCase() !== email.toLowerCase() ? email : label;
+};
+
 /**
  * Resolve the active account behind a source's limits from the account switcher
  * state: the active managed account, else the system/current login identity.
@@ -59,7 +65,7 @@ export function resolveAccount(
 				: null;
 	if (active) {
 		return {
-			name: active.label,
+			name: active.auth === "api" ? active.label : currentName(active.label, active.identity?.email),
 			email: active.auth === "api" ? null : (active.identity?.email ?? null),
 			organization: active.auth === "api" ? null : (active.identity?.organization ?? null),
 			planLabel: active.auth === "api" ? null : (active.identity?.planLabel ?? null),

@@ -14,6 +14,8 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-28 — Hiding the task dock hides it in that task only, shared by its chats and terminal; a task with no choice shows it. Record `task-dock-visibility-per-task`.
 
+2026-12-28 — A dev server's log comes to the front of the dock by itself in a dev3 Agent task, never opening a shut dock; Hide is per task and yields only to a failure; a dot on Output says a server runs or failed. Rejected: a strip under the chat, a pane beside it, a menu action alone. `dev-server-log-comes-forward-by-itself`.
+
 2026-12-25 — A subagent waiting for an account reads "Waiting for an account, not started", in amber, never as working. Record `subagents-say-when-they-wait-for-an-account`.
 
 2026-12-25 — The task dock stands left or right, one side app-wide: drag its strip or a button. Record `task-dock-on-either-side`.
@@ -753,3 +755,5 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-28 — Usage window that reset since its last reading: "unknown · reset 3h ago" over a dashed track, a dash in the header pill, same line. Rejected: 0%, "was 81%".
 2026-12-28 — Settings → Agents: every agent opens from one list on an inner page; the menu stays at twelve. MCP servers moved to dev3 Agent's page, a link stays in Extensions. Rejected: menu items per kind, tabs by owner. `agents-open-from-one-list`.
 2026-12-27 — Topics tab: a topic is one unfinished matter the agent opens by meaning, and each list holds exactly what it counts. Record `topics-by-meaning`.
+2026-12-28 — With several accounts the header usage pill names whose figures it shows (team, else email), roomy width only; `~/.claude` on a managed account's subscription is that account's row. Rejected: a marker in the menu only (the pill is read without opening it), two equal rows. `one-usage-figure-per-subscription`.
+2026-12-28 — With a task open the header usage pill is that task's account (the chat on screen, else its terminal agent), "no recent data" when unmeasured; with none open, the account used last. The user chose it: header and chat must always agree. Rejected: always the last used one.

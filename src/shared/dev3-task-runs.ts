@@ -12,12 +12,26 @@ export interface Dev3RunView {
 	/** The user (or a teardown) stopped it. */
 	stopped: boolean;
 	startedAt: string;
+	/** This start replaced the same run while it was up, so it is not news. */
+	restarted: boolean;
 	logPath: string;
 }
 
-/** The last lines of a run's output, escapes stripped. */
+/** Where a reader stands in a run's log: a new start of the run begins a new log. */
+export interface Dev3RunLogCursor {
+	startedAt: string;
+	offset: number;
+	/** The offset is in the coloured copy of the log. */
+	coloured: boolean;
+}
+
+/** What a run printed since the cursor: plain text, or with its colour and style codes from a coloured copy. */
 export interface Dev3RunLog {
-	exists: boolean;
 	text: string;
-	bytes: number;
+	/** Pass it with the next read; null when the run has no record. */
+	cursor: Dev3RunLogCursor | null;
+	/** The cursor was another start's: drop what is on screen. */
+	reset: boolean;
+	/** Output before `text` was left out. */
+	skipped: boolean;
 }

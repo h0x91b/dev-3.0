@@ -114,14 +114,6 @@ describe("a session that keeps its path", () => {
 
 	it("refuses a pi whose session it does not know", () => {
 		expect(() => rememberSessionPath(pi, {})).toThrow("This pi build");
-		expect(() => previewInPlace({})).toThrow("This pi build");
-	});
-
-	it("previews a boundary on the session itself, and on pi's copy once an extension drafted something", () => {
-		const copy = vi.fn(() => ({ copied: true }));
-		const session = { sessionManager: open(), _createBoundaryPreviewManager: copy as (drafts: unknown[]) => object };
-		previewInPlace(session);
-		expect(session._createBoundaryPreviewManager([])).toBe(session.sessionManager);
-		expect(session._createBoundaryPreviewManager([{ type: "custom" }])).toEqual({ copied: true });
+		expect(() => previewInPlace(pi, {})).toThrow("This pi build");
 	});
 });

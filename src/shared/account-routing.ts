@@ -11,6 +11,9 @@
  *     `band` pp of the lowest.
  *  3. Inside the band: highest weekly pace = headroom / share of the weekly
  *     window still left — the quota most at risk of expiring unused.
+ *  4. With nobody in the hard filters' room, the least used login that is not
+ *     spent yet: a plan is worked until it really ends. Never measured is taken
+ *     only by a caller that asks for it, and only while nobody has a reading.
  * "Effective" usage is pessimistic: the measured % is a floor, a stale
  * reading drifts upwards, and recent launches add a decaying reservation.
  * The hard filters ignore reservations — they rank a burst, never block it.
@@ -45,7 +48,7 @@ export const ROUTING_PARAMS = {
 	staleWeeklyCap: 5,
 	/** pp assumed for a window that rolled over but has not been re-read. */
 	resetFloor: 10,
-	/** Unknown / unlimited logins are only used once no known one is below this. */
+	/** Unlimited logins are only used once no known one is below this. */
 	comfort: 60,
 	paceCap: 4,
 	tauFloor: 0.02,
@@ -69,6 +72,8 @@ export interface RoutableAccount {
 	/** Provider identity; logins sharing one share a quota. Null = unknown. */
 	dedupeKey: string | null;
 	snapshot: AgentRateLimitSnapshot | null;
+	/** The provider turned it away until then, whatever its last reading says. */
+	refusedUntil?: number | null;
 }
 
 export interface AccountReservation {
@@ -95,6 +100,8 @@ export interface AssessedAccount {
 	stale: boolean;
 	/** The reading had no short window, so `shortEff` is an assumption. */
 	shortMissing?: true;
+	/** Out for being nearly full, yet by its last reading the plan still has something left. */
+	unspent?: true;
 	/** Predicted pp still reserved by recent launches. */
 	reservedShort: number;
 	activeReservations: number;
@@ -133,6 +140,8 @@ export interface RoutingInput {
 	reservations?: AccountReservation[];
 	now: number;
 	cooling?: ReadonlySet<string>;
+	/** Without any reading at all, start on a login nobody measured. */
+	takeUnmeasured?: boolean;
 	params?: Partial<RoutingParams>;
 }
 
@@ -204,6 +213,7 @@ function assess(
 	};
 	if (acc.metered) return { ...out, status: "metered" };
 	if (acc.excluded) return { ...out, status: "excluded" };
+	if (acc.refusedUntil && acc.refusedUntil > now) return { ...out, status: "hot", tier: "known", shortResetsAt: acc.refusedUntil };
 	const snap = acc.snapshot;
 	if (!snap) return { ...out, tier: "unknown" };
 	if (isUnlimitedRateLimitSnapshot(snap)) return { ...out, tier: "unlimited" };
@@ -262,8 +272,10 @@ function assess(
 	const weeklyMeasuredLeft = weeklyMeasured == null ? 100 : 100 - weeklyMeasured;
 	const floor = weeklyMeasured != null && (weeklyCooling ? weeklyMeasuredLeft < p.weeklyReadmit : weeklyMeasuredLeft < p.weeklyFloor);
 	if (floor) nextCooling.add(coolKey(acc.id, "weekly"));
-	if (hot) return { ...assessed, status: "hot" };
-	if (floor) return { ...assessed, status: "weekly-floor" };
+	const spent = [short, long].some((w) => w && !isReset(w) && w.usedPercent >= 100 && !w.served);
+	const unspent = spent ? {} : { unspent: true as const };
+	if (hot) return { ...assessed, ...unspent, status: "hot" };
+	if (floor) return { ...assessed, ...unspent, status: "weekly-floor" };
 	return assessed;
 }
 
@@ -296,7 +308,7 @@ export function routeAccount(input: RoutingInput): RoutingResult {
 	});
 
 	const comfortable = known.some((a) => (a.shortEff ?? 100) < p.comfort);
-	if (known.length && (comfortable || (!unlimited.length && !unknown.length))) {
+	if (known.length && (comfortable || !unlimited.length)) {
 		const lowest = Math.min(...known.map((a) => a.shortEff as number));
 		const band = known.filter((a) => (a.shortEff as number) <= lowest + p.band);
 		const order = new Map(known.map((a, i) => [a, i]));
@@ -331,7 +343,14 @@ export function routeAccount(input: RoutingInput): RoutingResult {
 	// No reading to compare, so spread a burst by what recent launches reserved.
 	const leastReserved = (tier: AssessedAccount[]) => tier.reduce((best, a) => (a.reservedShort < best.reservedShort ? a : best));
 	if (unlimited.length) return done(leastReserved(unlimited), { code: "unlimited" });
-	if (unknown.length) return done(leastReserved(unknown), { code: "unknown" });
+	const unspent = assessed.filter((a) => a.unspent).sort((a, b) => (a.shortEff as number) - (b.shortEff as number) || (a.weeklyEff ?? 0) - (b.weeklyEff ?? 0));
+	if (unspent.length) {
+		const [pick, next] = unspent;
+		pick.status = "eligible";
+		return done(pick, next ? { code: "lowest-short", short: pick.shortEff as number, nextShort: next.shortEff as number } : { code: "only", short: pick.shortEff });
+	}
+	const measured = assessed.some((a) => a.status === "hot" || a.status === "weekly-floor");
+	if (input.takeUnmeasured && !measured && unknown.length) return done(leastReserved(unknown), { code: "unknown" });
 
 	const blockers = assessed
 		.map((a) => (a.status === "hot" ? a.shortResetsAt : a.status === "weekly-floor" ? a.weeklyResetsAt : null))

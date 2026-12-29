@@ -26,6 +26,7 @@ vi.mock("../../rpc", () => ({
 			stopDevServer: vi.fn(),
 			restartDevServer: vi.fn(),
 			getDevServerStatus: vi.fn(),
+			listDev3Runs: vi.fn(),
 			getBranchStatus: vi.fn(),
 			refreshTaskPrStatus: vi.fn().mockResolvedValue({ outcome: "updated" }),
 			prepareMergeCompletionPrompt: vi.fn(),
@@ -87,6 +88,8 @@ import { trackEvent } from "../../analytics";
 import { confirmTaskCompletion } from "../../utils/confirmTaskCompletion";
 import { TASK_CLOSED_EVENT } from "../../utils/moveTaskToStatus";
 import { openFolderPicker } from "../../folder-picker";
+import { getTaskDock } from "../../task-panels/dock-store";
+import { OUTPUT_PANEL_ID } from "../../task-panels/output-panel";
 
 vi.mock("../../folder-picker", () => ({
 	openFolderPicker: vi.fn(),
@@ -577,6 +580,26 @@ describe("TaskHeader", () => {
 			await user.click(within(list).getByText("Stop all"));
 			expect(mockedApi.request.stopDevServer).toHaveBeenLastCalledWith(expect.objectContaining({ all: true }));
 			expect(mockedApi.request.stopDevServer).not.toHaveBeenCalledWith(expect.objectContaining({ server: "dev" }));
+		});
+
+		it("a dev3 task opens each server's own output, also of one that has ended, and never starts it for that", async () => {
+			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+			mockedApi.request.checkDevServer.mockResolvedValue({ running: true });
+			mockedApi.request.getDevServerStatus.mockResolvedValue(multiStatus);
+			const ended = { running: false, exitCode: 1, stopped: false, startedAt: "2026-12-28T00:00:00Z", restarted: false, logPath: "/x.log" };
+			mockedApi.request.listDev3Runs.mockResolvedValue([{ ...ended, kind: "dev-server", name: "dev" }, { ...ended, kind: "script", name: "api" }]);
+			await act(async () => {
+				renderPanel(makeTask({ agentId: "builtin-dev3", configId: "dev3-never-ask" }), { project: multiProject });
+			});
+			await user.click(screen.getAllByText("Dev Server")[0].closest("button")!);
+
+			await user.click(await screen.findByTestId("dev-server-output-dev"));
+			expect(getTaskDock("t1").active).toBe(OUTPUT_PANEL_ID);
+			// No dock on this screen: the answer names the server whose log to read.
+			expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("dev-server logs dev`"), { taskId: "t1" });
+			expect(mockedApi.request.runDevServer).not.toHaveBeenCalled();
+			// A script of the same name is not the server's output.
+			expect(screen.queryByTestId("dev-server-output-api")).toBeNull();
 		});
 	});
 

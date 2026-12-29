@@ -6,16 +6,17 @@ import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { createLogger } from "../logger";
 import { forgetStartedProcess, noteStartedProcess } from "../started-processes";
-import { type CommandEnd, CommandEngine, type CommandOutput, type CommandSpec, NO_OUTPUT } from "./command-process";
+import { type CommandEnd, CommandEngine, type CommandOutput, type CommandPulse, type CommandSpec, NO_OUTPUT } from "./command-process";
 
 const log = createLogger("harness-commands");
 
-export type CommandThreadRequest = { op: "start"; spec: CommandSpec } | { op: "stop"; id: string } | { op: "read"; id: string; request: number } | { op: "detach"; id: string; request: number };
+export type CommandThreadRequest = { op: "start"; spec: CommandSpec } | { op: "stop"; id: string } | { op: "read"; id: string; request: number } | { op: "check"; id: string; request: number } | { op: "detach"; id: string; request: number };
 export type CommandThreadReply =
 	| { type: "started"; id: string; pid: number }
 	| { type: "failed"; id: string; error: string }
 	| { type: "ended"; id: string; end: CommandEnd }
-	| { type: "output"; request: number; output: CommandOutput | null };
+	| { type: "output"; request: number; output: CommandOutput | null }
+	| { type: "pulse"; request: number; pulse: CommandPulse | null };
 
 /** What runs commands for the desk: the thread, or a stand-in in tests. */
 export interface CommandRunner {
@@ -24,6 +25,8 @@ export interface CommandRunner {
 	stop(id: string): void;
 	/** Null once it has ended. */
 	read(id: string): Promise<CommandOutput | null>;
+	/** Null once it has ended: its end was told, or comes. */
+	check(id: string): Promise<CommandPulse | null>;
 	/** Turns a command a call waits for into a background one. `moved` runs before anything of its end is told, and never when it had ended. */
 	detach(id: string, moved: (output: CommandOutput) => void): void;
 }
@@ -47,6 +50,7 @@ export class CommandThread implements CommandRunner {
 	private inline: CommandEngine | null = null;
 	private readonly commands = new Map<string, Watched>();
 	private readonly reads = new Map<number, (output: CommandOutput | null) => void>();
+	private readonly checks = new Map<number, (pulse: CommandPulse | null) => void>();
 	private nextRead = 0;
 
 	/** Without its bundle (a test, a build that lacks it) the commands run on this thread. */
@@ -84,6 +88,11 @@ export class CommandThread implements CommandRunner {
 			this.reads.delete(reply.request);
 			return;
 		}
+		if (reply.type === "pulse") {
+			this.checks.get(reply.request)?.(reply.pulse);
+			this.checks.delete(reply.request);
+			return;
+		}
 		const command = this.commands.get(reply.id);
 		if (!command) return;
 		const { starting } = command;
@@ -107,6 +116,8 @@ export class CommandThread implements CommandRunner {
 		log.error("The background command thread stopped", { reason, commands: commands.length });
 		for (const resolve of this.reads.values()) resolve(null);
 		this.reads.clear();
+		for (const resolve of this.checks.values()) resolve(null);
+		this.checks.clear();
 		for (const { pid, starting, onEnd, startedAt } of commands) {
 			if (pid) void endOrphan(pid);
 			if (starting) starting.reject(new Error("dev3's command thread stopped"));
@@ -134,6 +145,15 @@ export class CommandThread implements CommandRunner {
 		});
 	}
 
+	check(id: string): Promise<CommandPulse | null> {
+		if (!this.commands.has(id)) return Promise.resolve(null);
+		const request = ++this.nextRead;
+		return new Promise((resolve) => {
+			this.checks.set(request, resolve);
+			this.post({ op: "check", id, request });
+		});
+	}
+
 	detach(id: string, moved: (output: CommandOutput) => void): void {
 		if (!this.commands.has(id)) return;
 		const request = ++this.nextRead;
@@ -146,6 +166,7 @@ export class CommandThread implements CommandRunner {
 export function answerCommandRequest(engine: CommandEngine, request: CommandThreadRequest, reply: (reply: CommandThreadReply) => void): void {
 	if (request.op === "stop") engine.stop(request.id);
 	else if (request.op === "detach") reply({ type: "output", request: request.request, output: engine.detach(request.id) });
+	else if (request.op === "check") void engine.check(request.id).then((pulse) => reply({ type: "pulse", request: request.request, pulse }));
 	else if (request.op === "read") reply({ type: "output", request: request.request, output: engine.read(request.id) });
 	else {
 		const { id } = request.spec;

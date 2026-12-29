@@ -1,11 +1,14 @@
 /**
- * One subscription, one figure. A subscription can be signed in to a terminal agent and to dev3 Agent, and each learns of
+ * The one place account usage is asked of. A subscription can be signed in to a terminal agent and to dev3 Agent, and each learns of
  * its limits only from its own replies. Here the freshest known figure of every window goes to both.
  * Logins are joined by the subscription's own ids only, never by an email: one person can hold several subscriptions.
- * The keys stay in this process. See decisions/2026/12/28/one-usage-figure-per-subscription.md.
+ * The files each side writes stay its own. The keys stay in this process. See decisions/2026/12/28/one-usage-figure-per-subscription.md.
  */
-import type { HarnessUsageReading } from "../shared/harness-usage";
-import { type AgentRateLimitSnapshot, isRateLimitSnapshotRecent, rateLimitActivityAt, type RateLimitWindow, windowResetAt } from "../shared/rate-limits";
+import { type HarnessUsageReading, spentUntil } from "../shared/harness-usage";
+import { type AgentRateLimitSnapshot, isRateLimitSnapshotRecent, rateLimitActivityAt, rateLimitLoginKey, type RateLimitWindow, windowResetAt, withElapsedResets } from "../shared/rate-limits";
+import { readAllAccountLimits } from "./harness/account-limits";
+import { defaultHarnessAccountsRoot, harnessSubscriptionKeys, registeredHarnessAccountIds } from "./harness/accounts";
+import { harnessAccountRefusedUntil, harnessLimitRefusedUntil } from "./harness/usage-readings";
 
 export interface LoginUsage {
 	login: Pick<AgentRateLimitSnapshot, "source" | "accountId" | "configDir" | "providerId">;
@@ -85,16 +88,42 @@ export function noteTerminalUsage(logins: readonly LoginUsage[]): void {
 	terminalLogins = logins;
 }
 
-export function terminalUsage(): readonly LoginUsage[] {
-	return terminalLogins;
+/**
+ * Every login with the freshest figures of its subscription: the one answer behind each screen and each Auto.
+ * `own`: dev3 Agent's readings at any age; `accountIds`: its accounts, so one without a reading gets a terminal agent's.
+ */
+export function accountUsage(own: AgentRateLimitSnapshot[], accountIds: readonly string[], now: number, root: string): { terminal: AgentRateLimitSnapshot[]; dev3Agent: AgentRateLimitSnapshot[] } {
+	const read = new Set(own.map((snapshot) => rateLimitLoginKey(snapshot)));
+	const dev3: LoginUsage[] = own.map((snapshot) => ({ login: snapshot, subscription: harnessSubscriptionKeys(root, snapshot.accountId!)[snapshot.providerId!] ?? null, own: snapshot }));
+	for (const accountId of accountIds) {
+		for (const [providerId, subscription] of Object.entries(harnessSubscriptionKeys(root, accountId))) {
+			const login = { source: providerId === "anthropic" ? "claude" as const : "codex" as const, accountId, providerId };
+			if (!read.has(rateLimitLoginKey(login))) dev3.push({ login, subscription, own: null });
+		}
+	}
+	const joined = joinSubscriptionUsage([...terminalLogins, ...dev3], now).map((snapshot) => withElapsedResets(snapshot, now));
+	const mine = new Set(dev3.map(({ login }) => rateLimitLoginKey(login)));
+	const isDev3 = (snapshot: AgentRateLimitSnapshot) => mine.has(rateLimitLoginKey(snapshot));
+	return { terminal: joined.filter((snapshot) => !isDev3(snapshot)), dev3Agent: joined.filter(isDev3) };
 }
 
-/** A dev3 Agent sign-in's own reading, with the newer figures a terminal agent got on the same subscription. */
-export function withTerminalUsage(own: HarnessUsageReading | null, provider: string, subscription: string | undefined, now: number): HarnessUsageReading | null {
-	const source = provider === "anthropic" ? "claude" as const : "codex" as const;
-	const known = subscription ? terminalLogins.flatMap((each) => (each.login.source === source && each.subscription === subscription && each.own ? [each.own] : [])) : [];
-	if (known.length === 0) return own;
-	const mine = own ? [{ source, providerId: provider, creditsBalance: null, monthlyCredits: null, planType: null, ...own }] : [];
-	const windows = freshestWindows([...mine, ...known], now);
-	return windows.length ? { capturedAt: capturedAtOf(windows, now), windows } : own;
+/** The freshest known limits of the subscription behind a dev3 Agent sign-in, whoever measured them; null when nobody did. */
+export function subscriptionReading(accountId: string, provider: string, now: number = Date.now(), root: string = defaultHarnessAccountsRoot()): HarnessUsageReading | null {
+	const { dev3Agent } = accountUsage(readAllAccountLimits(root), [accountId], now, root);
+	const known = dev3Agent.find((snapshot) => snapshot.accountId === accountId && snapshot.providerId === provider);
+	return known?.windows.length ? { capturedAt: known.capturedAt, windows: known.windows } : null;
+}
+
+/** Until when a provider said, to any dev3 Agent account signed in to it, that a subscription is spent; null when it did not. */
+export function subscriptionRefusedUntil(source: string, subscription: string, now: number, root: string = defaultHarnessAccountsRoot()): number | null {
+	const until = registeredHarnessAccountIds(root).flatMap((id) => Object.entries(harnessSubscriptionKeys(root, id)).flatMap(([provider, key]) =>
+		(key === subscription && (provider === "anthropic" ? "claude" : "codex") === source ? [harnessLimitRefusedUntil(id, provider, now) ?? 0] : [])));
+	return Math.max(0, ...until) || null;
+}
+
+/** Until when a subscription is known to be out, by its last reading or a refusal; null when nothing says so. */
+export function harnessAccountSpentUntil(accountId: string, provider: string, now: number = Date.now()): number | null {
+	const known = subscriptionReading(accountId, provider, now);
+	const until = Math.max((known && spentUntil(known, now)) ?? 0, harnessAccountRefusedUntil(accountId, provider, now) ?? 0);
+	return until || null;
 }

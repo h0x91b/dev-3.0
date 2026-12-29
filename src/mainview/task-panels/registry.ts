@@ -52,12 +52,19 @@ export interface TaskPanelBadge {
 	dot?: Pick<TaskPanelBadge, "count" | "label">;
 }
 
+/** What the panel's subject is doing (Output: a dev server runs, or failed); null shows nothing. */
+export interface TaskPanelStatus {
+	get: (taskId: string) => "running" | "failed" | null;
+	subscribe: (onChange: () => void) => () => void;
+	label: (t: TFunction, status: "running" | "failed") => string;
+}
+
 /** One kind of panel the task dock can show, a tab per task it is open for. */
 export interface TaskPanelDef extends SlotItem {
 	title: (t: TFunction) => string;
 	component: ComponentType<TaskPanelProps>;
-	/** False: the tab has no ✕ and the panel closes itself (the artifact viewer's own Close). */
-	closable?: boolean;
+	/** False: the tab has no ✕ and the panel closes itself (the artifact viewer's own Close). A function decides per task. */
+	closable?: boolean | ((taskId: string) => boolean);
 	/** True when the dock's "+" menu may open this panel for the task. Absent: only its own trigger opens it. */
 	openable?: (task: Task | undefined, conversationKey: string) => boolean;
 	/** On a dock wide enough for two columns, keeps a column of its own beside the tab in front (Session). */
@@ -66,6 +73,10 @@ export interface TaskPanelDef extends SlotItem {
 	foldable?: boolean;
 	/** Also summed on the Show rail while the dock is hidden, so a hidden count is never lost. */
 	badge?: TaskPanelBadge;
+	/** A state dot on the tab, and on the Show rail while the dock is away. */
+	status?: TaskPanelStatus;
+	/** The dock's width while this tab is in front, until the user sizes the dock. */
+	autoWidth?: number;
 }
 
 export class TaskPanelsRegistry extends SlotRegistry<TaskPanelDef> {
@@ -88,6 +99,11 @@ export function panelOpenable(def: TaskPanelDef, task: Task | undefined, convers
 		reportSlotItemFailure("taskPanels", def.id, "callback", "openable() threw", err);
 		return false;
 	}
+}
+
+/** Whether the tab has a ✕ for this task. */
+export function panelClosable(def: TaskPanelDef, taskId: string): boolean {
+	return typeof def.closable === "function" ? def.closable(taskId) : def.closable !== false;
 }
 
 /** The task's count from `source`, the panel's badge or its dot; no source or a throwing `count` is none. */

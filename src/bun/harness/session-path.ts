@@ -107,11 +107,21 @@ export function rememberSessionPath(pi: Pi, manager: object): void {
 
 /**
  * Before each boundary pi copies the whole session to see the context with an extension's drafts in it, twice a step.
- * Without drafts that is the context the session has.
+ * Without drafts that is the context the session has. With them the copy keeps its path too: pi walks it for every edit.
  */
-export function previewInPlace(agentSession: object): void {
-	const session = agentSession as { sessionManager: object; _createBoundaryPreviewManager?: (drafts: readonly unknown[]) => object };
+export function previewInPlace(pi: Pi, agentSession: object): void {
+	const session = agentSession as {
+		sessionManager: object;
+		_createBoundaryPreviewManager?: (drafts: readonly unknown[]) => object;
+		_applyBoundaryDrafts?: (manager: object, drafts: readonly unknown[]) => unknown;
+	};
 	const copy = session._createBoundaryPreviewManager;
-	if (typeof copy !== "function") throw new Error("This pi build previews a chat's context in another way");
-	session._createBoundaryPreviewManager = (drafts) => (drafts.length === 0 ? session.sessionManager : copy.call(session, drafts));
+	if (typeof copy !== "function" || typeof session._applyBoundaryDrafts !== "function") throw new Error("This pi build previews a chat's context in another way");
+	session._createBoundaryPreviewManager = (drafts) => {
+		if (drafts.length === 0) return session.sessionManager;
+		const preview = copy.call(session, []);
+		rememberSessionPath(pi, preview);
+		session._applyBoundaryDrafts?.(preview, drafts);
+		return preview;
+	};
 }
