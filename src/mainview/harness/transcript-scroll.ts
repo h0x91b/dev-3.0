@@ -252,6 +252,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		settled();
 		el.scrollTop = top;
 		settledTop.current = el.scrollTop;
+		seeking.current = false;
 		noteEnd(el, true);
 		place.current = captureReadingPlace(el, stream);
 		el.dispatchEvent(new CustomEvent(ROWS_MOVED_EVENT, { detail: false }));
@@ -330,8 +331,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		const soughtUp = sought && moved < 0 && toEnd(el) > END_PX;
 		if (soughtUp) leave();
 		// Asked before the early return: settle may have recorded the position before this event.
-		// A focus moving down arrives nowhere by itself: Tab inside an open card keeps its hold.
-		if (!sought && moved >= 0 && ((fresh && !up) || (pressed && moved > 0))) arrive();
+		// Tab inside an open card moves the view too, and keeps the card's hold.
+		if (sought ? moved > 0 && !held.current.cards.size : moved >= 0 && ((fresh && !up) || (pressed && moved > 0))) arrive();
 		if (moved === 0) return;
 		const byReader = moved < 0 && (soughtUp || pressed || (fresh && up) || Date.now() - writtenAt.current > WRITTEN_MS);
 		// WebKit puts its older position back over a write of the end: nobody went up.
@@ -433,12 +434,12 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		const offset = el.scrollTop - settledTop.current - el.getBoundingClientRect().top;
 		if (box.top + offset >= -EDGE_PX && box.bottom + offset <= el.clientHeight + EDGE_PX) return;
 		seeking.current = true;
-		requestAnimationFrame(() => {
-			// The browser has scrolled by now, or it never will (`preventScroll`).
+		// WebKit scrolls in a zero timer of its own, set before this one: by then it has scrolled, or never will (`preventScroll`).
+		requestAnimationFrame(() => setTimeout(() => {
 			if (!seeking.current || el.scrollTop !== settledTop.current) return;
 			seeking.current = false;
 			if (following.current) settle();
-		});
+		}));
 	}, [settle]);
 
 	/** Something keeps the view where it is from now on: the line stays, and a followed bottom is owed back. */

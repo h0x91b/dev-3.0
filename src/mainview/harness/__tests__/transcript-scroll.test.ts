@@ -371,7 +371,11 @@ describe("useTranscriptScroll", () => {
 		const scroll = () => view.move(-2_600);
 		if (order === "Chromium") scroll();
 		view.focus("m110");
-		if (order === "WebKit") scroll();
+		if (order === "WebKit") {
+			// Its scroll comes from a timer: a frame can be drawn before it.
+			act(() => void vi.advanceTimersToNextFrame());
+			scroll();
+		}
 		view.grow(141);
 		view.flick(0);
 		act(() => void vi.advanceTimersByTime(200));
@@ -383,7 +387,7 @@ describe("useTranscriptScroll", () => {
 		const view = chat();
 		view.focus("m110");
 		view.grow(141);
-		act(() => void vi.advanceTimersToNextFrame());
+		act(() => void vi.advanceTimersByTime(20));
 		expect(view.left()).toBe(0);
 		expect(view.following()).toBe(true);
 	});
@@ -395,8 +399,8 @@ describe("useTranscriptScroll", () => {
 		view.flick(0);
 		view.focus("m139");
 		view.move(2_600);
-		view.flick(0);
 		view.grow(141);
+		view.flick(0);
 		expect(view.left()).toBe(0);
 	});
 
