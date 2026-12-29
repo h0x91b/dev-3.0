@@ -1,6 +1,6 @@
 import { interfaceOnboarding } from "../interface-onboarding";
 import { getAutoHibernateSuggestion, presentAutoHibernateSuggestion, respondAutoHibernateSuggestion } from "../auto-hibernate";
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { PATHS, Updater, Utils } from "../electrobun-platform";
@@ -10,7 +10,7 @@ import { restartWhenIdle } from "../restart-gate";
 import { readHostClipboardImage } from "../clipboard-image-reader";
 import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../drag-file-paths";
 import type { AddProjectFailure, AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FolderExtension, FirstVersionPlan, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
-import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, GIT_MISSING_ERROR, STUCK_PREPARATION_FETCH_THRESHOLD_MS, extractRepoName } from "../../shared/types";
+import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, GIT_MISSING_ERROR, STUCK_PREPARATION_THRESHOLD_MS, extractRepoName } from "../../shared/types";
 import { parseChangelogCredits } from "../../shared/changelog-credits";
 import { launchableExternalApps } from "../../shared/external-apps";
 import { buildUpdateChangelog, changedKeysFromPaths, changelogEntryKey, countMergedPrs, resolvePrevTag, selectReleaseWindow } from "../../shared/update-changelog";
@@ -1107,6 +1107,18 @@ async function openSystemSettings(params: { pane: "fullDiskAccess" }): Promise<{
 	return { ok: true };
 }
 
+/** macOS opens this file, never read here, only for a process that has Full Disk Access; asking shows no prompt. */
+const FULL_DISK_ACCESS_PROBE = "/Library/Application Support/com.apple.TCC/TCC.db";
+
+async function hasFullDiskAccess(): Promise<{ granted: boolean }> {
+	try {
+		closeSync(openSync(FULL_DISK_ACCESS_PROBE, "r"));
+		return { granted: true };
+	} catch {
+		return { granted: false };
+	}
+}
+
 async function getStuckPreparationThresholdMs(): Promise<{ ms: number }> {
 	const raw = process.env.DEV3_STUCK_PREP_THRESHOLD_SEC;
 	if (raw) {
@@ -1116,7 +1128,7 @@ async function getStuckPreparationThresholdMs(): Promise<{ ms: number }> {
 		}
 		log.warn("getStuckPreparationThresholdMs: invalid DEV3_STUCK_PREP_THRESHOLD_SEC, using default", { raw });
 	}
-	return { ms: STUCK_PREPARATION_FETCH_THRESHOLD_MS };
+	return { ms: STUCK_PREPARATION_THRESHOLD_MS };
 }
 
 /**
@@ -1361,6 +1373,7 @@ export const appHandlers = {
 	openInApp,
 	openSystemSettings,
 	getStuckPreparationThresholdMs,
+	hasFullDiskAccess,
 	getAvailableApps,
 	getTipState,
 	updateTipState,

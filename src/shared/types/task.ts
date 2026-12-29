@@ -275,7 +275,7 @@ export interface Task {
 	preparingStage?: PreparingStage | null;
 	/** Compact 0-100 progress value for the current preparation stage. */
 	preparingProgress?: number | null;
-	/** ISO timestamp when preparation started. Used to detect stuck clones. */
+	/** ISO timestamp when the current preparation stage began. Used to detect stuck git steps. */
 	preparingStartedAt?: string | null;
 	/**
 	 * Last worktree/PTY preparation failure. Persisted on the reverted To Do task

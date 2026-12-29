@@ -31,16 +31,15 @@ export function getPreparingStageProgress(stage: PreparingStage): number {
 }
 
 /**
- * If a task spends longer than this on `fetching-origin`, the renderer shows
- * a stuck-preparation popover anchored to the task card pointing macOS users
- * at Full Disk Access (the most common cause of git/tmux child processes
- * silently losing access to .git/worktrees/).
+ * If a task spends longer than this on one git step (`fetching-origin` or
+ * `creating-worktree`), the renderer shows macOS users a popover: the repository
+ * is big, the computer is busy, or git lost Full Disk Access.
  *
  * Default 60 s. Overridable at app launch via `DEV3_STUCK_PREP_THRESHOLD_SEC`
  * (resolved server-side and pushed to the renderer via
  * `getStuckPreparationThresholdMs` RPC).
  */
-export const STUCK_PREPARATION_FETCH_THRESHOLD_MS = 60 * 1000;
+export const STUCK_PREPARATION_THRESHOLD_MS = 60 * 1000;
 
 /** The launch attribution of one "+ Agent" or bug-hunter pane on a native task; an OpenCode V2 pane adds its session. */
 export type NativeAgentAttribution = Pick<PaneSessionEntry, "agentCmd" | "agentId" | "configId" | "accountId" | "agentFamily">
