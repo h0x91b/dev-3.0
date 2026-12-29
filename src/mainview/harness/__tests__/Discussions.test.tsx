@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Context } from "cordis";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import type { HarnessConversation, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessDiscussion } from "../../../shared/harness-discussions";
@@ -299,12 +299,12 @@ describe("a discussion's card", () => {
 		await waitFor(() => expect(request.readHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", to: at, merges: 0 }));
 	});
 
-	it("lets an extension's block answer its own chat once and load the chat's files, and not once that sleeps", async () => {
-		resetPluginsForTests();
+	it("lets an extension's block answer its own chat once and load the chat's files, and stays off while the task sleeps", async () => {
+		onTestFinished(resetPluginsForTests);
 		request.sendHarnessButtonReply.mockReset().mockResolvedValue({ sent: true });
 		request.readHarnessImage.mockReset().mockResolvedValue({ dataUrl: null });
 		await act(async () => {
-			getAppRoot().plugin({
+			await getAppRoot().plugin({
 				name: "test-pick",
 				inject: ["harnessMarkdownBlocks"],
 				apply: (ctx: Context) => {
@@ -315,7 +315,6 @@ describe("a discussion's card", () => {
 					});
 				},
 			});
-			await new Promise((done) => setTimeout(done));
 		});
 		const discussions = [thread({ messages: [{ id: "m1", at, from: "agent", text: "```pick\na\n```" }] })];
 		const awake = await show({ discussions });
@@ -328,7 +327,6 @@ describe("a discussion's card", () => {
 		awake.unmount();
 		await show({ discussions }, { hibernated: true });
 		expect(await within(screen.getByTestId("harness-discussion")).findByText("Pick")).toBeDisabled();
-		resetPluginsForTests();
 	});
 
 	it("has its field at once, keeps the words after a failure and stays in the field after a send", async () => {
