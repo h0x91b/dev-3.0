@@ -28,8 +28,8 @@ function bash(limits: Partial<CommandDeskDeps> = {}) {
 		return { ok: true as const, text: "" };
 	};
 	const tool = hostBash(pi as never, dir, {}, host, { background: true });
-	const run = (command: string, timeout?: number, signal?: AbortSignal) =>
-		tool.execute(key, { command, ...(timeout ? { timeout } : {}) } as never, signal, undefined).then(
+	const run = (command: string, timeout?: number, signal?: AbortSignal, background?: true) =>
+		tool.execute(key, { command, ...(timeout ? { timeout } : {}), ...(background ? { background } : {}) } as never, signal, undefined).then(
 			(result) => (result.content as { text?: string }[]).map((part) => part.text ?? "").join(""),
 			(error: Error) => `threw: ${error.message}`,
 		);
@@ -60,6 +60,7 @@ async function lives(name: string): Promise<boolean> {
 
 if (phase === "die") {
 	void bash().run(`${beats("dies")}; sleep 60`);
+	void bash({ holdMs: 60_000 }).run(`${beats("held")}; sleep 60`, undefined, undefined, true);
 	await Bun.sleep(60_000);
 }
 
@@ -111,6 +112,21 @@ await bash().run("true");
 	check("a moved command can be stopped, with what it started", it.state().end?.details.cause === "stopped" && !(await lives("moved")), it.state().end);
 }
 {
+	const it = bash({ holdMs: 5_000 });
+	const text = await it.run(`${beats("own")}; echo bye; exit 3`, undefined, undefined, true);
+	check("a short background command has its output and exit code in its call, and no other end", /bye/.test(text) && /exited with code 3$/.test(text) && !it.state(), text);
+	await Bun.sleep(2_500);
+	check("what it left running goes with it", !(await lives("own")), null);
+}
+{
+	const it = bash({ holdMs: 1_500 });
+	const [texts, ms] = await took(Promise.all(Array.from({ length: 5 }, (_, i) => it.run(`echo $$; echo ${i}; sleep 60`, 4, undefined, true))));
+	check(`five wait side by side, then go on (${Math.round(ms)} ms)`, ms < 4_000 && texts.every((text) => /^Running in the background as cmd-/.test(text)), [texts, ms]);
+	await until("all five end", () => it.ends() === 5);
+	const all = commandState(readLedger(it.chat.dir)).commands;
+	check("each is one process with the time limit of its real start", all.every(({ id, end }) => end?.details.cause === "timed-out" && (end.details.durationMs ?? 0) < 9_000 && readCommandOutput(it.chat.dir, id).trim().split(/\r?\n/).length === 2), all);
+}
+{
 	const it = bash({ foregroundLimitMs: 1_500 });
 	await it.run("sleep 60", 4);
 	await until("the timed-out one ends", () => it.ends() > 0);
@@ -131,10 +147,11 @@ await bash().run("true");
 }
 {
 	const host = spawn(process.execPath, [import.meta.path, "die", dir], { stdio: "ignore" });
-	await until("the other dev3 runs a command", () => existsSync(join(dir, "dies.beat")));
+	await until("the other dev3 runs a command", () => existsSync(join(dir, "dies.beat")) && existsSync(join(dir, "held.beat")));
 	host.kill("SIGKILL");
 	await Bun.sleep(4_000);
 	check("a command dies with its dev3", !(await lives("dies")), null);
+	check("so does a background one its call still waits for", !(await lives("held")), null);
 }
 
 // The one left running on purpose ends now, and lets go of the folder.

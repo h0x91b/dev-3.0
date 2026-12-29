@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const terminal = {
 	// TaskTerminal
 	"terminal.connecting": "Connecting...",
@@ -295,7 +297,7 @@ const terminal = {
 	"projectTerminal.endSession": "End session",
 	"projectTerminal.endSessionTooltip": "Stop the shell. Back to Board keeps it running.",
 	"userTerminal.new": "New terminal",
-	"userTerminal.newHint": "Your own shell in this task's worktree. dev3 Agent can read what it shows.",
+	"userTerminal.newHint": `Your own shell in this task's worktree. ${OWN_AGENT_NAME} can read what it shows.`,
 	"userTerminal.openFailed": "Could not open a terminal: {error}",
 	"userTerminal.closeTitle": "Close this terminal?",
 	"userTerminal.closeBusy": "Still running: {commands}. Closing the terminal stops it.",

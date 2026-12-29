@@ -30,13 +30,13 @@ import type { HarnessInboxOrigin } from "../shared/harness-conversation";
 import { primaryChat, routesToHarness, speaksForTask, targetChatId } from "./harness-sender";
 import type { ExternalSender } from "../shared/external-senders";
 import { type AgentMessageEnvelope, discardMessageBody, pointerSource, saveMessageBody, spillOversizedAgentMessage } from "./agent-message-spill";
-import { deliverClaudePeerMessage, replyMayStillArrive, resolveClaudePeerRoute, settleEndedClaudeSessions, takePeerTurn } from "./claude-peer-delivery";
+import { deliverClaudeNotice, deliverClaudePeerMessage, replyMayStillArrive, resolveClaudePeerRoute, settleEndedClaudeSessions, takePeerTurn } from "./claude-peer-delivery";
 import { appendAgentMessageLog, appendAgentMessageLogReceipt } from "./agent-message-log";
 import { heldCopyFate } from "./held-copies";
 import { AGENT_MESSAGE_HOOK_MAX_CHARS, HELD_MESSAGE_WITHDRAWN, type HeldMessageFate } from "./agent-message-hold";
 import { readFile } from "node:fs/promises";
 import { resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
-import { type AgentPaneRole, agentPaneRoles, isSoleMainAgent } from "./agent-message-target";
+import { type AgentPaneRole, agentPaneRoles, isSoleMainAgent, resolveMainAgentTarget } from "./agent-message-target";
 import { type ReminderResolution, replyReminderDeliveryTime, replyReminderDigestSubject, replyReminderDigestText } from "../shared/reply-reminder";
 import {
 	boundToItsAgent,
@@ -71,7 +71,11 @@ import { traceJob } from "./stall-breadcrumbs";
 import { restartGate } from "./restart-gate";
 import { withdrawCompletionRequest } from "./agent-requests";
 import { noteLastWord } from "./task-last-word";
+import { recipientTurnRunning } from "./agent-turn-running";
+import { onAgentTurnEnded } from "./turn-end-feed";
+import { type AfterTurn, fileTurnEndNotice, keepsTurnEndNotices } from "./turn-end-notices";
 import { countUserMessage } from "./attention-counts";
+import { OWN_AGENT_NAME } from "../shared/own-agent-name";
 
 const log = createLogger("scheduled-message-scheduler");
 
@@ -220,6 +224,14 @@ function noteNewWork(task: Task, message: ScheduledMessage, outside: boolean): v
 	withdrawCompletionRequest(task.id);
 }
 
+/** How a delivery treats a running turn. Neither: it goes at once, whatever the agent is doing. */
+interface TurnRule {
+	/** It waits for the end of a running turn. */
+	afterTurn?: AfterTurn;
+	/** The turn is over and these are the notices that waited. Null: nobody hears what becomes of them. */
+	released?: HeldMessageFate | null;
+}
+
 async function deliverToTarget(
 	task: Task,
 	message: ScheduledMessage,
@@ -228,11 +240,12 @@ async function deliverToTarget(
 	releaseCheck?: AgentPromptReleaseCheck,
 	fromCli = false,
 	fromPage = false,
+	rule: TurnRule = {},
 ): Promise<TargetDelivery> {
 	const arrivedAt = Date.now();
 	const release = isPeerTraffic(message, sender, fromCli) ? await takePeerTurn(task.id) : null;
 	try {
-		const sent = await deliverInTurn(task, message, hold, sender, releaseCheck, release && { arrivedAt, release }, fromPage);
+		const sent = await deliverInTurn(task, message, hold, sender, releaseCheck, release && { arrivedAt, release }, fromPage, rule);
 		if (sent.delivery.status !== "not-delivered") noteNewWork(task, message, !!sender || fromCli);
 		return sent;
 	} finally {
@@ -249,6 +262,7 @@ async function deliverInTurn(
 	releaseCheck: AgentPromptReleaseCheck | undefined,
 	turn: { arrivedAt: number; release: () => void } | null,
 	fromPage: boolean,
+	{ afterTurn, released }: TurnRule,
 ): Promise<TargetDelivery> {
 	// Agent-to-agent traffic is wrapped at delivery time, so the queue (and the
 	// card chip that previews it) keeps the plain text the sender wrote.
@@ -305,11 +319,21 @@ async function deliverInTurn(
 			: harness && isOwnReminder(message)
 				? wrapReminderMessage(message.text, message.subject)
 				: message.text;
+	const notice = !!afterTurn || released !== undefined;
+	// What another store can send again after a restart, or the user wrote, waits there instead.
+	if (afterTurn && !harness && !releaseCheck && message.origin !== "user" && keepsTurnEndNotices()) {
+		const main = target.kind === "agent" && !mod ? await resolveMainAgentTarget(task) : null;
+		if (main && !main.ok) return { delivery: { status: "not-delivered", reason: "pane-absent", detail: main.detail }, sent: message };
+		const delivery = fileTurnEndNotice(task, { ...message, text, target }, afterTurn);
+		if (sized.stored) await discardMessageBody(sized.stored);
+		if (message.source) announceAgentMessage(task, message, delivery);
+		return { delivery, sent: message };
+	}
 	// Held message: nothing is typed until the pane goes quiet. Bursts (one agent
 	// writing three in a row, or several peers reporting at once) then become one
 	// agent turn, and no text lands in the middle of the user's own line. See
 	// agent-message-hold.ts. A conversation has no pane hook to drain into.
-	const hook = hold && !harness && !mod && !sender && message.source
+	const hook = hold && !harness && !mod && !sender && !notice && message.source
 		? {
 			text: await hookText(task, message, message.source, alone, text),
 			notice: hookNotice(message.source, message.subject),
@@ -325,12 +349,13 @@ async function deliverInTurn(
 				.finally(() => lease.release());
 		}
 		: undefined;
-	const fate: HeldMessageFate | undefined = settle ? { landed: settle } : message.origin === "user" ? heldCopyFate(task, atRest.text) : undefined;
+	const outcome: HeldMessageFate | undefined = released ?? (settle ? { landed: settle } : message.origin === "user" ? heldCopyFate(task, atRest.text) : undefined);
+	const fate: HeldMessageFate | undefined = notice && !harness ? { ...outcome, afterTurn: true } : outcome;
 	const harnessOrigin = harness ? fromPage ? "user" : harnessMessageOrigin(task, message, sender) : undefined;
 	const bodyPath = mod ? sized.stored ?? await saveMessageBody(task, message.text) : sized.stored;
 	const answer = mod
-		? await deliverClaudePeerMessage(task, mod, { id: message.id, text: await withEpilogue(text, epilogue), bodyPath }, releaseCheck, turn?.release)
-		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck, ...(fate ? { fate } : {}), ...(harness ? { messageId: message.id } : {}), ...(message.composed ? { composed: true as const } : {}) });
+		? await (notice ? deliverClaudeNotice : deliverClaudePeerMessage)(task, mod, { id: message.id, text: await withEpilogue(text, epilogue), bodyPath }, releaseCheck, turn?.release)
+		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck, ...(fate ? { fate } : {}), ...(harness ? { messageId: message.id } : {}), ...(message.composed ? { composed: true as const } : {}), ...(harness && afterTurn ? { afterTurn: afterTurn.about ? { about: afterTurn.about } : {} } : {}) });
 	// Until Claude confirms it, the saved text is the only whole copy, so the log row has to name it.
 	const kept = mod && bodyPath && answer.status !== "delivered";
 	const delivery = kept ? { ...answer, detail: `${answer.detail ?? "not confirmed"}. Its full text is in ${bodyPath}` } : answer;
@@ -342,6 +367,11 @@ async function deliverInTurn(
 	const chatId = targetChatId(task, target);
 	const agentRole = chatId ? (primaryChat(task) === chatId ? "main" : "agent") : await recipientRole(task, delivery.paneId);
 	return { delivery: agentRole ? { ...delivery, agentRole } : delivery, sent: sized.stored && refused ? atRest : message };
+}
+
+/** The notices that waited for this pane's turn to end, as one message (`turn-end-notices.ts`). */
+export function deliverReleasedNotices(task: Task, message: ScheduledMessage, releaseCheck?: AgentPromptReleaseCheck, fate: HeldMessageFate | null = null): Promise<TargetDelivery> {
+	return deliverToTarget(task, message, true, undefined, releaseCheck, false, false, { released: fate });
 }
 
 /**
@@ -515,9 +545,10 @@ export async function fireScheduledMessage(
 	project: Project,
 	task: Task,
 	message: ScheduledMessage,
-	opts: { late: boolean; hold?: boolean },
+	/** `clock`: its time came by itself, so it waits for the end of a running turn. */
+	opts: { late: boolean; hold?: boolean; clock?: true },
 ): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
-	if (message.replyReminder) return withReminderLock([task.id], async () => fireReminderDigest(project, task, await reminderAddressee(task, message), new Set([message.id])));
+	if (message.replyReminder) return withReminderLock([task.id], async () => fireReminderDigest(project, task, await reminderAddressee(task, message), new Set([message.id]), !!opts.clock));
 	const link = message.startsReminder;
 	if (!message.resolves && !link) return fireQueuedMessage(project, task, message, opts);
 	return withReminderLock([task.id, ...(link ? [link.taskId] : [])], async () => {
@@ -562,7 +593,7 @@ async function tellSenderDropped(project: Project, task: Task, message: Schedule
 		if (!sender || isTerminal(sender.status)) return;
 		const ref = formatTaskRefFor(task.seq, project.id, sender.projectId);
 		await sendMessageImmediately(sender, `[dev3] Your scheduled message to ${ref} was not delivered and dev3 no longer tries: ${why}\n\nIts text:\n${message.text}`, source.chatId ? { kind: "pane", paneId: chatAgentHandle(source.chatId) } : null, null, {
-			subject: `Scheduled message to ${ref} dropped`, origin: "dev3", ...(source.agent && !source.chatId ? { author: source.agent } : {}),
+			subject: `Scheduled message to ${ref} dropped`, origin: "dev3", afterTurn: {}, ...(source.agent && !source.chatId ? { author: source.agent } : {}),
 		});
 	} catch (err) {
 		log.warn("Could not tell a sender that its scheduled message was dropped", { taskId: task.id.slice(0, 8), error: String(err) });
@@ -593,7 +624,7 @@ async function fireReplyReminders(project: Project, task: Task, expired: readonl
 		}
 		for (const [addressee, group] of groups) {
 			try {
-				await fireReminderDigest(project, task, addressee, new Set(group.map((m) => m.id)));
+				await fireReminderDigest(project, task, addressee, new Set(group.map((m) => m.id)), true);
 			} catch (err) {
 				// A permanently-failing digest must not retry every tick forever.
 				log.error("Reply reminders could not be sent; dropping", { taskId: task.id.slice(0, 8), error: String(err) });
@@ -620,7 +651,7 @@ async function fireReminderDigest(...args: Parameters<typeof fireReminderDigestN
 	}
 }
 
-async function fireReminderDigestNow(project: Project, before: Task, addressee: string, due: ReadonlySet<string>, logged: ReadonlySet<string> = new Set()): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
+async function fireReminderDigestNow(project: Project, before: Task, addressee: string, due: ReadonlySet<string>, clock: boolean, logged: ReadonlySet<string> = new Set()): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
 	await dropFinishedRecipients(project, before.id, due);
 	// Read again: a tick's own copy is as old as everything it delivered before this.
 	const task = await data.getTask(project, before.id);
@@ -662,7 +693,7 @@ async function fireReminderDigestNow(project: Project, before: Task, addressee: 
 	};
 	const deliver = async (outgoing: ScheduledMessage, releaseCheck?: AgentPromptReleaseCheck): Promise<MessageDelivery> => {
 		try {
-			return (await deliverToTarget(task, outgoing, true, undefined, releaseCheck)).delivery;
+			return (await deliverToTarget(task, outgoing, true, undefined, releaseCheck, false, false, clock ? { afterTurn: {} } : {})).delivery;
 		} catch (err) {
 			return { status: "not-delivered", reason: "backend-failure", detail: String(err) };
 		}
@@ -703,13 +734,19 @@ async function fireReminderDigestNow(project: Project, before: Task, addressee: 
 				settled();
 				return HELD_MESSAGE_WITHDRAWN;
 			}
+			// A turn began meanwhile: they are still on disk, and a tick after its end sends them.
+			if (clock && await recipientTurnRunning(task, pending[0]!.target, pending[0]!.author)) {
+				settled();
+				waitingForTurn = true;
+				return HELD_MESSAGE_WITHDRAWN;
+			}
 			await dropFinishedRecipients(project, task.id, digest.ids);
 			const claim = await claimWholeDigest(project, task.id, digest.ids);
 			claimed = claim.claimed;
 			settled();
 			// Part of it was resolved or cancelled during the hold: the rest goes out in a fresh text.
 			if (claim.left.length > 0) {
-				void withReminderLock([task.id], () => fireReminderDigest(project, task, addressee, new Set(claim.left), digest.ids))
+				void withReminderLock([task.id], () => fireReminderDigest(project, task, addressee, new Set(claim.left), clock, digest.ids))
 					.catch((err) => log.warn("Could not renew a reply reminder", { taskId: task.id.slice(0, 8), error: String(err) }));
 			}
 			return claimed ? null : HELD_MESSAGE_WITHDRAWN;
@@ -746,7 +783,7 @@ async function fireQueuedMessage(
 	project: Project,
 	task: Task,
 	message: ScheduledMessage,
-	opts: { late: boolean; hold?: boolean },
+	opts: { late: boolean; hold?: boolean; clock?: true },
 ): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
 	let delivery: MessageDelivery = { status: "not-delivered", reason: "pane-absent", detail: "the task is finished" };
 	let sent = message;
@@ -754,7 +791,7 @@ async function fireQueuedMessage(
 		try {
 			// A fire on the clock is message traffic and waits for a quiet pane. The chip's
 			// "Send now" is a click, and a click has to do something visible: it opts out.
-			({ delivery, sent } = await deliverToTarget(task, message, opts.hold !== false));
+			({ delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, undefined, undefined, false, false, opts.clock ? { afterTurn: {} } : {}));
 		} catch (err) {
 			delivery = { status: "not-delivered", reason: "backend-failure", detail: String(err) };
 			log.warn("Scheduled message delivery threw", { taskId: task.id.slice(0, 8), error: String(err) });
@@ -811,7 +848,7 @@ async function fireQueuedMessage(
 			delivery.status !== "held"
 				? "delivered late"
 				: delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS
-					? "fired late, handed to dev3 Agent"
+					? `fired late, handed to ${OWN_AGENT_NAME}`
 					: delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE
 						? "fired late, waiting for Claude's current tool call or turn to end"
 					: "fired late, landing once the terminal is quiet";
@@ -1087,6 +1124,8 @@ export async function sendMessageImmediately(
 		fromPage?: boolean;
 		/** dev3 wrote the text; the user only sent it. */
 		composed?: true;
+		/** dev3's own notice, which no running turn needs: it waits for the turn's end and goes with what else waited. */
+		afterTurn?: AfterTurn;
 	} = {},
 ): Promise<SentMessage> {
 	const { resolves, reminder } = opts;
@@ -1154,7 +1193,7 @@ async function sendNow(
 		...(startsReminder ? { startsReminder } : {}),
 		...(opts.resolves ? { resolves: opts.resolves.id } : {}),
 	};
-	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp, opts.releaseCheck, opts.fromCli, opts.fromPage);
+	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp, opts.releaseCheck, opts.fromCli, opts.fromPage, opts.afterTurn ? { afterTurn: opts.afterTurn } : {});
 	await recordMessageAttempt(task, sent, delivery, external ?? undefined);
 	if (delivery.status === "not-delivered") {
 		// A bound message says which agent is gone; a bare refusal keeps the old wording.
@@ -1292,7 +1331,8 @@ export async function fireArmedMessageDraft(project: Project, taskId: string): P
  * Fires "Send later" scheduled messages (see {@link Task.scheduledMessages}).
  * One-shot like deferred launches: an item whose time passed while the app was
  * offline fires on the first tick after startup (late + notify) rather than
- * being lost. Best-effort delivery — a busy agent still receives the input.
+ * being lost. A busy terminal agent leaves its due items in the queue, where the card shows
+ * them, until its turn ends; a conversation's inbox takes them and waits itself.
  */
 export function startScheduledMessageScheduler(): void {
 	if (timer) return;
@@ -1300,7 +1340,21 @@ export function startScheduledMessageScheduler(): void {
 	// First tick runs immediately: it is also the offline late-fire catch-up.
 	void runScheduledMessageTick();
 	scheduleNextTick();
+	stopListening = onAgentTurnEnded(() => {
+		if (!waitingForTurn || turnEndTick) return;
+		turnEndTick = setTimeout(() => {
+			turnEndTick = null;
+			void runScheduledMessageTick();
+		}, TURN_END_TICK_MS);
+	});
 }
+
+/** Lets the Stop settle, and is over before the notices of that turn go out, so both make one message. */
+const TURN_END_TICK_MS = 1_000;
+/** Something due waits for the end of a turn. */
+let waitingForTurn = false;
+let turnEndTick: ReturnType<typeof setTimeout> | null = null;
+let stopListening: (() => void) | null = null;
 
 /** A timer may fire a moment early, and a tick at 4:59.999 would miss the mark. */
 const TICK_MARGIN_MS = 50;
@@ -1318,7 +1372,16 @@ export function stopScheduledMessageScheduler(): void {
 		clearTimeout(timer);
 		timer = null;
 	}
+	if (turnEndTick) clearTimeout(turnEndTick);
+	turnEndTick = null;
+	stopListening?.();
+	stopListening = null;
 	firstTick = true;
+}
+
+/** Looks again at what was due during a turn, if anything was: its agent may be idle by now. */
+export async function releaseDueAfterTurn(): Promise<void> {
+	if (waitingForTurn) await runScheduledMessageTick();
 }
 
 /** One pass over every queue. Exported so tests can wait for it to finish. */
@@ -1327,6 +1390,7 @@ export async function runScheduledMessageTick(): Promise<void> {
 	tickInFlight = true;
 	const late = firstTick;
 	firstTick = false;
+	waitingForTurn = false;
 	try {
 		await settleEndedClaudeSessions();
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
@@ -1363,13 +1427,18 @@ async function tickProject(project: Project, late: boolean): Promise<void> {
 					.catch((err) => log.warn("Could not check a waiting reply reminder", { taskId: task.id.slice(0, 8), error: String(err) }));
 				continue;
 			}
-			if (message.replyReminder) {
-				if (replyReminderDeliveryTime(at) <= now || isTerminal(task.status)) expired.push(message);
+			const due = (message.replyReminder ? replyReminderDeliveryTime(at) : at) <= now;
+			if (!due && !isTerminal(task.status)) continue;
+			if (!isTerminal(task.status) && await recipientTurnRunning(task, message.target, message.author)) {
+				waitingForTurn = true;
 				continue;
 			}
-			if (at > now && !isTerminal(task.status)) continue;
+			if (message.replyReminder) {
+				expired.push(message);
+				continue;
+			}
 			try {
-				await fireScheduledMessage(project, task, message, { late });
+				await fireScheduledMessage(project, task, message, { late, clock: true });
 			} catch (err) {
 				// A permanently-failing item must not retry every tick forever.
 				log.error("Scheduled message fire failed; dropping", { taskId: task.id.slice(0, 8), error: String(err) });

@@ -9,13 +9,16 @@ interface LocatedNode {
 	sourceCodeLocation?: { startOffset: number; endOffset: number; startTag?: { endOffset: number }; endTag?: { endOffset: number } } | null;
 }
 
+/** Elements HTML does not know as void: closed at their own tag. */
+const VOID = new Set(["media", "extension"]);
+
 /** `<media />` is complete at its own tag, and what the parser put inside it are its siblings (`sanitizeBlock`). */
-function liftMedia(nodes: LocatedNode[]): LocatedNode[] {
+function liftVoid(nodes: LocatedNode[]): LocatedNode[] {
 	return nodes.flatMap((node) => {
-		if (node.nodeName !== "media") return [node];
+		if (!VOID.has(node.nodeName)) return [node];
 		const at = node.sourceCodeLocation;
 		const end = at?.startTag?.endOffset ?? at?.endOffset ?? 0;
-		return [{ nodeName: "media", sourceCodeLocation: { startOffset: at?.startOffset ?? 0, endOffset: end, endTag: { endOffset: end } } }, ...liftMedia(node.childNodes ?? [])];
+		return [{ nodeName: node.nodeName, sourceCodeLocation: { startOffset: at?.startOffset ?? 0, endOffset: end, endTag: { endOffset: end } } }, ...liftVoid(node.childNodes ?? [])];
 	});
 }
 
@@ -28,7 +31,7 @@ const MAX_DESCENT = 3;
 
 /** The offset just past the last closed node in `nodes`, descending into a still-open last container. */
 function cutIn(parsed: LocatedNode[], depth: number): number {
-	const nodes = liftMedia(parsed);
+	const nodes = liftVoid(parsed);
 	let end = 0;
 	// The earliest start among the nodes after each one: foster-parented table text sits before the table in the
 	// tree but keeps its later source offset, so the nearest sibling alone would jump past an open table.

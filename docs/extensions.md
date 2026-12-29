@@ -84,6 +84,7 @@ my-extension/
   "name": "Focus list",
   "version": "1.0.0",
   "publisher": "Your name",
+  "description": "The tasks that wait for you, in one short list.",
   "engines": { "dev3": "^1.0.0" },
   "contributes": { "boardViews": [{ "id": "focus", "label": "Focus list" }] },
   "main": "index.js"
@@ -94,6 +95,7 @@ my-extension/
 |---|---|
 | `id` | 2–64 chars of `a-z`, `0-9`, `-`, starting with a letter or digit. Becomes the install folder name. `builtin`, `dev3`, `third-party` and `third_party` are reserved |
 | `name`, `publisher` | Shown in Settings and in the consent dialog (max 80 chars) |
+| `description` | Optional: what it does, in one or two sentences, in the words of the person who installs it. Shown on the extension's card in the folder picker. Longer than 280 chars is cut; it never makes a manifest invalid, and an older dev3 ignores it |
 | `version` | Semver, e.g. `1.2.0` |
 | `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.4.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. A manifest that declares `commands` must admit nothing older than `1.2.0` (e.g. `^1.2.0`), one that declares a `harness*` kind nothing older than `1.3.0`, and one with an `agent` part nothing older than `1.4.0`, or it is refused as invalid |
 | `contributes.boardViews` | 0–16 views, each `{ id, label }`. The registered id must be `<extension id>:<view id>` |
@@ -289,6 +291,8 @@ export default function (pi) {
   consent dialog says all of this before you install one.
 - **Never on someone else's code.** A turn on a PR review or another foreign branch loads no agent part, whatever
   is installed.
+- **Its tools can be off in one chat.** The user switches them in the chat's Context tab: such a tool is not declared and
+  does not run there. `registerTool` still succeeds, and the rest of the agent part runs on, so do not count on the tool.
 - **Only from this store.** dev3 task turns load no pi extension, package or MCP server from the account folder or
   from the repository; an agent part installed here is the only way code reaches a turn.
 - **Pinned like the rest.** Its SHA-256 joins the consent record, so editing `agent.js` asks for consent again, and an
@@ -313,6 +317,12 @@ export default function (pi) {
   conversation. `ctx.ui` does not: `confirm` answers no and a notice is never shown. A tool named `bash` is ignored, one named
   `read` replaces dev3's, and two extensions with the same tool name fail the turn. Top-level variables start again every turn.
   A subagent's turn loads the part too.
+- **Keys.** dev3 removes every variable that looks like a credential (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `AWS_*`, `ANTHROPIC_*` and
+  alike) from the part's `process.env`; only the commands the agent runs get them. A script you run yourself still has them, so test once
+  without. Read a key from a file of your own in the home folder with mode 600, and never print it.
+- **Files and media.** Save under `ctx.cwd`, the task's worktree, and do not overwrite. A tool cannot show media itself: return a `dev3` fence
+  with `<media src="generated/door.mp3" alt="A door creaks" />` in the result's text and tell the agent to copy it into its reply.
+- **It runs on Bun**, not Node: run your test script with `bun`.
 - **Workers of its own.** A worker serves one account and one set of agent parts, so an extension's module state never
   reaches a turn that did not load them, a PR review's included. One set may have several workers at once, and a chat's
   next turn may run in another of them. Disabling, updating or removing one, or the kill
@@ -320,12 +330,17 @@ export default function (pi) {
 
 ## Installing
 
-Settings → Extensions → **Install from folder…** (desktop app only). dev3 validates the manifest, shows what the
+Settings → Extensions → **Install from folder or zip…** (desktop app only). Paste the path of the folder or the zip, or walk to it: the picker
+shows the extension as a card (name, version, publisher, `description`, what it adds, which version you have now, or what is wrong with it),
+and a folder of several as one card each. Or drop the folder or the zip anywhere on that page. The card a dev3 Agent puts in its reply
+for the folder it wrote is one more way. All of them lead to the same consent dialog, which names the source.
+
+dev3 validates the manifest, shows what the
 extension will be able to do, and copies `dev3-extension.json` and the code files it names (`index.js`, `agent.js`) into `~/.dev3.0/extensions/<id>/`.
 Trust is tied to the code: at consent dev3 records the SHA-256 of every one of those files in
 `~/.dev3.0/extensions-trust-hashes.json`, and any change asks for consent again, an update from the same publisher
 included. Reinstalling the identical files skips the dialog. Consent covers the files the dialog was built from: if
-the folder changes before you confirm, dev3 refuses the install and asks you to open it again. An extension that is **Not trusted** does not run; its
+the folder or zip changes before you confirm, dev3 refuses the install and asks you to open it again. An extension that is **Not trusted** does not run; its
 row in Settings → Extensions says why, and **Review and trust…** shows the consent and records the code as it is now:
 
 | Row says | Why |
@@ -344,6 +359,22 @@ An older dev3 on the same machine still trusts by publisher alone.
 
 Remote browser sessions (`dev3 remote`) run extensions that are already trusted, but cannot install, trust or
 enable them, and show no trust notice.
+
+### Sharing it as a zip
+
+Zip the extension's folder, and the other person drops the file on Settings → Extensions:
+
+```bash
+cd my-extension/..
+zip -r my-extension.zip my-extension -x '*/node_modules/*' '*/.git/*'
+```
+
+"Compress" in the macOS Finder and "Compress to ZIP file" in Windows work too. The rules:
+
+- One extension per zip: `dev3-extension.json` at the top, or in the zip's one folder. What macOS adds (`__MACOSX`, `.DS_Store`) is ignored.
+- At most 10 MB, 500 files and 50 MB unpacked. dev3 reads only the manifest and the files it names; anything else is not copied.
+- No links, no password, no path that leads out of the zip: one such entry refuses the whole file.
+- A new version is a new zip. It asks for consent again, as an update from a folder does.
 
 ## When an extension breaks dev3
 

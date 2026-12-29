@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const updates = {
 	// Update
 	"update.checkingTitle": "Checking for Updates",
@@ -129,15 +131,15 @@ const updates = {
 	"update.workingTasksWarning_other": "{count} terminal agents are working. The restart does not wait for them and can interrupt them.",
 	"update.terminalAgentsNote_one": "{count} terminal agent is also working. It does not hold the restart.",
 	"update.terminalAgentsNote_other": "{count} terminal agents are also working. They do not hold the restart.",
-	"update.agentsWorkingNote_one": "{count} dev3 Agent chat is working. It pauses after its current step, dev3 restarts, and it goes on by itself.",
-	"update.agentsWorkingNote_other": "{count} dev3 Agent chats are working. They pause after their current step, dev3 restarts, and they go on by themselves.",
+	"update.agentsWorkingNote_one": `{count} ${OWN_AGENT_NAME} chat is working. It pauses after its current step, dev3 restarts, and it goes on by itself.`,
+	"update.agentsWorkingNote_other": `{count} ${OWN_AGENT_NAME} chats are working. They pause after their current step, dev3 restarts, and they go on by themselves.`,
 	"update.waitingChip_one": "Waiting for {count} chat",
 	"update.waitingChip_other": "Waiting for {count} chats",
 	"update.waitingOtherChip": "Finishing up",
 	"update.waitingOtherBody": "dev3 is finishing a short job of its own, such as delivering a message. The restart follows.",
-	"update.waitingBody_one": "{count} dev3 Agent chat is finishing its current step, then it pauses. dev3 restarts once nobody has typed for 30 seconds, and the chat goes on by itself.",
-	"update.waitingBody_other": "{count} dev3 Agent chats are finishing their current step, then they pause. dev3 restarts once nobody has typed for 30 seconds, and the chats go on by themselves.",
-	"update.waitingCommandsBody": "dev3 waits 10 minutes at most for background commands of dev3 Agent chats, and the chats work on. Then the chats pause, the restart stops the commands, and the chats go on by themselves.",
+	"update.waitingBody_one": `{count} ${OWN_AGENT_NAME} chat is finishing its current step, then it pauses. dev3 restarts once nobody has typed for 30 seconds, and the chat goes on by itself.`,
+	"update.waitingBody_other": `{count} ${OWN_AGENT_NAME} chats are finishing their current step, then they pause. dev3 restarts once nobody has typed for 30 seconds, and the chats go on by themselves.`,
+	"update.waitingCommandsBody": `dev3 waits 10 minutes at most for background commands of ${OWN_AGENT_NAME} chats, and the chats work on. Then the chats pause, the restart stops the commands, and the chats go on by themselves.`,
 	"update.waitingTypingChip": "Waiting for a typing pause",
 	"update.waitingTypingBody": "The chats have paused and go on by themselves after the restart. dev3 restarts once nobody has typed for 30 seconds.",
 	"launchLocation.waitingOther": "The copy is in place. dev3 reopens from there in a moment.",
@@ -169,8 +171,8 @@ const updates = {
 	"update.restartNow": "Restart Now",
 	"update.cancelRestart": "Cancel Restart",
 	"update.restartCancelled": "Restart cancelled. The update stays ready.",
-	"launchLocation.waiting_one": "The copy is in place. dev3 reopens from there once {count} dev3 Agent chat finishes its current step.",
-	"launchLocation.waiting_other": "The copy is in place. dev3 reopens from there once {count} dev3 Agent chats finish their current step.",
+	"launchLocation.waiting_one": `The copy is in place. dev3 reopens from there once {count} ${OWN_AGENT_NAME} chat finishes its current step.`,
+	"launchLocation.waiting_other": `The copy is in place. dev3 reopens from there once {count} ${OWN_AGENT_NAME} chats finish their current step.`,
 	"changelog.showMore": "Show more",
 } as const;
 

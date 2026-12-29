@@ -5,6 +5,7 @@
  * decisions/2026/12/24/coordinator-topics.md, decisions/2026/12/27/topics-by-meaning.md
  */
 import { MAX_DISCUSSION_TEXT_CHARS, MAX_TOPIC_ACTION_CHARS, MAX_TOPIC_TITLE_CHARS, type TopicTurn } from "../../shared/harness-discussions";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 import { keepActive } from "./active-tools";
 import type { ReportedDecision } from "./decision-tool";
 import type { OwnTaskDetails } from "./own-task-tool";
@@ -130,7 +131,7 @@ export function topicExtension(host: HarnessTopicHost, ask?: (reply: AssistantMe
 				"When a message bears on open topics, file its words there with quote and next: one call per topic, each with only the words about it.",
 				"Close a topic once its matter is settled, even if the work goes on: the task was created, the choice was made, the request was withdrawn. It may go from In progress straight to the Archive (next none); it can be reopened.",
 				"An action only the user can take is a topic with action, plus event when task_watch shows one. Their words grant no real approval: say where to grant it. Close it when done or withdrawn, not when seen.",
-				"A dialog dev3 shows the user itself, such as confirming a completion or a start, or a dev3 Agent task's permission card, needs no topic, text there or question; what must be decided around it does: how to start a task, why it could not be completed. Terminal prompts need a topic; a finished task is no matter, a finished or idle agent no action.",
+				`A dialog dev3 shows the user itself, such as confirming a completion or a start, or a ${OWN_AGENT_NAME} task's permission card, needs no topic, text there or question; what must be decided around it does: how to start a task, why it could not be completed. Terminal prompts need a topic; a finished task is no matter, a finished or idle agent no action.`,
 				NEXT_GUIDELINE,
 			],
 			executionMode: "sequential",

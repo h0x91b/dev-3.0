@@ -22,6 +22,7 @@ import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { drainHarnessInbox, enqueueHarnessPrompt, requireChatAccount } from "./harness-conversation";
 import { pushCliToast } from "./shared";
 import { getPushMessage, log } from "./shared-pure";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 type Ids = { projectId: string; taskId: string };
 type AddChat = Ids & {
@@ -43,7 +44,7 @@ const preparing = new Map<string, AbortController>();
 const CONTINUE = "You are now the primary agent for this task. Continue the work from its current state, following the user's latest instructions. The previous agent may still be working.";
 
 function assertActive(project: Project, task: Task): void {
-	if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off");
+	if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off`);
 	if (isDev3Variant(task) || taskTerminalBackendIdentity(task) !== "tmux") throw new Error("Adding a chat requires a tmux task.");
 	if (!task.worktreePath || !ACTIVE_STATUSES.includes(task.status) || task.hibernated || task.preparing || task.shuttingDown || task.runtimeState?.runtime === "tearing-down") {
 		throw new Error("This task has no active worktree.");
@@ -152,7 +153,7 @@ export function cancelChatHandoff(key: string): void {
 
 async function addHarnessChat(params: AddChat) {
 	const project = await data.getProject(params.projectId);
-	if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off");
+	if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off`);
 	if (params.thinkingLevel != null && !isHarnessThinkingLevel(params.thinkingLevel)) throw new Error("Unknown thinking level.");
 	if (!params.handoff && (params.handoffFromPaneId || params.prompt)) throw new Error("Choose a conversation to hand off first.");
 	if (params.migrate && !params.handoff) throw new Error("Migrating continues this task's conversation.");

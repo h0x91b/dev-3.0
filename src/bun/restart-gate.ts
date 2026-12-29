@@ -14,6 +14,7 @@
 import { createLogger } from "./logger";
 import { cardMovesPending, cardMovesSettled } from "./pending-card-moves";
 import { chatOfWorkKey, IDLE_RESTART_WAIT, type RestartChat, type RestartConsent, type RestartSource, RESTART_HELD_ERROR, startOfWorkKey, type StartingTask, type RestartWaitState } from "../shared/restart-wait";
+import { OWN_AGENT_NAME } from "../shared/own-agent-name";
 
 const log = createLogger("restart-gate");
 
@@ -191,7 +192,7 @@ export class RestartGate {
 		};
 		const pause = { key: lease.key, since: this.clock.now(), commit, thaw };
 		this.pauses.add(pause);
-		log.info("A dev3 Agent chat paused for the restart", { source: this.pending.source, paused: this.pauses.size });
+		log.info(`A ${OWN_AGENT_NAME} chat paused for the restart`, { source: this.pending.source, paused: this.pauses.size });
 		lease.release();
 		return thaw;
 	}
@@ -216,7 +217,7 @@ export class RestartGate {
 		if (pending.gaveWay && this.holdNow(now)) return this.stageAfter(RESTART_TYPING_QUIET_MS, () => this.park());
 		pending.parks = true;
 		pending.gaveWay = null;
-		log.info("The automatic restart pauses dev3 Agent chats", { source: pending.source, working: this.leases.size, paused: this.pauses.size });
+		log.info(`The automatic restart pauses ${OWN_AGENT_NAME} chats`, { source: pending.source, working: this.leases.size, paused: this.pauses.size });
 		const oldest = Math.min(now, ...[...this.pauses].map(({ since }) => since));
 		this.stageAfter(oldest + PARK_LIMIT_MS - now, () => this.giveWay());
 		this.notify();
@@ -229,7 +230,7 @@ export class RestartGate {
 		const held = this.leases.size ? null : this.holdNow(this.clock.now());
 		pending.gaveWay = !held ? "work" : held.hold === "drafts" ? "drafts" : "typing";
 		pending.parks = false;
-		log.warn("The automatic restart could not happen: dev3 Agent chats work on", { source: pending.source, cause: pending.gaveWay, working: this.leases.size, paused: this.pauses.size });
+		log.warn(`The automatic restart could not happen: ${OWN_AGENT_NAME} chats work on`, { source: pending.source, cause: pending.gaveWay, working: this.leases.size, paused: this.pauses.size });
 		this.stageAfter(PARK_REST_MS * 2 ** pending.releases++, () => this.park());
 		this.thawAll();
 		this.notify();
@@ -323,13 +324,13 @@ export class RestartGate {
 		const attended = !UNATTENDED_SOURCES.has(request.source);
 		this.pending = { source: request.source, since: now, perform: request.perform, attended, parks: attended, gaveWay: null, releases: 0, consent: request.discardDrafts ? { at: now, by: null } : null };
 		if (this.leases.size === 0 && this.holdNow(now) === null) {
-			log.info("Restarting now: no dev3 Agent work, nobody typing, no unsent draft", { source: request.source });
+			log.info(`Restarting now: no ${OWN_AGENT_NAME} work, nobody typing, no unsent draft`, { source: request.source });
 			return { state: "now", result: this.seal(false) as Promise<T> };
 		}
 		if (!attended) this.stageAfter(this.clock.commandWaitMs ?? COMMAND_UPDATE_WAIT_MS, () => this.park());
 		if (this.leases.size === 0) this.fireWhenQuiet();
 		else {
-			log.info("Restart waits for dev3 Agent work", { source: request.source, working: this.leases.size });
+			log.info(`Restart waits for ${OWN_AGENT_NAME} work`, { source: request.source, working: this.leases.size });
 			this.notify();
 		}
 		return { state: "deferred", working: this.chats().length };
@@ -434,14 +435,14 @@ export class RestartGate {
 			(this.quietTimer as { unref?: () => void }).unref?.();
 			const pages = held.hold === "drafts" ? held.pages : 0;
 			if (this.holdBy === held.hold && this.heldDrafts === pages) return;
-			log.info("dev3 Agent work ended: the restart waits", { source: this.pending.source, hold: held.hold, pages });
+			log.info(`${OWN_AGENT_NAME} work ended: the restart waits`, { source: this.pending.source, hold: held.hold, pages });
 			this.holdBy = held.hold;
 			this.heldDrafts = pages;
 			this.notify();
 			return;
 		}
 		this.stopQuietWait();
-		log.info("dev3 Agent work ended, nobody types and no draft is unsent: restarting", { source: this.pending.source });
+		log.info(`${OWN_AGENT_NAME} work ended, nobody types and no draft is unsent: restarting`, { source: this.pending.source });
 		void this.seal(true).catch(() => {});
 	}
 

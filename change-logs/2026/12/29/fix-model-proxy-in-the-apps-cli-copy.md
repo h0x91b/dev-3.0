@@ -1,0 +1,1 @@
+`dev3 remote` started from the `dev3` command the desktop app installs now finds the app's model proxy, so terminal agents can use the models added in Settings. It used to say the proxy is missing from the build.

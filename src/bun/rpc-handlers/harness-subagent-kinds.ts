@@ -7,11 +7,12 @@ import { readSubagentKinds, removeSubagentKind, saveSubagentKind } from "../harn
 import { DEV3_HOME } from "../paths";
 import { harnessTask } from "./harness-conversation";
 import { getPushMessage } from "./shared-pure";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 type ChatIds = { projectId: string; taskId: string };
 
 function assertEnabled(): void {
-	if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off");
+	if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off`);
 }
 
 async function chatDir(ids: ChatIds): Promise<string> {

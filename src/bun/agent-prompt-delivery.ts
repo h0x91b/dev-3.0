@@ -139,10 +139,12 @@ export async function deliverAgentPrompt(
 		messageId?: string;
 		/** dev3 wrote the text; the user only sent it. Only a conversation records it. */
 		composed?: true;
+		/** Only a conversation reads it: the text waits in its inbox for the end of a running turn. */
+		afterTurn?: { about?: string };
 	} = {},
 ): Promise<AgentPromptDelivery> {
 	const chatId = targetChatId(task, target);
-	if (opts.harness ?? routesToHarness(task, target)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin, chatId, opts.messageId, opts.composed);
+	if (opts.harness ?? routesToHarness(task, target)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin, chatId, opts.messageId, opts.composed, opts.afterTurn);
 	// The prompt about to land will fire UserPromptSubmit, so the hooks have to be
 	// in place before it is typed, not after. A no-op unless something rewrote the
 	// settings file behind us. Done at hold time too: a held message may land many
@@ -200,14 +202,15 @@ async function deliverHarnessPrompt(
 	chatId?: string,
 	messageId?: string,
 	composed?: true,
+	afterTurn?: { about?: string },
 ): Promise<AgentPromptDelivery> {
 	if (chatId && !hasChat(task, chatId)) return { status: "not-delivered", reason: "pane-absent", detail: "this dev3 conversation is unavailable on this task" };
 	if (!chatId && target.kind === "pane") return { status: "not-delivered", reason: "pane-absent", detail: "a harness task has no panes" };
 	try {
 		const { enqueueHarnessPrompt } = await import("./rpc-handlers/harness-conversation");
 		// The user's own words go bare, as typed: they can take them back into the message field.
-		await enqueueHarnessPrompt(task, origin === "user" ? prompt : await withEpilogue(prompt, epilogue), { origin, ...(chatId ? { chatId } : {}), ...(messageId ? { id: messageId } : {}), ...(composed ? { composed } : {}) });
-		return { status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued for the harness agent: it steers a running turn at its next step, or starts the next one" };
+		await enqueueHarnessPrompt(task, origin === "user" ? prompt : await withEpilogue(prompt, epilogue), { origin, ...(chatId ? { chatId } : {}), ...(messageId ? { id: messageId } : {}), ...(composed ? { composed } : {}), ...(afterTurn ? { afterTurn } : {}) });
+		return { status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: afterTurn ? "queued for the harness agent: it goes when a running turn ends, or starts the next one" : "queued for the harness agent: it steers a running turn at its next step, or starts the next one" };
 	} catch (error) {
 		return { status: "not-delivered", reason: error instanceof HarnessInboxFullError ? AGENT_PROMPT_HARNESS_FULL : "harness-refused", detail: String((error as Error)?.message ?? error) };
 	}

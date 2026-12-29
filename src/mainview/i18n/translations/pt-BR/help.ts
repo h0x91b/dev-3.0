@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 /**
  * Inline-help topics (bible §5.4): titles/bodies for HelpCard, rendered from
  * the `HELP_TOPICS` registry in `src/mainview/help.ts`. Bullet lists are one
@@ -154,7 +156,7 @@ const help = {
 	"help.settings.devtools.body": "Predefinições de mapa de teclas do terminal e o status da instalação da CLI do dev3.",
 	"help.settings.rateLimits.title": "Acompanhamento de limites de uso",
 	"help.settings.rateLimits.body":
-		"Mostra no cabeçalho o uso ao vivo dos limites do Claude/Codex, e os de uma assinatura do Claude nos chats do dev3 Agent, para você ver um limite chegando antes que ele trave seus agentes. A porcentagem fica amarela perto do teto; desligue se não quiser o indicador.",
+		`Mostra no cabeçalho o uso ao vivo dos limites do Claude/Codex, e os de uma assinatura do Claude nos chats do ${OWN_AGENT_NAME}, para você ver um limite chegando antes que ele trave seus agentes. A porcentagem fica amarela perto do teto; desligue se não quiser o indicador.`,
 	"help.settings.pxpipe.title": "Proxy que economiza tokens",
 	"help.settings.pxpipe.body":
 		"Um proxy local experimental (pxpipe) que renderiza contexto volumoso como imagens para reduzir tokens de entrada — muitas vezes cerca de 2× mais barato, um pouco mais lento. Desligado por padrão; ativá-lo libera a predefinição \"Fable 5 (cost trick)\".",
@@ -199,10 +201,10 @@ const help = {
 		"Conversas do Claude Code e do Codex que rodaram na pasta deste projeto fora do dev3 viram tarefas comuns: um título, um relato da conversa como descrição e a etiqueta `imported`. O Claude dá nome às próprias conversas; uma do Codex recebe o nome do primeiro pedido. O trabalho da última semana mantém um worktree; o mais antigo vai para Concluída.",
 	"help.modal.spawnAgent.title": "Iniciar um agente",
 	"help.modal.spawnAgent.body":
-		"Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em um painel. Escolha dev3 Agent para abrir um chat em outra aba.",
-	"help.modal.migrateToDev3.title": "Migrar para o dev3 Agent",
+		`Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em um painel. Escolha ${OWN_AGENT_NAME} para abrir um chat em outra aba.`,
+	"help.modal.migrateToDev3.title": `Migrar para o ${OWN_AGENT_NAME}`,
 	"help.modal.migrateToDev3.body":
-		"O coordenador mantém o cartão, o worktree e o terminal. O dev3 Agent resume esta conversa em uma aba de chat, que vira a principal quando o resumo fica pronto e continua uma vez. Pare você mesmo o agente do terminal quando não precisar mais dele.",
+		`O coordenador mantém o cartão, o worktree e o terminal. O ${OWN_AGENT_NAME} resume esta conversa em uma aba de chat, que vira a principal quando o resumo fica pronto e continua uma vez. Pare você mesmo o agente do terminal quando não precisar mais dele.`,
 	"help.modal.taskDetail.title": "Detalhes da tarefa",
 	"help.modal.taskDetail.body":
 		"Edite tudo sobre a tarefa: título, descrição (o prompt do agente), etiquetas, prioridade e status. A linha do backend de terminal substitui tmux/nativo no próximo lançamento desta tarefa e fica travada enquanto o terminal dela está ativo.",
@@ -261,7 +263,7 @@ const help = {
 	"help.traffic.log.title": "Explore o tráfego de agentes ao vivo",
 	"help.traffic.log.body": "Escolha uma apresentação à esquerda: o Experimento 2 desenha cartões de tarefa ligados a quem eles enviaram mensagens, o Experimento 1 leva você a voar por uma órbita 3D. Selecione uma tarefa ou mensagem para inspecionar o status de entrega; dê duplo clique em uma tarefa para abri-la. A linha do tempo filtra mensagens; as colunas de tarefas continuam atuais.",
 	"help.header.memory.title": "O indicador de memória mostra o que SOBROU",
-	"help.header.memory.body": "O número é a memória livre, não a usada — passe o mouse para ver quem realmente levou o resto. O próprio app, o motor do dev3 Agent e cada tarefa têm uma linha própria, ao lado de tudo o mais que está rodando.",
+	"help.header.memory.body": `O número é a memória livre, não a usada — passe o mouse para ver quem realmente levou o resto. O próprio app, o motor do ${OWN_AGENT_NAME} e cada tarefa têm uma linha própria, ao lado de tudo o mais que está rodando.`,
 	"help.header.systemLoad.title": "Os indicadores de CPU e disco significam que está ficando apertado",
 	"help.header.systemLoad.body": "Eles só aparecem enquanto a carga da CPU ou o espaço livre em disco ultrapassa os seus limites (Configurações → Sistema) e depois somem. Passe o mouse em um para ver quem o está usando.",
 	"help.header.connectionQuality.title": "Quão lenta está esta conexão",

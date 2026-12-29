@@ -34,6 +34,7 @@ vi.mock("../../rpc", () => ({
 
 import { api } from "../../rpc";
 import AutomationEditModal from "../AutomationEditModal";
+import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
 
 const project: Project = {
 	id: "proj-1",
@@ -163,7 +164,7 @@ describe("AutomationEditModal — who runs it", () => {
 	it("offers dev3 Agent with mode, model, account and effort, and saves the pick", async () => {
 		const user = userEvent.setup();
 		renderEdit({ defaultAgent: "launch" });
-		await screen.findByText(/Runs use dev3 Agent/);
+		await screen.findByText(new RegExp(`Runs use ${OWN_AGENT_NAME}`));
 		await user.click(screen.getByLabelText("Agent"));
 		await user.click(await screen.findByRole("option", { name: "Choose for this automation" }));
 		await user.click(await screen.findByLabelText("Effort"));

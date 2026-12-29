@@ -12,7 +12,7 @@ import { noAnswer, ResumeLane } from "./retry";
 import { newFlag, setFlag } from "./shared-flag";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
-import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills } from "../../shared/harness-context";
+import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills, dateNewTools } from "../../shared/harness-context";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { questionOrder } from "../../shared/question-order";
 import type { HarnessContextChange, HarnessContextChoices, HarnessContextChoicesState } from "../../shared/harness-context-choices";
@@ -90,6 +90,7 @@ import { carriedNotices, readSubagentAnswer, type SubagentNotice, subagentNotice
 import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, type SubagentMessage, subagentNotice, subagentSpend, subagentWaitsNotice } from "./subagents";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandChat, CommandDesk, type CommandDeskDeps } from "./command-desk";
+import { EndCollector } from "./end-collector";
 import { commandNotice, commandPart, commandsStartedAfter, commandState, readCommandOutput, runningNotice } from "./command-state";
 import { ToolProgress } from "./tool-progress";
 import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
@@ -152,6 +153,7 @@ import type { HarnessImageGenHost } from "./image-gen-tool";
 import type { HarnessTerminalHost } from "./terminal-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 /** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
 export const MAX_PUSHED_PROMPT_CHARS = 8_000;
@@ -753,6 +755,8 @@ export interface ConversationDeps {
 	reconcile: (ids: TaskIds) => Promise<void>;
 	/** The task as it is now when it takes queued messages; null when it does not (To Do, finished, hibernated, torn down). */
 	liveTask: (ids: TaskIds) => Promise<ConversationTask | null>;
+	/** The texts of these notices as they should go now, in the same order (`waited-pr-statuses.ts`). */
+	currentNotices?: (ids: TaskIds, waited: readonly InboxMessage[]) => Promise<string[]>;
 	/** Refresh the chat's policy after taking its run lock, including when the send started from a stale snapshot. */
 	reloadTask?: (ids: TaskIds) => Promise<ConversationTask>;
 	/** A reply ended whole: its text, and what it answered in a discussion. Never called for one cut short. */
@@ -815,6 +819,8 @@ export interface ConversationDeps {
 	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean }) => void;
 	/** Overrides of how background commands run, for tests. */
 	commands?: Omit<CommandDeskDeps, "now">;
+	/** How long the ends of work beside an idle agent are collected; `END_WINDOW_MS` when omitted. */
+	endWindowMs?: number;
 	/** Overrides of the subagents' own limits, for tests. */
 	subagentLimits?: Partial<SubagentDeskLimits>;
 	/** This computer's network addresses, for the long retry; its own by default. */
@@ -936,6 +942,7 @@ export class HarnessConversations {
 	private readonly heldChecks = new Map<string, () => void>();
 	private readonly subagents: SubagentDesk;
 	private readonly commands: CommandDesk;
+	private readonly ends: EndCollector;
 	/** The chats dev3 goes on with by itself later, each with a `retry-wait` in its ledger. */
 	private readonly longRetries: LongRetryClock;
 	/** The roles whose subagents wait for the user's choice, by chat. */
@@ -952,6 +959,7 @@ export class HarnessConversations {
 		}
 		this.longRetries = new LongRetryClock({ addresses: deps.networkAddresses });
 		this.subagents = new SubagentDesk({ push: (event) => this.deps.push(event), now: () => this.deps.now?.() ?? Date.now(), liveConfirmMs: () => this.liveConfirmMs, usageSink: deps.usageSink, limits: deps.subagentLimits });
+		this.ends = new EndCollector(deps.endWindowMs);
 		this.commands = new CommandDesk({ now: () => this.deps.now?.() ?? Date.now(), ...deps.commands });
 		this.desk = new QuestionDesk({ clock: deps.questionClock ?? realQuestionClock, idleSeconds: deps.userIdleSeconds });
 		// One may wait for the user to say who does its role, for as long as they like: that is no work to wait for.
@@ -994,7 +1002,7 @@ export class HarnessConversations {
 
 	private assertEnabled(): void {
 		if (!isOwnHarnessEnabled()) {
-			throw new HarnessUnavailableError("disabled", "dev3 Agent is off (Settings → Advanced Experience)");
+			throw new HarnessUnavailableError("disabled", `${OWN_AGENT_NAME} is off (Settings → Advanced Experience)`);
 		}
 	}
 
@@ -1782,7 +1790,7 @@ export class HarnessConversations {
 
 	/**
 	 * The one way from the inbox into the running turn: everything that waits goes at its next step, in arrival order,
-	 * whoever wrote it. Only what the user queued with Tab stays for after. One that cannot go holds back the later ones of
+	 * whoever wrote it. Only what the user queued with Tab and dev3's own notices (`afterTurn`) stay for after. One that cannot go holds back the later ones of
 	 * its own kind; other senders' go as one turn's traffic at a time, the rest once pi took those. Whether any went.
 	 */
 	private steerWaiting(project: StorageProject & { id: string }, task: ConversationTask): boolean {
@@ -1794,7 +1802,7 @@ export class HarnessConversations {
 		let handed = false;
 		for (const message of this.ordered(project, task)) {
 			const kind = message.from === "user" ? "own" : "traffic";
-			if (held[kind] || (kind === "own" && !message.now)) continue;
+			if (held[kind] || message.afterTurn || (kind === "own" && !message.now)) continue;
 			const sent = message.text.trim();
 			// Past the model's window: it waits, and the drain after the run says why it cannot go.
 			const fits = !(entry.window && overContextWindow(sent.length, entry.window.contextWindow));
@@ -1814,11 +1822,11 @@ export class HarnessConversations {
 	/**
 	 * The user's own words from outside the message field, such as a review: delivered as their Enter would be. Into the
 	 * running turn, or as the next one when idle, beside an open question and ahead of a queue a Stop holds. Filed before
-	 * anything else, so it outlives a crash; `id` and `hold` as in `enqueue`.
+	 * anything else, so it outlives a crash; `id` and `hold` as in `enqueue`. `later`: their "Send later", which waits like Tab.
 	 */
-	enqueueUser(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { hold?: boolean; id?: string; composed?: true } = {}): { id: string } {
+	enqueueUser(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { hold?: boolean; id?: string; composed?: true; later?: true } = {}): { id: string } {
 		this.assertEnabled();
-		const { id, hold } = options;
+		const { id, hold, later } = options;
 		const dir = this.dir(project, task.id);
 		if (id && (inboxFileIds(dir).includes(id) || inboxLedgerState(readLedger(dir)).taken.has(id))) return { id };
 		const message = userMessage(text, undefined, undefined, options.composed);
@@ -1826,7 +1834,7 @@ export class HarnessConversations {
 		if (entry?.window && overContextWindow(message.prompt.length, entry.window.contextWindow)) {
 			throw new HarnessWindowRefusalError(messageTokens(message.prompt.length), entry.window.contextWindow, entry.window.name);
 		}
-		const filed = this.file(project, task, message, { id, hold, quiet: true, sent: !hold && !entry });
+		const filed = this.file(project, task, message, { id, hold, later, quiet: true, sent: !hold && !entry });
 		if (!hold && entry) this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		if (!hold && !entry) void this.sendFiled(project, task, filed).catch((error) => log.warn("A user's message waits in the queue", { taskId: task.id.slice(0, 8), error: String(error) }));
@@ -2032,12 +2040,13 @@ export class HarnessConversations {
 	 * `first` puts it ahead of what already waits: a task's description is its first message.
 	 * `hold` only files it: a hibernated task answers it when it wakes.
 	 * `id` is the sender's own: a delivery repeated after a crash, or by another dev3, files nothing twice.
+	 * `afterTurn` keeps it out of a running turn; it replaces what still waits about the same thing.
 	 */
 	enqueue(
 		project: StorageProject & { id: string },
 		task: ConversationTask,
 		text: string,
-		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean; id?: string } = {},
+		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean; id?: string; afterTurn?: { about?: string } } = {},
 	): { id: string } {
 		this.assertEnabled();
 		if (!options.hold && this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
@@ -2049,7 +2058,9 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		if (options.origin?.from.kind === "task" && options.origin.from.role === "coordinator") this.noteLead(project, task, "coordinator");
 		const known = options.id !== undefined && (inboxFileIds(dir).includes(options.id) || inboxLedgerState(readLedger(dir)).taken.has(options.id));
-		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin, read: this.readSteers(task.id) }).id;
+		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin, read: this.readSteers(task.id), afterTurn: options.afterTurn }).id;
+		const about = options.afterTurn?.about;
+		if (about) removeInboxMessages(dir, this.ordered(project, task).filter((other) => other.about === about && other.id !== id).map((other) => other.id));
 		const steered = !options.hold && this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		if (!options.hold && !steered) void this.drain(project, task);
@@ -2120,6 +2131,7 @@ export class HarnessConversations {
 			}
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
 			if ((options.quiet || options.respectHold) && held && !this.sentWaits(project, task, ledger)) return;
+			if (this.ordered(project, task).some((message) => message.about)) await this.refreshNotices(project, task);
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
 			const live = await this.deps.liveTask(ids).catch(() => null);
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
@@ -2183,6 +2195,18 @@ export class HarnessConversations {
 			}
 		}
 		if (round >= DRAIN_ROUNDS) log.warn("A harness inbox drain stopped at its round cap; what waits goes out on the next enqueue, turn end or boot", { taskId: task.id.slice(0, 8) });
+	}
+
+	/** What dev3 filed for after the turn is brought up to date just before it goes. As it was filed, when that fails. */
+	private async refreshNotices(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		const notices = this.ordered(project, task).filter((message) => message.about);
+		const texts = notices.length ? await this.deps.currentNotices?.({ projectId: project.id, taskId: task.id }, notices).catch(() => null) : null;
+		if (!texts) return;
+		const waiting = new Set(this.ordered(project, task).map((message) => message.id));
+		notices.forEach((message, index) => {
+			const text = texts[index];
+			if (text && text !== message.text && waiting.has(message.id)) rewriteInboxMessage(this.dir(project, task.id), { ...message, text });
+		});
 	}
 
 	/** A queued message past the model's window even alone: dropped so the queue behind it moves, and the card says why. */
@@ -2416,15 +2440,21 @@ export class HarnessConversations {
 			changed: () => this.pushSubagents(project, task),
 			confirm: (approval) => this.onSubagentConfirm(project, task, approval),
 			waits: (again) => this.onSubagentWaits(project, task, again),
-			ended: async () => {
-				await this.deliverNotices(project, task);
-				this.settleCard(project, task);
-			},
+			ended: () => this.workEnded(project, task),
 			subscription: this.subscription(task),
 			...(this.deps.imageGen && task.worktreePath ? { imageGen: this.deps.imageGen({ projectId: project.id, taskId: task.id }), worktreePath: task.worktreePath } : {}),
 			...(this.deps.terminal ? { terminal: this.deps.terminal({ projectId: project.id, taskId: task.id }) } : {}),
 			commands: this.subagentCommands(project, task),
 		};
+	}
+
+	/** Work beside the turns ended, or the card waits for it no longer: the agent hears of it, an idle one of several at once. */
+	private workEnded(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		const more = !this.turns.has(task.id) && this.commands.finite(task.id) + this.subagents.count(task.id) > 0;
+		return this.ends.ended(task.id, more, async () => {
+			await this.deliverNotices(project, task);
+			this.settleCard(project, task);
+		});
 	}
 
 	/** Whether the task goes on with no turn of its own: what runs beside it wakes the agent. */
@@ -2586,11 +2616,8 @@ export class HarnessConversations {
 			dir: this.dir(project, task.id),
 			lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)),
 			changed: () => this.pushCommands(project, task),
-			ended: async () => {
-				await this.deliverNotices(project, task);
-				this.settleCard(project, task);
-			},
-			released: () => this.settleCard(project, task),
+			ended: () => this.workEnded(project, task),
+			released: () => void this.workEnded(project, task),
 			remind: () => void this.remindOfCommands(project, task),
 			userWaits: () => userWaits(this.turns.get(task.id)),
 		};
@@ -2643,10 +2670,10 @@ export class HarnessConversations {
 		const chat = this.commandChat(project, task);
 		if (call.action === "look") return this.commands.look(chat, call);
 		const ending = entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id);
-		if (ending || (call.action !== "run" && call.action !== "start")) return this.endCall(task.id, call);
-		if (call.action === "run") return this.commands.run(chat, runId, call, !entry.running.has(call.toolCallId));
-		if (!entry.running.has(call.toolCallId)) return { ok: false, error: "not started: call bash with background: true directly, not from a script" };
-		return this.commands.start(chat, runId, call);
+		if (ending || call.action !== "run") return this.endCall(task.id, call);
+		const fromScript = !entry.running.has(call.toolCallId);
+		if (call.background && fromScript) return { ok: false, error: "not started: call bash with background: true directly, not from a script" };
+		return this.commands.run(chat, runId, call, fromScript);
 	}
 
 	/** The user's Stop of background command `commandId`, or of every one. With no turn running nobody is woken for it. */
@@ -3827,9 +3854,10 @@ export class HarnessConversations {
 			const minutes = again && Math.max(1, Math.round(((this.deps.now?.() ?? Date.now()) - asks.since) / 60_000));
 			return [{ notice, kind: "subagent-waits", part: { kind: "subagent-waits", subagentId: id, handle, label: visibleSummary(label), ...(again ? { again } : {}) }, text: () => subagentWaitsNotice(handle, label, { why: asks.why, ...(minutes ? { minutes } : {}) }) }];
 		});
-		const commands = commandState(readLedger(dir)).notices.map((command): AgentNotice => ({
+		// What still runs is said once, with the last of them.
+		const commands = commandState(readLedger(dir)).notices.map((command, i, all): AgentNotice => ({
 			notice: command.end.notice, kind: "command", quiet: command.end.quiet, part: commandPart(dir, command),
-			text: () => commandNotice(command, readCommandOutput(dir, command.id), commandState(readLedger(dir)).commands.filter((each) => !each.end)),
+			text: () => commandNotice(command, readCommandOutput(dir, command.id), i < all.length - 1 ? [] : commandState(readLedger(dir)).commands.filter((each) => !each.end)),
 		}));
 		const due = this.commands.reminder(task.id);
 		const reminders = due && !toldNotices(currentConversation(readLedger(dir))).has(due.notice)
@@ -4391,9 +4419,9 @@ export class HarnessConversations {
 			const nested = typeof event.parentToolCallId === "string";
 			const toolCallId = typeof event.toolCallId === "string" && !nested ? event.toolCallId : null;
 			if (event.type === CONTEXT_MANIFEST_EVENT) {
-				const manifest = parseHarnessContextManifest(event.manifest);
-				if (!manifest) return;
-				entry.manifest = manifest;
+				const listed = parseHarnessContextManifest(event.manifest);
+				if (!listed) return;
+				const manifest = (entry.manifest = dateNewTools(listed, entry.manifest ?? readContextManifest(this.dir(project, task.id))));
 				this.deps.push({ ...ids, runId, kind: "context", context: manifest });
 				void this.storeContext(project, task, async () => manifest);
 				return;
@@ -4408,7 +4436,7 @@ export class HarnessConversations {
 				} else {
 					// A `/compact` builds no list of its own: the last turn's gets the new states.
 					void this.storeContext(project, task, async (dir) => {
-						const manifest = await readContextManifest(dir);
+						const manifest = readContextManifest(dir);
 						return manifest && withContextSkills(manifest, skills);
 					}).then((manifest) => manifest && shown(manifest));
 				}

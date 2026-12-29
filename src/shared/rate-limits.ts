@@ -71,6 +71,10 @@ export interface AgentRateLimitSnapshot {
 	configDir?: string;
 	/** Kimi: the catalog provider whose key and base URL produced this reading. dev3 Agent: the provider of the sign-in that did. */
 	providerId?: string;
+	/** dev3 Agent only: a terminal agent's login spends the same subscription, so that login's row shows these figures. */
+	inTerminal?: true;
+	/** dev3 Agent only: "Sign in with ChatGPT" reports no limits, so these are of the one Codex workspace known for its email. */
+	assumed?: true;
 	/** agy only: the signed-in account's email, shown in the local UI. For agy `accountId` is a hash of it. */
 	accountLabel?: string;
 	/** When this data was captured locally (epoch ms). */

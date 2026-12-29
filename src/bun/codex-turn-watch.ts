@@ -55,21 +55,31 @@ export interface CodexTurnFollower {
 
 const TAIL_BYTES = 256 * 1024;
 
+export interface CodexTurnState {
+	state: "running" | "over";
+	/** When the rollout was last written. */
+	writtenAt: number;
+}
+
 /** Whether the last turn in a rollout is over. False when the file cannot say. */
-export function codexTurnIsOver(transcriptPath: string): boolean {
+export const codexTurnIsOver = (transcriptPath: string): boolean => codexTurnState(transcriptPath)?.state === "over";
+
+/** The last turn in a rollout, or null when the file cannot say. */
+export function codexTurnState(transcriptPath: string): CodexTurnState | null {
 	let fd: number | null = null;
 	try {
 		fd = openSync(transcriptPath, "r");
-		const { size } = statSync(transcriptPath);
+		const { size, mtimeMs: writtenAt } = statSync(transcriptPath);
 		const buffer = Buffer.alloc(Math.min(size, TAIL_BYTES));
 		const read = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
 		for (const line of buffer.toString("utf8", 0, read).split("\n").reverse()) {
-			if (codexTurnEnd(line)) return true;
-			if (/"type":\s*"task_started"/.test(line)) return false;
+			if (codexTurnEnd(line)) return { state: "over", writtenAt };
+			if (/"type":\s*"task_started"/.test(line)) return { state: "running", writtenAt };
 		}
-		return false;
+		// A turn's end is among its last lines, so a long tail without one is a long turn.
+		return size > TAIL_BYTES ? { state: "running", writtenAt } : null;
 	} catch {
-		return false;
+		return null;
 	} finally {
 		if (fd !== null) closeSync(fd);
 	}
@@ -87,6 +97,10 @@ interface Observation {
 
 export class CodexTurnWatches {
 	private observations = new Map<string, Observation>();
+	private readonly rollouts = new Map<string, string>();
+
+	/** The rollout a hook named for a session: it may live in a home only that agent was started with. */
+	rolloutOf(sessionId: string): string | null { return this.rollouts.get(sessionId) ?? null; }
 
 	/** Whether a turn of this conversation is still followed. */
 	isWatching(taskId: string, sessionId: string): boolean { return this.observations.has(this.key(taskId, sessionId)); }
@@ -100,6 +114,7 @@ export class CodexTurnWatches {
 	observe(input: CodexTurnObservation, onFailure: Observation["onFailure"], follower?: CodexTurnFollower): void {
 		const key = this.key(input.taskId, input.sessionId);
 		this.remove(key);
+		this.rollouts.set(input.sessionId, input.transcriptPath);
 		// Codex creates a fresh session's rollout lazily, so a missing file is watched from its start.
 		let offset = 0;
 		try { offset = statSync(input.transcriptPath).size; } catch { /* not written yet */ }

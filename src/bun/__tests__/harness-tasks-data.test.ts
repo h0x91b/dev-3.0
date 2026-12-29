@@ -24,6 +24,7 @@ vi.mock("../file-lock", () => ({
 import * as data from "../data";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import { _resetHarnessVisibility, setOwnHarnessEnabled } from "../harness-visibility";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 const PROJECT_PATH = "/tmp/dev3-harness-project";
 const DATA_DIR = `${testHome}/data/tmp-dev3-harness-project`;
@@ -78,7 +79,7 @@ function dev3Bytes(): string[] {
 
 describe("dev3 tasks in tasks.json (dev3-harness-is-a-launch-variant)", () => {
 	it("refuses to create a dev3 task while the setting is off", async () => {
-		await expect(data.addTask(project, "run it", "todo", { agentId: DEV3_AGENT_ID })).rejects.toThrow(/dev3 Agent/);
+		await expect(data.addTask(project, "run it", "todo", { agentId: DEV3_AGENT_ID })).rejects.toThrow(OWN_AGENT_NAME);
 		expect(existsSync(BOARD_FILE)).toBe(false);
 	});
 

@@ -2,6 +2,8 @@
  * The conversation view's RPC (H2b): a harness task's transcript, composer and turns. Every
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
+import { chatExtension } from "../chat-extension";
+import { currentPrStatuses } from "../waited-pr-statuses";
 import type { UnsentSend } from "../../shared/unsent-text";
 import { takingUnsentText } from "../unsent-text-service";
 import { withdrawCompletionRequest } from "../agent-requests";
@@ -74,6 +76,7 @@ import { deliveryOf, trackDelivery } from "../harness-deliveries";
 import { wakeIfHibernated } from "./tmux-pty/task-state";
 import { isScratchPlaceholderDescription } from "../board-operations/task-metadata";
 import { firstWords } from "../first-words";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
 export function harnessTaskTakesMessages(task: Task): boolean {
@@ -322,6 +325,10 @@ const defaultDeps: ConversationDeps = {
 		if (id && chatOf(task, id).handoff?.state === "preparing") return null;
 		return harnessTaskTakesMessages(task) ? task : null;
 	},
+	currentNotices: async (ids, waited) => {
+		const { task } = await loadHarnessTask(ids);
+		return currentPrStatuses(task, { chatId: harnessChatId(task.id) }, waited);
+	},
 	replied: (ids, text) => keepFinishedReply(ids, text, tellTask),
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
@@ -476,7 +483,7 @@ export async function enqueueHarnessPrompt(
 	task: Task,
 	text: string,
 	/** `userLeads`: the text is the user's own words, so its questions go to them and not to its coordinator. */
-	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string; composed?: true; userLeads?: true } = {},
+	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string; composed?: true; userLeads?: true; afterTurn?: { about?: string } } = {},
 ): Promise<{ id: string }> {
 	const { chatId, origin, composed, userLeads, ...delivery } = options;
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });
@@ -485,7 +492,7 @@ export async function enqueueHarnessPrompt(
 	const preparing = chatId && chatOf(fresh, chatId).handoff?.state === "preparing";
 	const waits = hold || !!preparing;
 	if (userLeads) conversations.userLeads(project, fresh);
-	if (origin === "user") return conversations.enqueueUser(project, fresh, text, { id: delivery.id, hold: waits, composed });
+	if (origin === "user") return conversations.enqueueUser(project, fresh, text, { id: delivery.id, hold: waits, composed, ...(delivery.afterTurn ? { later: true as const } : {}) });
 	return conversations.enqueue(project, fresh, text, { ...delivery, origin, hold: waits });
 }
 
@@ -699,7 +706,7 @@ export const harnessConversationHandlers = {
 		return (await import("../coordinator-dev3-readiness")).readCoordinatorDev3Block(params.configId, params.accountId);
 	},
 	async previewHarnessAutoAccount(params: HarnessAutoRequest): Promise<HarnessAutoPreview> {
-		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off (Settings → Advanced Experience)");
+		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off (Settings → Advanced Experience)`);
 		return previewHarnessAutoAccount(params);
 	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
@@ -935,7 +942,7 @@ export const harnessConversationHandlers = {
 		return dataUrl ? { dataUrl, version: imageVersion(Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64")) } : { dataUrl };
 	},
 	async keepHarnessMedia(params: { projectId: string; taskId: string; items: ChatMediaRequest[] }) {
-		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off");
+		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off`);
 		await harnessTask(params);
 		return keepReplyMedia(params, params.items, { filed: tellTask, read: (image) => readChatImage(params, image) });
 	},
@@ -947,6 +954,11 @@ export const harnessConversationHandlers = {
 		// Pinned to the path just checked: a symlink swapped in later serves nothing.
 		const path = mintFileLink({ kind: "file", path: file }, { resolved: true });
 		return { url: ptyHttpUrl(getPtyPort(), path), path, version: await clipVersion(file) };
+	},
+	/** Reads a folder an agent named, so like every other step of an install it is for the desktop app only (D12). */
+	async checkHarnessExtension(params: { projectId: string; taskId: string; path: string }) {
+		if (isRemoteRpcCall()) return null;
+		return chatExtension((await harnessTask(params)).task, params.path);
 	},
 	/** Whether a reply's `<media>` names a 3D model in the worktree, and the version its stored copy will carry. */
 	async findHarnessModel(params: { projectId: string; taskId: string; src: string }) {

@@ -44,6 +44,7 @@ const MANIFEST: HarnessContextManifest = {
 		{ section: "instructions", name: "AGENTS.md", path: "/Users/me/.agents/AGENTS.md", chars: 0, skipped: "EACCES" },
 		{ section: "skills", name: "tdd", path: "/Users/me/.agents/skills/tdd/SKILL.md", detail: "Test first", chars: 100, onDemand: true, onDemandChars: 4_000 },
 		{ section: "tools", name: "read", detail: "Read a file", chars: 400 },
+		{ section: "tools", name: "generate_audio", detail: "Speaks a text", chars: 600, extension: { id: "audio", name: "Audio kit" } },
 		{ section: "mcp", name: "mcp__github__search", group: "github", chars: 200 },
 		{ section: "mcp", name: "quiet", group: "quiet", chars: 0 },
 		{ section: "agents", name: "scout", chars: 0, onDemand: true },
@@ -173,21 +174,26 @@ describe("ContextPanel, what the next message carries", () => {
 		await waitFor(() => expect(row("huge")).toHaveTextContent("≈15k is left"));
 	});
 
-	it("switches a server off and unloads a tool in this chat only, and returns to the shared settings", async () => {
+	it("switches a server and single tools off in this chat only, and returns to the shared settings", async () => {
 		request.listHarnessMcpServers.mockResolvedValue({ servers: [server("github"), server("files")], baseEnv: [] });
 		request.getHarnessContext.mockResolvedValue(MANIFEST);
 		renderPanel();
 		await waitFor(() => expect(screen.getAllByTestId("context-server")).toHaveLength(2));
+		// An extension's tool stands under the extension, never among the built-in ones.
+		fireEvent.click(within(screen.getByTestId("context-section-tools")).getByRole("button"));
+		expect(within(screen.getByTestId("context-section-tools")).getAllByTestId("context-item").map((each) => each.textContent)).toEqual(["read≈100"]);
 		fireEvent.click(screen.getByRole("button", { name: "Unload: files" }));
 		await waitFor(() => expect(screen.getByTestId("context-pending")).toHaveTextContent("Servers off: files"));
 		fireEvent.click(within(screen.getAllByTestId("context-server")[1]).getByRole("button", { name: /^github/ }));
-		fireEvent.click(screen.getByRole("button", { name: "Unload: search" }));
-		await waitFor(() => expect(screen.getByTestId("context-pending")).toHaveTextContent("Tools to unload: search"));
-		expect(sent()).toEqual([{ kind: "server", server: "files", on: false, shared: true }, { kind: "tool", server: "github", tool: "mcp__github__search", loaded: false }]);
-		expect(screen.getByTestId("context-inherit")).toHaveTextContent("Only in this chat: 1 MCP server off.");
+		fireEvent.click(screen.getByRole("switch", { name: "Let the agent use search in this chat" }));
+		await waitFor(() => expect(screen.getByTestId("context-pending")).toHaveTextContent("Tools off: search"));
+		fireEvent.click(screen.getByRole("switch", { name: "Let the agent use generate_audio in this chat" }));
+		await waitFor(() => expect(screen.getByTestId("context-pending")).toHaveTextContent("Tools off: search, generate_audio"));
+		expect(sent()).toEqual([{ kind: "server", server: "files", on: false, shared: true }, { kind: "tool", tool: "mcp__github__search", on: false }, { kind: "tool", extension: "audio", tool: "generate_audio", on: false }]);
+		expect(screen.getByTestId("context-inherit")).toHaveTextContent("Only in this chat: 1 MCP server off, 2 tools off.");
 		fireEvent.click(screen.getByTestId("context-inherit-reset"));
 		await waitFor(() => expect(screen.queryByTestId("context-inherit")).toBeNull());
-		expect(sent()[2]).toEqual({ kind: "inherit" });
+		expect(sent()[3]).toEqual({ kind: "inherit" });
 	});
 
 	it("loads another app's server in this chat with one click, says it is not running, and retries", async () => {

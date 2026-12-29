@@ -12,6 +12,7 @@ import { startLogArchiveScheduler, stopLogArchiveScheduler } from "./log-archive
 import { startTaskWatchWake, stopTaskWatchWake } from "./task-watch-wake-live";
 import { wakeTargetsFromSnapshot, watchMemoryChangeFeed } from "./task-watch-wake-sources";
 import { onAgentTurnEnded } from "./turn-end-feed";
+import { startTurnEndNotices, stopTurnEndNotices } from "./turn-end-notices";
 import { createLogger } from "./logger";
 
 const log = createLogger("background-schedulers");
@@ -108,6 +109,8 @@ export function startBackgroundSchedulers(options: BackgroundSchedulerOptions = 
 	// Per-task attention time ("your time" on the Productivity dashboard), from the window
 	// focus and active task this process's own clients report, so it never yields.
 	startFocusTracker();
+	// Notices that wait for an agent's turn to end. Each process releases its own, so it never yields either.
+	startTurnEndNotices();
 	if (!options.yieldToPeers) {
 		startClockJobs();
 		return;
@@ -122,6 +125,7 @@ export function startBackgroundSchedulers(options: BackgroundSchedulerOptions = 
 export function stopBackgroundSchedulers(): Promise<void> {
 	if (ownershipTimer) clearInterval(ownershipTimer);
 	ownershipTimer = null;
+	stopTurnEndNotices();
 	stopClockJobs();
 	try {
 		return stopFocusTracker();

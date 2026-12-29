@@ -17,7 +17,12 @@ export const toolLabel = (tool: string, server: string): string => {
 /** What the next message will change in this chat, said while it can still be taken back. */
 export function PendingCard({ choices, manifest, total, running }: { choices: ContextChoices; manifest: HarnessContextManifest | null; total: number | null; running: boolean }) {
 	const t = useT();
-	const { skills, skillsListed, servers, tools } = choices.pending;
+	const { skills, skillsListed, servers, tools, extensions } = choices.pending;
+	const extensionName = ({ extension }: { extension: string }) => manifest?.items.find((item) => item.extension?.id === extension)?.extension?.name ?? extension;
+	const toolName = ({ tool, extension }: { tool: string; extension?: string }) => {
+		const server = extension ? undefined : manifest?.items.find((item) => item.section === "mcp" && item.name === tool)?.group;
+		return server ? toolLabel(tool, server) : tool;
+	};
 	const present = new Set((manifest?.items ?? []).filter((item) => item.section === "skills" && item.skill?.present).map((item) => item.name));
 	const skillsWhere = (match: (change: (typeof skills)[number]) => boolean) => skills.filter(match).map((change) => change.skill);
 	const groups: [key: TranslationKey, names: string[]][] = [
@@ -30,8 +35,10 @@ export function PendingCard({ choices, manifest, total, running }: { choices: Co
 		["contextPanel.pending.unpin", skillsWhere(({ pinned, text }) => pinned === false && text !== "unloaded")],
 		["contextPanel.pending.serverOn", servers.filter((each) => each.on).map((each) => each.server)],
 		["contextPanel.pending.serverOff", servers.filter((each) => !each.on).map((each) => each.server)],
-		["contextPanel.pending.toolOn", tools.filter((each) => each.loaded).map((each) => toolLabel(each.tool, each.server))],
-		["contextPanel.pending.toolOff", tools.filter((each) => !each.loaded).map((each) => toolLabel(each.tool, each.server))],
+		["contextPanel.pending.extensionOn", extensions.filter((each) => each.on).map(extensionName)],
+		["contextPanel.pending.extensionOff", extensions.filter((each) => !each.on).map(extensionName)],
+		["contextPanel.pending.toolOn", tools.filter((each) => each.on).map(toolName)],
+		["contextPanel.pending.toolOff", tools.filter((each) => !each.on).map(toolName)],
 	];
 	const lines = groups.filter(([, names]) => names.length > 0);
 	const named = (names: string[]) => (names.length > SHOWN_NAMES ? t("contextPanel.pending.more", { names: names.slice(0, SHOWN_NAMES).join(", "), more: names.length - SHOWN_NAMES }) : names.join(", "));

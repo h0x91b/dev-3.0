@@ -21,6 +21,7 @@ import {
 	groupSettingsEntriesByCategory,
 	SETTINGS_CATEGORIES,
 	settingsEntryPage,
+	settingsEntryPageName,
 	settingsEntryShown,
 	settingsLocation,
 	type SettingsCategoryId,
@@ -73,12 +74,6 @@ function flashLandedEntry(element: HTMLElement): void {
 /** Claude Code's own rows belong to any agent that runs it, and to stock Claude, where their links lead. */
 function hasClaudeSettings(agent: CodingAgent): boolean {
 	return agent.id === CLAUDE_SETTINGS_AGENT_ID || agentKey(agent.baseCommand, agent.agentFamily) === "claude";
-}
-
-/** The inner page a search result is on; null for one on its category's own page. */
-function entryPageName(entry: SettingsRegistryEntry): string | null {
-	const page = settingsEntryPage(entry);
-	return page === "dev3" ? DEV3_AGENT.name : page === "claude" ? "Claude" : null;
 }
 
 type SettingsRoute = Extract<Route, { screen: "settings" }>;
@@ -475,7 +470,7 @@ function SettingsSearchResults({
 									</span>
 									<span className="mt-2 block text-micro text-fg-muted">
 										{t("settings.searchResultCategory", {
-											category: [t(group.category.labelKey), entryPageName(entry)].filter(Boolean).join(" → "),
+											category: [t(group.category.labelKey), settingsEntryPageName(entry)].filter(Boolean).join(" → "),
 										})}
 									</span>
 								</button>

@@ -1,3 +1,4 @@
+import type { ChatExtension } from "../chat-extension";
 import type { HarnessImageGenView } from "../image-gen";
 import type { AttentionWords } from "../attention-reasons";
 import type { AnswerLevelEdit, KnowledgeLevel, UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
@@ -24,7 +25,7 @@ import type { MainAgentOutcome } from "../main-agent";
 import type { DeepLinkNav } from "../deep-link";
 import type { TaskPrRefPreview, TaskPrRefResolution } from "../task-refs";
 import type { GitHubRefPreview } from "../github-refs";
-import type { ReviewComment, ReviewReplyAuthor } from "../review";
+import type { ReviewComment, ReviewReplyAuthor, SentReviewComment } from "../review";
 import type { LiveChange } from "../live-artifact";
 import type { TelemetryProfile } from "../telemetry-profile";
 import type { AttentionEvent } from "../attention-report";
@@ -69,7 +70,7 @@ import type { CustomColumn, Label } from "./labels-columns";
 import type { Space, SpacesFile } from "./spaces";
 import type { BoardFilterState } from "../board-filter-state";
 import type { BoardRef, BoardViewState, NamedViewChange, NamedViewChangeResult } from "../board-view-state";
-import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../extensions";
+import type { ExtensionInspection, ExtensionSource, ExtensionsOverview, InstalledExtension } from "../extensions";
 import type { ExtensionFailureRecord, ExtensionFailureReport, ExtensionFailuresSnapshot } from "../extension-failures";
 import type { Epic, EpicMember, EpicsFile } from "./epics";
 import type { AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, AgentLaunchRequest, LaunchAfterUntil, LaunchVariant, PendingMergeOffer, TaskDialogSubject } from "./agent-launch";
@@ -249,17 +250,17 @@ export type AppRPCSchema = {
 				params: void;
 				response: ExtensionsOverview;
 			};
-			/** Reads and validates a picked folder's manifest without running it. Desktop only. */
+			/** Reads and validates a picked or dropped extension without running it. Desktop only. */
 			inspectExtension: {
-				params: { path: string };
+				params: ExtensionSource;
 				response: ExtensionInspection;
 			};
 			/**
 			 * Copies the extension in and records trust; `consent` is required unless it is already trusted. `codeHash` is
-			 * the inspection's: a folder that changed since is refused. Desktop only.
+			 * the inspection's: a source that changed since is refused. Desktop only.
 			 */
 			installExtension: {
-				params: { path: string; consent: boolean; codeHash: string };
+				params: ExtensionSource & { consent: boolean; codeHash: string };
 				response: InstalledExtension;
 			};
 			/** `codeHash` is the row's, as the consent dialog showed it: a folder that changed since is refused. */
@@ -375,7 +376,7 @@ export type AppRPCSchema = {
 				response: Task;
 			};
 			listDirectory: {
-				params: { path?: string | null; includeFiles?: boolean; showHidden?: boolean };
+				params: { path?: string | null; includeFiles?: boolean; showHidden?: boolean; markExtensions?: boolean };
 				response: FolderListing;
 			};
 			/** One level of the file explorer tree, gated to the task worktree or project checkout. */
@@ -1480,6 +1481,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { version: string } | null;
 			};
+			/** What a reply's `<extension path>` names, for its install card. Reads only; a remote session gets null. */
+			checkHarnessExtension: {
+				params: { taskId: string; projectId: string; path: string };
+				response: ChatExtension | null;
+			};
 			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
 			readHarnessMessageImage: {
 				params: { taskId: string; projectId: string; entryId: string; index: number };
@@ -2411,7 +2417,7 @@ export type AppRPCSchema = {
 				response: Task;
 			};
 			markReviewCommentsSent: {
-				params: { taskId: string; projectId: string; commentIds: string[] };
+				params: { taskId: string; projectId: string; sent: SentReviewComment[] };
 				response: Task;
 			};
 			resolveReviewComment: {

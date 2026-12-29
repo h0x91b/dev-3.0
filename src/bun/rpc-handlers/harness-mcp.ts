@@ -12,6 +12,7 @@ import { redactSecrets } from "../harness/mcp-servers";
 import { harnessAccountWorker } from "../harness/runner";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { isRemoteRpcCall } from "../rpc-origin";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 function desktopOnly(action: string): void {
 	if (isRemoteRpcCall()) throw new Error(`${action} is available in the desktop app only`);
@@ -43,11 +44,11 @@ async function removeHarnessMcpServer(params: { name: string }): Promise<void> {
 
 /** Connects the approved server once, in a dev3 Agent account's worker (where pi lives), and lists its tools. */
 async function testHarnessMcpServer(params: { name: string }): Promise<HarnessMcpTestResult> {
-	if (!isOwnHarnessEnabled()) throw new Error("Turn on Settings → Advanced Experience → dev3 Agent (beta) first.");
+	if (!isOwnHarnessEnabled()) throw new Error(`Turn on Settings → Advanced Experience → ${OWN_AGENT_NAME} (beta) first.`);
 	const { launch, secrets } = await harnessMcpStore().approvedLaunch(params.name);
 	const { accounts, defaultId } = listHarnessAccounts();
 	const account = dev3FallbackAccount(accounts, defaultId, (entry) => entry.signIns.length > 0) ?? accounts[0];
-	if (!account) throw new Error("Add a dev3 Agent account first (Settings → Accounts): the test runs in its worker.");
+	if (!account) throw new Error(`Add a ${OWN_AGENT_NAME} account first (Settings → Accounts): the test runs in its worker.`);
 	try {
 		const worker = harnessAccountWorker({ ...(await harnessAccount(account.id)), extensionSet: "" });
 		return await worker.probeMcp(launch, secrets);

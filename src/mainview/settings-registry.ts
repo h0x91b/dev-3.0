@@ -1,5 +1,5 @@
 import type { TranslationKey } from "./i18n";
-import { DEV3_AGENT_ID } from "../shared/dev3-agent";
+import { DEV3_AGENT, DEV3_AGENT_ID } from "../shared/dev3-agent";
 import { ownHarnessOn } from "../shared/own-harness";
 import type { GlobalSettings } from "../shared/types";
 
@@ -1359,6 +1359,12 @@ export interface SettingsTarget {
 export function settingsEntryPage(entry: SettingsEntry): AgentSettingsPage | null {
 	const section = BUILTIN_SETTINGS_SECTIONS.find(({ id }) => id === entry.section);
 	return section && "page" in section ? section.page : null;
+}
+
+/** That inner page by name; null for a row on its category's own page. */
+export function settingsEntryPageName(entry: SettingsEntry): string | null {
+	const page = settingsEntryPage(entry);
+	return page === "dev3" ? DEV3_AGENT.name : page === "claude" ? "Claude" : null;
 }
 
 /** The page a target opens. A named row decides over `section`, so a link written before the row moved still lands on it. */

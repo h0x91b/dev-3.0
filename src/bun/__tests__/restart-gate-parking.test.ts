@@ -2,6 +2,7 @@
  * A restart a person asked for against chats at work, on a synthetic clock with the host's real heartbeat reading.
  * A chat is its loop only: a model request, then a tool batch that completes `everyMs` later and asks the gate to pause.
  */
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -162,11 +163,11 @@ describe("an automatic update waits for background commands, ten minutes at most
 		const gate = hostGate();
 		const ends = new Map<string, (end: CommandEnd) => void>();
 		const stop = vi.fn();
-		const desk = new CommandDesk({ now: () => Date.now(), runner: { start: async (spec, onEnd) => void ends.set(spec.command, onEnd), stop, read: async () => null, check: async () => ({ quietMs: null }), detach: () => {} } });
+		const desk = new CommandDesk({ now: () => Date.now(), runner: { start: async (spec, onEnd) => void ends.set(spec.command, onEnd), stop, read: async () => null, check: async () => ({ quietMs: null }), detach: (_, moved) => moved({ text: "", bytes: 0, dropped: 0 }) }, holdMs: 0 });
 		gate.subscribe((state) => desk.restartChanged(gate.refusesTurns() ? "now" : state.phase === "idle" ? "none" : "waits"));
-		const start = (command: string) => desk.start(
+		const start = (command: string) => desk.run(
 			{ projectId: "p2", key: "t2", dir, lease: () => gate.holdCommand("harness:p2:t2"), changed: () => {}, ended: async () => {} },
-			"run", { action: "start", toolCallId: command, command, cwd: dir, env: {}, shell: { shell: "sh", args: [] } },
+			"run", { action: "run", id: randomUUID(), background: true, toolCallId: command, command, cwd: dir, env: {}, shell: { shell: "sh", args: [] }, feed: { channel: "c", unread: new Int32Array(1) } },
 		);
 		const end = (command: string) => ends.get(command)!({ cause: "exited", exitCode: 0, durationMs: 1, output: { text: "", bytes: 0, dropped: 0 } });
 		await start("build");

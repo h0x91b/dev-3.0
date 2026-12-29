@@ -85,7 +85,7 @@ async function tellAsker(asker: StartAsker, project: Project, target: Task, outc
 			: `dev3 closed while ${ref}, the start you asked for, was being prepared, and the task did not start: ${outcome.state === "failed" ? outcome.error : "it is still being prepared"}`;
 		const { sendMessageImmediately } = await import("./scheduled-message-scheduler");
 		await sendMessageImmediately(found.task, `[dev3] ${text}`, source.chatId ? { kind: "pane", paneId: chatAgentHandle(source.chatId) } : null, null, {
-			subject: outcome.state === "started" ? `${ref} started after all` : `${ref} did not start`, origin: "dev3",
+			subject: outcome.state === "started" ? `${ref} started after all` : `${ref} did not start`, origin: "dev3", afterTurn: {},
 		});
 	} catch (error) {
 		log.warn("Could not tell an agent how its start ended", { taskId: target.id.slice(0, 8), error: String(error) });
@@ -131,6 +131,6 @@ async function tellRest(asker: StartAsker, { project, task }: { project: Project
 	const text = outcome.state === "failed" ? `did not start: ${outcome.error}` : outcome.state === "started" ? "is running now." : "is starting.";
 	const { sendMessageImmediately } = await import("./scheduled-message-scheduler");
 	await sendMessageImmediately(found.task, `[dev3] ${ref}, which you asked to start in the same command before dev3 closed, ${text}`, asker.source.chatId ? { kind: "pane", paneId: chatAgentHandle(asker.source.chatId) } : null, null, {
-		subject: `${ref} ${outcome.state === "failed" ? "did not start" : "started"}`, origin: "dev3",
+		subject: `${ref} ${outcome.state === "failed" ? "did not start" : "started"}`, origin: "dev3", afterTurn: {},
 	});
 }

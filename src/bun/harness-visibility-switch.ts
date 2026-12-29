@@ -3,6 +3,7 @@ import * as data from "./data";
 import { isOwnHarnessEnabled, setOwnHarnessEnabled } from "./harness-visibility";
 import { isDev3Variant } from "../shared/dev3-agent";
 import { stopAllHarnessWorkers } from "./harness/runner";
+import { OWN_AGENT_NAME } from "../shared/own-agent-name";
 
 type Push = ((name: string, payload: unknown) => void) | null | undefined;
 
@@ -44,7 +45,7 @@ export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Prom
 		await pushLaunchAgents(push);
 		// Off means nothing runs: the workers go, and with them every live turn and background command.
 		await (await import("./rpc-handlers/harness-accounts")).closeAllHarnessSignIns();
-		await stopAllHarnessWorkers("dev3 Agent was turned off");
+		await stopAllHarnessWorkers(`${OWN_AGENT_NAME} was turned off`);
 		const chats = await import("./rpc-handlers/harness-conversation");
 		chats.stopHarnessCommands();
 		chats.closeAwsSignIns();

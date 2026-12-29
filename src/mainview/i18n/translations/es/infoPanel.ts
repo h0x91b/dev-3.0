@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const infoPanel = {
 	// TaskHeader
 	"infoPanel.title": "Título",
@@ -382,7 +384,7 @@ const infoPanel = {
 	"taskHeaderItem.session.bug-hunters": "Buscar bugs",
 	"taskHeaderItem.session.new-terminal": "Nuevo terminal",
 	"taskHeaderItem.session.spawn-agent": "Añadir agente",
-	"taskHeaderItem.session.migrate": "Migrar a dev3 Agent",
+	"taskHeaderItem.session.migrate": `Migrar a ${OWN_AGENT_NAME}`,
 	"taskHeaderItem.session.send-later": "Mensaje al agente",
 	"taskHeaderItem.session.hibernate": "Hibernar",
 	"taskHeaderItem.session.scheduled-messages": "Mensajes programados",

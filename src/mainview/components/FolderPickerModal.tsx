@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ClipboardEvent as ReactClipboardEvent, FormEvent } from "react";
 import {
 	asyncDataLoaderFeature,
 	hotkeysCoreFeature,
@@ -9,6 +9,8 @@ import {
 import { useTree } from "@headless-tree/react";
 import type { FolderListing } from "../../shared/types";
 import { api } from "../rpc";
+import ExtensionBrowser from "./ExtensionBrowser";
+import { FolderGlyph, Glyph, NF } from "./folder-picker-glyphs";
 import { useT } from "../i18n";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
@@ -16,6 +18,7 @@ import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { registerOverlayLayer } from "../utils/overlay-layers";
 import {
+	emptyFolderText,
 	relativeToRoot,
 	subscribeFolderPicker,
 	type FolderPickerRequest,
@@ -72,56 +75,6 @@ function isInsideRoot(root: string, candidate: string): boolean {
 	return rel === "" || rel !== candidate;
 }
 
-// ── Nerd Font glyphs ───────────────────────────────────────────────
-// Using nf-fa-* (FontAwesome) codepoints across the board — they are 4-hex
-// U+F0xx values present in every Nerd Font bundle. Earlier we tried some
-// nf-md-* codepoints (harddisk U+F02C9 in particular) that rendered as the
-// wrong glyph in the bundled JetBrainsMono NF build; sticking to nf-fa
-// avoids that kind of surprise.
-const NF = {
-	chevronRight: "\uF054",   // nf-fa-chevron_right
-	chevronDown: "\uF078",    // nf-fa-chevron_down
-	folderClosed: "\uF07B",   // nf-fa-folder
-	folderOpen: "\uF07C",     // nf-fa-folder_open
-	home: "\uF015",           // nf-fa-home
-	desktop: "\uF108",        // nf-fa-desktop
-	documents: "\uF0F6",      // nf-fa-file_text_o
-	downloads: "\uF019",      // nf-fa-download
-	hardDrive: "\uF0A0",      // nf-fa-hdd_o
-	clock: "\uF017",          // nf-fa-clock_o
-	filter: "\uF0B0",         // nf-fa-filter
-	close: "\uF00D",          // nf-fa-times
-	loading: "\uF1CE",        // nf-fa-circle_o_notch (spinning)
-	file: "\uF016",           // nf-fa-file_o
-	eye: "\uF06E",            // nf-fa-eye
-	eyeSlash: "\uF070",       // nf-fa-eye_slash
-	plus: "\uF067",           // nf-fa-plus (safer than nf-md-folder_plus — see NF note above)
-} as const;
-
-const NF_FONT = "'JetBrainsMono Nerd Font Mono'";
-
-interface GlyphProps {
-	glyph: string;
-	size?: string;
-	color?: string;
-	className?: string;
-	title?: string;
-	spin?: boolean;
-}
-
-function Glyph({ glyph, size = "1rem", color, className = "", title, spin }: GlyphProps) {
-	return (
-		<span
-			className={`inline-flex items-center justify-center leading-none flex-shrink-0 ${spin ? "animate-spin" : ""} ${className}`}
-			style={{ fontFamily: NF_FONT, fontSize: size, width: size, height: size, color }}
-			aria-hidden={title ? undefined : true}
-			title={title}
-		>
-			{glyph}
-		</span>
-	);
-}
-
 function ChevronGlyph({ expanded }: { expanded: boolean }) {
 	return <Glyph glyph={expanded ? NF.chevronDown : NF.chevronRight} size="0.75rem" className="text-fg-muted" />;
 }
@@ -130,8 +83,13 @@ function ChevronPlaceholder() {
 	return <span aria-hidden="true" className="inline-block flex-shrink-0" style={{ width: "0.75rem", height: "0.75rem" }} />;
 }
 
-function FolderGlyph({ open }: { open: boolean }) {
-	return <Glyph glyph={open ? NF.folderOpen : NF.folderClosed} size="1rem" color="#f6c653" />;
+/** A path that loses its start, not its end, when it does not fit: the end is what tells two folders apart. */
+function PathEnd({ path, className = "" }: { path: string; className?: string }) {
+	return (
+		<span dir="rtl" className={`truncate min-w-0 text-left streamer-private ${className}`}>
+			<bdi dir="ltr">{path}</bdi>
+		</span>
+	);
 }
 
 // ── Recent paths (localStorage) ────────────────────────────────────
@@ -159,6 +117,12 @@ function pushRecent(path: string): string[] {
 	} catch {
 		return loadRecent();
 	}
+}
+
+/** A pasted path as the Finder or a shell hands it over: maybe quoted, maybe with a trailing newline. */
+function cleanPath(text: string): string {
+	const trimmed = text.trim();
+	return /^(['"]).+\1$/.test(trimmed) ? trimmed.slice(1, -1) : trimmed;
 }
 
 /** Collapse $HOME prefix to ~ for display. */
@@ -230,9 +194,16 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 	const [newFolderInput, setNewFolderInput] = useState<string | null>(null);
 	const [newFolderError, setNewFolderError] = useState<string | null>(null);
 	const [creatingFolder, setCreatingFolder] = useState(false);
-	// Preselect the tree's "current folder" row after creating a folder, so the
-	// user can hit Select straight away instead of hunting for what they made.
+	// Going somewhere selects it: the tree starts with its "current folder" row picked, so Select is live at once.
 	const [preselectRoot, setPreselectRoot] = useState(false);
+	// Text typed but not opened yet: Select would answer with another folder than the one the field names.
+	const [pathTyped, setPathTyped] = useState(false);
+	const findExtension = options.find === "extension";
+	const navigationRef = useRef(0);
+	const pathInputRef = useRef<HTMLInputElement>(null);
+	const justFocusedRef = useRef(false);
+	const crumbsRef = useRef<HTMLDivElement>(null);
+	const pathFieldId = useId();
 
 	const listingsRef = useRef<Map<string, FolderListing>>(new Map());
 
@@ -243,9 +214,15 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 	showHiddenRef.current = showHidden;
 	const listDir = useCallback(
 		(path: string | null): Promise<FolderListing> =>
-			api.request.listDirectory({ path, includeFiles: fileMode, showHidden: showHiddenRef.current }),
-		[fileMode],
+			api.request.listDirectory({ path, includeFiles: fileMode, showHidden: showHiddenRef.current, ...(findExtension ? { markExtensions: true } : {}) }),
+		[fileMode, findExtension],
 	);
+
+	const listingProblem = useCallback((listing: FolderListing): string | null => {
+		if (listing.errorKind === "not-found") return t("folderPicker.notFound");
+		if (listing.errorKind === "not-a-folder") return t("folderPicker.notAFolder");
+		return listing.error ?? null;
+	}, [t]);
 
 	/** List `path`; in file mode a path that IS a file resolves to its folder, with the file picked. */
 	const loadForPath = useCallback(async (path: string | null): Promise<{ listing: FolderListing; pick: string | null }> => {
@@ -274,7 +251,7 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 				setCurrentRoot(initial.path);
 				setManualPath(pick ?? initial.path);
 				setPinnedFile(pick);
-				setListingError(initial.error ?? null);
+				setListingError(listingProblem(initial));
 				setHome(initial.home);
 				setDriveRoots(initial.roots ?? []);
 				setTreeKey((k) => k + 1);
@@ -294,7 +271,7 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 			}
 		})();
 		return () => { cancelled = true; };
-	}, [options.initialPath, confineTo, loadForPath, listDir]);
+	}, [options.initialPath, confineTo, loadForPath, listDir, listingProblem]);
 
 	// Escape cancels the inline "new folder" input first, otherwise closes the modal.
 	const dismiss = () => {
@@ -314,22 +291,28 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 		return el ? registerOverlayLayer(el, () => dismissRef.current()) : undefined;
 	}, [trapRef]);
 
-	const navigateTo = useCallback(async (path: string, selectOnArrival = false) => {
+	const navigateTo = useCallback(async (path: string, select = true) => {
+		const navigation = ++navigationRef.current;
 		setListingError(null);
-		setPreselectRoot(selectOnArrival);
+		// The old folder stops being the answer now, not when the new listing lands.
+		setSelectedPath([]);
 		try {
 			const { listing, pick } = await loadForPath(path);
+			if (navigation !== navigationRef.current) return;
+			// A listing with an error is not the folder that was asked for.
+			setPreselectRoot(select && !fileMode && !listing.error && listing.path !== confineTo);
+			setPathTyped(false);
 			listingsRef.current.set(listing.path, listing);
 			setCurrentRoot(listing.path);
 			setManualPath(pick ?? listing.path);
 			setPinnedFile(pick);
-			setListingError(listing.error ?? null);
+			setListingError(listingProblem(listing));
 			setFilterText("");
 			setTreeKey((k) => k + 1);
 		} catch (err) {
-			setListingError(String(err));
+			if (navigation === navigationRef.current) setListingError(String(err));
 		}
-	}, [loadForPath]);
+	}, [loadForPath, listingProblem, fileMode, confineTo]);
 
 	// Toggling dotfiles changes what every listing contains, so the cache goes
 	// and the tree remounts on the folder the user is already looking at.
@@ -340,29 +323,49 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 		showHiddenRef.current = next;
 		setShowHidden(next);
 		listingsRef.current.clear();
-		if (currentRoot) void navigateTo(currentRoot);
-	}, [currentRoot, navigateTo]);
+		if (currentRoot) void navigateTo(currentRoot, selectedPath[0] === currentRoot);
+	}, [currentRoot, navigateTo, selectedPath]);
 
 	const handleManualSubmit = useCallback((e: FormEvent) => {
 		e.preventDefault();
-		if (!manualPath.trim()) return;
-		void navigateTo(manualPath.trim());
+		const path = cleanPath(manualPath);
+		if (path) void navigateTo(path);
 	}, [manualPath, navigateTo]);
 
-	const handleManualKeyDown = useCallback((e: ReactKeyboardEvent<HTMLInputElement>) => {
-		if (e.key === "Enter") {
-			e.preventDefault();
-			if (!manualPath.trim()) return;
-			void navigateTo(manualPath.trim());
-		}
-	}, [manualPath, navigateTo]);
+	/** A whole path pasted over the old one opens at once. It is only selected: Enter in this field never confirms. */
+	const handlePathPaste = useCallback((e: ReactClipboardEvent<HTMLInputElement>) => {
+		const { selectionStart, selectionEnd, value } = e.currentTarget;
+		const path = cleanPath(e.clipboardData.getData("text"));
+		if (selectionStart !== 0 || selectionEnd !== value.length || !/^(~|[\\/]|[A-Za-z]:[\\/])/.test(path) || path.includes("\n")) return;
+		e.preventDefault();
+		setManualPath(path);
+		void navigateTo(path);
+	}, [navigateTo]);
+
+	// A long path is told apart by its end; the browser shows the start of an unfocused field.
+	const showPathEnd = useCallback(() => {
+		const input = pathInputRef.current;
+		if (input) input.scrollLeft = input.scrollWidth;
+	}, []);
+	useLayoutEffect(() => {
+		if (!pathTyped) showPathEnd();
+		const crumbs = crumbsRef.current;
+		if (crumbs) crumbs.scrollLeft = crumbs.scrollWidth;
+	}, [manualPath, pathTyped, currentRoot, showPathEnd]);
+
+	/** Picking a row by hand drops a path that was typed and never opened. */
+	const handlePickRow = useCallback(() => {
+		setPathTyped(false);
+		setManualPath((typed) => (pathTyped ? currentRoot ?? typed : typed));
+	}, [pathTyped, currentRoot]);
 
 	const breadcrumbs = useMemo(() => buildBreadcrumbs(currentRoot ?? "", confineTo), [currentRoot, confineTo]);
 
+	const canSelect = selectedPath.length > 0 && !pathTyped;
+
 	const handleSelect = useCallback(() => {
-		if (selectedPath.length === 0) return;
-		onClose(selectedPath);
-	}, [selectedPath, onClose]);
+		if (canSelect) onClose(selectedPath);
+	}, [canSelect, selectedPath, onClose]);
 
 	// A new folder goes inside whatever single folder is highlighted in the tree —
 	// including the "current folder" row — and falls back to the folder the tree
@@ -385,7 +388,7 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 			// row preselected, so "Select" is live immediately.
 			listingsRef.current.delete(createTarget);
 			setNewFolderInput(null);
-			await navigateTo(result.path, true);
+			await navigateTo(result.path);
 		} catch (err) {
 			setNewFolderError(String(err));
 		} finally {
@@ -416,6 +419,8 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 		}
 		return items;
 	}, [home, homeEntries, driveRoots, confineTo, options.confineLabel, t]);
+
+	const currentListing = currentRoot ? listingsRef.current.get(currentRoot) : undefined;
 
 	return (
 		<div
@@ -539,8 +544,46 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 
 					{/* Main */}
 					<div className="flex-1 min-w-0 min-h-0 flex flex-col">
-						{/* Breadcrumbs */}
-						<div className="px-4 py-2 border-b border-edge flex items-center gap-0.5 overflow-x-auto text-xs flex-shrink-0 streamer-private">
+						<form onSubmit={handleManualSubmit} className="px-4 pt-2.5 pb-2 flex-shrink-0">
+							<label htmlFor={pathFieldId} className="block pb-1 text-fg-2 text-xs font-medium">{t("folderPicker.pathLabel")}</label>
+							<div className="flex gap-2">
+								<input
+									ref={pathInputRef}
+									id={pathFieldId}
+									type="text"
+									value={manualPath}
+									onChange={(e) => { setManualPath(e.target.value); setPathTyped(true); }}
+									onPaste={handlePathPaste}
+									// A click into the field takes the whole path, so a paste replaces it; the click's own mouseup would drop that.
+									onFocus={(e) => { e.currentTarget.select(); justFocusedRef.current = true; }}
+									onMouseUp={(e) => {
+										const input = e.currentTarget;
+										if (justFocusedRef.current && input.selectionStart === input.selectionEnd) input.select();
+										justFocusedRef.current = false;
+									}}
+									onBlur={() => requestAnimationFrame(showPathEnd)}
+									placeholder={t("folderPicker.pathPlaceholder")}
+									spellCheck={false}
+									autoCorrect="off"
+									autoCapitalize="off"
+									className={`flex-1 min-w-0 px-3 bg-raised border border-edge rounded-lg text-fg text-sm-plus font-mono outline-none focus:border-accent/50 transition-colors streamer-private ${narrow ? "min-h-[44px]" : "py-1.5"}`}
+								/>
+								<button
+									type="submit"
+									disabled={!manualPath.trim()}
+									className={`px-3.5 text-sm rounded-lg border transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-[0.96] disabled:opacity-40 ${narrow ? "min-h-[44px]" : ""} ${
+										pathTyped ? "border-accent text-accent font-medium hover:bg-accent/10" : "border-edge text-fg-2 hover:text-fg hover:bg-overlay-hover"
+									}`}
+								>
+									{t("folderPicker.go")}
+								</button>
+							</div>
+							{listingError && <p role="alert" className="pt-1.5 text-danger text-xs break-words">{listingError}</p>}
+						</form>
+
+						{/* Breadcrumbs + filter. The fixed 14rem filter overflows a phone width, so the two stack there. */}
+						<div className={`px-4 pb-2 border-b border-edge gap-2 flex-shrink-0 ${narrow || findExtension ? "flex flex-col" : "grid grid-cols-[minmax(0,1fr)_14rem] items-center"}`}>
+						<div ref={crumbsRef} className="flex items-center gap-0.5 overflow-x-auto text-xs streamer-private">
 							{breadcrumbs.map((crumb, idx) => (
 								<div key={crumb.path} className="flex items-center gap-0.5 flex-shrink-0">
 									{idx > 0 && <span className="text-fg-muted px-0.5 select-none">/</span>}
@@ -558,26 +601,7 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 							))}
 						</div>
 
-						{/* Path input + filter. The fixed 14rem filter column overflows a
-						     phone width, so stack the two inputs on narrow. */}
-						<div className={`px-4 py-2 border-b border-edge gap-2 flex-shrink-0 ${
-							narrow ? "flex flex-col" : "grid grid-cols-[1fr_14rem]"
-						}`}>
-							<form onSubmit={handleManualSubmit}>
-								<input
-									type="text"
-									aria-label={t("folderPicker.pathAriaLabel")}
-									value={manualPath}
-									onChange={(e) => setManualPath(e.target.value)}
-									onKeyDown={handleManualKeyDown}
-									placeholder={t("folderPicker.pathPlaceholder")}
-									spellCheck={false}
-									autoCorrect="off"
-									autoCapitalize="off"
-									className="w-full px-3 py-1.5 bg-raised border border-edge rounded-lg text-fg text-sm-plus font-mono outline-none focus:border-accent/50 transition-colors streamer-private"
-								/>
-							</form>
-							<div className="relative flex items-center">
+							<div className={`relative items-center ${findExtension && (currentListing?.entries.length ?? 0) < 8 ? "hidden" : "flex"}`}>
 								<span className="absolute left-2.5 pointer-events-none">
 									<Glyph glyph={NF.filter} size="0.8rem" className="text-fg-muted" />
 								</span>
@@ -673,7 +697,11 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 
 						{/* Tree */}
 						<div className="flex-1 overflow-auto px-1 py-1 bg-raised/30">
-							{currentRoot ? (
+							{currentRoot && findExtension ? (
+								currentListing && !listingError && (
+									<ExtensionBrowser key={treeKey} listing={currentListing} filterText={filterText} onOpen={(path) => void navigateTo(path)} onPick={(path) => onClose([path])} />
+								)
+							) : currentRoot ? (
 								<FolderTree
 									key={treeKey}
 									rootPath={currentRoot}
@@ -686,6 +714,9 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 									home={home}
 									preselectRoot={preselectRoot}
 									preselectPath={pinnedFile}
+									problem={listingError !== null}
+									canCreate={options.allowCreateFolder === true}
+									onPickRow={handlePickRow}
 									onSelect={setSelectedPath}
 									onNavigate={(p) => void navigateTo(p)}
 								/>
@@ -693,29 +724,26 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 								<div className="text-fg-3 text-sm px-3 py-2">{t("folderPicker.loading")}</div>
 							)}
 						</div>
-
-						{listingError && (
-							<div className="px-4 py-1.5 bg-danger/10 text-danger text-xs border-t border-edge flex-shrink-0">
-								{listingError}
-							</div>
-						)}
 					</div>
 				</div>
 
-				{/* Footer */}
-				<div className="px-5 py-3 border-t border-edge flex items-center gap-3">
-					<div className="flex-1 min-w-0">
+				{/* Footer. An extension has its own button on its card, so there is nothing to confirm down here. */}
+				{!findExtension && (
+				<div className={`px-5 py-3 border-t border-edge flex items-center gap-3 ${narrow ? "flex-wrap justify-end" : ""}`}>
+					<div className={narrow ? "basis-full min-w-0" : "flex-1 min-w-0"}>
 						<div className="text-fg-muted text-dense uppercase tracking-wide mb-0.5">
 							{t("folderPicker.selected")}
 						</div>
-						<div className="text-fg text-xs font-mono truncate" title={selectedPath[0] ?? ""}>
+						<div className="text-fg text-xs font-mono flex min-w-0" title={selectedPath[0] ?? ""}>
 							{selectedPath.length === 0
 								? <span className="text-fg-muted">—</span>
 								: options.multi && selectedPath.length > 1
 									? t.plural("folderPicker.selectedCountLabel", selectedPath.length)
-									: displayPath(selectedPath[0], home)
+									: <PathEnd path={displayPath(selectedPath[0], home)} />
 							}
 						</div>
+						{/* Stays mounted so the change is announced. */}
+						<p role="status" className={`text-fg-3 text-xs ${pathTyped ? "mt-1" : ""}`}>{pathTyped ? t("folderPicker.pathNotOpened") : ""}</p>
 					</div>
 					<button
 						type="button"
@@ -727,12 +755,13 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 					<button
 						type="button"
 						onClick={handleSelect}
-						disabled={selectedPath.length === 0}
+						disabled={!canSelect}
 						className="px-4 py-1.5 text-sm font-semibold rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
 					>
 						{t("folderPicker.select")}
 					</button>
 				</div>
+				)}
 			</div>
 		</div>
 	);
@@ -795,11 +824,16 @@ interface FolderTreeProps {
 	preselectRoot: boolean;
 	/** Start with this file row selected (the caller's current value). */
 	preselectPath: string | null;
+	/** The folder could not be opened, so nothing true can be said about what is in it. */
+	problem: boolean;
+	canCreate: boolean;
+	/** The user picked a row by hand. */
+	onPickRow: () => void;
 	onSelect: (paths: string[]) => void;
 	onNavigate: (path: string) => void;
 }
 
-function FolderTree({ rootPath, listingsRef, listDir, filterText, multi, fileMode, hideCurrentRow, home, preselectRoot, preselectPath, onSelect, onNavigate }: FolderTreeProps) {
+function FolderTree({ rootPath, listingsRef, listDir, filterText, multi, fileMode, hideCurrentRow, home, preselectRoot, preselectPath, problem, canCreate, onPickRow, onSelect, onNavigate }: FolderTreeProps) {
 	const t = useT();
 	// The folder the tree is rooted at is a legitimate answer, so it gets its own
 	// row. Without it the only way to pick the folder you navigated into was to
@@ -872,7 +906,8 @@ function FolderTree({ rootPath, listingsRef, listDir, filterText, multi, fileMod
 		tree.setSelectedItems([]);
 		setPinned(null);
 		setRootSelected(true);
-	}, [tree]);
+		onPickRow();
+	}, [tree, onPickRow]);
 
 	const handleDoubleClick = useCallback((item: ItemInstance<FolderNode>) => {
 		const data = item.getItemData();
@@ -906,6 +941,10 @@ function FolderTree({ rootPath, listingsRef, listDir, filterText, multi, fileMod
 	}, [allItems, filter]);
 
 	const empty = visibleItems.length === 0;
+	const listing = listingsRef.current.get(rootPath);
+	const emptyText = emptyFolderText(listing, t);
+
+	if (problem && empty) return null;
 
 	return (
 		<div {...tree.getContainerProps()} className="outline-none flex flex-col" role="tree">
@@ -927,7 +966,7 @@ function FolderTree({ rootPath, listingsRef, listDir, filterText, multi, fileMod
 			>
 				<ChevronPlaceholder />
 				<FolderGlyph open />
-				<span className="truncate min-w-0 streamer-private">{displayPath(rootPath, home)}</span>
+				<PathEnd path={displayPath(rootPath, home)} />
 				<span className="text-fg-muted text-dense uppercase tracking-wide flex-shrink-0">
 					{t("folderPicker.currentFolder")}
 				</span>
@@ -935,9 +974,11 @@ function FolderTree({ rootPath, listingsRef, listDir, filterText, multi, fileMod
 			)}
 			{empty && !filter && (
 				<div className="px-3 py-6 text-center">
-					<div className="text-fg-3 text-xs">{t("folderPicker.emptyFolder")}</div>
-					{/* The hint says "pick it as it is" — only true while that row exists. */}
-					{!hideCurrentRow && <div className="text-fg-muted text-xs mt-1">{t("folderPicker.emptyFolderHint")}</div>}
+					<div className="text-fg-3 text-xs">{emptyText}</div>
+					{/* "Select it as it is" is only true while that row exists. */}
+					{!hideCurrentRow && (
+						<div className="text-fg-muted text-xs mt-1">{t(canCreate ? "folderPicker.emptyFolderHint" : "folderPicker.selectAsIs")}</div>
+					)}
 				</div>
 			)}
 			{empty && filter && (
@@ -961,6 +1002,7 @@ function FolderTree({ rootPath, listingsRef, listDir, filterText, multi, fileMod
 							itemProps.onClick?.(e);
 							setRootSelected(false);
 							setPinned(null);
+							onPickRow();
 							// Single-select callers expect exactly one folder, but
 							// headless-tree's selectionFeature still honors
 							// Cmd/Ctrl/Shift+click to accumulate selection. Collapse

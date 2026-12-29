@@ -13,7 +13,7 @@ export { SUBAGENT_EXTENSION };
 import { type HarnessSpend, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
-import { NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
+import { type HarnessContextChoices, NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
 import { READ_ONLY_VENT_RULE, SUBAGENT_VENT_RULE } from "../../shared/agent-skill-content";
 import { CHAT_IMAGE_REF } from "../../shared/harness-chat-images";
 import { AGENT_MESSAGE_CLOSE, AGENT_MESSAGE_LEAD, AGENT_MESSAGE_OPEN, HARNESS_THINKING_LEVELS, type HarnessPromptImage, type HarnessThinkingLevel, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
@@ -179,6 +179,13 @@ export function subagentWallMs(timeoutMinutes: number | undefined, limits: Subag
 	return Math.min(timeoutMinutes * 60_000, limits.maxWallMs);
 }
 
+/** What the user hid or switched off for this chat's agent is so for the agents it starts. */
+function inheritedChoices(parent: HarnessContextChoices | undefined): Pick<HarnessTurnRequest, "contextChoices"> {
+	if (!parent) return {};
+	const { hiddenSkills, toolsOff, extensionsOff } = parent;
+	return hiddenSkills.length + toolsOff.length + extensionsOff.length ? { contextChoices: { ...NO_CONTEXT_CHOICES, hiddenSkills, toolsOff, extensionsOff } } : {};
+}
+
 /** The child's turn: the parent's worktree, trust and approvals, with a clean context and its own session. Who runs it comes later (`routedRequest`). */
 export function subagentRequest(
 	parent: HarnessTurnRequest,
@@ -205,8 +212,7 @@ export function subagentRequest(
 		...(parent.taskEnvUnset ? { taskEnvUnset: parent.taskEnvUnset } : {}),
 		...(parent.extensionPaths ? { extensionPaths: parent.extensionPaths } : {}),
 		...(parent.trustedExtensions ? { trustedExtensions: parent.trustedExtensions } : {}),
-		// A skill the user hid from this chat's agent is hidden from the agents it starts.
-		...(parent.contextChoices?.hiddenSkills.length ? { contextChoices: { ...NO_CONTEXT_CHOICES, hiddenSkills: parent.contextChoices.hiddenSkills } } : {}),
+		...inheritedChoices(parent.contextChoices),
 		appendSystemPrompt: [{ part: "subagent-preamble", text: instructions ? `${preamble}\n\n${instructions}` : preamble }],
 		...(parent.defaultTools ? { defaultTools: parent.defaultTools } : {}),
 		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.

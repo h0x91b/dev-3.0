@@ -541,7 +541,7 @@ export async function getAllAgents(): Promise<CodingAgent[]> {
 }
 
 /**
- * The list the renderer is served: the stored agents, plus dev3's own harness while Own harness is on. Launch paths on
+ * The list the renderer and `dev3 agent list` are served: the stored agents, plus dev3's own harness while Own harness is on. Launch paths on
  * this side keep `getAllAgents`, which never holds dev3: they branch on `isDev3Variant` before resolving a command.
  */
 export async function getRendererAgents(): Promise<CodingAgent[]> {

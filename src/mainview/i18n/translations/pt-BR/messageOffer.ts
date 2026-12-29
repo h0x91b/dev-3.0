@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const messageOffer = {
 	"messageOffer.heading": "Sua mensagem para outra tarefa",
 	"messageOffer.textLabel": "Texto exato que será enviado",
@@ -47,7 +49,7 @@ const messageOffer = {
 	"messageOffer.blocked.notStarted": "Ainda não pode ser enviada: a tarefa não está em execução.",
 	"messageOffer.blocked.hibernated": "Ainda não pode ser enviada: a tarefa está hibernada. Acorde-a primeiro.",
 	"messageOffer.blocked.stopping": "Não pode ser enviada: a tarefa está parando.",
-	"messageOffer.blocked.harnessOff": "Ainda não pode ser enviada: o dev3 Agent está desligado.",
+	"messageOffer.blocked.harnessOff": `Ainda não pode ser enviada: o ${OWN_AGENT_NAME} está desligado.`,
 	"messageOffer.blocked.chatGone": "Não pode ser enviada: essa conversa não existe mais.",
 	"messageOffer.blocked.approvalOpen": "Não pode ser enviada agora: o agente espera sua resposta na tarefa.",
 	"messageOffer.blocked.sourceClosed": "Não pode ser enviada: esta tarefa está encerrada.",

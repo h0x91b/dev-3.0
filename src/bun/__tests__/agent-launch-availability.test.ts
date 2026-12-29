@@ -47,6 +47,7 @@ vi.mock("../rpc-handlers/shared-pure", () => ({
 import { loadSettings } from "../settings";
 import { assertLaunchAgentsInstalled, findMissingLaunchAgent } from "../agent-launch-availability";
 import { setOwnHarnessEnabled } from "../harness-visibility";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 beforeEach(() => {
 	installedBinaries.clear();
@@ -104,7 +105,7 @@ describe("assertLaunchAgentsInstalled", () => {
 		} finally {
 			setOwnHarnessEnabled(false);
 		}
-		await expect(assertLaunchAgentsInstalled(launches)).rejects.toThrow(/dev3 Agent/);
+		await expect(assertLaunchAgentsInstalled(launches)).rejects.toThrow(OWN_AGENT_NAME);
 	});
 });
 

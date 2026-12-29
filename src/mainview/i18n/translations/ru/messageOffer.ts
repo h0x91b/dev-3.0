@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const messageOffer = {
 	"messageOffer.heading": "Ваше сообщение другой задаче",
 	"messageOffer.textLabel": "Точный текст, который уйдёт",
@@ -47,7 +49,7 @@ const messageOffer = {
 	"messageOffer.blocked.notStarted": "Пока отправить нельзя: задача не запущена.",
 	"messageOffer.blocked.hibernated": "Пока отправить нельзя: задача спит. Сначала разбудите её.",
 	"messageOffer.blocked.stopping": "Отправить нельзя: задача останавливается.",
-	"messageOffer.blocked.harnessOff": "Пока отправить нельзя: dev3 Agent выключен.",
+	"messageOffer.blocked.harnessOff": `Пока отправить нельзя: ${OWN_AGENT_NAME} выключен.`,
 	"messageOffer.blocked.chatGone": "Отправить нельзя: этого разговора больше нет.",
 	"messageOffer.blocked.approvalOpen": "Сейчас отправить нельзя: агент ждёт вашего ответа в самой задаче.",
 	"messageOffer.blocked.sourceClosed": "Отправить нельзя: эта задача закрыта.",

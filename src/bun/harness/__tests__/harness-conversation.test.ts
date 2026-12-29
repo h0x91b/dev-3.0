@@ -1357,6 +1357,28 @@ describe("whoever wrote it, what is filed steers the running turn", () => {
 		expect(steered).toHaveLength(4);
 	});
 
+	it("except dev3's own notices: they go after the turn with what Tab queued, a newer one in place of an older, as they read by then, also past a restart", async () => {
+		const { conversations } = service({ currentNotices: async (_ids, waited) => waited.map(({ text }) => text.replace("PR 8 merged", "PR 8 merged, now")) });
+		await conversations.send(project, task, "work");
+		conversations.enqueue(project, task, "PR 7 is red", { afterTurn: { about: "pr:7" } });
+		conversations.queue(project, task, "tab");
+		conversations.enqueue(project, task, "PR 8 merged", { afterTurn: { about: "pr:8" } });
+		conversations.enqueue(project, task, "PR 7 merged", { afterTurn: { about: "pr:7" } });
+		conversations.enqueueUser(project, task, "my send later", { later: true });
+		conversations.enqueue(project, task, "from a peer", { origin: peer });
+		await vi.waitFor(() => expect(steered.map(({ text }) => text)).toEqual(["from a peer"]));
+		// What another dev3 would find after a crash.
+		expect(readInbox(taskDir(), readLedger(taskDir())).map(({ text }) => text)).toEqual(["tab", "PR 8 merged", "PR 7 merged", "my send later"]);
+		takeSteer(steered[0].id);
+		release();
+		await ended(1);
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(requests[1].prompt).toBe("tab\n\nPR 8 merged, now\n\nPR 7 merged\n\nmy send later");
+		release();
+		await ended(2);
+		expect(requests).toHaveLength(2);
+	});
+
 	it("once a restart that held it is called off", async () => {
 		const gate = new RestartGate();
 		const { conversations } = service({ restartGate: gate });

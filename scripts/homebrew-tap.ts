@@ -81,19 +81,10 @@ export function renderFormula(version: string, base: string, cli: Record<string,
   depends_on "cloudflared"
 
   def install
-    # artifact-template ships in every CLI tarball (create-cli-tarball.sh)
-    # and MUST land next to the binary in libexec — the app resolves it at
-    # libexec/artifact-template. Without it, launching ANY task fails with
-    # "Bundled dev3 artifact template not found".
-    libexec.install "dev3", "dist", "artifact-template"
-    chmod 0755, libexec/"dev3"
-    # Bundled self-contained tmux (macOS tarballs only). The app
-    # resolves it at libexec/tmux/tmux — next to the real binary,
-    # same layout as the extracted tarball.
-    if File.exist?("tmux")
-      libexec.install "tmux"
-      chmod 0755, libexec/"tmux/tmux"
-    end
+    # Everything in the tarball, never a list of names: the app looks for its
+    # parts (dist, artifact-template, bifrost, tmux on macOS) next to the real
+    # binary, and a part this file does not name would be missing without a word.
+    libexec.install Dir["*"]
     # \`dev3\` is a single binary that is both the CLI and the headless
     # server (\`dev3 remote\` boots the server in-process). It serves the
     # UI from the sibling \`dist/\` resolved via realpath(execPath), so it

@@ -30,7 +30,8 @@
  *    one short envelope pointing at it is typed. A burst that fits is typed as-is; a
  *    batch that cannot be written falls back to one turn per read.
  *  - The user's own plain Enter releases the hold at once: he submitted his line, so
- *    the input box is no longer his and he should watch the message arrive.
+ *    the input box is no longer his and he should watch the message arrive. Not a hold
+ *    of only {@link HeldMessageFate.afterTurn} messages: they would join the turn he started.
  *  - No Enter is sent when no text landed — an Enter into an unknown input box would
  *    submit whatever is sitting in it.
  *  - A pane the user scrolled up (tmux copy mode) DEFERS the hold instead of dropping
@@ -137,6 +138,8 @@ export interface HeldMessageFate {
 	landed?: () => void;
 	/** It was dropped, or its Enter failed. */
 	lost?: () => void;
+	/** It must not join a turn: the user's own Enter starts one, so that does not release it. */
+	afterTurn?: true;
 }
 
 /** One message waiting for a pane: how to type it, how big it is, and how to submit the burst. */
@@ -234,7 +237,7 @@ function unfold(deliveries: readonly HeldDelivery[]): HeldDelivery[] {
 	return deliveries.flatMap((d) => d.originals ?? [d]);
 }
 
-function announce(fate: keyof HeldMessageFate, hold: Hold, deliveries: readonly HeldDelivery[]): void {
+function announce(fate: "held" | "landed" | "lost", hold: Hold, deliveries: readonly HeldDelivery[]): void {
 	for (const delivery of unfold(deliveries)) {
 		try {
 			delivery.fate?.[fate]?.();
@@ -516,6 +519,10 @@ export function flushHeldAgentMessagesForTask(taskId: string): number {
 	for (const [key, hold] of [...holds]) {
 		// A keystroke Enter proves nothing about a stranded box — see the module rules.
 		if (taskOfKey(key) !== taskId || hold.stranded) continue;
+		if (hold.deliveries.every((delivery) => delivery.fate?.afterTurn)) {
+			rearm(key, hold, Date.now());
+			continue;
+		}
 		log.info("agent message released by the user's own submit", hold.context);
 		void release(key, hold);
 		flushed += 1;

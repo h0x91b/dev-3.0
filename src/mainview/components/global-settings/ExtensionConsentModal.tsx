@@ -1,13 +1,14 @@
 import { Fragment, useEffect, useRef } from "react";
-import { contributesToHarness, type ExtensionManifest } from "../../../shared/extensions";
-import { useT } from "../../i18n";
+import { contributesToHarness, type ExtensionManifest, type ExtensionSourceKind } from "../../../shared/extensions";
+import { useT, type TranslationKey } from "../../i18n";
 import { useFocusTrap } from "../../utils/useFocusTrap";
 import { useEscapeClaim } from "../../hooks/useEscapeClaim";
 
 export interface ExtensionConsentRequest {
 	manifest: ExtensionManifest;
-	/** The picked folder; absent for an extension already sitting in `~/.dev3.0/extensions`. */
+	/** What was picked or dropped; absent for an extension already sitting in `~/.dev3.0/extensions`. */
 	sourcePath?: string;
+	sourceKind?: ExtensionSourceKind;
 	compatible: boolean;
 	apiVersion: string;
 	/** "install" copies a picked folder in; "trust" approves one that is already there. */
@@ -15,6 +16,13 @@ export interface ExtensionConsentRequest {
 	/** A trust for an extension the user switched off: it stays off, so the button must not say "enable". */
 	keepsOff?: boolean;
 }
+
+const SOURCE_LABELS: Record<ExtensionSourceKind, TranslationKey> = {
+	folder: "extensions.consent.folder",
+	zip: "extensions.consent.zip",
+	droppedFolder: "extensions.consent.droppedFolder",
+	droppedZip: "extensions.consent.droppedZip",
+};
 
 const PRESS = "transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
 
@@ -102,7 +110,7 @@ export default function ExtensionConsentModal({
 					)}
 					{request.sourcePath && (
 						<div className="pt-1.5">
-							<p className="text-fg-3 text-xs">{t("extensions.consent.folder")}</p>
+							<p className="text-fg-3 text-xs">{t(SOURCE_LABELS[request.sourceKind ?? "folder"])}</p>
 							<p className="text-fg-2 text-xs font-mono break-words">
 								<span className="streamer-private">{breakablePath(request.sourcePath)}</span>
 							</p>
