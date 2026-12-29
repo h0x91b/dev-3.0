@@ -653,7 +653,7 @@ name that differs from the id is rejected.
 | \`contributes.commands\` | 0–32 palette commands, each \`{ id }\` (API 1.2.0); the id you register is \`<extension id>:<command id>\` |
 | \`contributes.harnessMarkdownBlocks\` / \`harnessToolRenderers\` / \`harnessPanels\` | 0–16 items each, each \`{ id }\` (API 1.3.0); the id you register is \`<extension id>:<item id>\`. At least one contribution of any kind in total, or an \`agent\` part |
 | \`main\` | Must be \`"index.js"\`; defaults to it with any \`contributes\` item, left out by an agent-only extension |
-| \`agent\` | Optional, must be \`"agent.js"\` (API 1.4.0): a pi extension (default-exported factory) every dev3 task turn loads, except turns on someone else's code. One file: bundle its dependencies, since a static import of anything but node builtins and the pi packages dev3 bundles fails the load. A part that fails to load fails the turn, which offers Disable. See section 3 |
+| \`agent\` | Optional, must be \`"agent.js"\` (API 1.4.0): a pi extension (default-exported factory) every dev3 task turn loads, except turns on someone else's code. One file: bundle its dependencies, since a static import of anything but node builtins and the pi packages dev3 bundles fails the load. A part that fails to load is left out, with a warning in the chat. See section 3 |
 
 \`index.js\` — a complete, working starting point:
 
@@ -906,11 +906,13 @@ Only the text in \`content\` reaches the model.
 | Anything that draws: \`registerShortcut\`, \`registerMessageRenderer\`, \`registerToolRenderer\` | The conversation slots in \`index.js\` |
 | A module variable that lives on: every turn starts the file again | \`pi.appendEntry\`, or a file of your own |
 
-**Names collide silently.** A tool called \`bash\` is ignored and one called \`read\` replaces dev3's, both without a word; two
-extensions with the same tool name fail the turn. Use a name of your own.
+**Names collide silently.** A tool called \`bash\` is ignored and one called \`read\` replaces dev3's, both without a word. A name another
+extension or another dev3 tool has is left out, with a warning. Use a name of your own.
 
-**Errors.** A throw in the default export fails the turn and names the extension. A throw in a \`tool_call\` handler fails
-that one call. A throw in other handlers, \`turn_start\` for example, is swallowed: nobody is told, so catch and return it yourself.
+**Errors never stop the chat.** A part that throws while loading, or takes over 30 s, is left out: the chat shows a warning and goes on. A hook
+that throws or takes over 30 s is skipped, and the third such fault in a chat pauses the extension there. A throwing \`tool_call\` handler still
+blocks that one call; but an extension that guards calls does not protect while it is paused, so say that to the user. A tool's throw is an ordinary
+tool error. A hook adds, it does not replace: return the given \`systemPrompt\` with your text added, and keep the user's newest message.
 
 **Imports**: node builtins, \`@earendil-works/pi-*\`, \`typebox\` and \`@sinclair/typebox\`. Bundle anything else into the file.
 

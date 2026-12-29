@@ -35,7 +35,7 @@ const done = (over: Partial<HarnessDiscussion> = {}) => thread({ turn: "none", r
 const page = (topics: HarnessDiscussion[], next: { at: string; id: string } | null = null) => ({ topics, settled: [], next });
 
 const conversation = (discussions: HarnessDiscussion[], questions: HarnessQuestions = { open: [], settled: [] }, finishedTopics?: number) =>
-	({ messages: [], truncated: false, sessionId: "s1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {}, interrupted: false, newerVersion: false, queued: 0, queue: { items: [], together: true, held: false, waitsFor: null }, questions, approval: null, extensionFailure: null, unsentTurn: null, composer: {}, discussions, finishedTopics }) as unknown as HarnessConversation;
+	({ messages: [], truncated: false, sessionId: "s1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {}, interrupted: false, newerVersion: false, queued: 0, queue: { items: [], together: true, held: false, waitsFor: null }, questions, approval: null, unsentTurn: null, composer: {}, discussions, finishedTopics }) as unknown as HarnessConversation;
 
 function panel(task: Task = TASK) {
 	return (

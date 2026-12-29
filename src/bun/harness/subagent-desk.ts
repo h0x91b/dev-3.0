@@ -4,6 +4,7 @@
  * (`subagent-state.ts`); this holds the children at work. `HarnessConversations` brings the results to the agent.
  * decisions/2026/12/23/async-subagents.md
  */
+import type { ExtensionFault } from "./extension-guard";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -22,7 +23,7 @@ import type { HarnessTerminalHost } from "./terminal-tool";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, EXTENSION_FAULT, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
 import { keepStartedKind, kindInstructions, readStartedKind } from "./subagent-kind-launch";
 import { dropHeldSubagent, type HeldSubagent, holdSubagent, isSubagentHeld, readHeldSubagent } from "./subagent-held";
 import { worktreeIdentity } from "./continuation";
@@ -85,6 +86,8 @@ export interface HeldSubagentStart {
 
 /** One conversation: `key` is its id, `dir` its folder. */
 export interface SubagentChat {
+	/** A fault of an installed extension in a child's turn: the chat's own record keeps it. */
+	extensionFault?: (fault: ExtensionFault) => void;
 	projectId: string;
 	key: string;
 	dir: string;
@@ -876,6 +879,7 @@ export class SubagentDesk {
 	/** The child's own tool calls, each field checked before it reaches a view. */
 	private onEvent(child: LiveChild, event: HarnessEvent): void {
 		if (event.type === USAGE_LIMITS_EVENT) return child.noteUsage?.(event);
+		if (event.type === EXTENSION_FAULT) return child.chat.extensionFault?.(event.fault as ExtensionFault);
 		if (event.type === SUBAGENT_CONFIRM_WAIT) {
 			child.awaits = event.waiting === true && event.commands === true;
 			return this.pauseWaiting(child);

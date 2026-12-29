@@ -5,7 +5,6 @@
 import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
-import { failedAgentExtension } from "./trusted-tier";
 import { harnessSkillsDir } from "./skill-catalog";
 import { clearInput, recoveryFor, type RetryInput, type RetryPlan, saveInput, untoldDecision } from "./recovery";
 import type { LongRetryPlan } from "./long-retry";
@@ -121,6 +120,7 @@ export interface HarnessTaskTurn {
 	extensionPaths?: string[];
 	/** Installed agent parts (the trusted tier); the worker drops them on someone else's code. */
 	trustedExtensions?: TrustedExtensionRef[];
+	extensionNotes?: string[];
 	/** Approved MCP servers resolved for this turn, and those that could not be (a missing variable): noted in its run-end. */
 	mcp?: { servers: HarnessMcpLaunch[]; secrets: string[]; problems: HarnessMcpProblem[] };
 	/** What the user changed in this chat's context, as this turn goes out with it. */
@@ -404,6 +404,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			extensionPaths: turn.extensionPaths,
 			skillPaths: [harnessSkillsDir(turn.dev3Home)],
 			...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),
+			...(turn.extensionNotes?.length ? { extensionNotes: turn.extensionNotes } : {}),
 			...(turn.mcp?.servers.length ? { mcpServers: turn.mcp.servers, mcpSecrets: turn.mcp.secrets } : {}),
 			...(turn.approvals ? { approvals: turn.approvals, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
 			...(turn.contextChoices ? { contextChoices: turn.contextChoices } : {}),
@@ -517,7 +518,6 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		if (lockLost || !lock.touch()) return { ...result, error: HARNESS_LOCK_TAKEN_OVER };
 		const mcpProblems = [...(turn.mcp?.problems ?? []), ...(result.mcp ?? [])];
 		const topics = result.outcome === "settled" && !stoppedBy ? knownAnswerTopics(result.topics ?? [], turn.profileTopics ?? []) : [];
-		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;
 		// Queued messages wait again, and a stopped one returns to the composer. A direct one that failed stays in the
 		// saved input, for its Retry. An edit has no saved input: its text goes to the queue.
 		if (lost && (inboxIds.length || stoppedBy || result.outcome === "aborted")) result = { ...result, promptSent: false };
@@ -544,7 +544,6 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(result.promptSent === false ? { promptSent: false } : {}),
 				...(stoppedBy ? { stoppedBy } : {}),
 				...(result.parked ? { parked: { calls: result.parked, head, worktree: turn.task.worktreePath } } : {}),
-				...(failed ? { extension: failed } : {}),
 				...(stats ? { stats } : {}),
 				...(topics.length ? { topics } : {}),
 				...(undelivered.length ? { steersUndelivered: [...undelivered] } : {}),

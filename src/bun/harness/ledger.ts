@@ -3,6 +3,8 @@
  * a `run-start` before it runs and a `run-end` after, so a start with no end is a turn that
  * died with dev3. Readers skip lines they do not know, and a torn last line.
  */
+import { type ChatExtensionFault, countsToPause, EXTENSION_FAULTS_TO_PAUSE, pausesAtOnce } from "../../shared/extension-faults";
+import type { ExtensionFault } from "./extension-guard";
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import type { DecisionKind } from "../../shared/coordinator-autonomy";
 import type { TaskPriority } from "../../shared/types/task-priority";
@@ -15,7 +17,7 @@ import type { HarnessProviderFailure } from "../../shared/harness-provider-failu
 import { appendFileSync, closeSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { traceBlocking } from "../stall-breadcrumbs";
-import { type FailedAgentExtension, type HarnessAnswerBy, type HarnessApprovalDecision, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import { type HarnessAnswerBy, type HarnessApprovalDecision, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { PassReason, QuestionHolder, QuestionSource, ReceivedQuestion } from "./coordinated-questions";
 import type { HarnessStopCause, HarnessSubagentRole, HarnessTurnOutcome } from "./protocol";
 import type { CommandEndDetails } from "./command-state";
@@ -210,6 +212,10 @@ export type LedgerRecord =
 	/** Run `runId` failed on something that passes: dev3 goes on with it at `due`, or sooner (`long-retry.ts`). */
 	| { type: "retry-wait"; runId: string; at: string; attempt: number; due: number; notBefore?: number }
 	/** That wait is over with no try: the user stopped it, or the try cannot be sent. */
+	/** An installed extension's agent part had a fault in this chat; `extension-cleared` is the user's Try again, `extension-fault-hidden` their Dismiss: it stays as it is, unmentioned. */
+	| ({ type: "extension-fault"; runId: string; at: string } & ExtensionFault)
+	| { type: "extension-cleared"; id: string; at: string }
+	| { type: "extension-fault-hidden"; id: string; at: string }
 	| { type: "retry-wait-over"; runId: string; at: string; by: "user" | "dev3" }
 	| {
 			type: "run-end";
@@ -232,8 +238,6 @@ export type LedgerRecord =
 			questionWithdrawn?: { toolCallId: string; reason: string };
 			/** The batch it parked for the user's approval (H4b-2a): waiting until a later turn starts. */
 			parked?: HarnessParked;
-			/** The installed agent extension that failed to load, so the turn never ran (H5b-2): the view offers Disable. */
-			extension?: FailedAgentExtension;
 			/** The turn's numbers (time, calls, tokens, cost); a run an older dev3 ended, or one dev3 died in, has none. */
 			stats?: HarnessTurnStats;
 			/** The profile topics its answer named, and their levels as it was written. */
@@ -574,14 +578,29 @@ export function unsentRun(records: readonly LedgerRecord[]): { runId: string; ou
 	return { runId: end.runId, outcome: end.outcome, ...(end.error ? { error: end.error } : {}) };
 }
 
-/** The agent extension the newest turn failed on, until a later turn starts: the view still offers to disable it. */
-export function failedExtensionRun(records: readonly LedgerRecord[]): (FailedAgentExtension & { runId: string }) | null {
+/** What this chat knows of its extensions' faults, by id: of one code each, since the user last cleared it. */
+export function extensionFaults(records: readonly LedgerRecord[]): Map<string, { sha256: string; count: number; last: ChatExtensionFault; hidden?: boolean }> {
+	const byId = new Map<string, { sha256: string; count: number; last: ChatExtensionFault; hidden?: boolean }>();
+	for (const record of currentConversation(records)) {
+		if (record.type === "extension-cleared") byId.delete(record.id);
+		if (record.type === "extension-fault-hidden" && byId.has(record.id)) byId.set(record.id, { ...byId.get(record.id)!, hidden: true });
+		if (record.type !== "extension-fault") continue;
+		const { id, name, sha256, kind, why, at } = record;
+		const before = byId.get(id);
+		const known = before?.sha256 === sha256 ? before : undefined;
+		const count = (known?.count ?? 0) + (countsToPause(kind) ? 1 : 0);
+		const paused = known?.last.paused || pausesAtOnce(kind) || count >= EXTENSION_FAULTS_TO_PAUSE;
+		// What paused it stays the reason shown.
+		byId.set(id, { sha256, count, last: known?.last.paused ? known.last : { id, name, kind, why, paused, at } });
+	}
+	return byId;
+}
+
+/** Faults since the newest run began that its agent was not told of: a load fault it heard of in that very run. */
+export function untoldExtensionFaults(records: readonly LedgerRecord[]): Extract<LedgerRecord, { type: "extension-fault" }>[] {
 	const current = currentConversation(records);
-	let last: string | null = null;
-	for (const record of current) if (record.type === "run-start") last = record.runId;
-	if (!last) return null;
-	const end = current.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
-	return end?.extension ? { ...end.extension, runId: last } : null;
+	const start = current.map((record) => record.type).lastIndexOf("run-start");
+	return current.slice(start + 1).filter((record): record is Extract<LedgerRecord, { type: "extension-fault" }> => record.type === "extension-fault" && countsToPause(record.kind) && !pausesAtOnce(record.kind));
 }
 
 /** The wait the newest run is in, until another run starts or it is called off. */

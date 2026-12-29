@@ -31,7 +31,7 @@ const ANCHOR: NonNullable<HarnessDiscussion["anchor"]> = { entryId: "a1", quote:
 const thread = (over: Partial<HarnessDiscussion> = {}): HarnessDiscussion => ({ id: "d-1", at, anchor: ANCHOR, messages: [{ id: "m1", at, from: "user", text: "Why 30?" }, { id: "m2", at, from: "agent", text: "**Peak** latency" }], ...over });
 const conversation = (over: Partial<HarnessConversation> = {}) => ({
 	messages, truncated: false, sessionId: "s1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {}, interrupted: false, newerVersion: false, queued: 0,
-	queue: { items: [], together: true, held: false, waitsFor: null }, questions: { open: [], settled: [] }, approval: null, extensionFailure: null, unsentTurn: null,
+	queue: { items: [], together: true, held: false, waitsFor: null }, questions: { open: [], settled: [] }, approval: null, unsentTurn: null,
 	composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: null, thinkingLevel: null } },
 	...over,
 }) as HarnessConversation;

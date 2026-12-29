@@ -37,6 +37,7 @@ import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { hostEvent } from "./host-event";
+import { ExtensionGuard, extensionNote, extensionNotesExtension } from "./extension-guard";
 import { keepHistorySound, soundMessages } from "./sound-history";
 import { resultLimit } from "./result-limit";
 import { heldRules, RULES_EXTENSION, rulesOnTimeExtension } from "./rules-on-time";
@@ -51,14 +52,14 @@ import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, OWN_TASK_EXTENSION, START_JOB_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, approvedCallId, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TERMINAL_EXTENSION, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, TOPIC_EXTENSION, DECISION_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSessionCost, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSessionCost, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, EXTENSION_FAULT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { SKILL_RESTORE_TYPE, skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { claudeUserDir, readClaudeProjectInstructions, readClaudeUserInstructions, scopedRuleText } from "./claude-files";
-import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
+import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions, type TrustedExtensionRef } from "./trusted-extensions";
 import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
@@ -970,11 +971,13 @@ export function startHarnessTurn(
 		settingsManager.getRetrySettings = retries.settings;
 		// The trusted tier: verified here again, and never on someone else's code (review 2593 W2b, W3).
 		const trustedTier = verifyTrustedExtensions(request.trustedExtensions ?? [], request.foreignCode);
-		if (trustedTier.errors.length > 0) {
-			extensionErrors = trustedTier.errors;
-			finish("error", "extensions failed to load");
-			return;
-		}
+		const extensionNotes = [...(request.extensionNotes ?? [])];
+		const guard = new ExtensionGuard((fault) => {
+			extensionNotes.push(extensionNote(fault));
+			onEvent({ type: EXTENSION_FAULT, fault });
+		}, request.extensionLimits);
+		const refOf = (id: string) => (request.trustedExtensions ?? []).find((ref) => ref.id === id) as TrustedExtensionRef;
+		for (const { id, why } of trustedTier.refused) guard.refused(refOf(id), why);
 		const sound = soundMessages();
 		const home = process.env.HOME || homedir();
 		// Read every turn, a child's too, so an edit reaches the next one; it is system text, never a message, so a resume does not repeat it.
@@ -1033,7 +1036,7 @@ export function startHarnessTurn(
 			// Runs on every reload of the loader, so each one reads the files again under this request's trust.
 			skillsOverride: (base) => ({ ...base, skills: turnSkills(request, base.skills, home, claudeDir) as typeof base.skills }),
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
-			extensionFactories: [
+			extensionFactories: ([
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				// Before every handler that reads what a compaction summarizes.
 				...(request.subagent ? [] : [{ name: "dev3-discussion-cleanup", factory: discussionCleanup(pi, request.sessionDir, openSession, () => session && refreshContext(session)) }]),
@@ -1110,7 +1113,8 @@ export function startHarnessTurn(
 				// After the MCP extension: it asks that one when its servers are ready.
 				{ name: TOOL_SEARCH_EXTENSION, factory: tools.factory },
 				{ name: "dev3-original-reply", factory: sound.original },
-				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: switches.watchExtension(part.id, verifiedPartFactory(pi, part) as ExtensionFactory) })),
+				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: guard.extension(refOf(part.id), switches.watchExtension(part.id, verifiedPartFactory(pi, part) as ExtensionFactory)), installed: true })),
+				{ name: "dev3-extension-notes", factory: extensionNotesExtension(extensionNotes) },
 				{ name: TOOL_SWITCHES_EXTENSION, factory: switches.factory },
 				// A subagent runs one short task: it has no long history to manage. The skills come after: they read what the context tools commit.
 				...(request.subagent
@@ -1134,7 +1138,10 @@ export function startHarnessTurn(
 					stamped();
 					if (call?.cut || call?.system) onEvent({ type: METER_CUT });
 				} }) },
-			],
+			] satisfies { name: string; factory: ExtensionFactory; replaceable?: boolean; installed?: boolean }[] as { name: string; factory: ExtensionFactory; replaceable?: boolean; installed?: boolean }[])
+				.map(({ installed, ...each }) => (installed || each.replaceable ? each : { ...each, factory: guard.own(each.factory) }))
+				// After every factory of dev3's own: their tool names come first.
+				.concat({ name: "dev3-extension-guard", factory: guard.settle }),
 		});
 		const trusted = projectTrustFor(request);
 		// Every later reload, an extension's ctx.reload() included, keeps this decision: pi preserves

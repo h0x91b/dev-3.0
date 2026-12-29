@@ -3,6 +3,9 @@
  * model (design option B: host-owned, kept per task in its D2 folder), and sending a message as
  * one turn whose events are pushed to the renderer. Never imports pi.
  */
+import { type ChatExtensionFault, countsToPause } from "../../shared/extension-faults";
+import type { ExtensionFault } from "./extension-guard";
+import { extensionNote } from "./extension-guard";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { releasedWork, workBeside, type WorkBeside } from "./beside";
@@ -58,7 +61,6 @@ import type {
 	HarnessOwnDecision,
 	HarnessQuestions,
 	HarnessTranscriptMessage,
-	FailedAgentExtension,
 	HarnessSteerInterruptOutcome,
 	HarnessToolAbortOutcome,
 	HarnessToolResult,
@@ -75,11 +77,11 @@ import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_DIR, USAGE_LIMITS_EVENT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, EXTENSION_FAULT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_DIR, USAGE_LIMITS_EVENT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
 import { TopicLineFilter, withoutTopicLine } from "../../shared/harness-answer-topics";
 import type { KnowledgeLevel, ProfileTopic } from "../../shared/user-profile";
 import { levelNote } from "./level-notes";
-import { appendLedger, conversationGeneration, currentConversation, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, openRetryWait, runMcpProblems, runTopics, sameEvent, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
+import { appendLedger, conversationGeneration, currentConversation, extensionFaults, untoldExtensionFaults, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, openRetryWait, runMcpProblems, runTopics, sameEvent, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { answers, approvalDetail, type LiveApproval, liveApproval, sameBatch } from "./approval-view";
@@ -126,7 +128,7 @@ import { HARNESS_LOCK_TAKEN_OVER, HarnessInboxTakenError, HarnessTaskBusyError, 
 import { type Lease, type RestartGate, restartGate, RestartSealedError } from "../restart-gate";
 import { chatWorkKey } from "../../shared/restart-wait";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
-import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
+import { NO_AGENT_EXTENSIONS, trustedRefs, turnAgentExtensions, type TurnAgentExtensions, withoutPaused } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
 import { chosenPayment, type ChosenPayment, HarnessPaymentQuestionError, payingNow, type PaymentRoute, pickedPayment } from "./chat-payment";
 import { checkPromptImages } from "./prompt-images";
@@ -1213,7 +1215,7 @@ export class HarnessConversations {
 			}
 			const since = now?.runId ? runStartOf(ledger, now.runId)?.at : undefined;
 			const runningPrompt = now?.shown && !(since && transcript.messages.some((message) => message.role === "user" && message.at >= since)) ? now.shown : undefined;
-			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(project.id, task.id, dir, ledger), ...this.shownDiscussions(task, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), ...(runningDiscussionPreviews?.length ? { runningDiscussionPreviews } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(project.id, task.id, dir, ledger), ...this.shownDiscussions(task, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFaults: await this.shownExtensionFaults(task, ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), ...(runningDiscussionPreviews?.length ? { runningDiscussionPreviews } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -2380,6 +2382,44 @@ export class HarnessConversations {
 		return readContextManifest(this.dir(project, task.id));
 	}
 
+	/** The chat's extensions with a fault, without those that were switched off, removed or changed since. */
+	private async shownExtensionFaults(task: ConversationTask, ledger: readonly LedgerRecord[]): Promise<ChatExtensionFault[]> {
+		const faults = extensionFaults(ledger);
+		if (faults.size === 0) return [];
+		const active = await turnAgentExtensions(task, this.activeAgentExtensions).catch(() => NO_AGENT_EXTENSIONS);
+		return active.extensions.flatMap((ext) => {
+			const known = faults.get(ext.id);
+			return known?.sha256 === ext.agentSha256 && !known.hidden ? [known.last] : [];
+		});
+	}
+
+	private pushExtensionFaults(project: StorageProject & { id: string }, task: ConversationTask, runId: string): void {
+		void this.shownExtensionFaults(task, readLedger(this.dir(project, task.id))).then((faults) => this.deps.push({ projectId: project.id, taskId: task.id, runId, kind: "extension-faults", faults }));
+	}
+
+	private noteExtensionFault(project: StorageProject & { id: string }, task: ConversationTask, runId: string, fault: ExtensionFault): void {
+		// Its own call says it, where it matters.
+		if (fault.kind === "bad-result") return;
+		const dir = this.dir(project, task.id);
+		const known = extensionFaults(readLedger(dir)).get(fault.id);
+		// The same tool is left out on every turn: once is enough.
+		if (!countsToPause(fault.kind) && known?.sha256 === fault.sha256 && known.last.why === fault.why) return;
+		appendLedger(dir, { type: "extension-fault", runId, at: new Date().toISOString(), ...fault });
+		this.pushExtensionFaults(project, task, runId);
+	}
+
+	/** The user's Dismiss: the notice goes, and a paused extension stays paused. */
+	hideExtensionFault(project: StorageProject & { id: string }, task: ConversationTask, id: string): void {
+		appendLedger(this.dir(project, task.id), { type: "extension-fault-hidden", id, at: new Date().toISOString() });
+		this.pushExtensionFaults(project, task, this.turns.get(task.id)?.runId ?? "");
+	}
+
+	/** The user's Try again: the extension starts clean in this chat, from the next turn on. */
+	clearExtensionFaults(project: StorageProject & { id: string }, task: ConversationTask, id: string): void {
+		appendLedger(this.dir(project, task.id), { type: "extension-cleared", id, at: new Date().toISOString() });
+		this.pushExtensionFaults(project, task, this.turns.get(task.id)?.runId ?? "");
+	}
+
 	contextChoices(project: StorageProject & { id: string }, task: ConversationTask): HarnessContextChoicesState {
 		this.assertEnabled();
 		return readContextChoices(this.dir(project, task.id));
@@ -2452,6 +2492,7 @@ export class HarnessConversations {
 			projectId: project.id,
 			key: task.id,
 			dir: this.dir(project, task.id),
+			extensionFault: (fault) => this.noteExtensionFault(project, task, this.turns.get(task.id)?.runId ?? "", fault),
 			lease: () => this.gate.admitTurn(this.workKey(project.id, task.id)),
 			pause: (lease, commit, resume) => this.gate.pauseBatch(lease, commit, () => resume(this.gate.hold(this.workKey(project.id, task.id)))),
 			restarting: () => this.gate.refusesTurns(),
@@ -2582,7 +2623,7 @@ export class HarnessConversations {
 		const live = await this.deps.liveTask(ids).catch(() => null);
 		if (!live?.worktreePath) return;
 		const cwd = live.worktreePath;
-		const [context, extensions] = await Promise.all([this.deps.turnContext?.(ids), turnAgentExtensions(live, this.activeAgentExtensions)]);
+		const [context, extensions] = await Promise.all([this.deps.turnContext?.(ids), turnAgentExtensions(live, this.activeAgentExtensions).then((all) => withoutPaused(all, extensionFaults(readLedger(chat.dir))))]);
 		if (this.closing.has(task.id) || this.turns.has(task.id)) return;
 		const routes = this.subagentRoutes(project, task, extensions.set);
 		const acquired = acquireRunLock(chat.dir, randomUUID());
@@ -2592,7 +2633,7 @@ export class HarnessConversations {
 				routes,
 				request: {
 					cwd, taskEnv: { DEV3_TASK_ID: task.id, ...context?.taskEnv, DEV3_SUBAGENT: "1" }, claudeDir: context?.claudeDir,
-					trustedExtensions: extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
+					trustedExtensions: trustedRefs(extensions),
 				},
 				approvals: this.approvalsOn(live),
 			});
@@ -4297,7 +4338,7 @@ export class HarnessConversations {
 			// A planned resume acts unasked: once the chat moved to another account it waits for the user.
 			if (options.planned && composed.choice?.accountId !== choice.accountId) throw new HarnessNoAccountError();
 			if (!options.retry && !options.planned) await this.fixAccount(project, task, account, choice.model);
-			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
+			entry.extensions = withoutPaused(await turnAgentExtensions(task, this.activeAgentExtensions), extensionFaults(readLedger(this.dir(project, task.id))));
 			// A broken list never blocks the chat: the turn runs without MCP.
 			entry.mcp = await this.deps.mcpServers?.({ foreignCode: task.foreignCode === true, compact: entry.compact !== undefined, chatServers: entry.context.sent.serversOn }).catch(() => undefined);
 			if (entry.mcp && entry.context.sent.serversOff.length) {
@@ -4549,6 +4590,8 @@ export class HarnessConversations {
 				entry.stats?.push.now();
 			} else if (event.type === METER_CUT) {
 				entry.stats?.usage.refresh();
+			} else if (event.type === EXTENSION_FAULT) {
+				this.noteExtensionFault(project, task, runId, event.fault as ExtensionFault);
 			} else if (event.type === "compaction_start") {
 				entry.stats?.tracker.setPhase({ kind: "compacting" });
 				entry.stats?.push.now();
@@ -4665,7 +4708,8 @@ export class HarnessConversations {
 			project,
 			task: { id: task.id, worktreePath: task.worktreePath as string, foreignCode: task.foreignCode },
 			worker,
-			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
+			trustedExtensions: trustedRefs(entry.extensions, extensionFaults(readLedger(this.dir(project, task.id)))),
+			extensionNotes: untoldExtensionFaults(readLedger(this.dir(project, task.id))).map(extensionNote),
 			...(entry.mcp ? { mcp: entry.mcp } : {}),
 			contextChoices: entry.context.sent,
 			prompt,
@@ -4811,9 +4855,7 @@ export class HarnessConversations {
 						return false;
 					}
 					const retrying = !entry.stoppedBy && entry.runId !== null && result.outcome !== "settled" && (await this.waitToGoOn(project, task, entry.runId).catch(() => false));
-					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
-					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, failure: result.failure, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
 					const signIn = entry.runId && this.awsSignInAccount(project, task, entry.runId);
 					if (entry.runId && signIn) this.deps.awsSessionEnded?.(ids, { runId: entry.runId, accountId: signIn, again: !entry.answered && awsEnded(readLedger(this.dir(project, task.id)), entry.goOn?.runId ?? entry.retry?.runId) });
 					this.pushAnyQuestions(project, task);
@@ -4961,11 +5003,11 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		end: { outcome: HarnessTurnOutcome; error?: string; failure?: HarnessProviderFailure; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; open?: string[]; approval?: string; beside?: true; retrying?: true },
+		end: { outcome: HarnessTurnOutcome; error?: string; failure?: HarnessProviderFailure; stopCause?: HarnessStopCause; open?: string[]; approval?: string; beside?: true; retrying?: true },
 		release: () => void,
 		notRun = false,
 	): void {
-		const { outcome, error, failed, ...status } = end;
+		const { outcome, error, ...status } = end;
 		stream.flush();
 		stream.close();
 		entry.previews?.close();
@@ -4977,8 +5019,7 @@ export class HarnessConversations {
 		release();
 		// A send refused before its run started has nothing to end: the caller got the error.
 		if (!entry.runId) return;
-		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome, error: failed ? agentExtensionFailure(failed) : error, ...status, ...(entry.reminder ? { reminder: true as const } : {}) }));
-		const extension = failed ? { id: failed.id, name: failed.name } : null;
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome, error, ...status, ...(entry.reminder ? { reminder: true as const } : {}) }));
 		this.deps.push({
 			...ids,
 			runId: entry.runId,
@@ -4986,7 +5027,6 @@ export class HarnessConversations {
 			outcome,
 			...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}),
 			...(end.failure ? { failure: end.failure } : {}),
-			...(extension ? { extension } : {}),
 			...(notRun ? { notRun: true as const } : {}),
 			...(end.retrying ? { retrying: true as const } : {}),
 		});

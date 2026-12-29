@@ -24,7 +24,8 @@ import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { worktreeIdentity } from "../../continuation";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, USAGE_LIMITS_EVENT } from "../../protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, EXTENSION_FAULT, USAGE_LIMITS_EVENT } from "../../protocol";
+import type { ExtensionFault } from "../../extension-guard";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { type SubagentChat, SubagentDesk, type SubagentDeskDeps } from "../../subagent-desk";
@@ -138,6 +139,8 @@ interface TurnObservation {
 	/** From runTurn to the first event of each type, on the host's clock. */
 	firstEventAtMs: Record<string, number>;
 	toolResults: string[];
+	/** The installed extensions' faults, as the host hears of them. */
+	faults: string[];
 	/** How the turn's subagents ended, and what the host pushed of them. */
 	children: SubagentDetails[];
 	childEvents: HarnessConversationEvent[];
@@ -202,6 +205,7 @@ async function observe(
 	const events: Record<string, number> = {};
 	const firstEventAtMs: Record<string, number> = {};
 	const toolResults: string[] = [];
+	const faults: string[] = [];
 	const children = childHost(worker, req);
 	const manifests: unknown[] = [];
 	const beforeManifest: string[] = [];
@@ -212,6 +216,7 @@ async function observe(
 		firstEventAtMs[event.type] ??= Math.round(performance.now() - startedAt);
 		if (event.type === CONTEXT_MANIFEST_EVENT && manifests.push(event.manifest) === 1) beforeManifest.push(...Object.keys(events));
 		if (event.type === CONTEXT_SKILLS_EVENT) skills.push(event.items);
+		if (event.type === EXTENSION_FAULT) faults.push(`${(event.fault as ExtensionFault).id} ${(event.fault as ExtensionFault).kind}: ${(event.fault as ExtensionFault).why}`);
 		if (event.type === "tool_execution_end") {
 			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
 				.map((c) => (c.type === "text" ? c.text : `[${c.type}]`))
@@ -236,7 +241,8 @@ async function observe(
 		raw: r.raw,
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
-	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, children: children.ended(), childEvents: children.events, manifests, beforeManifest, skills, requests };
+	return {
+		faults, result, hostElapsedMs, events, firstEventAtMs, toolResults, children: children.ended(), childEvents: children.events, manifests, beforeManifest, skills, requests };
 }
 
 /** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
@@ -1021,7 +1027,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const broken = trustedAgentPart("broken", "export default function (pi) { throw new Error('agent part broke'); }\n");
 		const throws = await observe(worker, request({ trustedExtensions: [broken] }));
 		await worker.terminate();
-		const view = (turn: Awaited<ReturnType<typeof observe>>) => ({ outcome: turn.result.outcome, extensionErrors: turn.result.extensionErrors, requests: turn.requests.length, tools: turn.result.activeTools });
+		const view = (turn: Awaited<ReturnType<typeof observe>>) => ({ outcome: turn.result.outcome, faults: turn.faults, asked: turn.requests.length > 0, tools: turn.result.activeTools.filter((name) => name === "trusted_tool" || name === "count_todos") });
 		return {
 			paths: { good: good.path, swapped: swapped.path, sibling: sibling.path, broken: broken.path },
 			loaded: view(loaded),
