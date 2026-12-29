@@ -60,6 +60,8 @@ interface ChatMessage extends HarnessDiscussionMessage {
 /** `next`: whose turn the agent said it is after this message of its own. */
 interface AgentMessage extends HarnessDiscussionMessage {
 	next?: TopicTurn;
+	/** Filed after newer things happened in the thread: it moves the topic nowhere. */
+	late?: true;
 }
 
 export interface DiscussionThread extends Omit<HarnessDiscussion, "messages" | "action"> {
@@ -255,14 +257,14 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		const { next } = message as AgentMessage | ChatMessage;
 		return { ...stamp(), ...(next ? { next } : {}) };
 	};
-	const say = (id: string, message: DiscussionThread["messages"][number], late?: true) => {
+	const say = (id: string, message: DiscussionThread["messages"][number]) => {
 		const found = threads.get(resolve(id));
 		if (!found || found.messages.some((each) => each.id === message.id)) return;
 		const thread = writable(found.id);
 		// A quote is as old as the message it is from: it goes before what was said since.
 		const later = fromChat(message) && message.source ? thread.messages.findIndex((each) => each.at > message.at || (each.at === message.at && each.from === "agent")) : -1;
 		thread.messages.splice(later < 0 ? thread.messages.length : later, 0, message);
-		if (late) return;
+		if ((message as AgentMessage).late) return;
 		thread.latest = latestOf(message);
 		// "none" settles the matter. The host refuses it while a linked request is still there.
 		if (thread.latest.next === "none") {
@@ -324,7 +326,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				say(id, { id: record.messageId, at: record.at, from: "agent", text: record.text, ...(next ? { next } : {}) } as AgentMessage);
 			}
 		} else if (record.type === "topic-post") {
-			say(record.id, { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage, record.late);
+			say(record.id, { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}), ...(record.late ? { late: true } : {}) } as AgentMessage);
 		} else if (record.type === "topic-action") {
 			const id = resolve(record.id);
 			if (!threads.has(id)) continue;
@@ -641,7 +643,7 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 	const latest = (list: readonly HarnessSettledQuestion[]) => list.reduce<HarnessSettledQuestion | undefined>((found, question) => (!found || question.at >= found.at ? question : found), undefined);
 	const settled = latest(closed);
 	const { messages, resolvedAt } = thread;
-	const last = messages[messages.length - 1];
+	const last = [...messages].reverse().find((message) => !(message as AgentMessage).late);
 	if (resolvedAt && !(last && last.at > resolvedAt) && !(settled && settled.at > resolvedAt) && !open.length) return { turn: "none", at: resolvedAt };
 	let index = messages.length - 1;
 	while (index >= 0 && messages[index].from !== "user") index--;

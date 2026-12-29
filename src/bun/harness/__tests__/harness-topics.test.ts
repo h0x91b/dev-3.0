@@ -121,6 +121,8 @@ describe("a filed reply", () => {
 		const records = [topic, start("r1", 2), { type: "discussion-resolved", at: at(5), id: "d-1", resolved: true } as LedgerRecord];
 		const filed = replyRecords(records, "r1", { entryId: "e1", text: "Broken.\n<!-- dev3-matter: d-1; user -->", at: at(4) }, at(9));
 		expect(shownDiscussions([...records, ...filed], idle, true).discussions[0]).toMatchObject({ resolvedAt: expect.any(String), turn: "none", messages: [{ text: "Checking." }, { text: "Broken." }] });
+		const quiet = replyRecords(records, "r1", { entryId: "e1", text: "Done.\n<!-- dev3-matter: d-1; status -->", at: at(4) }, at(9));
+		expect(shownDiscussions([...records, ...quiet], idle, true).discussions[0]).toMatchObject({ turn: "none", messages: [{ text: "Checking." }, { text: "Done." }] });
 	});
 
 	it("read back after a crash, does not move the topic off what its run said there since", () => {

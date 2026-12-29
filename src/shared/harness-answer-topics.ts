@@ -75,19 +75,20 @@ function cut(text: string, streaming: boolean, cutShort?: boolean): { text: stri
 		const [line, kind, body] = match;
 		const matter = kind.toLowerCase() === "matter";
 		if (matter) {
-			// A matter line starts its line or ends the text; elsewhere, or in indented code, it is only quoted.
 			const lead = /[^\n]*$/.exec(shown + text.slice(from, match.index))?.[0] ?? "";
-			if (!/^ {0,3}$/.test(lead) && (!lead.trim() || text.slice(end).trim())) continue;
-		}
-		if (line.endsWith("-->")) {
-			if (matter) matters.push(body.trim());
-			else names.push(...body.split(/[,;]/).map((name) => name.trim()).filter(Boolean));
-		}
+			const alone = /^ {0,3}$/.test(lead);
+			// Only one that ends the text files the reply. Alone on its line it is hidden anyway; else, or in indented code, it is quoted.
+			const last = !text.slice(end).replace(HIDDEN_LINE, "").trim();
+			if (!alone && (!lead.trim() || !last)) continue;
+			if (!alone && streaming) return { text: shown + text.slice(from, match.index), names, matters };
+			if (last && line.endsWith("-->")) matters.push(body.trim());
+		} else if (line.endsWith("-->")) names.push(...body.split(/[,;]/).map((name) => name.trim()).filter(Boolean));
 		shown += text.slice(from, match.index);
 		from = end;
 	}
 	const rest = text.slice(from);
-	const open = cutOffStart(rest, streaming);
+	const start = cutOffStart(rest, streaming);
+	const open = start >= 0 && cutShort && insideCode(text, from + start) ? -1 : start;
 	return { text: shown + (open < 0 ? rest : rest.slice(0, open)), names, matters };
 }
 
