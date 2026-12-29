@@ -324,6 +324,21 @@ function listExecutables(root: string, prefix = ""): string[] {
 	return found.sort();
 }
 
+/** Every file and folder under `root`, relative to it. */
+export function listTree(root: string): Set<string> {
+	return new Set(readdirSync(root, { recursive: true }).map(String));
+}
+
+/**
+ * Removes what the launched app wrote into its own tree, so the published zip holds the packaged files
+ * only: v1.69.1 shipped a `bin/app.log` with the runner's paths. Returns what it removed.
+ */
+export function removeLaunchLeftovers(root: string, packaged: Set<string>): string[] {
+	const added = [...listTree(root)].filter((path) => !packaged.has(path)).sort();
+	for (const path of added) rmSync(join(root, path), { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+	return added;
+}
+
 function sleep(ms: number): Promise<void> {
 	return new Promise((done) => setTimeout(done, ms));
 }
@@ -441,6 +456,7 @@ async function main(): Promise<void> {
 			throw new Error(`Expected exactly one top-level bundle directory in the archive; found ${bundleDirs.length}.`);
 		}
 		const bundleRoot = join(unpackedDir, bundleDirs[0].name);
+		const packagedTree = listTree(bundleRoot);
 
 		// ── AC1: archive contents ──────────────────────────────────────────────
 		// Written before selection so a layout change uploads its own evidence
@@ -616,6 +632,7 @@ async function main(): Promise<void> {
 			);
 		}
 		launcherPid = null;
+		const removedLaunchLeftovers = removeLaunchLeftovers(bundleRoot, packagedTree);
 
 		const proof = {
 			archiveName: basename(archivePath),
@@ -660,6 +677,7 @@ async function main(): Promise<void> {
 			shutdownMethod,
 			shutdownAfterMs,
 			survivingOwnedProcesses: [] as number[],
+			removedLaunchLeftovers,
 			stdoutTail: tailOf(stdout),
 			stderrTail: tailOf(stderr),
 		};
