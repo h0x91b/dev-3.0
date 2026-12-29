@@ -254,6 +254,18 @@ describe("useTranscriptScroll", () => {
 		expect(view.following()).toBe(true);
 	});
 
+	it("follows a reader who reaches the end just as the selection is lost unheard", () => {
+		const view = chat();
+		view.select("m139");
+		view.clearUnheard();
+		view.drop("m139");
+		view.grow(141);
+		view.wheel(1);
+		act(() => void vi.advanceTimersByTime(1_000));
+		expect(view.left()).toBe(0);
+		expect(view.following()).toBe(true);
+	});
+
 	it("stays held by a discussion after the selection it started from is cleared, until release", () => {
 		const view = chat();
 		view.select("m139");

@@ -293,11 +293,13 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		// A jump back right after a drag to the bottom is not the reader going up.
 		endPress();
 		held.current.cards.clear();
+		// Emptied, its event still to come or never coming, a selection holds nothing against the reader.
+		held.current.selection &&= !!selectedText();
 		// A selection still holds: the bottom they reached is owed to them.
 		held.current.resume = held.current.selection;
 		follow(true);
 		settle();
-	}, [endPress, follow, settle]);
+	}, [endPress, follow, selectedText, settle]);
 
 	const onScroll = useCallback(() => {
 		const el = scrollRef.current;
