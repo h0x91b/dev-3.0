@@ -18,7 +18,7 @@ import { findSidecar, SidecarTransport } from "./mesh/sidecar-transport";
 import type { MeshTransport } from "./mesh/transport";
 import { dial } from "./mesh/tunnel-client";
 import { listen } from "./mesh/tunnel-socket";
-import { getPushMessage } from "./rpc-handlers/shared";
+import { getPushMessage } from "./rpc-handlers/shared-pure";
 
 const log = createLogger("mesh");
 
