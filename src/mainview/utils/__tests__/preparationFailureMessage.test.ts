@@ -1,3 +1,4 @@
+// dev3-test: real-locales
 import { describe, it, expect } from "vitest";
 import en from "../../i18n/translations/en";
 import ru from "../../i18n/translations/ru";

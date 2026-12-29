@@ -46,6 +46,7 @@ import ResumeAccountPicker, { savedResumeAccount } from "./ResumeAccountPicker";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { isElectrobun } from "../rpc";
 import { isTouchPrimary } from "../utils/platform";
+import { preparationFailureMessage } from "../utils/preparationFailureMessage";
 import type { TaskPaneInfo, TaskPaneState } from "../../shared/task-panes";
 import { focusPane, getPaneRects, restoreSplitTree, serializeSplitTree, setSplitRatio, type SplitDirection } from "../../shared/split-tree";
 import NativePaneDividers from "./NativePaneDividers";
@@ -739,7 +740,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			trackEvent("session_recovered", { action: "resume" });
 		} catch (err) {
 			console.error("[TaskTerminal] Resume session failed:", err);
-			toast.error(err instanceof Error ? err.message : String(err));
+			toast.error(preparationFailureMessage(err instanceof Error ? err.message : String(err), t));
 			setStartAgainRefused(true);
 			// A refused resume launched nothing, so the server still offers the same screen:
 			// Start fresh stays an explicit choice next to the reason in the toast.
@@ -761,7 +762,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			trackEvent("session_recovered", { action: "wake_shell" });
 		} catch (err) {
 			console.error("[TaskTerminal] Wake with a plain shell failed:", err);
-			toast.error(err instanceof Error ? err.message : String(err));
+			toast.error(preparationFailureMessage(err instanceof Error ? err.message : String(err), t));
 			await classifyAndSetError();
 		} finally {
 			setRestarting(false);

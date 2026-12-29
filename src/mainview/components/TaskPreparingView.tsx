@@ -6,6 +6,7 @@ import { getPreparingStageProgress } from "../../shared/types";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { useT } from "../i18n";
+import { startErrorMessage } from "../utils/preparationFailureMessage";
 
 /** How often the running setup script's output is read again. */
 export const SETUP_OUTPUT_POLL_MS = 2000;
@@ -64,7 +65,7 @@ function TaskPreparingView({ task, project, onCancelled }: TaskPreparingViewProp
 			const updated = await api.request.cancelTaskPreparation({ taskId: task.id, projectId: project.id });
 			onCancelled?.(updated);
 		} catch (err) {
-			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
+			toast.error(t("task.failedMove", { error: startErrorMessage(err, t) }), { taskId: task.id });
 			setCancelling(false);
 		}
 	}

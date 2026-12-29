@@ -6,7 +6,7 @@ import { agentTelemetryId } from "../../shared/telemetry-agent";
 import posthog from "../posthog";
 import { confirmTaskCompletion } from "./confirmTaskCompletion";
 import { confirmTaskReset } from "./confirmTaskReset";
-import { isKnownPreparationFailure, preparationFailureMessage } from "./preparationFailureMessage";
+import { startErrorMessage } from "./preparationFailureMessage";
 import { claimTaskCompletionSound } from "../task-sounds";
 import { isNeedsYouSoundStatus } from "../../shared/task-sound-statuses";
 import { ACTIVE_STATUSES, isAttachedRepoInTaskFolder, taskNeedsReset, type Task, type Project, type TaskStatus } from "../../shared/types";
@@ -284,8 +284,7 @@ export async function moveTaskToStatus({
 		onFailure?.(err);
 		if (revertOnFailure) {
 			dispatch({ type: "updateTask", task });
-			const known = err instanceof Error && isKnownPreparationFailure(err.message);
-			toast.error(t("task.failedMove", { error: known ? preparationFailureMessage(err.message, t) : String(err) }), { taskId: task.id, projectId: project.id });
+			toast.error(t("task.failedMove", { error: startErrorMessage(err, t) }), { taskId: task.id, projectId: project.id });
 		} else {
 			console.error("moveTaskToStatus failed:", err);
 		}

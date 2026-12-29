@@ -18,6 +18,11 @@ export function preparationFailureMessage(errorText: string, t: TFunction): stri
 	return failure.rest ? `${message}\n${failure.rest}` : message;
 }
 
+/** A failed start, move or reopen for display: a known kind in the user's language, anything else as it was thrown. */
+export function startErrorMessage(err: unknown, t: TFunction): string {
+	return err instanceof Error && isKnownPreparationFailure(err.message) ? preparationFailureMessage(err.message, t) : String(err);
+}
+
 /**
  * The card's banner text. An abandoned start-after wait launched nothing, so it reads
  * "Did not start", never "Launch failed".

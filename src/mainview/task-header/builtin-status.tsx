@@ -32,6 +32,7 @@ import { taskHasGitBar } from "./builtin-git";
 import { TaskHeaderRegionItems, useTaskHeaderInternals, useTaskHeaderScope, useTaskHeaderSurface } from "./scope";
 import { SHEET_ROW_CLASS } from "./sheet-row";
 import { setTaskPriority } from "../utils/setTaskPriority";
+import { startErrorMessage } from "../utils/preparationFailureMessage";
 
 /**
  * The Context bar (bible §5.1, panel 1) as built-in items. Each item draws its desktop
@@ -241,7 +242,7 @@ function StatusItem() {
 			dispatch({ type: "updateTask", task: updated });
 			trackEvent("task_moved", { from_status: task.status, to_status: "custom", agent_name: agentTelemetryId(task.agentId) });
 		} catch (err) {
-			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
+			toast.error(t("task.failedMove", { error: startErrorMessage(err, t) }), { taskId: task.id });
 		}
 		setMovingStatus(false);
 	}
