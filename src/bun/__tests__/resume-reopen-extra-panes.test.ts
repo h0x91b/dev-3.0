@@ -65,6 +65,7 @@ vi.mock("../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => ({})) })
 vi.mock("../ops-worktree", () => ({ resolveLaunchProject: vi.fn(async (p: Project) => p), rootProjectFor: vi.fn((p: Project) => p) }));
 vi.mock("../tmux", () => ({
 	DEFAULT_TMUX_SOCKET: "dev3",
+	isTmuxError: (err: unknown) => (err as Error).name === "TmuxError",
 	PANE_START_COMMAND_FORMAT: "start-command-format",
 	taskSessionName: (id: string) => `dev3-${id}`,
 	tmux: { listPanes: vi.fn(async () => []), killPane: vi.fn(async () => undefined), killSession: vi.fn(async () => undefined) },
@@ -274,9 +275,6 @@ it("keep-alive leaves the terminal alone while an extra it would not start again
 	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
 	vi.mocked(taskMainAgentLiveness).mockResolvedValue("exited");
 	vi.mocked(agentPaneLiveness).mockResolvedValue("alive");
-
-	// The user moved the extra's pane to another tmux session: replacing the terminal would run it twice.
-	await expect(resumeTaskSession("t1", { restart: "if-exited" })).rejects.toThrow(/another tmux session/);
 	vi.mocked(pty.listPaneIds).mockResolvedValue(["%1", "%2"]);
 
 	await expect(resumeTaskSession("t1", { restart: "if-exited" })).rejects.toMatchObject({ reason: "session-id-unknown" });
@@ -301,9 +299,29 @@ it("keep-alive leaves the terminal alone while an extra it would not start again
 	await expect(resumeTaskSession("t1", { restart: "if-exited" })).resolves.toMatchObject({ kind: "resumed" });
 });
 
+it("refuses to open a conversation twice while its pane runs in another tmux session, but not over a reused pane id", async () => {
+	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
+	const panes: PaneSessionEntry[] = [{ ...claudeMain, paneId: "%1" }, { ...agyExtra, paneId: "%2" }];
+	saved = panes;
+	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
+	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
+	// The task's own session is gone, as after a hibernate.
+	vi.mocked(pty.listPaneIds).mockResolvedValue([]);
+
+	vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%2", startCommand: "bash /tmp/dev3-t1-spawn-1.sh" }] as never);
+	await expect(resumeTaskSession("t1")).rejects.toThrow(/another tmux session/);
+	vi.mocked(tmux.listPanes).mockRejectedValueOnce(new Error("timed out"));
+	await expect(resumeTaskSession("t1")).rejects.toThrow(/did not answer/);
+	expect(launchTaskPty).not.toHaveBeenCalled();
+
+	// After a tmux server restart the same id belongs to somebody else.
+	vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%2", startCommand: "bash /tmp/dev3-other-spawn-1.sh" }] as never);
+	await expect(resumeTaskSession("t1")).resolves.toMatchObject({ kind: "resumed" });
+});
+
 it("a restart is not refused over a parked extra it cannot resume: there is no pane to stop", async () => {
 	const { resumeTask } = await import("../rpc-handlers/tmux-pty/resume");
-	const lost: PaneSessionEntry = { ...agyExtra, sessionId: "s-lost", parked: true };
+	const lost: PaneSessionEntry = { ...agyExtra, sessionId: "s-lost", paneId: null, parked: true };
 	const panes: PaneSessionEntry[] = [{ ...claudeMain, paneId: "%1" }, lost];
 	saved = panes;
 	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
@@ -312,6 +330,8 @@ it("a restart is not refused over a parked extra it cannot resume: there is no p
 			? { sessionId: null, substituted: true, startFresh: true, verified: false }
 			: { sessionId: p.sessionId, substituted: false, startFresh: false, verified: true }))) as never);
 	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
+	// The list is stored parked before the old terminal goes: that write is what a later resume reads.
+	vi.mocked(data.updateTask).mockImplementationOnce((async (_p: unknown, _id: string, updates: Partial<Task>) => { saved = updates.sessionState!.panes; }) as never);
 	vi.mocked(tmux.killSession).mockImplementationOnce((async () => { vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false); }) as never);
 	vi.mocked(launchTaskPty).mockImplementationOnce(async () => {
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);

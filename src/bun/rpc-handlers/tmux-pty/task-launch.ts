@@ -31,7 +31,7 @@ import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
 import { CLAUDE_NO_ARTIFACTS_SETTINGS_PATH, CLAUDE_STATUSLINE_SETTINGS_PATH } from "../../rate-limit-monitor";
 import { quoteIfUnsafe } from "../../../shared/agent-adapters/shell";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
-import { tmux, DEFAULT_TMUX_SOCKET, PANE_ID_FORMAT, TmuxError, taskSessionName } from "../../tmux";
+import { tmux, DEFAULT_TMUX_SOCKET, isTmuxError, PANE_ID_FORMAT, TmuxError, taskSessionName } from "../../tmux";
 import { markAgentPane } from "../../agent-prompt";
 import { noteDev3TypedPrompt } from "../../agent-typed-prompt-claims";
 import { launchRunScriptPath, retryAgentScriptPath, setupAgentScriptPath } from "../../launch-script-paths";
@@ -1538,7 +1538,8 @@ async function reconcileSavedAgents(taskId: string, exitedPaneId: string | null)
 				for (const row of await tmux.listPanes(PANE_ID_FORMAT, { scope: "server", socket })) elsewhere.add(row.paneId);
 			} catch (error) {
 				log.warn("Could not list every pane of the tmux server", { taskId: taskId.slice(0, 8), error: String(error) });
-				if (!exitedPaneId) return;
+				// With no answer at all, an empty list of the task's own panes does not prove that its session is gone.
+				if (!exitedPaneId || (!livePaneIds.size && !isTmuxError(error))) return;
 				// Unknown is not closed, unless the whole session is gone: then every agent is parked below.
 				if (livePaneIds.size) for (const pane of seen) if (pane.paneId) elsewhere.add(pane.paneId);
 			}

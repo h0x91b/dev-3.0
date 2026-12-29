@@ -6228,6 +6228,7 @@ describe("the last agent's conversation survives its pane exit", () => {
 describe("wakeTaskShell parks the saved panes", () => {
 	useAutoClock();
 	beforeEach(() => vi.clearAllMocks());
+	afterEach(() => (readdirSync as any).mockImplementation(() => []));
 	const saved = [
 		{ agentCmd: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "s-main", paneId: "%9001" },
 		{ agentCmd: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "s-extra", paneId: "%9002" },
@@ -6258,6 +6259,10 @@ describe("wakeTaskShell parks the saved panes", () => {
 		await handlePaneExited(task.id, "%0");
 		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual(parked);
 
+		// Both transcripts are on disk: a parked extra starts only on its own conversation.
+		const store = `${process.env.HOME}/.claude/projects/${claudeEncodePath(task.worktreePath!)}`;
+		(readdirSync as any).mockImplementation((dir: string) => (String(dir) === store ? ["s-main.jsonl", "s-extra.jsonl"] : []));
+		vi.mocked(splitExtraAgentPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%6" });
 		await handlers.resumeTask({ taskId: task.id });
 		const resumed = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
 		expect(resumed).toHaveLength(2);
