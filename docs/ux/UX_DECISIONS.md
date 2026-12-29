@@ -12,6 +12,8 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-29 — What an extension's button sends stands on the user's side of the chat under "Sent with ‹name›": the user acted, the words are not theirs. Rejected: a plain user row (hides whose words), a peer card (hides that the user pressed). Record `extension-buttons-answer-the-agent`.
+
 2026-12-28 — Hiding the task dock hides it in that task only, shared by its chats and terminal; a task with no choice shows it. Record `task-dock-visibility-per-task`.
 
 2026-12-28 — A dev server's log comes to the front of the dock by itself in a dev3 Agent task, never opening a shut dock; Hide is per task and yields only to a failure; a dot on Output says a server runs or failed. Rejected: a strip under the chat, a pane beside it, a menu action alone. `dev-server-log-comes-forward-by-itself`.

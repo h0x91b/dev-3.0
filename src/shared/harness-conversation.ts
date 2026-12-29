@@ -305,7 +305,9 @@ export type HarnessMessageSender =
 	/** An external sender (`dev3 message --as-sender`): self-asserted, it attributes and does not prove. */
 	| { kind: "external"; id: string; label: string }
 	/** A reminder this task's own agent set earlier (`dev3 message --in`, `--remind-me-in`). `label` is what an older dev3 shows. */
-	| { kind: "reminder"; label: string };
+	| { kind: "reminder"; label: string }
+	/** The user pressed a button this extension drew in the chat: `label` is its name, the words are its own. */
+	| { kind: "extension"; id: string; label: string };
 
 /** A message another agent sent, as dev3 delivered it: sender, subject and body from the delivery's own record. */
 export interface HarnessAgentMessagePart {

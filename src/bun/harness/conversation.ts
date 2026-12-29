@@ -66,6 +66,7 @@ import { type HarnessSettledQuestion, ABORTABLE_TOOLS } from "../../shared/harne
 import { splitDev3Envelopes, userOwnWords } from "../../shared/dev3-chat-envelopes";
 import { userTextWithoutMarks } from "../../shared/user-quotes";
 import { discussionNeedsRetry, type FinishedTopicsCursor, type HarnessDiscussion, MAX_DISCUSSION_MESSAGES, MAX_DISCUSSION_TEXT_CHARS, MAX_DISCUSSIONS, MAX_TOPIC_TITLE_CHARS } from "../../shared/harness-discussions";
+import { wrapButtonMessage } from "../../shared/agent-message-envelope";
 import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { assertAutoPays, runnableModel } from "./account-model";
@@ -368,8 +369,8 @@ export class HarnessQueueWaitsError extends Error {
 	}
 }
 
-/** Whether the user's words wait for the turn's next step: their message, a review, an answer or a discussion. */
-const userWaits = (turn: TaskTurn | undefined) => !!turn && [...turn.steers.values()].some((steer) => !steer.delivered && !steer.recalled && !steer.agent && (!steer.notice || steer.users));
+/** Whether the user waits for the turn's next step: their message, a review, an answer, a discussion or a button they pressed. */
+const userWaits = (turn: TaskTurn | undefined) => !!turn && [...turn.steers.values()].some((steer) => !steer.delivered && !steer.recalled && (steer.users || (!steer.agent && !steer.notice)));
 
 /** A queue a user steer can no longer go into because no turn of this dev3 will take it. */
 
@@ -1779,7 +1780,7 @@ export class HarnessConversations {
 				continue;
 			}
 			const taken = kind === "own" ? this.steerFiled(project, task, entry, message)
-				: this.handSteer(project, task, entry, message, { delivered: false, typed: sent, parts: batchParts([message], log), images: 0, pastes: 0, agent: { ...queueItem(message, log.get(message.id)), steering: true } });
+				: this.handSteer(project, task, entry, message, { delivered: false, typed: sent, parts: batchParts([message], log), images: 0, pastes: 0, agent: { ...queueItem(message, log.get(message.id)), steering: true }, ...(log.get(message.id)?.origin?.from.kind === "extension" ? { users: true as const } : {}) });
 			if (!taken) break;
 			if (kind === "traffic") traffic += sent.length;
 			handed = true;
@@ -1847,7 +1848,7 @@ export class HarnessConversations {
 			entry.reminder = undefined;
 			this.boardWorks(project, task);
 		}
-		if (!steer.agent) this.commands.userSpoke(task.id);
+		if (!steer.agent || steer.users) this.commands.userSpoke(task.id);
 		return true;
 	}
 
@@ -2031,6 +2032,24 @@ export class HarnessConversations {
 		this.pushQueued(project, task);
 		if (!options.hold && !steered) void this.drain(project, task);
 		return { id };
+	}
+
+	/**
+	 * The user pressed a button an extension drew in the chat. It goes when their own message would: into the running
+	 * turn, or as the next one ahead of a queue a Stop holds, behind an open approval. Filed as traffic with its origin,
+	 * never `from: "user"`, so nothing here reads its words as the user's. False: a newer dev3 owns the conversation.
+	 */
+	buttonMessage(project: StorageProject & { id: string }, task: ConversationTask, text: string, extension: { id: string; name: string }): boolean {
+		this.assertEnabled();
+		if (this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
+		if (this.runState(project, task).newerVersion) return false;
+		this.waiting(project, task);
+		const origin: HarnessAgentMessagePart = { kind: "agent-message", from: { kind: "extension", id: extension.id, label: extension.name }, body: text };
+		const { id } = enqueueInbox(this.dir(project, task.id), wrapButtonMessage(text, extension.name), { origin, read: this.readSteers(task.id) });
+		const steered = this.steerWaiting(project, task);
+		this.pushQueued(project, task);
+		if (!steered) void this.drain(project, task, { only: id });
+		return true;
 	}
 
 	/**

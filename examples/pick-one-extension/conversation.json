@@ -1,0 +1,4 @@
+[
+  { "role": "user", "text": "Make three sounds for the door, then let me choose." },
+  { "role": "assistant", "blocks": [{ "kind": "text", "text": "Three takes are ready.\n\n```pick Which door sound fits?\nOld wood\nRusty hinge\nCastle gate\n```" }] }
+]

@@ -7,6 +7,7 @@ import type { AgentLossNotice } from "../agent-loss";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
+import type { ButtonReplyResult } from "../extension-reply";
 import type { HarnessMcpOverview, HarnessMcpPick, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
 import type { RestartChat, QuitWork, RestartWaitState } from "../restart-wait";
@@ -1299,6 +1300,14 @@ export type AppRPCSchema = {
 			queueHarnessMessage: {
 				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; sendId?: string; draft?: UnsentSend };
 				response: { id: string };
+			};
+			/**
+			 * The user pressed a button that the extension of conversation item `itemId` drew in this chat: its `text` goes to
+			 * the agent as an extension's words, never as the user's. The host checks the extension, the chat and the limits.
+			 */
+			sendHarnessButtonReply: {
+				params: { taskId: string; projectId: string; itemId: string; text: string; sendId?: string };
+				response: ButtonReplyResult;
 			};
 			/** Every message box with unsent text on disk; attachments are named, not included. */
 			listUnsentText: {
