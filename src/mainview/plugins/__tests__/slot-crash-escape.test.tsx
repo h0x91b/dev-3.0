@@ -36,6 +36,7 @@ import { ToolCardChain } from "../../harness-slots/tool-renderers";
 import { BUILTIN_HARNESS_SLOTS_PLUGIN } from "../../harness-slots/panels";
 
 vi.mock("../../rpc", () => ({
+	getRpcConnectionState: () => "connected",
 	isElectrobun: false,
 	api: {
 		request: {

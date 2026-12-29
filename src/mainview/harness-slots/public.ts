@@ -1,6 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 import type { Locale } from "../i18n";
 import { ALL_LOCALES } from "../i18n/types";
+import type { ButtonReplyResult } from "../../shared/extension-reply";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { OFFER_TOOL } from "../../shared/message-offers";
 import { PERMISSION_TOOL } from "../../shared/permission-requests";
@@ -10,9 +11,22 @@ import { INLINE_BLOCK_LANGUAGE } from "../harness/inline-blocks/language";
 /**
  * The public contract of the dev3-conversation slots (extension API 1.3.0): what an extension registers into
  * `ctx.harnessMarkdownBlocks`, `ctx.harnessToolRenderers` and `ctx.harnessPanels`, and the plain data each
- * receives. Data only: nothing here reaches the composer, approvals, `ask_user` answers, secret prompts or the
- * account and model pickers. Record: `decisions/2026/12/12/harness-ui-plugin-slots.md`.
+ * receives. Nothing here reaches the composer, approvals, `ask_user` answers, secret prompts or the account and
+ * model pickers. Record: `decisions/2026/12/12/harness-ui-plugin-slots.md`.
  */
+
+/**
+ * What all three may do in their chat (API 1.5.0). `reply` sends only as the user presses something of the item, and as
+ * the extension's words: `decisions/2026/12/29/extension-buttons-answer-the-agent.md`.
+ */
+export interface HarnessActions {
+	/** Sends `text` to the agent. Call it in the handler of the click or key press itself. Never rejects. */
+	readonly reply: (text: string) => Promise<ButtonReplyResult>;
+	/** False while this chat takes nothing from an extension: disable the button. */
+	readonly canReply: boolean;
+	/** An address for a picture, sound or video in the task's worktree, or null for anything `<media>` would not show. */
+	readonly mediaUrl: (path: string) => Promise<string | null>;
+}
 
 /** Where a renderer draws: the dev3 task whose conversation it is part of. */
 export interface HarnessScope {
@@ -22,7 +36,7 @@ export interface HarnessScope {
 }
 
 /** One fenced code block of an agent reply. */
-export interface HarnessCodeBlock {
+export interface HarnessCodeBlock extends HarnessActions {
 	readonly code: string;
 	/** The fence's language, lower-case, as the reply wrote it. */
 	readonly language: string;
@@ -49,7 +63,7 @@ export interface HarnessMarkdownBlockDef {
 export type HarnessToolState = "running" | "done" | "failed" | "unfinished" | "not-run";
 
 /** One tool call of the agent, frozen. */
-export interface HarnessToolCall {
+export interface HarnessToolCall extends HarnessActions {
 	readonly id: string;
 	readonly name: string;
 	readonly args: Readonly<Record<string, unknown>>;
@@ -75,7 +89,7 @@ export interface HarnessToolRendererDef {
 }
 
 /** What a panel shows: the stored conversation of its dev3 task, frozen. */
-export interface HarnessPanelProps {
+export interface HarnessPanelProps extends HarnessActions {
 	readonly projectId: string;
 	readonly taskId: string;
 	readonly locale: Locale;

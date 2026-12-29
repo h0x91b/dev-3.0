@@ -1,11 +1,13 @@
 import { useEffect, useMemo } from "react";
 import type { Context, Fiber } from "cordis";
+import type { HarnessConversation } from "../../shared/harness-conversation";
+import type { Task } from "../../shared/types";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { ALL_LOCALES } from "../i18n/types";
 import { currentLocale, translateIn, useLocale, type Locale } from "../i18n";
 import { resolveCommandTitle, type CommandTitle, type ExtensionCommandDef } from "../commands/public";
 import "../commands/registry";
-import { runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
+import { type HarnessLiveTurn, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import { reportSlotItemFailure, type BuiltinPlugin } from "../plugins/runtime";
@@ -15,6 +17,7 @@ import type { TaskPanelDef, TaskPanelProps } from "../task-panels/registry";
 import "../task-panels/registry";
 import { frozenCopy, type HarnessPanelDef } from "./public";
 import "./registry";
+import { ReplyChatContext, replyBlocked, useChatActions } from "./reply";
 
 export const HARNESS_SLOTS_BUILTIN_ID = "builtin:harness-slots";
 const SLOT = "harnessPanels";
@@ -39,18 +42,37 @@ function ClosePanel({ close }: { close: () => void }) {
 	return null;
 }
 
-function ConversationPanel({ entry, projectId, taskId, close }: { entry: SlotEntry<HarnessPanelDef>; projectId: string; taskId: string; close: () => void }) {
+interface PanelProps {
+	entry: SlotEntry<HarnessPanelDef>;
+	projectId: string;
+	taskId: string;
+	close: () => void;
+}
+
+function ConversationPanel({ task, ...props }: PanelProps & { task: Task }) {
+	const { projectId, taskId } = props;
 	const { state, live } = useHarnessConversation(projectId, taskId);
-	const [locale] = useLocale();
 	const conversation = state.status === "ready" ? state.conversation : null;
+	const blocked = replyBlocked(conversation, task, !!task.hibernated);
+	const chat = useMemo(() => ({ projectId, taskId, blocked }), [projectId, taskId, blocked]);
+	return (
+		<ReplyChatContext.Provider value={chat}>
+			<PanelBody {...props} conversation={conversation} live={live} />
+		</ReplyChatContext.Provider>
+	);
+}
+
+function PanelBody({ entry, projectId, taskId, close, conversation, live }: PanelProps & { conversation: HarnessConversation | null; live: HarnessLiveTurn | null }) {
+	const [locale] = useLocale();
+	const { actions, pressed } = useChatActions(entry.def.id);
 	const messages = useMemo(() => frozenCopy(conversation?.messages ?? []), [conversation?.messages]);
 	const running = !!conversation && runningRunIdOf(conversation, live) !== null;
 	const Component = entry.def.component;
 	return (
 		<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={entry.def.id} fallback={() => <ClosePanel close={close} />}>
 			<CordisContext.Provider value={entry.ctx}>
-				<div className="h-full min-h-0 overflow-auto" data-harness-panel={entry.def.id}>
-					<Component projectId={projectId} taskId={taskId} locale={locale} messages={messages} running={running} close={close} />
+				<div className="h-full min-h-0 overflow-auto" data-harness-panel={entry.def.id} {...pressed}>
+					<Component projectId={projectId} taskId={taskId} locale={locale} messages={messages} running={running} close={close} {...actions} />
 				</div>
 			</CordisContext.Provider>
 		</SlotErrorBoundary>
@@ -61,7 +83,7 @@ function ConversationPanel({ entry, projectId, taskId, close }: { entry: SlotEnt
 function panelComponent(entry: SlotEntry<HarnessPanelDef>) {
 	return function HarnessPanelTab({ taskId, task, close }: TaskPanelProps) {
 		if (!task || !isDev3Variant(task)) return null;
-		return <ConversationPanel entry={entry} projectId={task.projectId} taskId={taskId} close={close} />;
+		return <ConversationPanel entry={entry} projectId={task.projectId} taskId={taskId} close={close} task={task} />;
 	};
 }
 
