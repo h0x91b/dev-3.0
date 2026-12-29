@@ -59,7 +59,7 @@ export function SubagentAccountSelect({ id, provider, options, value, onChange, 
 				blockOptions
 				privateValues
 				renderOption={({ value: accountId, label }, where) => {
-					if (accountId === AUTO_ACCOUNT_ID) return <span className="flex flex-col gap-0.5"><span className="font-medium">{label}</span><span className="text-xs font-normal text-fg-2 text-pretty">{t("subagentRoles.accountAutoDesc")}</span></span>;
+					if (accountId === AUTO_ACCOUNT_ID) return <span className="flex flex-col gap-0.5"><span className="font-medium">{label}</span><span className="text-xs font-normal text-fg-2 text-pretty">{t(options.every((option) => option.payment === "api") ? "subagentRoles.accountChoose" : "subagentRoles.accountAutoDesc")}</span></span>;
 					const option = options.find((each) => each.accountId === accountId);
 					return option && <SubagentAccountFacts provider={provider} option={option} compact={where === "trigger"} />;
 				}}
