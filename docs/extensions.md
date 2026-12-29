@@ -289,6 +289,8 @@ export default function (pi) {
   consent dialog says all of this before you install one.
 - **Never on someone else's code.** A turn on a PR review or another foreign branch loads no agent part, whatever
   is installed.
+- **Its tools can be off in one chat.** The user switches them in the chat's Context tab: such a tool is not declared and
+  does not run there. `registerTool` still succeeds, and the rest of the agent part runs on, so do not count on the tool.
 - **Only from this store.** dev3 task turns load no pi extension, package or MCP server from the account folder or
   from the repository; an agent part installed here is the only way code reaches a turn.
 - **Pinned like the rest.** Its SHA-256 joins the consent record, so editing `agent.js` asks for consent again, and an

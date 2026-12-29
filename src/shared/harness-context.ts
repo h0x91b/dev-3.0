@@ -64,6 +64,12 @@ export interface HarnessContextItem {
 	onDemandChars?: number;
 	/** The MCP server an MCP tool belongs to. */
 	group?: string;
+	/** The extension a tool comes from, or an extension itself; none on dev3's own. */
+	extension?: { id: string; name: string };
+	/** When a tool of an extension or a known MCP server first came into a chat that already ran without it. */
+	addedAt?: string;
+	/** A tool the user switched off in this chat: not declared, and a call is refused. Its size stands in `onDemandChars`. */
+	off?: true;
 	/** Why this item was left out of the context: a {@link HarnessContextSkip}, or a read error. */
 	skipped?: string;
 	/** An instruction file's owner. */
@@ -131,7 +137,10 @@ export function parseHarnessContextItems(value: unknown): HarnessContextItem[] {
 		const path = clipText(item.path, 1_000);
 		const detail = clipText(item.detail, HARNESS_CONTEXT_DETAIL_CHARS);
 		const group = clipText(item.group, 200);
+		const from = (section === "tools" || section === "extensions") && item.extension && typeof item.extension === "object" ? (item.extension as Record<string, unknown>) : undefined;
+		const [extensionId, extensionName] = [clipText(from?.id, 100), clipText(from?.name, 200)];
 		const onDemandChars = count(item.onDemandChars);
+		const addedAt = clipText(item.addedAt, 64);
 		const skipped = clipText(item.skipped, 200);
 		const mcpState = item.mcpState === "failed" || item.mcpState === "pending" ? item.mcpState : undefined;
 		const scope = item.scope === "user" || item.scope === "project" || item.scope === "parent" ? item.scope : undefined;
@@ -147,6 +156,9 @@ export function parseHarnessContextItems(value: unknown): HarnessContextItem[] {
 			...(item.onDemand === true ? { onDemand: true as const } : {}),
 			...(onDemandChars ? { onDemandChars } : {}),
 			...(group ? { group } : {}),
+			...(extensionId ? { extension: { id: extensionId, name: extensionName ?? extensionId } } : {}),
+			...(addedAt ? { addedAt } : {}),
+			...(item.off === true ? { off: true as const } : {}),
 			...(skipped ? { skipped } : {}),
 			...(mcpState ? { mcpState } : {}),
 			...(scope ? { scope } : {}),
@@ -164,6 +176,25 @@ export function withContextSkills(manifest: HarnessContextManifest, skills: read
 	const rest = manifest.items.filter((item) => item.section !== "skills");
 	const at = first < 0 ? rest.length : first;
 	return { ...manifest, items: [...rest.slice(0, at), ...skills.filter((item) => item.section === "skills"), ...rest.slice(at)].slice(0, HARNESS_CONTEXT_MAX_ITEMS) };
+}
+
+/**
+ * The manifest with every tool dated that `before`, the chat's last list, did not have. A server that listed no tool
+ * there may only have been connecting, or was just loaded by the user: its tools are no news.
+ */
+export function dateNewTools(manifest: HarnessContextManifest, before: HarnessContextManifest | null): HarnessContextManifest {
+	if (!before) return manifest;
+	const isTool = (item: HarnessContextItem) => item.section === "tools" || (item.section === "mcp" && item.name !== item.group);
+	const known = new Map(before.items.filter(isTool).map((item) => [item.name, item]));
+	const servers = new Set(before.items.filter((item) => item.section === "mcp" && isTool(item)).map((item) => item.group));
+	return {
+		...manifest,
+		items: manifest.items.map((item) => {
+			if (!isTool(item) || !(item.extension || servers.has(item.group))) return item;
+			const addedAt = known.has(item.name) ? known.get(item.name)?.addedAt : manifest.at;
+			return addedAt ? { ...item, addedAt } : item;
+		}),
+	};
 }
 
 /** A manifest read from the wire or the disk, with every field checked; null when it is not one. */

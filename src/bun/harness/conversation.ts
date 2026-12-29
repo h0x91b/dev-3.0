@@ -11,7 +11,7 @@ import { noAnswer, ResumeLane } from "./retry";
 import { newFlag, setFlag } from "./shared-flag";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
-import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills } from "../../shared/harness-context";
+import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills, dateNewTools } from "../../shared/harness-context";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { questionOrder } from "../../shared/question-order";
 import type { HarnessContextChange, HarnessContextChoices, HarnessContextChoicesState } from "../../shared/harness-context-choices";
@@ -4179,9 +4179,9 @@ export class HarnessConversations {
 			const nested = typeof event.parentToolCallId === "string";
 			const toolCallId = typeof event.toolCallId === "string" && !nested ? event.toolCallId : null;
 			if (event.type === CONTEXT_MANIFEST_EVENT) {
-				const manifest = parseHarnessContextManifest(event.manifest);
-				if (!manifest) return;
-				entry.manifest = manifest;
+				const listed = parseHarnessContextManifest(event.manifest);
+				if (!listed) return;
+				const manifest = (entry.manifest = dateNewTools(listed, entry.manifest ?? readContextManifest(this.dir(project, task.id))));
 				this.deps.push({ ...ids, runId, kind: "context", context: manifest });
 				void this.storeContext(project, task, async () => manifest);
 				return;
@@ -4196,7 +4196,7 @@ export class HarnessConversations {
 				} else {
 					// A `/compact` builds no list of its own: the last turn's gets the new states.
 					void this.storeContext(project, task, async (dir) => {
-						const manifest = await readContextManifest(dir);
+						const manifest = readContextManifest(dir);
 						return manifest && withContextSkills(manifest, skills);
 					}).then((manifest) => manifest && shown(manifest));
 				}

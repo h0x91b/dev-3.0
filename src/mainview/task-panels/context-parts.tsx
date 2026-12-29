@@ -2,6 +2,13 @@
 import type { ReactNode } from "react";
 import { HarnessIcon } from "../harness/HarnessIcon";
 
+/** To a card of this tab, and the focus with it. */
+export function jumpTo(id: string): void {
+	const target = document.getElementById(id);
+	target?.scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+	target?.focus({ preventScroll: true });
+}
+
 export const RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
 /** A finger gets 44px (bible §12); in px, since the app scales rem down on a phone. */
 const TOUCH = "max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";

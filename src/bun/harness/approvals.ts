@@ -249,7 +249,7 @@ const UNMATCHABLE = "";
  * A Run approves the tool and arguments the card showed, taken before it asks; `approved` checks both where the
  * call executes.
  */
-export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args, policy: true | Int32Array = true, approved: ApprovedCalls = new ApprovedCalls(), heldFirst: (callId: string, name: string, input: unknown) => boolean = () => false): ExtensionFactory {
+export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args, policy: true | Int32Array = true, approved: ApprovedCalls = new ApprovedCalls(), heldFirst: (callId: string, name: string, input: unknown) => boolean = () => false, switchedOff: (name: string) => boolean = () => false): ExtensionFactory {
 	return (pi) => {
 		const parked = new Map<string, boolean>();
 		const denied = new Map<string, boolean>();
@@ -270,7 +270,8 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 			const calls = structuredClone(toolCalls(message));
 			if (calls.length === 0) return;
 			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
-			const gated = calls.map((call) => isGatedTool(call.name, sources.get(call.name)));
+			// A tool the user switched off cannot run: there is nothing to ask about.
+			const gated = calls.map((call) => (sources.has(call.name) || !switchedOff(call.name)) && isGatedTool(call.name, sources.get(call.name)));
 			if (!gated.some(Boolean)) return;
 			// dev3 answers such a call with its rules instead of running it: the user is asked once it is made again.
 			const held = calls.map((call) => heldFirst(call.id, call.name, call.arguments));

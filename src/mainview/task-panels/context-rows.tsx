@@ -174,7 +174,7 @@ function FileRow({ item, path, taskId, worktreePath }: { item: HarnessContextIte
 }
 
 /** One loaded thing: its name and size; open, its description, full path and what loads on use. */
-function ItemRow({ item, worktreePath, taskId }: { item: HarnessContextItem; worktreePath: string | null; taskId: string }) {
+export function ItemRow({ item, worktreePath, taskId }: { item: HarnessContextItem; worktreePath: string | null; taskId: string }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const detailId = useId();

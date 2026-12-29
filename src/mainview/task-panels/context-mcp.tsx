@@ -17,8 +17,7 @@ import { isRemote } from "../utils/platform";
 import type { ContextChoices } from "./context-choices";
 import { Act, Card, Note, RING, RowToggle } from "./context-parts";
 import { toolLabel } from "./context-pending";
-
-const FIRST_TOOLS = 4;
+import { byState, declaredTokens, size, ToolRows, type ToolView, toolView } from "./context-tool-rows";
 
 type Known = { status: "loading" | "failed" } | ({ status: "ready" } & HarnessMcpOverview);
 
@@ -139,42 +138,9 @@ export function McpCard({ id, projectId, taskId, items, manifestAt, running, cho
 	);
 }
 
-interface ToolRow {
-	tool: string;
-	detail?: string;
-	tokens: number;
-	/** In every request once the next message goes out. */
-	loaded: boolean;
-	/** A click that has not gone out yet. */
-	waits: boolean;
-}
-
-/** One server's tools as the newest turn listed them, the loaded ones first. */
-function toolRows(items: readonly HarnessContextItem[], { pending }: ContextChoices): ToolRow[] {
-	return items.filter((item) => item.name !== item.group).map((item): ToolRow => {
-		const click = pending.tools.find(({ tool }) => tool === item.name);
-		return { tool: item.name, detail: item.detail, tokens: approxTokens(item.chars || (item.onDemandChars ?? 0)), loaded: click?.loaded ?? !item.onDemand, waits: !!click };
-	}).sort((a, b) => Number(b.loaded !== b.waits) - Number(a.loaded !== a.waits) || a.tool.localeCompare(b.tool));
-}
-
-function ToolState({ row }: { row: ToolRow }) {
-	const t = useT();
-	const state: [TranslationKey, string] | null = row.waits
-		? [row.loaded ? "contextPanel.skillState.willLoad" : "contextPanel.skillState.willLeave", "text-accent"]
-		: row.loaded ? ["contextPanel.skillState.here", "text-success-strong"] : null;
-	return (
-		<span className="block truncate text-micro tabular-nums text-fg-3" title={row.detail}>
-			{state && <><span className={state[1]}>{t(state[0])}</span>{" · "}</>}
-			{[`≈${formatTokens(row.tokens)}`, row.detail].filter(Boolean).join(" · ")}
-		</span>
-	);
-}
-
-function ToolAct({ row, name, disabled, onClick }: { row: ToolRow; name: string; disabled: boolean; onClick: () => void }) {
-	const t = useT();
-	const action = t(row.waits ? (row.loaded ? "contextPanel.act.cancel" : "contextPanel.act.keep") : row.loaded ? "contextPanel.act.unload" : "contextPanel.act.load");
-	return <Act label={t("contextPanel.actOn", { action, name })} tone={row.loaded ? "quiet" : "accent"} disabled={disabled} onClick={onClick} testId="context-tool-act">{action}</Act>;
-}
+/** One server's tools as the newest turn listed them. */
+const toolsOf = (server: string, items: readonly HarnessContextItem[], choices: ContextChoices): ToolView[] =>
+	items.filter((item) => item.name !== item.group).map((item) => toolView(item, item.name, toolLabel(item.name, server), choices)).sort(byState);
 
 interface ServerStatus {
 	text: string;
@@ -200,8 +166,7 @@ function statusOf(t: ReturnType<typeof useT>, { server, items, check, manifestAt
 	if (!seen) return { text: t("contextPanel.mcp.next"), tone: "text-accent" };
 	if (trouble?.mcpState === "failed") return { text: t("contextPanel.mcpFailed"), tone: "text-danger", trouble: trouble.detail ?? "" };
 	if (trouble) return { text: t("contextPanel.mcpPending"), tone: "text-fg-3" };
-	const tools = toolRows(items, choices);
-	return { text: t.plural("contextPanel.mcp.on", tools.length), tone: "text-success-strong" };
+	return { text: t.plural("contextPanel.mcp.on", items.filter((item) => item.name !== item.group).length), tone: "text-success-strong" };
 }
 
 function ServerRow({ server, items, check, manifestAt, running, busy, choices, onLoad, onUnload }: { server: HarnessMcpServerView; items: HarnessContextItem[]; check: McpCheck | undefined; manifestAt: number; running: boolean; busy: boolean; choices: ContextChoices; onLoad: (hash?: string) => void; onUnload: () => void }) {
@@ -286,27 +251,13 @@ function ServerFacts({ server }: { server: HarnessMcpServerView }) {
 /** The server's tools: what the newest turn listed, or before that the names the check brought. */
 function Tools({ name, items, known, choices }: { name: string; items: HarnessContextItem[]; known: string[]; choices: ContextChoices }) {
 	const t = useT();
-	const [all, setAll] = useState(false);
-	const tools = toolRows(items, choices);
+	const tools = toolsOf(name, items, choices);
 	if (tools.length === 0) return known.length ? <p className="break-words font-mono text-micro">{known.join(", ")}</p> : <p className="text-pretty">{t("contextPanel.mcp.notYet")}</p>;
-	const shown = all ? tools : tools.slice(0, FIRST_TOOLS);
-	const loaded = tools.filter((tool) => tool.loaded);
-	const weight = loaded.reduce((total, tool) => total + tool.tokens, 0);
+	const tokens = declaredTokens(tools);
 	return (
 		<div>
-			<p className="tabular-nums text-fg-3">{[t("contextPanel.mcp.toolsOf", { on: loaded.length, all: tools.length }), weight > 0 && `≈${formatTokens(weight)}`].filter(Boolean).join(" · ")}</p>
-			<ul>
-				{shown.map((row) => (
-					<li key={row.tool} className="flex items-center gap-1 py-0.5" data-testid="context-tool">
-						<span className="min-w-0 flex-1">
-							<span className={`block truncate font-mono ${row.loaded ? "text-fg" : "text-fg-2"}`}>{toolLabel(row.tool, name)}</span>
-							<ToolState row={row} />
-						</span>
-						<ToolAct row={row} name={toolLabel(row.tool, name)} disabled={!choices.ready} onClick={() => choices.change({ kind: "tool", server: name, tool: row.tool, loaded: !row.loaded })} />
-					</li>
-				))}
-			</ul>
-			{tools.length > shown.length && <div className="-ml-1.5"><Act onClick={() => setAll(true)}>{t("contextPanel.showMore", { more: tools.length - shown.length })}</Act></div>}
+			<p className="tabular-nums text-fg-3">{[t("contextPanel.mcp.toolsOf", { on: tools.filter((tool) => tool.declared).length, all: tools.length }), tokens > 0 && size(tokens)].filter(Boolean).join(" · ")}</p>
+			<ToolRows tools={tools} disabled={!choices.ready} onToggle={(tool) => choices.change({ kind: "tool", tool: tool.item.name, on: !tool.on })} />
 		</div>
 	);
 }
