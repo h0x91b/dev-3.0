@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const common = {
 	"secret.title": "Ejecutar una vez con un secreto",
 	"secret.command": "Comando que se ejecutará (argumentos exactos)",
@@ -108,7 +110,7 @@ const common = {
 	"agentLaunch.initialPrompt": "Instrucciones iniciales",
 	"agentLaunch.spawnHandoff": "El nuevo agente también recibirá la última conversación de esta tarea.",
 	"agentLaunch.spawnWindow": "Se abrirá en una pestaña aparte: {name}",
-	"agentLaunch.spawnJoinsDev3": "Se abrirá en una pestaña de terminal junto a dev3 Agent, que sigue siendo el principal.",
+	"agentLaunch.spawnJoinsDev3": `Se abrirá en una pestaña de terminal junto a ${OWN_AGENT_NAME}, que sigue siendo el principal.`,
 	"agentLaunch.title": "El agente quiere iniciar esta tarea",
 	"agentLaunch.titleJob": "¿Empezar este trabajo?",
 	"agentLaunch.jobHint": "Aquí puedes elegir el modelo y cuánto razona.",
@@ -227,8 +229,8 @@ const common = {
 	// Quit dialog
 	"quit.title": "¿Salir mientras trabajan los agentes?",
 	"quit.titleStarts": "¿Salir mientras se inicia una tarea?",
-	"quit.chats_one": "{count} chat de dev3 Agent está trabajando. Continuará cuando vuelvas a abrir dev3.",
-	"quit.chats_other": "{count} chats de dev3 Agent están trabajando. Continuarán cuando vuelvas a abrir dev3.",
+	"quit.chats_one": `{count} chat de ${OWN_AGENT_NAME} está trabajando. Continuará cuando vuelvas a abrir dev3.`,
+	"quit.chats_other": `{count} chats de ${OWN_AGENT_NAME} están trabajando. Continuarán cuando vuelvas a abrir dev3.`,
 	"quit.subagents_one": "{count} subagente",
 	"quit.subagents_other": "{count} subagentes",
 	"quit.commands_one": "{count} comando en segundo plano",
@@ -1133,7 +1135,7 @@ const common = {
 	"contextPanel.section.agents": "Subagentes",
 	"contextPanel.section.memory": "Memoria",
 	"contextPanel.none": "Nada cargado",
-	"contextPanel.noMemory": "No hay memoria cargada. Un archivo de memoria aparece aquí cuando dev3 Agent lo lee.",
+	"contextPanel.noMemory": `No hay memoria cargada. Un archivo de memoria aparece aquí cuando ${OWN_AGENT_NAME} lo lee.`,
 	"contextPanel.part.piBase": "Prompt base de pi y lista de herramientas",
 	"contextPanel.part.protocol": "Protocolo de dev3",
 	"contextPanel.part.progress": "Avisos durante el trabajo",
@@ -1157,7 +1159,7 @@ const common = {
 	"contextPanel.skip.duplicate": "No cargado: el mismo archivo ya aparece con otra ruta.",
 	"contextPanel.skip.outsideCheckout": "No cargado: enlaza a un archivo fuera de la carpeta de esta tarea.",
 	"contextPanel.skip.userGlobalLink": "No cargado aquí: es tu AGENTS.md global, que aparece una vez entre los tuyos.",
-	"contextPanel.skip.dev3BlockOnly": "No cargado: solo contiene el bloque de dev3 para agentes de terminal, que dev3 Agent omite.",
+	"contextPanel.skip.dev3BlockOnly": `No cargado: solo contiene el bloque de dev3 para agentes de terminal, que ${OWN_AGENT_NAME} omite.`,
 	"contextPanel.cutDev3Block": "Se omitió el bloque de dev3 para agentes de terminal; el resto está cargado.",
 	"contextPanel.openFile": "Ver archivo",
 	"contextPanel.linksTo": "Enlaza a",

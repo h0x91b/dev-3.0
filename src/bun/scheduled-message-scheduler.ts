@@ -75,6 +75,7 @@ import { recipientTurnRunning } from "./agent-turn-running";
 import { onAgentTurnEnded } from "./turn-end-feed";
 import { type AfterTurn, fileTurnEndNotice, keepsTurnEndNotices } from "./turn-end-notices";
 import { countUserMessage } from "./attention-counts";
+import { OWN_AGENT_NAME } from "../shared/own-agent-name";
 
 const log = createLogger("scheduled-message-scheduler");
 
@@ -847,7 +848,7 @@ async function fireQueuedMessage(
 			delivery.status !== "held"
 				? "delivered late"
 				: delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS
-					? "fired late, handed to dev3 Agent"
+					? `fired late, handed to ${OWN_AGENT_NAME}`
 					: delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE
 						? "fired late, waiting for Claude's current tool call or turn to end"
 					: "fired late, landing once the terminal is quiet";

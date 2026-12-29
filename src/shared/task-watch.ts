@@ -11,6 +11,7 @@ import { STATUS_LABELS, isTaskAgentExited, isTaskDisconnected, taskCompletesManu
 import { isDev3Variant } from "./dev3-agent";
 import type { WatchMemoryOverlay } from "./task-watch-memory";
 import type { WatchDependency } from "./task-watch-obligations";
+import { OWN_AGENT_NAME } from "./own-agent-name";
 
 export const TASK_WATCH_SNAPSHOT_VERSION = 1;
 
@@ -500,7 +501,7 @@ const AGENT_LABEL: Record<TaskWatchAgentState["state"], string> = {
 	"tearing-down": "closing",
 	hibernated: "hibernated",
 	"not-started": "not started",
-	harness: "dev3 Agent",
+	harness: OWN_AGENT_NAME,
 	closed: "closed",
 	unknown: "agent unknown",
 };

@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const dashboard = {
 	// Dashboard
 	"dashboard.screenTitle": "Painel de projetos",
@@ -13,8 +15,8 @@ const dashboard = {
 	"dashboard.firstRun.sandboxHint": "O dev-3.0 cria um pequeno repositório descartável só dele — nenhum trabalho seu é envolvido.",
 	"dashboard.firstRun.sandboxFailed": "Não foi possível criar o repositório sandbox. ({error})",
 	"dashboard.firstRun.connectAgentAction": "Conectar um agente primeiro",
-	"dashboard.firstRun.noAgentInstalled": "Nenhuma CLI de agente encontrada nesta máquina. Entre no dev3 Agent, o agente embutido no dev-3.0, ou instale uma CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode ou GitHub Copilot.",
-	"dashboard.firstRun.noAgentSignedIn": "Há uma CLI de agente instalada, mas sem login. Execute-a uma vez em um terminal e faça login, ou entre no dev3 Agent, o agente embutido no dev-3.0.",
+	"dashboard.firstRun.noAgentInstalled": `Nenhuma CLI de agente encontrada nesta máquina. Entre no ${OWN_AGENT_NAME}, o agente embutido no dev-3.0, ou instale uma CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode ou GitHub Copilot.`,
+	"dashboard.firstRun.noAgentSignedIn": `Há uma CLI de agente instalada, mas sem login. Execute-a uma vez em um terminal e faça login, ou entre no ${OWN_AGENT_NAME}, o agente embutido no dev-3.0.`,
 	// The first start: three steps instead of an empty dashboard.
 	"firstStart.title": "Dê uma tarefa à sua IA",
 	"firstStart.body": "Ela trabalha com os arquivos de uma pasta do seu computador. O resultado volta para cá.",
@@ -530,9 +532,9 @@ const dashboard = {
 	"memory.processCount_other": "({count} processos)",
 	"memory.dev3Section": "dev-3.0",
 	"usage.app": "O próprio app",
-	"usage.appWithEngine": "O app e o motor do dev3 Agent",
-	"usage.engine": "Motor do dev3 Agent",
-	"usage.engineHint": "Executa os chats do dev3 Agent dentro do app. O que os comandos deles usam aparece nas tarefas.",
+	"usage.appWithEngine": `O app e o motor do ${OWN_AGENT_NAME}`,
+	"usage.engine": `Motor do ${OWN_AGENT_NAME}`,
+	"usage.engineHint": `Executa os chats do ${OWN_AGENT_NAME} dentro do app. O que os comandos deles usam aparece nas tarefas.`,
 	"usage.moreTasks_one": "mais {count} tarefa",
 	"usage.moreTasks_other": "mais {count} tarefas",
 	"usage.unknown": "Iniciado pelo dev-3.0, tarefa desconhecida",

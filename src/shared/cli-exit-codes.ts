@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "./own-agent-name";
+
 export const CLI_EXIT_CODE_SUCCESS = 0;
 export const CLI_EXIT_CODE_COMMAND_FAILED = 1;
 export const CLI_EXIT_CODE_APP_NOT_RUNNING = 2;
@@ -389,7 +391,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_HARNESS_TASK_HIDDEN",
 		code: CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
 		description:
-			"The command named a task run by dev3 Agent while Settings → Advanced Experience → dev3 Agent (beta) is off, so **nothing** was sent, queued or changed: `dev3 message` (now or `--in`/`--at`), `--start-after`, `pr watch` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.",
+			`The command named a task run by ${OWN_AGENT_NAME} while Settings → Advanced Experience → ${OWN_AGENT_NAME} (beta) is off, so **nothing** was sent, queued or changed: \`dev3 message\` (now or \`--in\`/\`--at\`), \`--start-after\`, \`pr watch\` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.`,
 	},
 	{
 		constant: "CLI_EXIT_CODE_ARTIFACT_TOO_LARGE",
@@ -449,7 +451,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED",
 		code: CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED,
 		description:
-			"`dev3 subagent propose` was refused, so the user was shown **nothing**: the caller is not a dev3 Agent chat (a subagent, a terminal agent or a plain shell), the task runs someone else's code, a field is not valid, the name is taken, or too many proposals or subagents exist. The message says which. Distinct from exit 1 so an agent fixes the named field or stops, and never reads it as the user's refusal.",
+			`\`dev3 subagent propose\` was refused, so the user was shown **nothing**: the caller is not a ${OWN_AGENT_NAME} chat (a subagent, a terminal agent or a plain shell), the task runs someone else's code, a field is not valid, the name is taken, or too many proposals or subagents exist. The message says which. Distinct from exit 1 so an agent fixes the named field or stops, and never reads it as the user's refusal.`,
 	},
 	{
 		constant: "CLI_EXIT_CODE_GITHUB_NO_ACCESS",

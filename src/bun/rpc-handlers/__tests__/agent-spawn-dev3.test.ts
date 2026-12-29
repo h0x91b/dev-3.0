@@ -199,7 +199,7 @@ describe("a terminal agent joining a dev3 task", () => {
 
 	it("refuses a takeover, the native backend and a parked task before opening anything", async () => {
 		for (const extra of [{ handoff: true }, { asMain: true }, { closeSource: true, handoff: true }, { window: "Agents" }]) {
-			await expect(tmuxPtyHandlers.spawnAgentInTask({ ...JOIN, ...extra })).rejects.toThrow("dev3 Agent stays this task's primary agent");
+			await expect(tmuxPtyHandlers.spawnAgentInTask({ ...JOIN, ...extra })).rejects.toThrow("stays this task's primary agent");
 		}
 		stored = { ...DEV3_TASK, hibernated: true };
 		await expect(tmuxPtyHandlers.spawnAgentInTask(JOIN)).rejects.toThrow("wake it before adding an agent");

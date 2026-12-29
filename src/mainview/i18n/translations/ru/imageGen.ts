@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const imageGen = {
 	"imageGen.heading": "Генерация изображения",
 	"imageGen.editHeading": "Правка изображения",
@@ -16,7 +18,7 @@ const imageGen = {
 	"imageGen.replayed": "Показано повторно из такого же прежнего запроса. Второй раз ничего не отправлялось.",
 	"imageGen.mayCount": "Запрос всё равно мог израсходовать лимит или быть оплачен. Повторно dev3 его не отправляет.",
 	"imageGen.notSent": "Ничего не отправлено.",
-	"imageGen.failed.off": "Генерация изображений выключена. Включите её: Настройки → Агенты → dev3 Agent.",
+	"imageGen.failed.off": `Генерация изображений выключена. Включите её: Настройки → Агенты → ${OWN_AGENT_NAME}.`,
 	"imageGen.failed.account": "Выбранная для изображений подписка ChatGPT больше недоступна. Выберите другую в настройках: сам dev3 её не меняет.",
 	"imageGen.failed.invalid": "dev3 не смог использовать изображения или текст, которые указал агент.",
 	"imageGen.failed.limit": "Лимит изображений этой подписки исчерпан.",

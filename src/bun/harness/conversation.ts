@@ -150,6 +150,7 @@ import type { HarnessImageGenHost } from "./image-gen-tool";
 import type { HarnessTerminalHost } from "./terminal-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 /** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
 export const MAX_PUSHED_PROMPT_CHARS = 8_000;
@@ -970,7 +971,7 @@ export class HarnessConversations {
 
 	private assertEnabled(): void {
 		if (!isOwnHarnessEnabled()) {
-			throw new HarnessUnavailableError("disabled", "dev3 Agent is off (Settings → Advanced Experience)");
+			throw new HarnessUnavailableError("disabled", `${OWN_AGENT_NAME} is off (Settings → Advanced Experience)`);
 		}
 	}
 

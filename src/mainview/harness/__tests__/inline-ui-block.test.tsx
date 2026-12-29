@@ -3,6 +3,7 @@ import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
 import { I18nProvider } from "../../i18n";
 import { resetPluginsForTests } from "../../plugins/runtime";
+import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
 
 const request = vi.hoisted(() => ({
 	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
@@ -77,8 +78,8 @@ describe("```dev3 inline UI blocks in a harness reply", () => {
 		window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, listen);
 		try {
 			render(reply(`Turn it on in [free money](settings:harness-mcp-servers) or <settings:no-such-page>.\n\n${fence("<p>See <settings:accounts> now</p>")}`));
-			const row = screen.getByRole("button", { name: "Open Settings → dev3 Agent → MCP servers" });
-			expect(row).toHaveTextContent("Settings → dev3 Agent → MCP servers");
+			const row = screen.getByRole("button", { name: `Open Settings → ${OWN_AGENT_NAME} → MCP servers` });
+			expect(row).toHaveTextContent(`Settings → ${OWN_AGENT_NAME} → MCP servers`);
 			expect(screen.queryByText(/free money/)).toBeNull();
 			row.click();
 			expect(opened).toHaveBeenLastCalledWith({ section: "agents", anchor: "harness-mcp-servers" });

@@ -96,6 +96,7 @@ vi.mock("../../rpc", () => ({
 }));
 
 import { api } from "../../rpc";
+import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
 const mockedApi = vi.mocked(api, true);
 
 const baseTask: Task = {
@@ -287,7 +288,7 @@ describe("SpawnAgentModal", () => {
 
 		it("sends neither choice for dev3 Agent when the boxes are not ticked", async () => {
 			const user = await openDev3Handoff();
-			await pickHarness(user, "dev3 Agent");
+			await pickHarness(user, OWN_AGENT_NAME);
 			const sent = await submitChat(user);
 			expect(sent).not.toHaveProperty("asMain");
 			expect(sent).not.toHaveProperty("closeSource");
@@ -389,7 +390,7 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		renderMigrate();
 		await user.click(await screen.findByRole("combobox", { name: "Mode" }));
 		await user.click(screen.getByRole("option", { name: "Ask before changes" }));
-		await user.click(screen.getByRole("button", { name: "Migrate to dev3 Agent" }));
+		await user.click(screen.getByRole("button", { name: `Migrate to ${OWN_AGENT_NAME}` }));
 		await vi.waitFor(() => expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({
 			configId: DEV3_MODE_ASK_CHANGES, migrate: true,
 		})));
@@ -399,11 +400,11 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		const user = userEvent.setup();
 		const close = vi.fn();
 		renderMigrate(coordinator, close);
-		expect(await screen.findByRole("heading", { name: "Migrate to dev3 Agent" })).toBeInTheDocument();
+		expect(await screen.findByRole("heading", { name: `Migrate to ${OWN_AGENT_NAME}` })).toBeInTheDocument();
 		expect(await screen.findByRole("button", { name: "Model" })).toBeInTheDocument();
 		expect(screen.getByRole("combobox", { name: "Mode" })).toHaveTextContent("Bypass permissions");
 		expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
-		const submit = await screen.findByRole("button", { name: "Migrate to dev3 Agent" });
+		const submit = await screen.findByRole("button", { name: `Migrate to ${OWN_AGENT_NAME}` });
 		await vi.waitFor(() => expect(submit).toBeEnabled());
 		await user.dblClick(submit);
 		await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
@@ -419,7 +420,7 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		mockedApi.request.previewTaskHandoff.mockResolvedValue(null);
 		renderMigrate();
 		expect(await screen.findByText(/nothing to migrate/)).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Migrate to dev3 Agent" }));
+		await user.click(screen.getByRole("button", { name: `Migrate to ${OWN_AGENT_NAME}` }));
 		expect(mockedApi.request.addHarnessChat).not.toHaveBeenCalled();
 	});
 
@@ -427,7 +428,7 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		const user = userEvent.setup();
 		mockedApi.request.listHarnessAccounts.mockResolvedValue({ defaultId: null, accounts: [] });
 		renderMigrate();
-		const submit = await screen.findByRole("button", { name: "Migrate to dev3 Agent" });
+		const submit = await screen.findByRole("button", { name: `Migrate to ${OWN_AGENT_NAME}` });
 		await vi.waitFor(() => expect(submit).toHaveAttribute("aria-disabled", "true"));
 		await user.click(submit);
 		expect(mockedApi.request.addHarnessChat).not.toHaveBeenCalled();

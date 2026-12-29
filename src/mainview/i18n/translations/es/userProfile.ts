@@ -1,10 +1,12 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const userProfile = {
 	"contextPanel.part.profile": "Tu perfil",
 	"settings.categoryProfile": "Perfil",
 	"settings.categoryProfileDesc": "Lo que los agentes saben de ti, para explicar al nivel adecuado.",
 	"userProfile.use": "Los agentes usan mi perfil",
 	"userProfile.useDesc": "Los agentes anotan cuánto sabes de cada tema, sobre todo por las preguntas que haces, y todos explican en consecuencia. El perfil se guarda en este equipo y los agentes lo envían a los proveedores de sus modelos como parte de sus instrucciones. Al desactivarlo, los registros se conservan.",
-	"userProfile.answerLabels": "Mostrar temas y niveles bajo las respuestas de dev3 Agent",
+	"userProfile.answerLabels": `Mostrar temas y niveles bajo las respuestas de ${OWN_AGENT_NAME}`,
 	"userProfile.answerLabelsDesc": "Bajo las respuestas extensas en las que el agente nombra temas de tu perfil. Ahí mismo puedes cambiar el nivel.",
 	"userProfile.answer.title": "Tu nivel en los temas de esta respuesta",
 	"userProfile.answer.change": "Cambiar nivel",
@@ -43,7 +45,7 @@ const userProfile = {
 	"userProfile.guess.removeOf": "Quitar {name} de tu perfil",
 	"userProfile.guess.removed": "{name} ya no está en tu perfil y los agentes no lo volverán a añadir.",
 	"userProfile.topics": "Temas",
-	"userProfile.topicsDesc": "Mientras haya menos de cinco, los agentes te valoran con casi cualquier mensaje. Cada cambio se ve bajo la respuesta en un chat de dev3 Agent o en una notificación. Un nivel que defines tú se mantiene hasta que lo cambies.",
+	"userProfile.topicsDesc": `Mientras haya menos de cinco, los agentes te valoran con casi cualquier mensaje. Cada cambio se ve bajo la respuesta en un chat de ${OWN_AGENT_NAME} o en una notificación. Un nivel que defines tú se mantiene hasta que lo cambies.`,
 	"userProfile.empty": "Aún no hay nada. Los agentes añaden temas mientras hablas con ellos, o añade uno tú.",
 	"userProfile.topicName": "Nombre del tema",
 	"userProfile.topicPlaceholder": "Por ejemplo, bases de datos",

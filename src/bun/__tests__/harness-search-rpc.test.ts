@@ -24,6 +24,6 @@ afterEach(() => {
 describe("searchHarnessHistory", () => {
 	it("refuses while dev3 Agent is off", async () => {
 		setOwnHarnessEnabled(false);
-		await expect(search({})).rejects.toThrow(/dev3 Agent is off/);
+		await expect(search({})).rejects.toThrow(/is off/);
 	});
 });

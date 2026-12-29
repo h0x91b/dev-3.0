@@ -12,21 +12,16 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import enTips from "../src/mainview/i18n/translations/en/tips";
 
 const ROOT = join(import.meta.dir, "..");
 const TIPS_TS = join(ROOT, "src/mainview/tips/builtins.ts");
-const EN_TIPS = join(ROOT, "src/mainview/i18n/translations/en/tips.ts");
 const INDEX = join(ROOT, "docs/index.html");
 
 const escapeHtml = (s: string) =>
 	s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// Build key -> English text map.
-const enSrc = readFileSync(EN_TIPS, "utf8");
-const strings = new Map<string, string>();
-for (const m of enSrc.matchAll(/"(tip\.[^"]+)":\s*"((?:[^"\\]|\\.)*)"/g)) {
-	strings.set(m[1], JSON.parse(`"${m[2]}"`));
-}
+const strings = new Map<string, string>(Object.entries(enTips));
 
 // Extract tips (titleKey, bodyKey, score) in registry order.
 const tipsSrc = readFileSync(TIPS_TS, "utf8");

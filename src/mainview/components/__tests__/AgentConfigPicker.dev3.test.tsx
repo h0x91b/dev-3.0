@@ -35,6 +35,7 @@ import { _resetHarnessModels } from "../../harness/model-lists";
 import { I18nProvider } from "../../i18n";
 import { DEV3_AGENT } from "../../../shared/dev3-agent";
 import type { CodingAgent, FavoriteAgentConfig } from "../../../shared/types";
+import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
 
 const claude: CodingAgent = { id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [{ id: "c-default", name: "Default" }], defaultConfigId: "c-default" };
 const gemini: CodingAgent = { id: "builtin-gemini", name: "Gemini", baseCommand: "gemini", configurations: [{ id: "g-default", name: "Default" }], defaultConfigId: "g-default" };
@@ -236,7 +237,7 @@ describe("AgentConfigPicker — dev3", () => {
 				);
 				expect(await screen.findByLabelText("Effort")).toHaveTextContent("Low");
 				await user.click(screen.getByRole("button", { name: "Favorites" }));
-				await user.click(await screen.findByRole("menuitemradio", { name: "dev3 Agent · claude-opus-5-5 · Ask before changing tools · Medium" }));
+				await user.click(await screen.findByRole("menuitemradio", { name: `${OWN_AGENT_NAME} · claude-opus-5-5 · Ask before changing tools · Medium` }));
 				expect(toastInfo).toHaveBeenCalledWith(expect.stringContaining("claude-opus-5-5"));
 				// Give any fallback a chance to fire: nothing may move.
 				await act(async () => {
@@ -255,7 +256,7 @@ describe("AgentConfigPicker — dev3", () => {
 			const favorite: FavoriteAgentConfig = { agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai/gpt-6.3-astra", uses: 1, lastUsedAt: 1, harnessThinkingLevel: "high" };
 			const starts: Array<[string, AgentConfigSelection]> = [
 				["Claude", { agentId: claude.id, configId: "c-default" }],
-				["dev3 Agent", { agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }],
+				[OWN_AGENT_NAME, { agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }],
 			];
 			const settle = () => act(async () => {
 				await new Promise((resolve) => setTimeout(resolve, 20));

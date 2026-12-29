@@ -14,6 +14,7 @@ import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { redactSecrets } from "./mcp-servers";
 import type { PiModule } from "./turn";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 type McpExtensionOptions = NonNullable<Parameters<PiModule["createMcpExtension"]>[0]>;
 type McpTransportFactory = NonNullable<McpExtensionOptions["createTransport"]>;
@@ -60,7 +61,7 @@ export function describeMcpError(error: unknown, launch: HarnessMcpLaunch, stder
 	} else if (typeof e.status === "number") {
 		const status = e.status;
 		if (status === 401 || status === 403) {
-			text = `The server refused the credentials (HTTP ${status}). Add or update a token header, for example Authorization: Bearer \${TOKEN_NAME}. Browser sign-in is not supported in dev3 Agent chats yet.`;
+			text = `The server refused the credentials (HTTP ${status}). Add or update a token header, for example Authorization: Bearer \${TOKEN_NAME}. Browser sign-in is not supported in ${OWN_AGENT_NAME} chats yet.`;
 		} else if (status === 404) {
 			text = "Nothing answers MCP at this URL (HTTP 404). Check the path; many servers use /mcp.";
 		} else if (status === 405 || status === 406 || status === 415) {

@@ -5,6 +5,7 @@ import { createLogger } from "../logger";
 import { logStall } from "../loop-monitor";
 import type { HarnessWorkerNote, HarnessWorkerStall } from "./account-worker";
 import type { HarnessSessionCost } from "./protocol";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 const log = createLogger("harness-worker");
 
@@ -35,20 +36,20 @@ export function machineLoad(since: { busy: number; all: number } | undefined, no
 }
 
 const SAYS: Record<HarnessWorkerNote["kind"], string> = {
-	silent: "A dev3 Agent worker is not responding",
-	answers: "A dev3 Agent worker responds again",
-	killed: "Ended a dev3 Agent worker that stopped responding",
-	crashed: "A dev3 Agent worker crashed",
-	"chat-stopped": "Stopped a chat of a dev3 Agent worker that is not responding",
-	"commands-ended": "Ended the commands of stopped dev3 Agent chats",
+	silent: `A ${OWN_AGENT_NAME} worker is not responding`,
+	answers: `A ${OWN_AGENT_NAME} worker responds again`,
+	killed: `Ended a ${OWN_AGENT_NAME} worker that stopped responding`,
+	crashed: `A ${OWN_AGENT_NAME} worker crashed`,
+	"chat-stopped": `Stopped a chat of a ${OWN_AGENT_NAME} worker that is not responding`,
+	"commands-ended": `Ended the commands of stopped ${OWN_AGENT_NAME} chats`,
 };
 
 /** `workers`: how many live now, this one included. More than one shows that chats run in a pool. */
 export const logWorkerStarted = (accountId: string, workers: number, maximum: number): void =>
-	log.info("Started a dev3 Agent worker", { account: anonymousAccount(accountId), workers, maximum });
+	log.info(`Started a ${OWN_AGENT_NAME} worker`, { account: anonymousAccount(accountId), workers, maximum });
 
 export const logSessionOpened = ({ taskId, runId }: { taskId: string; runId: string }, { bytes, ...cost }: HarnessSessionCost): void =>
-	log.info("Opened a dev3 Agent session", { taskId: taskId.slice(0, 8), runId: runId.slice(0, 8), sessionMb: Math.round(bytes / 100_000) / 10, ...cost });
+	log.info(`Opened a ${OWN_AGENT_NAME} session`, { taskId: taskId.slice(0, 8), runId: runId.slice(0, 8), sessionMb: Math.round(bytes / 100_000) / 10, ...cost });
 
 /** Beside the app's own stall lines, under this tag: which chats waited, and for what. */
 export const logWorkerStall = ({ accountId, report, from, to, loadingCode, chats }: HarnessWorkerStall): void =>
