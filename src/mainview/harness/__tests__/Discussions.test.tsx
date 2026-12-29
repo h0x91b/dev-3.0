@@ -9,6 +9,8 @@ import type { Project, Task } from "../../../shared/types";
 import HarnessConversationView from "../../components/HarnessConversationView";
 import { ConfirmHost } from "../../confirm";
 import { I18nProvider } from "../../i18n";
+import { getAppRoot } from "../../plugins/root";
+import { resetPluginsForTests } from "../../plugins/runtime";
 import { TopicsPanel } from "../../task-panels/topics-panel";
 import { resetDecisionCounts, topicCount, unreadAnswerTopics } from "../decision-count";
 import { _resetDiscussionStore, keepReplyDraft } from "../discussion-store";
@@ -295,6 +297,38 @@ describe("a discussion's card", () => {
 		});
 		await show({ discussions: [thread()] });
 		await waitFor(() => expect(request.readHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", to: at, merges: 0 }));
+	});
+
+	it("lets an extension's block answer its own chat once and load the chat's files, and not once that sleeps", async () => {
+		resetPluginsForTests();
+		request.sendHarnessButtonReply.mockReset().mockResolvedValue({ sent: true });
+		request.readHarnessImage.mockReset().mockResolvedValue({ dataUrl: null });
+		await act(async () => {
+			getAppRoot().plugin({
+				name: "test-pick",
+				inject: ["harnessMarkdownBlocks"],
+				apply: (ctx: Context) => {
+					ctx.harnessMarkdownBlocks.register({
+						id: "x:pick",
+						languages: ["pick"],
+						render: (block) => <button type="button" disabled={!block.canReply} onClick={() => void Promise.all([block.reply("this one"), block.mediaUrl("shots/door.png")])}>Pick</button>,
+					});
+				},
+			});
+			await new Promise((done) => setTimeout(done));
+		});
+		const discussions = [thread({ messages: [{ id: "m1", at, from: "agent", text: "```pick\na\n```" }] })];
+		const awake = await show({ discussions });
+		const press = new MouseEvent("click", { bubbles: true, cancelable: true });
+		Object.defineProperty(press, "isTrusted", { value: true });
+		const button = await within(screen.getByTestId("harness-discussion")).findByText("Pick");
+		await act(async () => void button.dispatchEvent(press));
+		expect(request.sendHarnessButtonReply.mock.calls.map(([params]) => params)).toEqual([expect.objectContaining({ projectId: "p1", taskId: "t1", itemId: "x:pick", text: "this one" })]);
+		expect(request.readHarnessImage).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", src: "shots/door.png" });
+		awake.unmount();
+		await show({ discussions }, { hibernated: true });
+		expect(await within(screen.getByTestId("harness-discussion")).findByText("Pick")).toBeDisabled();
+		resetPluginsForTests();
 	});
 
 	it("has its field at once, keeps the words after a failure and stays in the field after a send", async () => {
