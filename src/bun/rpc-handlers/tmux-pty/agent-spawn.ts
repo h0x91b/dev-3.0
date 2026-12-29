@@ -24,7 +24,7 @@ import { type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery"
 import { handoffPrompt, prepareTaskHandoff, previewTaskHandoff } from "../../conversation-handoff";
 import type { HandoffSourceOption, SpawnAgentResult, TaskHandoffOptions } from "../../../shared/conversation-handoff-model";
 import { mainPaneEntry, withMainPane, withSoleAgentAsMain } from "../../../shared/main-pane-entry";
-import type { AgentFamily, PaneSessionEntry, Task } from "../../../shared/types";
+import type { AgentFamily, Project, Task } from "../../../shared/types";
 import { canBeMainAgent, liveTmuxPaneIds } from "../../main-agent";
 import { clearedPromotions } from "../../../shared/harness-chats";
 import { agentLabelFrom } from "../../extra-agent-exit";
@@ -45,9 +45,14 @@ import { isDev3Variant } from "../../../shared/dev3-agent";
 import { dev3TerminalAlive, openAgentTerminalSession, withDev3TerminalLock } from "./dev3-terminal";
 import { markTerminalAttached } from "./task-state";
 
-/** The ended terminal's agents keep their conversations for Resume, never their pane ids: a new tmux server hands those out again. */
-function parkedPanes(panes: readonly PaneSessionEntry[]): PaneSessionEntry[] {
-	return panes.filter((pane) => !pane.hunter && !pane.columnAgent).map((pane) => ({ ...pane, paneId: null, parked: true }));
+/** The ended terminal's agents keep their conversations for Resume, never their pane ids: a new terminal hands those out again. */
+async function parkEndedPanes(project: Project, taskId: string): Promise<void> {
+	await data.updateTaskWith(project, taskId, (current) => ({
+		updates: current.sessionState?.panes.length
+			? { sessionState: { panes: current.sessionState.panes.filter((pane) => !pane.hunter && !pane.columnAgent).map((pane) => ({ ...pane, paneId: null, parked: true })) } }
+			: {},
+		result: null,
+	}));
 }
 
 type SpawnAgentParams = Parameters<typeof spawnAgentInTaskOnce>[0];
@@ -261,7 +266,8 @@ async function spawnAgentInTaskOnce(params: {
 	// Not an auxiliary purpose: "+ Agent" panes coexist by design, a purpose owns one pane.
 	let handle: AuxPaneHandle | undefined;
 	// The terminal a chat took over from may have ended since; a terminal agent that leads has its own recovery screen instead.
-	const opensTerminal = terminalIsSecondary(task) && taskTerminalBackendIdentity(task) === "tmux" && !(await dev3TerminalAlive(task));
+	const native = taskTerminalBackendIdentity(task) === "native";
+	const opensTerminal = terminalIsSecondary(task) && !(native && params.window) && !(await dev3TerminalAlive(task));
 	try {
 		if (openCodeLaunch) {
 			const prepared = await prepareOpenCodeLaunch({ taskId: task.id, baseCommand: resolvedBaseCmd, cwd: task.worktreePath, env: openCodeServerEnv(project, task, task.worktreePath, env), spec: openCodeLaunch });
@@ -279,7 +285,9 @@ async function spawnAgentInTaskOnce(params: {
 			await pty.refreshStalePaneHooks(socket, session);
 		}
 		if (opensTerminal) {
-			handle = await openAgentTerminalSession(project, task, task.worktreePath, `bash "${scriptPath}"`);
+			// Before the agent starts: its first hook would otherwise rewrite the ended agent's conversation id.
+			if (!dev3) await parkEndedPanes(project, task.id);
+			handle = await openAgentTerminalSession(project, task, task.worktreePath, { tmux: `bash "${scriptPath}"`, native: generatedScriptLaunch(scriptPath) });
 			if (params.window) await nameCreatedWindow(handle.paneId, params.window, socket);
 		} else if (params.window) {
 			handle = await openTaskPaneInNamedWindow({
@@ -294,7 +302,6 @@ async function spawnAgentInTaskOnce(params: {
 				windowName: params.window,
 			});
 		} else {
-			const native = taskTerminalBackendIdentity(task) === "native";
 			// The handoff and trust steps above are slow: panes may have been registered since `task` was read.
 			// A main agent that left takes its entry with it: a lone survivor anchors as main, several extras have none.
 			const stored = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
@@ -362,7 +369,9 @@ async function spawnAgentInTaskOnce(params: {
 		...(projectLogin ? { projectLogin: true } : {}),
 		...(params.window ? { window: params.window } : {}),
 	};
-	if (handle.backend === "native") {
+	// The first pane of a native terminal is the task's recorded first agent, so there the agent is stored like a launched one.
+	const nativeFirst = opensTerminal && handle.backend === "native";
+	if (handle.backend === "native" && (!nativeFirst || openCodeSessionId)) {
 		const { sessionId, paneId: _paneId, bedrockProfile: _bedrockProfile, projectLogin: _projectLogin, ...attribution } = paneEntry;
 		await writeNativeAgentAttribution(scriptPath, openCodeSessionId ? { ...attribution, sessionId } : attribution, { required: !!openCodeSessionId });
 	}
@@ -371,14 +380,14 @@ async function spawnAgentInTaskOnce(params: {
 		// A lone agent left behind by a closed main pane is the task's own: flag it before a second one joins.
 		const storedPanes = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
 		// A dev3 task keeps no parked agents (nothing resumes them) and never hands its role to one.
-		const existingPanes = dev3 ? storedPanes.filter((pane) => !pane.parked) : opensTerminal ? parkedPanes(storedPanes) : withSoleAgentAsMain(storedPanes);
+		const existingPanes = dev3 ? storedPanes.filter((pane) => !pane.parked) : opensTerminal ? storedPanes : withSoleAgentAsMain(storedPanes);
 		const appended = [...existingPanes, paneEntry];
 		const promoted = asMain && newPaneId && handle.backend === "tmux" ? withMainPane(appended, newPaneId) : null;
 		tookMain = !!promoted;
 		const updates = {
 			// The task-level agent is the one Start Fresh relaunches; a dev3 task's stays dev3.
 			...(dev3 ? {} : { agentId: launchedAgentId, configId: launchedConfigId }),
-			...(handle.backend === "tmux" ? { sessionState: { panes: promoted ?? appended } } : {}),
+			...(handle.backend === "tmux" ? { sessionState: { panes: promoted ?? appended } } : nativeFirst ? { sessionState: { panes: [{ ...paneEntry, main: true, paneId: null }, ...existingPanes.map((pane) => ({ ...pane, main: false }))] } } : {}),
 		};
 		// A new main agent also outranks a chat still waiting on its summary to take the role.
 		const updated = !promoted
