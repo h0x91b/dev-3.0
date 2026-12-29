@@ -87,7 +87,7 @@ function userSegments(part: HarnessUserPart, pastes: readonly string[]): SearchS
 	if (part.kind === "question") return part.event === "answered" ? textSegments(userTextWithoutMarks(part.answer ?? ""), "you") : [];
 	// It shows beside the reply it is about, not where it was stored.
 	if (part.kind === "discussion" || part.kind === "subagent-restart" || part.kind === "subagent-waits" || part.kind === "commands-running") return [];
-	if (part.kind === "command") return [part.command, part.output].flatMap((text) => textSegments(text, "traffic", part.handle));
+	if (part.kind === "command") return [part.title ?? "", part.command, part.output].flatMap((text) => textSegments(text, "traffic", part.handle));
 	if (part.kind === "subagent") return textSegments(part.answer, "traffic", part.subagent.label);
 	if (part.kind === "agent-message") {
 		const from = part.from.kind === "task" ? part.from.ref : part.from.label;

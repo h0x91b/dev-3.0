@@ -1,4 +1,5 @@
 /** What an approval's card shows of the calls that wait: each in full, or none of the batch may run. */
+import { commandTitle } from "../../shared/background-command";
 import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalCall, HarnessParkedCall } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { argsHash, visibleSummary } from "./approvals";
@@ -25,8 +26,18 @@ export function sameBatch(parked: { parkedAt: string; calls: readonly HarnessPar
 	);
 }
 
-/** A bash command as is (it is what runs), any other call's arguments as JSON, made visible; null past the limit. */
-export function approvalDetail(call: StoredToolCall): string | null {
+/**
+ * What a call would run and, apart from it, the title a background command's agent gave it. A bash command as is (it is
+ * what runs), any other call's arguments as JSON, made visible; null past the limit. A title that is not shown whole
+ * stays among the arguments.
+ */
+export function approvalWords(call: StoredToolCall): { detail: string | null; title?: string } {
+	const { title: said, ...rest } = (call.arguments ?? {}) as Record<string, unknown>;
+	const title = call.name === "bash" && (rest.background === true || rest.service === true) ? commandTitle(said) : undefined;
+	return title !== undefined && title === said ? { detail: detailOf({ ...call, arguments: rest }), title } : { detail: detailOf(call) };
+}
+
+function detailOf(call: StoredToolCall): string | null {
 	const args = call.arguments as Record<string, unknown> | null;
 	const onlyCommand = call.name === "bash" && typeof args?.command === "string" && Object.keys(args).length === 1;
 	const text = visibleApprovalText(onlyCommand ? (args.command as string) : JSON.stringify(call.arguments ?? {}, null, 2));
@@ -38,7 +49,7 @@ export function liveApproval(message: Extract<HarnessConfirmMessage, { type: "co
 	const calls: HarnessApprovalCall[] = message.calls.map(({ arguments: args, ...call }) => ({
 		...call,
 		summary: visibleSummary(call.summary),
-		detail: argsHash(args) === call.argsHash ? approvalDetail({ id: call.toolCallId, name: call.name, arguments: args }) : null,
+		...(argsHash(args) === call.argsHash ? approvalWords({ id: call.toolCallId, name: call.name, arguments: args }) : { detail: null }),
 	}));
 	return {
 		confirmId: message.confirmId,

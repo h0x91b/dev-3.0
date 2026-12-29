@@ -84,7 +84,7 @@ import { levelNote } from "./level-notes";
 import { appendLedger, conversationGeneration, currentConversation, extensionFaults, untoldExtensionFaults, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, openRetryWait, runMcpProblems, runTopics, sameEvent, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
-import { answers, approvalDetail, type LiveApproval, liveApproval, sameBatch } from "./approval-view";
+import { answers, approvalWords, type LiveApproval, liveApproval, sameBatch } from "./approval-view";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
 import { type LiveQuestion, type SubagentChat, type SubagentCommands, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "./subagent-desk";
 import { namedSubagent } from "./subagent-kind-launch";
@@ -4091,7 +4091,7 @@ export class HarnessConversations {
 		const stored = first ? await readStoredToolCalls(this.dir(project, task.id), harnessSessionId(task.id, ledger), first).catch(() => null) : null;
 		const calls: HarnessApprovalCall[] = parked.calls.map((call) => {
 			const found = stored?.find((each) => each.id === call.toolCallId && each.name === call.name && argsHash(each.arguments) === call.argsHash);
-			return { ...call, summary: visibleSummary(call.summary), detail: found ? approvalDetail(found) : null };
+			return { ...call, summary: visibleSummary(call.summary), ...(found ? approvalWords(found) : { detail: null }) };
 		});
 		return { calls, parkedAt: parked.parkedAt, expired: await this.approvalExpiry(parked, task), reviewable: calls.length > 0 && calls.every((call) => call.detail !== null) };
 	}

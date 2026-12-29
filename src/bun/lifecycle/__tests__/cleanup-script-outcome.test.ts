@@ -63,7 +63,8 @@ import { addNote } from "../../board-operations/task-notes";
 import { runHeadlessScript } from "../headless-script-run";
 import { tmux } from "../../tmux";
 import { runCleanupScript } from "../executor";
-import { CLEANUP_LOG_READ_BYTES, CLEANUP_LOG_TOO_LONG, CLEANUP_SCRIPT_HARD_TIMEOUT_MS, buildCleanupWrapper, cleanupScriptFiles, readCleanupExitCode, readCleanupLogTail, redactSecrets } from "../cleanup-script-run";
+import { CLEANUP_LOG_READ_BYTES, CLEANUP_LOG_TOO_LONG, CLEANUP_SCRIPT_HARD_TIMEOUT_MS, buildCleanupWrapper, cleanupScriptFiles, readCleanupExitCode, readCleanupLogTail } from "../cleanup-script-run";
+import { redactSecrets } from "../../../shared/redact-secrets";
 import { launchDialect } from "../../../shared/platform-launch";
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";

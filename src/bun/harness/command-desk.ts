@@ -9,13 +9,14 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { commandName } from "../../shared/background-command";
 import type { HarnessActiveCommand, HarnessRunningCommand } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { createLogger } from "../logger";
 import { COMMAND_UPDATE_WAIT_MS, type Lease } from "../restart-gate";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandEnd, loggedOutput, NO_OUTPUT } from "./command-process";
-import { COMMAND_REMINDER_MS, COMMAND_SILENCE_MS, COMMAND_TEXT_CHARS, COMMAND_WAIT_MS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, shortCommand, spokenDuration } from "./command-state";
+import { COMMAND_REMINDER_MS, COMMAND_SILENCE_MS, COMMAND_TEXT_CHARS, COMMAND_WAIT_MS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, spokenDuration } from "./command-state";
 import { type CommandRunner, commandThread } from "./command-thread";
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
@@ -82,6 +83,7 @@ interface LiveCommand {
 	toolCallId: string;
 	handle: string;
 	command: string;
+	title?: string;
 	log: string;
 	startedAt: string;
 	lease: Lease | null;
@@ -159,7 +161,7 @@ export class CommandDesk {
 		return new Date(this.deps.now()).toISOString();
 	}
 
-	private fresh(chat: CommandChat, runId: string, id: string, call: { toolCallId: string; command: string; timeoutMs?: number; service?: true }): { command: LiveCommand; recorded: () => void } {
+	private fresh(chat: CommandChat, runId: string, id: string, call: { toolCallId: string; command: string; title?: string; timeoutMs?: number; service?: true }): { command: LiveCommand; recorded: () => void } {
 		const handle = `cmd-${id.slice(0, 8)}`;
 		const done = Promise.withResolvers<void>();
 		const recorded = Promise.withResolvers<void>();
@@ -168,6 +170,7 @@ export class CommandDesk {
 			command: {
 				chat, id, runId, toolCallId: call.toolCallId, handle, log: join(logFolder(), `${handle}.log`), startedAt: this.at(), known: false, lease: null,
 				command: call.command.length > COMMAND_TEXT_CHARS ? `${call.command.slice(0, COMMAND_TEXT_CHARS)}…` : call.command,
+				...(call.title ? { title: call.title } : {}),
 				...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}), ...(call.service ? { service: true } : {}),
 				recorded: recorded.promise, done: done.promise, settle: done.resolve,
 			},
@@ -175,8 +178,8 @@ export class CommandDesk {
 	}
 
 	private record(live: LiveCommand): void {
-		const { chat, startedAt: at, id, runId, toolCallId, handle, command, log, service, timeoutMs } = live;
-		appendLedger(chat.dir, { type: "command-started", at, id, runId, toolCallId, handle, command, log, pid: process.pid, instance: DEV3_INSTANCE, ...(service ? { service } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
+		const { chat, startedAt: at, id, runId, toolCallId, handle, command, title, log, service, timeoutMs } = live;
+		appendLedger(chat.dir, { type: "command-started", at, id, runId, toolCallId, handle, command, ...(title ? { title } : {}), log, pid: process.pid, instance: DEV3_INSTANCE, ...(service ? { service } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
 		this.watchPatience(live);
 		this.planReminder(chat);
 	}
@@ -217,7 +220,7 @@ export class CommandDesk {
 		}));
 		const live = new Set(this.reminded(chat.key));
 		const commands = looks.flatMap(({ command, pulse }) => (pulse === null || !live.has(command) ? [] : [{
-			commandId: command.id, handle: command.handle, command: command.command, elapsedMs: Math.max(0, this.deps.now() - Date.parse(command.startedAt)), ...(pulse ? pulse : {}),
+			commandId: command.id, handle: command.handle, command: command.command, ...(command.title ? { title: command.title } : {}), elapsedMs: Math.max(0, this.deps.now() - Date.parse(command.startedAt)), ...(pulse ? pulse : {}),
 		}]));
 		if (!commands.length || this.reminders.get(chat.key) !== plan) return;
 		plan.due = { notice: randomUUID(), commands };
@@ -286,7 +289,7 @@ export class CommandDesk {
 		const { holdMs = BACKGROUND_HOLD_MS, serviceHoldMs = SERVICE_HOLD_MS } = this.deps;
 		if (call.background) {
 			const taken = [...this.of(chat.key), ...[...this.foreground.values()].filter((each) => each.chat.key === chat.key && each.call?.holdMs !== undefined)];
-			if (taken.length >= (this.deps.running ?? MAX_RUNNING_COMMANDS)) return { ok: false, error: `not started: ${taken.length} background commands already run in this chat (${taken.map((each) => `${each.handle} ${shortCommand(each.command)}`).join("; ")}). Stop one you no longer need first` };
+			if (taken.length >= (this.deps.running ?? MAX_RUNNING_COMMANDS)) return { ok: false, error: `not started: ${taken.length} background commands already run in this chat (${taken.map((each) => `${each.handle} ${commandName(each)}`).join("; ")}). Stop one you no longer need first` };
 		}
 		command.call = { answer: answer.resolve, since: performance.now(), stays, recorded, ...(call.background ? { holdMs: call.service ? serviceHoldMs : holdMs } : {}) };
 		this.foreground.set(id, command);
@@ -480,8 +483,8 @@ export class CommandDesk {
 		return { ok: true, text: `${this.line(command)}\nIts end comes by itself: do not poll for it.\n\n${outputBlock(output.text, output.bytes, command.log)}` };
 	}
 
-	private line({ handle, command, startedAt, stop, service }: LiveCommand): string {
-		return `${handle} is ${stop ? "stopping" : "running"}, ${spokenDuration(this.deps.now() - Date.parse(startedAt))} so far${service ? ", a service" : ""}: ${shortCommand(command)}`;
+	private line({ handle, command, title, startedAt, stop, service }: LiveCommand): string {
+		return `${handle} is ${stop ? "stopping" : "running"}, ${spokenDuration(this.deps.now() - Date.parse(startedAt))} so far${service ? ", a service" : ""}: ${commandName({ title, command })}`;
 	}
 
 	/** One that has ended, as its message would say it: the agent reads it here, so no message follows. */
@@ -567,8 +570,8 @@ export class CommandDesk {
 	active(key: string, dir: string, records = readLedger(dir)): HarnessActiveCommand[] {
 		const own = this.of(key);
 		const ids = new Set(own.map((each) => each.id));
-		const shown = ({ id, handle, toolCallId, command, startedAt }: LiveCommand | CommandRecord, state: HarnessActiveCommand["state"]): HarnessActiveCommand => ({
-			commandId: id, handle, toolCallId, command: visibleApprovalText(command), state, elapsedMs: Math.max(0, this.deps.now() - Date.parse(startedAt)),
+		const shown = ({ id, handle, toolCallId, command, title, startedAt }: LiveCommand | CommandRecord, state: HarnessActiveCommand["state"]): HarnessActiveCommand => ({
+			commandId: id, handle, toolCallId, command: visibleApprovalText(command), ...(title ? { title } : {}), state, elapsedMs: Math.max(0, this.deps.now() - Date.parse(startedAt)),
 		});
 		const elsewhere = commandState(records).commands.filter((each) => !ids.has(each.id) && each.pid !== process.pid && commandAlive(each));
 		return [...own.map((each) => shown(each, each.stop ? "stopping" : "running")), ...elsewhere.map((each) => ({ ...shown(each, "running"), elsewhere: true as const }))];
