@@ -122,6 +122,7 @@ import * as pty from "../pty-server";
 import { beginSetupRestore, cancelSetupRestore } from "../rpc-handlers/tmux-pty/setup-restore-gate";
 import { tmux } from "../tmux";
 import { stopOpenCodeServer } from "../opencode-server";
+import { launchTaskPty } from "../rpc-handlers/tmux-pty/task-launch";
 import { findTaskAcrossProjects } from "../rpc-handlers/tmux-pty/task-state";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
@@ -216,7 +217,9 @@ it("Resume starts no extra without a conversation id, so two panes never open on
 	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
 	// A transcript folder exists, so a pane with no id of its own is told to start on a new conversation.
 	vi.mocked(resolveResumableSessionIds).mockImplementation(((_wt: string, asked: Array<{ sessionId: string | null }>) =>
-		asked.map((p) => ({ sessionId: p.sessionId, substituted: false, startFresh: !p.sessionId, verified: true }))) as never);
+		asked.map((p, i) => ({ sessionId: p.sessionId, substituted: false, startFresh: !p.sessionId, verified: true,
+			// Another's history folder cannot be read: no reason to refuse, that extra is not started anyway.
+			...(i === 2 ? { startFresh: false, verified: false, unreadable: { dir: "/store", code: "EACCES" } } : {}) }))) as never);
 	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
 
 	const outcome = await resumeTaskSession("t1", { requireSessionIds: true, refuseFresh: true });
@@ -240,10 +243,26 @@ it("Resume parks an extra it could not start, so a later pane exit keeps its con
 			: { sessionId: p.sessionId, substituted: false, startFresh: false, verified: true }))) as never);
 	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
 	vi.mocked(agents.resolveCommandForAgent).mockRejectedValueOnce(new Error("Agent not found"));
+	// Like the real launch, which stores the extras without a pane before any of them starts.
+	vi.mocked(launchTaskPty).mockImplementationOnce(async (...args) => {
+		saved = saved.map((pane, i) => (i === 0 ? pane : { ...pane, paneId: null, ...(args[7]?.parkExtras ? { parked: true } : {}) }));
+		return undefined;
+	});
 
 	await resumeTaskSession("t1");
 
 	expect(savedPanes().slice(1).map((pane) => [pane.sessionId, pane.paneId, pane.parked])).toEqual([[S2, null, true], ["s-legacy", null, true]]);
+});
+
+it("Resume asked not to start over refuses for an extra whose CLI cannot resume its saved conversation", async () => {
+	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
+	const panes: PaneSessionEntry[] = [claudeMain, { main: false, agentCmd: "my-cli", agentId: null, configId: null, sessionId: "s-custom" }];
+	saved = panes;
+	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
+	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
+
+	await expect(resumeTaskSession("t1", { refuseFresh: true })).rejects.toMatchObject({ reason: "harness-cannot-resume" });
+	expect(launchTaskPty).not.toHaveBeenCalled();
 });
 
 describe("reopened extras that can never be resumed are dropped, the others stay saved", () => {

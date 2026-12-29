@@ -31,7 +31,7 @@ export interface ResumePaneReport {
 	sessionId: string | null;
 	mode: ResumePaneMode;
 	/** `skipped`/`failed` panes stay saved and can be resumed later, except an extra with no
-	 *  saved conversation id: it is dropped. */
+	 *  saved conversation id: it is dropped (tmux). */
 	status: "resumed" | "skipped" | "failed";
 	paneId: string | null;
 	detail?: string;

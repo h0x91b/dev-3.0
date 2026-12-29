@@ -1,6 +1,6 @@
 # Restart agents through managed resume
 
-> Superseded in part on 2026-12-29 by `decisions/2026/12/29/closed-agent-panes-stay-closed.md`: an extra pane without a conversation id is dropped, not resumed on the harness's latest, and `requireSessionIds` judges the main pane only.
+> Superseded in part on 2026-12-29 by `decisions/2026/12/29/closed-agent-panes-stay-closed.md`: an extra pane without a saved conversation id is dropped, not resumed on the harness's latest.
 
 ## Context
 
