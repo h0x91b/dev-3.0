@@ -1,10 +1,10 @@
 import { useChatSelected } from "../task-panels/dock-store";
 import type { ComponentType } from "react";
 import { ACTIVE_STATUSES, isCoordinatorTask, taskUsesWorktree } from "../../shared/types";
-import { DEV3_AGENT_ID, hasDev3Terminal, isDev3Variant } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, hasDev3Terminal, isChatLed, isDev3Variant } from "../../shared/dev3-agent";
 import { pendingMigration } from "../../shared/harness-chats";
 import { useAgents } from "../hooks/useAgents";
-import { focusHarnessChat, useDev3TaskTerminal } from "../harness/chat-selection";
+import { focusHarnessChat, useDev3TaskTerminal, useWorkspaceChats } from "../harness/chat-selection";
 import { useT } from "../i18n";
 import { useIsSimplifyViewApplied } from "../hooks/useIsControlHidden";
 import type { TranslationKey } from "../i18n";
@@ -50,9 +50,9 @@ function canAddAgent(scope: TaskHeaderScope): boolean {
 	return canHibernate(scope) && scope.task.terminalBackend !== "native";
 }
 
-/** A terminal task has its shell already; a dev3 task gets one on request. */
+/** A terminal task has its shell already; one a dev3 chat leads gets one on request. */
 function canOpenTerminal(scope: TaskHeaderScope): boolean {
-	return isDev3Variant(scope.task) && canHibernate(scope);
+	return isChatLed(scope.task) && canHibernate(scope);
 }
 
 /** A dev3 task has panes only while a joined agent or the user's shell runs beside its chat. */
@@ -121,9 +121,13 @@ function BugHuntersItem() {
 
 function NewTerminalItem() {
 	const t = useT();
+	const { task } = useTaskHeaderScope();
+	// A chat that took over leads only while Bobr is on.
+	const { primary } = useWorkspaceChats(task);
 	const { layout, session, closeSheet } = useTaskHeaderInternals();
 	const onBar = useOnDesktopBar();
 	const onSheet = useOnSheet();
+	if (!isDev3Variant(task) && !primary) return null;
 	if (onSheet) {
 		return (
 			<button

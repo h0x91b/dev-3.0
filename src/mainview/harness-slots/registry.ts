@@ -1,7 +1,8 @@
 import type { Context } from "cordis";
 import { defineAppSlot } from "../plugins/root";
 import { isBuiltinItem, SlotRegistry, type SlotItem } from "../plugins/slot-registry";
-import { isBuiltinContext, refuseReservedId, reportSlotItemFailure } from "../plugins/runtime";
+import type { ReactNode } from "react";
+import { isBuiltinContext, refuseReservedId, reportSlotItemFailure, runItem } from "../plugins/runtime";
 import {
 	toMarkdownBlockItem,
 	toPanelItem,
@@ -64,6 +65,18 @@ export class HarnessPanelsRegistry extends HarnessSlotRegistry<HarnessPanelDef> 
 export const getHarnessMarkdownBlocksRegistry = defineAppSlot((root) => new HarnessMarkdownBlocksRegistry(root));
 export const getHarnessToolRenderersRegistry = defineAppSlot((root) => new HarnessToolRenderersRegistry(root));
 export const getHarnessPanelsRegistry = defineAppSlot((root) => new HarnessPanelsRegistry(root));
+
+/** What an item's `render` returned, or null to pass on: a throw, nothing, or a promise, which React would wait for forever. */
+export function drawItem(slot: string, def: SlotItem, draw: () => unknown): ReactNode {
+	try {
+		const drawn = runItem(def.id, draw);
+		if (typeof (drawn as { then?: unknown } | null | undefined)?.then === "function") throw new Error("it returned a promise; render must return elements");
+		return drawn === undefined || drawn === false ? null : (drawn as ReactNode);
+	} catch (err) {
+		reportItemThrow(slot, def, "render() threw", err);
+		return null;
+	}
+}
 
 // Keyed on the def, so a reloaded item with the same id reports again; a block re-rendered per streamed token does not.
 const reportedThrows = new WeakSet<object>();

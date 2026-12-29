@@ -1,5 +1,7 @@
 # One tab row for dev3 chats and terminal windows
 
+> Superseded in part on 2026-12-29 by `decisions/2026/12/29/no-tab-row-for-one-chat.md`: one conversation alone gets no row, and `+` opens a new terminal instead of asking for the ended one back.
+
 ## Context
 
 A task with dev3 chats and a terminal, or a dev3 task that terminal agents joined, showed two tab rows: chats beside a generic "Terminal" tab, and the tmux windows inside the terminal. Reaching a window from a chat took two clicks, and a window that printed while a chat was open was invisible.

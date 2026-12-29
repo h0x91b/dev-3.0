@@ -2,7 +2,7 @@
  * The dev3 machine envelopes a chat view may meet in a user-role turn's text, split back out for display only.
  *
  * Producers, all in `agent-message-envelope.ts` and `coordinator-board.ts`: `<dev3-ai-message>` (a task's agent, an
- * external sender, a held-batch pointer), `<dev3-pr-status>` (a `dev3 pr watch` event), `<dev3-board>` (the snapshot
+ * external sender, a held-batch pointer, an extension's button), `<dev3-pr-status>` (a `dev3 pr watch` event), `<dev3-board>` (the snapshot
  * that rides every delivery to a coordinator), `<dev3-artifact-message>` (a human writing from an artifact), and
  * `review.ts`'s `<reviews>` (the user's review comments, recognized only with the producer's `---` footer).
  *
@@ -382,7 +382,7 @@ function reviewsFooterEnd(lines: string[], close: number): number | null {
 	return end;
 }
 
-const HEADER_TAGS = ["from-task", "from-title", "from-role", "from-reminder", "subject", "reply-with", "final-reply-with", "reply-unavailable", "message-id"] as const;
+const HEADER_TAGS = ["from-task", "from-title", "from-role", "from-reminder", "from-extension", "from-button", "subject", "reply-with", "final-reply-with", "reply-unavailable", "message-id"] as const;
 type HeaderTag = (typeof HEADER_TAGS)[number];
 const HEADER_LINE = new RegExp(String.raw`^<(${HEADER_TAGS.join("|")})>(.*)</\1>$`);
 const SENDER_LINE = /^<from-sender id="([^"]*)">(.*)<\/from-sender>$/;
@@ -420,7 +420,9 @@ function envelopeMessage(inner: string[], raw: string): EnvelopeMessageEvent | n
 		? { kind: "task", ref: task, ...(header.has("from-title") ? { title: header.get("from-title") } : {}), ...(header.has("from-role") ? { role: header.get("from-role") } : {}) }
 		: sender
 			? { kind: "external", ...sender }
-			: null;
+			: header.has("from-extension")
+				? { kind: "external", id: "extension", label: header.get("from-extension") as string }
+				: null;
 	return {
 		kind: "envelope-message",
 		raw,

@@ -3,16 +3,21 @@
  * model (design option B: host-owned, kept per task in its D2 folder), and sending a message as
  * one turn whose events are pushed to the renderer. Never imports pi.
  */
+import { type ChatExtensionFault, countsToPause } from "../../shared/extension-faults";
+import type { ExtensionFault } from "./extension-guard";
+import { extensionNote } from "./extension-guard";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { releasedWork, workBeside, type WorkBeside } from "./beside";
 import { LongRetryClock, longRetryDue, type LongRetryPlan, longRetryPlan } from "./long-retry";
+import { filedRepliesAfter, matterAsk, type Reply, replyRecords, storedReplies, unfiledRuns } from "./reply-filing";
 import { noAnswer, ResumeLane } from "./retry";
 import { newFlag, setFlag } from "./shared-flag";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
-import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills } from "../../shared/harness-context";
+import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills, dateNewTools } from "../../shared/harness-context";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
+import { AWAY_NEWS_KINDS, type HarnessAwayEntry, type HarnessAwayFacts, MAX_NEWS_CHARS, MAX_UNSEEN_NEWS } from "../../shared/harness-away";
 import { questionOrder } from "../../shared/question-order";
 import type { HarnessContextChange, HarnessContextChoices, HarnessContextChoicesState } from "../../shared/harness-context-choices";
 import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
@@ -54,18 +59,17 @@ import type {
 	HarnessCommands,
 	HarnessSubagentTranscript,
 	HarnessQuestionPart,
-	HarnessOwnDecision,
 	HarnessQuestions,
 	HarnessTranscriptMessage,
-	FailedAgentExtension,
 	HarnessSteerInterruptOutcome,
 	HarnessToolAbortOutcome,
 	HarnessToolResult,
 } from "../../shared/harness-conversation";
-import { type HarnessSettledQuestion, ABORTABLE_TOOLS } from "../../shared/harness-conversation";
+import { type HarnessEarlierAnswer, type HarnessSettledQuestion, ABORTABLE_TOOLS } from "../../shared/harness-conversation";
 import { splitDev3Envelopes, userOwnWords } from "../../shared/dev3-chat-envelopes";
 import { userTextWithoutMarks } from "../../shared/user-quotes";
-import { discussionNeedsRetry, type FinishedTopicsCursor, type HarnessDiscussion, MAX_DISCUSSION_MESSAGES, MAX_DISCUSSION_TEXT_CHARS, MAX_DISCUSSIONS, MAX_TOPIC_TITLE_CHARS } from "../../shared/harness-discussions";
+import { discussionNeedsRetry, type FinishedTopicsCursor, type HarnessDiscussion, MAX_DISCUSSION_MESSAGES, MAX_DISCUSSION_TEXT_CHARS, MAX_DISCUSSIONS, MAX_TOPIC_ACTION_CHARS, MAX_TOPIC_TITLE_CHARS } from "../../shared/harness-discussions";
+import { wrapButtonMessage } from "../../shared/agent-message-envelope";
 import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { assertAutoPays, runnableModel } from "./account-model";
@@ -73,14 +77,14 @@ import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_DIR, USAGE_LIMITS_EVENT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, EXTENSION_FAULT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_DIR, USAGE_LIMITS_EVENT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
 import { TopicLineFilter, withoutTopicLine } from "../../shared/harness-answer-topics";
 import type { KnowledgeLevel, ProfileTopic } from "../../shared/user-profile";
 import { levelNote } from "./level-notes";
-import { appendLedger, conversationGeneration, currentConversation, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type LedgerTopic, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, openRetryWait, runMcpProblems, runTopics, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
+import { appendLedger, conversationGeneration, currentConversation, extensionFaults, untoldExtensionFaults, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, openRetryWait, runMcpProblems, runTopics, sameEvent, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
-import { answers, approvalDetail, type LiveApproval, liveApproval, sameBatch } from "./approval-view";
+import { answers, approvalWords, type LiveApproval, liveApproval, sameBatch } from "./approval-view";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
 import { type LiveQuestion, type SubagentChat, type SubagentCommands, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "./subagent-desk";
 import { namedSubagent } from "./subagent-kind-launch";
@@ -89,39 +93,43 @@ import { carriedNotices, readSubagentAnswer, type SubagentNotice, subagentNotice
 import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, type SubagentMessage, subagentNotice, subagentSpend, subagentWaitsNotice } from "./subagents";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandChat, CommandDesk, type CommandDeskDeps } from "./command-desk";
+import { EndCollector } from "./end-collector";
 import { commandNotice, commandPart, commandsStartedAfter, commandState, readCommandOutput, runningNotice } from "./command-state";
 import { ToolProgress } from "./tool-progress";
 import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
-import type { AnswerChoice } from "./question-answer";
+import type { AnswerChoice, EarlierChoice } from "./question-answer";
 import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
-import { ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, joinedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads } from "./coordinated-questions";
+import { ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, heldText, joinedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads } from "./coordinated-questions";
 import type { ReportedDecision } from "./decision-tool";
 import { formatTaskRefFor } from "../../shared/task-refs";
+import { askedAs, clearedAnswer, earlierAnswer, heldAnswer, heldAnswers, owedSince, passedAnswer } from "./passed-answer";
 import type { TaskAnswer } from "./task-question-tool";
 import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
 import type { OwnDecisionEvent, QuestionEvent } from "../../shared/attention-report";
 import { questionEvent } from "./question-tally";
-import { forUser, noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
+import { forUser, handOverOwed, MAX_ANSWER_CHARS, noticeRefused, noticeText, type OpenQuestion, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
-import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, namedTopic, newDiscussionId, otherTask, removedDiscussions, repliedTopics, saidIn, takenTopics, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutSteerTopics } from "./discussions";
+import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
-import { askedBefore, decisionsView, ownDecisions } from "./own-decisions";
+import { awayEntries, awayView, lastUserWords } from "./away";
+import { askedBefore, ownDecisions } from "./own-decisions";
 import type { OwnTaskDetails } from "./own-task-tool";
 import type { JobOrder } from "./start-job-tool";
-import { type HarnessTopicCall, type HarnessTopicReply, NEXT_PARAMETER } from "./topic-tool";
+import { type LinkedTopic, TopicActionCloser, type TopicEvents } from "./topic-actions";
+import { type HarnessTopicCall, type HarnessTopicReply, MAX_SETTLE_IDS, NEXT_PARAMETER, storedNext } from "./topic-tool";
 import { createLogger } from "../logger";
 import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
 import { returnLostSteers } from "./lost-steers";
 import { requeueUnsentInput } from "./unsent-prompt";
 import { batchParts, lineHasUserWords, pastedTextOf, splitComposedPrompt, userPartsReader, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
-import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
+import { HARNESS_LOCK_TAKEN_OVER, HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
 import { type Lease, type RestartGate, restartGate, RestartSealedError } from "../restart-gate";
 import { chatWorkKey } from "../../shared/restart-wait";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
-import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
+import { NO_AGENT_EXTENSIONS, trustedRefs, turnAgentExtensions, type TurnAgentExtensions, withoutPaused } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
 import { chosenPayment, type ChosenPayment, HarnessPaymentQuestionError, payingNow, type PaymentRoute, pickedPayment } from "./chat-payment";
 import { checkPromptImages } from "./prompt-images";
@@ -134,7 +142,7 @@ import { findCardMessages, findUserMessage, readHistoryPage } from "./history-in
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
 import { type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, hasWords, MAX_WINDOW_CHARS, messageChars } from "../../shared/harness-history";
 import { readHarnessUsage } from "./session-usage";
-import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, TRANSCRIPT_MESSAGE_LIMIT, readStoredToolCalls, readUserMessageImage, readUserMessageText, textOf } from "./transcript";
+import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, TRANSCRIPT_MESSAGE_LIMIT, readStoredToolCalls, readUserMessageImage, readUserMessageText, readEntriesBetween } from "./transcript";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../../shared/harness-history-search";
 import { cancelHistorySearch, searchHistory } from "./history-search";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
@@ -149,6 +157,7 @@ import type { HarnessImageGenHost } from "./image-gen-tool";
 import type { HarnessTerminalHost } from "./terminal-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
+import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
 /** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
 export const MAX_PUSHED_PROMPT_CHARS = 8_000;
@@ -188,6 +197,9 @@ class HarnessApprovalHeldError extends Error {
 	}
 }
 
+/** The steers of the turn the model has not got. */
+const undelivered = (entry: TaskTurn): Set<string> => new Set([...entry.steers].flatMap(([steerId, steer]) => (steer.delivered ? [] : [steerId])));
+
 /** The words of a reply that ended by itself, one block a paragraph; null for one stopped or failed on the way. */
 function finishedText(message: unknown): string | null {
 	const { stopReason, content } = message as { stopReason?: unknown; content?: unknown };
@@ -219,7 +231,7 @@ interface TaskTurn {
 	reminder?: true;
 	/** A coordinator's primary conversation, known once the turn's context is read. */
 	coordinator?: true;
-	/** Its topics are on too: the user's messages open topics. */
+	/** Its topics are on too. */
 	topics?: true;
 	/** It may write its task's title, note and labels through `describe_task`. */
 	ownTask?: true;
@@ -231,6 +243,12 @@ interface TaskTurn {
 	keptTopics?: boolean;
 	/** The agent ended a step with its reply in the main conversation, and nothing but discussions came after it. */
 	replied?: boolean;
+	/** The whole reply just ended, until pi says where it stored it. */
+	whole?: { text: string; cut?: true };
+	/** A whole reply stored with no usable matter line: still to be filed. */
+	unlined?: { entryId: string; text: string; cut?: true };
+	/** A reply's records could not be written: the run stays for recovery to file. */
+	unfiled?: true;
 	backoff?: boolean;
 	runId: string | null;
 	worker: HarnessAccountWorker | null;
@@ -366,8 +384,8 @@ export class HarnessQueueWaitsError extends Error {
 	}
 }
 
-/** Whether the user's words wait for the turn's next step: their message, a review, an answer or a discussion. */
-const userWaits = (turn: TaskTurn | undefined) => !!turn && [...turn.steers.values()].some((steer) => !steer.delivered && !steer.recalled && !steer.agent && (!steer.notice || steer.users));
+/** Whether the user waits for the turn's next step: their message, a review, an answer, a discussion or a button they pressed. */
+const userWaits = (turn: TaskTurn | undefined) => !!turn && [...turn.steers.values()].some((steer) => !steer.delivered && !steer.recalled && (steer.users || (!steer.agent && !steer.notice)));
 
 /** A queue a user steer can no longer go into because no turn of this dev3 will take it. */
 
@@ -415,10 +433,11 @@ function awsEnded(records: readonly LedgerRecord[], runId: string | undefined): 
  * What the turn's opening note tells the agent about its questions, from the ledger under the turn's lock: the open ones,
  * and dismissals it has not heard of. A timeout needs no words of its own there: the question is listed as open. A retry
  * or a resume tells nothing new: its notices arrive as messages, and it answers for the results its prompt already holds.
- * `messages`: in a coordinator's chat, the user's own messages this run takes, each opening a topic.
+ * `messages`: in a coordinator's chat, the user's own messages this run takes.
  */
-export function turnQuestions(records: readonly LedgerRecord[], options: Pick<SendOptions, "editedAt" | "compact" | "inboxIds" | "approval" | "goOn"> & { retry?: { runId: string; entryId?: string; continuation?: unknown } }, messages?: readonly Omit<LedgerTopic, "id">[]): ReturnType<NonNullable<HarnessTaskTurn["question"]>> {
+export function turnQuestions(records: readonly LedgerRecord[], options: Pick<SendOptions, "editedAt" | "compact" | "inboxIds" | "approval" | "goOn"> & { retry?: { runId: string; entryId?: string; continuation?: unknown } }, messages?: readonly Omit<LedgerWords, "id">[]): ReturnType<NonNullable<HarnessTaskTurn["question"]>> {
 	const droppedDiscussions = options.editedAt ? discussionsAfter(records, options.editedAt) : [];
+	const droppedReplies = options.editedAt ? filedRepliesAfter(records, options.editedAt) : [];
 	const dropped = new Set(options.editedAt ? questionsAskedAfter(records, options.editedAt) : []);
 	const droppedSubagents = new Set(options.editedAt ? subagentsStartedAfter(records, options.editedAt) : []);
 	const droppedCommands = options.editedAt ? commandsStartedAfter(records, options.editedAt) : [];
@@ -435,29 +454,35 @@ export function turnQuestions(records: readonly LedgerRecord[], options: Pick<Se
 	// What a dropped subagent spent was still spent: the session keeps it though no result of it goes there.
 	const spend = [...subagents.children.filter((child) => child.end && carried.has(child.end.notice)), ...subagents.notices.flatMap(({ child }) => (droppedSubagents.has(child.id) ? [child] : []))]
 		.flatMap((child) => (child.end && subagentSpend(child.end.details)) || []);
-	// A retry, and the run after the user's decision on a parked batch, go on with the topics of the run before.
+	// A retry, and the run after the user's decision on a parked batch, go on with the words of the run before.
 	const continued = options.retry?.runId ?? (options.approval ? parkedRunId(records) : undefined);
-	const topics = messages && (continued ? continuedTopics(records, continued) : newTopics(records, messages));
-	// A run that goes on opens nothing new, but for a retry that sends the prompt again.
-	const resends = !options.goOn && retry && !retry.entryId && !retry.continuation;
-	const fresh = continued && !resends ? [] : (topics?.map((topic) => topic.id) ?? []);
-	const note = { open, dismissed, ...(messages ? { settle: true as const } : {}), ...(fresh.length ? { topics: topicNote(records, fresh, new Set(droppedDiscussions)) } : {}) };
+	const said = messages && (continued ? continuedWords(records, continued) : newWords(records, messages));
+	// Every run hears of them, one an agent or a subagent woke too: its reply may belong in one.
+	const topics = messages && !options.compact ? topicNote(records, new Set(droppedDiscussions)) : undefined;
+	// Words a run before it was already told with are no news.
+	const woken = topics && (continued || !said?.length);
+	// Every run hears of it until it is handed over; not one that still gets the answer's own notice, which says it.
+	const held = heldAnswers(records).flatMap(({ id, question = "", topicId = "" }) => {
+		const task = sourceOfQuestion(records, id)?.questionId;
+		return task && !dropped.has(id) && !state.notices.some((notice) => notice.id === id) ? [{ id: task, question, topicId }] : [];
+	});
+	const note = { open, dismissed, ...(messages ? { settle: true as const } : {}), ...(topics ? { topics } : {}), ...(woken ? { woken: true as const } : {}), ...(held.length ? { held } : {}) };
 	return {
-		...(!options.compact && (open.length || dismissed.length || fresh.length) ? { note } : {}),
-		...(topics?.length ? { topics } : {}),
+		...(!options.compact && (open.length || dismissed.length || topics || held.length) ? { note } : {}),
+		...(said?.length ? { said } : {}),
 		...(told.length ? { told } : {}),
 		...(dropped.size ? { dropped: [...dropped] } : {}),
-		...(droppedDiscussions.length ? { droppedDiscussions } : {}),
+		...(droppedDiscussions.length || droppedReplies.length ? { droppedDiscussions: [...droppedDiscussions, ...droppedReplies] } : {}),
 		...(droppedSubagents.size ? { droppedSubagents: [...droppedSubagents] } : {}),
 		...(droppedCommands.length ? { droppedCommands } : {}),
 		...(spend.length ? { spend } : {}),
 	};
 }
 
-function newTopics(records: readonly LedgerRecord[], messages: readonly Omit<LedgerTopic, "id">[]) {
+function newWords(records: readonly LedgerRecord[], messages: readonly Omit<LedgerWords, "id">[]) {
 	const taken: string[] = [];
 	return messages.map((message) => {
-		const id = newDiscussionId(records, randomUUID, taken);
+		const id = newDiscussionId(records, randomUUID, taken, "w");
 		taken.push(id);
 		return { id, ...message };
 	});
@@ -468,20 +493,20 @@ function parkedRunId(records: readonly LedgerRecord[]): string | undefined {
 	return records.filter((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && !!record.parked).pop()?.runId;
 }
 
-/** The topics of the run another one continues, under the same ids: what that run took, its steers too. */
-function continuedTopics(records: readonly LedgerRecord[], runId: string) {
+/** The user's words of the run another one continues, under the same ids: what that run took, its steers too. */
+function continuedWords(records: readonly LedgerRecord[], runId: string) {
 	const end = records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === runId);
-	return takenTopics(records, runId, (inbox) => !end?.steersUndelivered?.includes(inbox));
+	return takenWords(records, runId, (inbox) => !end?.steersUndelivered?.includes(inbox));
 }
 
 /** What the user waits for in the chat: anything but a thread the turn can show them. */
 const owesChat = (part: HarnessUserPart, topics: boolean): boolean => part.kind !== "discussion" || (!topics && !part.entryId);
 
-/** How a topic shows the user's pieces: several as a list. */
+/** How the user's pieces read as one text: several as a list. */
 const listed = (pieces: readonly string[]) => (pieces.length > 1 ? pieces.map((each) => `- ${each}`).join("\n") : (pieces[0] ?? ""));
 
-/** A topic's words are the user's own. `quoted`: what was sent holds none, so its line only names the topic. */
-function topicWords(typed: string, pastes: readonly string[], composed?: true): { text: string; quoted?: true; pieces?: string[] } {
+/** What is kept of a message as the user's own words. `quoted`: what was sent holds none, so nothing is quoted from it. */
+function saidWords(typed: string, pastes: readonly string[], composed?: true): { text: string; quoted?: true; pieces?: string[] } {
 	const words = composed ? [] : userOwnWords(typed);
 	const pasted = composed ? [] : pastes.map(userOwnWords);
 	const own = topicText(listed(words), pasted.map(listed).filter(Boolean));
@@ -494,18 +519,18 @@ function topicWords(typed: string, pastes: readonly string[], composed?: true): 
 }
 
 /** The user's messages a turn takes: the queued ones of theirs, else what was sent. None for dev3's own turns. */
-function userTopicMessages(dir: string, typed: string, pastes: readonly string[], { inboxIds, compact, approval, composed }: SendOptions): Omit<LedgerTopic, "id">[] {
+function userMessages(dir: string, typed: string, pastes: readonly string[], { inboxIds, compact, approval, composed }: SendOptions): Omit<LedgerWords, "id">[] {
 	if (compact || approval) return [];
-	if (!inboxIds) return [topicWords(typed, pastes, composed)];
+	if (!inboxIds) return [saidWords(typed, pastes, composed)];
 	return inboxIds.flatMap((id) => {
 		const filed = readInboxMessage(dir, id);
 		if (filed?.from !== "user") return [];
 		const own = ownMessage(filed);
-		return [{ ...topicWords(own.text, own.pastes, filed.composed), inbox: id, wrote: filed.edited ?? filed.at }];
+		return [{ ...saidWords(own.text, own.pastes, filed.composed), inbox: id, wrote: filed.edited ?? filed.at }];
 	});
 }
 
-const ownWords = (messages: readonly Omit<LedgerTopic, "id">[]): string[] => messages.flatMap((message) => (message.quoted ? [] : (message.pieces ?? [message.text])));
+const ownWords = (messages: readonly Omit<LedgerWords, "id">[]): string[] => messages.flatMap((message) => (message.quoted ? [] : (message.pieces ?? [message.text])));
 
 /** The message `origin` became, read page by page as history is: the user's with its words, or the agent's with its call. */
 async function storedOrigin(file: string, origin: NonNullable<DiscussionThread["origin"]>): Promise<string | null> {
@@ -734,6 +759,8 @@ export interface ConversationDeps {
 	reconcile: (ids: TaskIds) => Promise<void>;
 	/** The task as it is now when it takes queued messages; null when it does not (To Do, finished, hibernated, torn down). */
 	liveTask: (ids: TaskIds) => Promise<ConversationTask | null>;
+	/** The texts of these notices as they should go now, in the same order (`waited-pr-statuses.ts`). */
+	currentNotices?: (ids: TaskIds, waited: readonly InboxMessage[]) => Promise<string[]>;
 	/** Refresh the chat's policy after taking its run lock, including when the send started from a stale snapshot. */
 	reloadTask?: (ids: TaskIds) => Promise<ConversationTask>;
 	/** A reply ended whole: its text, and what it answered in a discussion. Never called for one cut short. */
@@ -778,11 +805,17 @@ export interface ConversationDeps {
 	/** Starts a job below the coordinator and says what became of it. */
 	startJob?: (ids: TaskIds, order: JobOrder) => Promise<HarnessTopicReply>;
 	/** Task `seq` of the board, whatever its status. */
+	/** How many of the coordinator's own tasks finished since then, and pull requests merged in them. */
+	awayFacts?: (ids: { projectId: string; taskId: string }, since: string) => Promise<Omit<HarnessAwayFacts, "since">>;
 	boardTask?: (about: { projectId: string; seq: number }) => Promise<{ seq: number; title: string } | null>;
 	/** The coordinator a question of this chat goes to first, and the chat's own task; null: the user is asked. */
 	coordinatorFor?: (ids: TaskIds) => Promise<{ coordinator: Omit<QuestionHolder, "until" | "asked">; task: { seq: number; title: string } } | null>;
-	/** Another conversation as it is now; `parked`: hibernated, `gone`: finished. Null when it no longer exists. */
+	/** Another conversation as it is now; `parked`: hibernated, `gone`: finished. Null when it was not found. */
 	chatNow?: (ids: TaskIds) => Promise<{ project: StorageProject & { id: string }; task: ConversationTask; state: "live" | "parked" | "gone" } | null>;
+	/** Whether that conversation is gone for good, for a null of `chatNow`, which an unreadable board gives too. */
+	chatDeleted?: (ids: TaskIds) => Promise<boolean>;
+	/** The Task Watch events a topic's action may wait on; absent: none can be linked. */
+	topicEvents?: TopicEvents;
 	now?: () => number;
 	/** Times the agent's blocking questions; the computer's own clock by default. */
 	questionClock?: QuestionClock;
@@ -792,6 +825,8 @@ export interface ConversationDeps {
 	awsSessionEnded?: (ids: TaskIds, run: { runId: string; accountId: string; again: boolean }) => void;
 	/** Overrides of how background commands run, for tests. */
 	commands?: Omit<CommandDeskDeps, "now">;
+	/** How long the ends of work beside an idle agent are collected; `END_WINDOW_MS` when omitted. */
+	endWindowMs?: number;
 	/** Overrides of the subagents' own limits, for tests. */
 	subagentLimits?: Partial<SubagentDeskLimits>;
 	/** This computer's network addresses, for the long retry; its own by default. */
@@ -913,14 +948,24 @@ export class HarnessConversations {
 	private readonly heldChecks = new Map<string, () => void>();
 	private readonly subagents: SubagentDesk;
 	private readonly commands: CommandDesk;
+	private readonly ends: EndCollector;
 	/** The chats dev3 goes on with by itself later, each with a `retry-wait` in its ledger. */
 	private readonly longRetries: LongRetryClock;
 	/** The roles whose subagents wait for the user's choice, by chat. */
 	private readonly roleSetups = new Map<string, SetupAsk[]>();
 
+	private readonly topicActions?: TopicActionCloser<{ project: StorageProject & { id: string }; task: ConversationTask }>;
+
 	constructor(private deps: ConversationDeps) {
+		if (deps.topicEvents) {
+			this.topicActions = new TopicActionCloser(deps.topicEvents, {
+				linked: ({ project, task }) => linkedTopics(readLedger(this.dir(project, task.id))),
+				close: ({ project, task }, topic) => this.closeDoneTopic(project, task, topic),
+			});
+		}
 		this.longRetries = new LongRetryClock({ addresses: deps.networkAddresses });
 		this.subagents = new SubagentDesk({ push: (event) => this.deps.push(event), now: () => this.deps.now?.() ?? Date.now(), liveConfirmMs: () => this.liveConfirmMs, usageSink: deps.usageSink, limits: deps.subagentLimits });
+		this.ends = new EndCollector(deps.endWindowMs);
 		this.commands = new CommandDesk({ now: () => this.deps.now?.() ?? Date.now(), ...deps.commands });
 		this.desk = new QuestionDesk({ clock: deps.questionClock ?? realQuestionClock, idleSeconds: deps.userIdleSeconds });
 		// One may wait for the user to say who does its role, for as long as they like: that is no work to wait for.
@@ -963,7 +1008,7 @@ export class HarnessConversations {
 
 	private assertEnabled(): void {
 		if (!isOwnHarnessEnabled()) {
-			throw new HarnessUnavailableError("disabled", "dev3 Agent is off (Settings → Advanced Experience)");
+			throw new HarnessUnavailableError("disabled", `${OWN_AGENT_OFF} (Settings → Advanced Experience)`);
 		}
 	}
 
@@ -1134,6 +1179,7 @@ export class HarnessConversations {
 			// Whatever kept the queue waiting (no account, the setting off, another dev3's lock) may be gone now.
 			void this.drain(project, task, { quiet: true });
 		}
+		this.topicActions?.look(task.id, { project, task });
 		const composer = await this.composer(project, task);
 		// The transcript and `reply` must describe one moment: a message that ended during the read is in neither.
 		for (let attempt = 1; ; attempt++) {
@@ -1172,7 +1218,7 @@ export class HarnessConversations {
 			}
 			const since = now?.runId ? runStartOf(ledger, now.runId)?.at : undefined;
 			const runningPrompt = now?.shown && !(since && transcript.messages.some((message) => message.role === "user" && message.at >= since)) ? now.shown : undefined;
-			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(project.id, task.id, dir, ledger), ...this.shownDiscussions(task, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), ...(runningDiscussionPreviews?.length ? { runningDiscussionPreviews } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(project.id, task.id, dir, ledger), ...this.discussionsAndAway(task, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), commands: this.commandsView(task.id, dir, ledger), approval, extensionFaults: await this.shownExtensionFaults(task, ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), ...(runningDiscussionPreviews?.length ? { runningDiscussionPreviews } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), runTopics: runTopics(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -1750,7 +1796,7 @@ export class HarnessConversations {
 
 	/**
 	 * The one way from the inbox into the running turn: everything that waits goes at its next step, in arrival order,
-	 * whoever wrote it. Only what the user queued with Tab stays for after. One that cannot go holds back the later ones of
+	 * whoever wrote it. Only what the user queued with Tab and dev3's own notices (`afterTurn`) stay for after. One that cannot go holds back the later ones of
 	 * its own kind; other senders' go as one turn's traffic at a time, the rest once pi took those. Whether any went.
 	 */
 	private steerWaiting(project: StorageProject & { id: string }, task: ConversationTask): boolean {
@@ -1762,7 +1808,7 @@ export class HarnessConversations {
 		let handed = false;
 		for (const message of this.ordered(project, task)) {
 			const kind = message.from === "user" ? "own" : "traffic";
-			if (held[kind] || (kind === "own" && !message.now)) continue;
+			if (held[kind] || message.afterTurn || (kind === "own" && !message.now)) continue;
 			const sent = message.text.trim();
 			// Past the model's window: it waits, and the drain after the run says why it cannot go.
 			const fits = !(entry.window && overContextWindow(sent.length, entry.window.contextWindow));
@@ -1771,7 +1817,7 @@ export class HarnessConversations {
 				continue;
 			}
 			const taken = kind === "own" ? this.steerFiled(project, task, entry, message)
-				: this.handSteer(project, task, entry, message, { delivered: false, typed: sent, parts: batchParts([message], log), images: 0, pastes: 0, agent: { ...queueItem(message, log.get(message.id)), steering: true } });
+				: this.handSteer(project, task, entry, message, { delivered: false, typed: sent, parts: batchParts([message], log), images: 0, pastes: 0, agent: { ...queueItem(message, log.get(message.id)), steering: true }, ...(log.get(message.id)?.origin?.from.kind === "extension" ? { users: true as const } : {}) });
 			if (!taken) break;
 			if (kind === "traffic") traffic += sent.length;
 			handed = true;
@@ -1782,11 +1828,11 @@ export class HarnessConversations {
 	/**
 	 * The user's own words from outside the message field, such as a review: delivered as their Enter would be. Into the
 	 * running turn, or as the next one when idle, beside an open question and ahead of a queue a Stop holds. Filed before
-	 * anything else, so it outlives a crash; `id` and `hold` as in `enqueue`.
+	 * anything else, so it outlives a crash; `id` and `hold` as in `enqueue`. `later`: their "Send later", which waits like Tab.
 	 */
-	enqueueUser(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { hold?: boolean; id?: string; composed?: true } = {}): { id: string } {
+	enqueueUser(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { hold?: boolean; id?: string; composed?: true; later?: true } = {}): { id: string } {
 		this.assertEnabled();
-		const { id, hold } = options;
+		const { id, hold, later } = options;
 		const dir = this.dir(project, task.id);
 		if (id && (inboxFileIds(dir).includes(id) || inboxLedgerState(readLedger(dir)).taken.has(id))) return { id };
 		const message = userMessage(text, undefined, undefined, options.composed);
@@ -1794,7 +1840,7 @@ export class HarnessConversations {
 		if (entry?.window && overContextWindow(message.prompt.length, entry.window.contextWindow)) {
 			throw new HarnessWindowRefusalError(messageTokens(message.prompt.length), entry.window.contextWindow, entry.window.name);
 		}
-		const filed = this.file(project, task, message, { id, hold, quiet: true, sent: !hold && !entry });
+		const filed = this.file(project, task, message, { id, hold, later, quiet: true, sent: !hold && !entry });
 		if (!hold && entry) this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		if (!hold && !entry) void this.sendFiled(project, task, filed).catch((error) => log.warn("A user's message waits in the queue", { taskId: task.id.slice(0, 8), error: String(error) }));
@@ -1826,12 +1872,12 @@ export class HarnessConversations {
 		if (task.foreignCode && !entry.foreignCode) return false;
 		const dir = this.dir(project, task.id);
 		const levels = steer.agent || steer.notice ? undefined : levelNote(readLedger(dir), entry.profileTopics);
-		// The user's own steer only, in the same record: one pi never takes leaves no topic.
+		// The user's own steer only, in the same record: one pi never takes leaves no words.
 		const own = message.from === "user" ? ownMessage(message) : null;
-		const words = own && topicWords(own.text, own.pastes, message.composed);
+		const words = own && saidWords(own.text, own.pastes, message.composed);
 		if (words) steer.said = ownWords([words]);
-		const topic = words && entry.topics ? { id: newDiscussionId(readLedger(dir), randomUUID), ...words, wrote: message.edited ?? message.at } : undefined;
-		appendLedger(dir, { type: "steer", runId, at: new Date().toISOString(), inbox: message.id, ...(message.pieces?.length ? { prompt: message.pieces } : {}), ...(topic ? { topic } : {}), ...(levels ? { levels: levels.told } : {}) });
+		const said = words && entry.topics ? { id: newDiscussionId(readLedger(dir), randomUUID, [], "w"), ...words, wrote: message.edited ?? message.at } : undefined;
+		appendLedger(dir, { type: "steer", runId, at: new Date().toISOString(), inbox: message.id, ...(message.pieces?.length ? { prompt: message.pieces } : {}), ...(said ? { said } : {}), ...(levels ? { levels: levels.told } : {}) });
 		entry.steers.set(message.id, steer);
 		// A worker that no longer runs it never takes it: its run-end names it undelivered and it waits again.
 		entry.worker.steer(runId, { id: message.id, text: message.text, ...(message.images?.length ? { images: message.images } : {}), ...(steer.agent || steer.notice ? { from: "agent" as const } : {}), ...(steer.spend?.length ? { spend: steer.spend } : {}), ...(levels ? { levelNote: levels.text } : {}) });
@@ -1839,7 +1885,7 @@ export class HarnessConversations {
 			entry.reminder = undefined;
 			this.boardWorks(project, task);
 		}
-		if (!steer.agent) this.commands.userSpoke(task.id);
+		if (!steer.agent || steer.users) this.commands.userSpoke(task.id);
 		return true;
 	}
 
@@ -1892,7 +1938,7 @@ export class HarnessConversations {
 		const entry = this.turns.get(task.id);
 		const steer = entry?.steers.get(id);
 		// Not this turn's steer (any more): pi never took it if it waits in the queue again, as a run-end hands back.
-		if (!entry || !steer) return this.recallQueued(project, task, id);
+		if (!entry?.runId || !steer) return this.recallQueued(project, task, id);
 		if (steer.delivered) return { status: "delivered" };
 		if (steer.agent || steer.notice) throw new Error("Only your own message is yours to take back");
 		// Recalled, and a view already released it.
@@ -1902,7 +1948,7 @@ export class HarnessConversations {
 		if (!filed) return { status: "gone" };
 		const message = ownMessage(filed);
 		// A closed turn ended in the worker already: what pi did not take by then it never takes.
-		if (!entry.closed && entry.worker && entry.runId) {
+		if (!entry.closed && entry.worker) {
 			const outcome = await entry.worker.cancelSteer(entry.runId, id).catch(() => "not-running" as const);
 			if (outcome === "taken") return { status: "delivered" };
 		}
@@ -1913,6 +1959,8 @@ export class HarnessConversations {
 		steer.recalled = true;
 		keepTakenBack(dir, id, message);
 		removeInboxMessages(dir, [id]);
+		// A planned restart forgets the recalled steer, and the words would count as said from then on.
+		appendLedger(dir, { type: "steers-returned", runId: entry.runId, at: new Date().toISOString(), inbox: [id] });
 		this.pushQueued(project, task);
 		return { status: "recalled", message };
 	}
@@ -1998,12 +2046,13 @@ export class HarnessConversations {
 	 * `first` puts it ahead of what already waits: a task's description is its first message.
 	 * `hold` only files it: a hibernated task answers it when it wakes.
 	 * `id` is the sender's own: a delivery repeated after a crash, or by another dev3, files nothing twice.
+	 * `afterTurn` keeps it out of a running turn; it replaces what still waits about the same thing.
 	 */
 	enqueue(
 		project: StorageProject & { id: string },
 		task: ConversationTask,
 		text: string,
-		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean; id?: string } = {},
+		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean; id?: string; afterTurn?: { about?: string } } = {},
 	): { id: string } {
 		this.assertEnabled();
 		if (!options.hold && this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
@@ -2015,11 +2064,31 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		if (options.origin?.from.kind === "task" && options.origin.from.role === "coordinator") this.noteLead(project, task, "coordinator");
 		const known = options.id !== undefined && (inboxFileIds(dir).includes(options.id) || inboxLedgerState(readLedger(dir)).taken.has(options.id));
-		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin, read: this.readSteers(task.id) }).id;
+		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin, read: this.readSteers(task.id), afterTurn: options.afterTurn }).id;
+		const about = options.afterTurn?.about;
+		if (about) removeInboxMessages(dir, this.ordered(project, task).filter((other) => other.about === about && other.id !== id).map((other) => other.id));
 		const steered = !options.hold && this.steerWaiting(project, task);
 		this.pushQueued(project, task);
 		if (!options.hold && !steered) void this.drain(project, task);
 		return { id };
+	}
+
+	/**
+	 * The user pressed a button an extension drew in the chat. It goes when their own message would: into the running
+	 * turn, or as the next one ahead of a queue a Stop holds, behind an open approval. Filed as traffic with its origin,
+	 * never `from: "user"`, so nothing here reads its words as the user's. False: a newer dev3 owns the conversation.
+	 */
+	buttonMessage(project: StorageProject & { id: string }, task: ConversationTask, text: string, extension: { id: string; name: string }): boolean {
+		this.assertEnabled();
+		if (this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
+		if (this.runState(project, task).newerVersion) return false;
+		this.waiting(project, task);
+		const origin: HarnessAgentMessagePart = { kind: "agent-message", from: { kind: "extension", id: extension.id, label: extension.name }, body: text };
+		const { id } = enqueueInbox(this.dir(project, task.id), wrapButtonMessage(text, extension.name), { origin, read: this.readSteers(task.id) });
+		const steered = this.steerWaiting(project, task);
+		this.pushQueued(project, task);
+		if (!steered) void this.drain(project, task, { only: id });
+		return true;
 	}
 
 	/**
@@ -2086,6 +2155,7 @@ export class HarnessConversations {
 			}
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
 			if ((options.quiet || options.respectHold) && held && !this.sentWaits(project, task, ledger)) return;
+			if (this.ordered(project, task).some((message) => message.about)) await this.refreshNotices(project, task);
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
 			const live = await this.deps.liveTask(ids).catch(() => null);
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
@@ -2149,6 +2219,18 @@ export class HarnessConversations {
 			}
 		}
 		if (round >= DRAIN_ROUNDS) log.warn("A harness inbox drain stopped at its round cap; what waits goes out on the next enqueue, turn end or boot", { taskId: task.id.slice(0, 8) });
+	}
+
+	/** What dev3 filed for after the turn is brought up to date just before it goes. As it was filed, when that fails. */
+	private async refreshNotices(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		const notices = this.ordered(project, task).filter((message) => message.about);
+		const texts = notices.length ? await this.deps.currentNotices?.({ projectId: project.id, taskId: task.id }, notices).catch(() => null) : null;
+		if (!texts) return;
+		const waiting = new Set(this.ordered(project, task).map((message) => message.id));
+		notices.forEach((message, index) => {
+			const text = texts[index];
+			if (text && text !== message.text && waiting.has(message.id)) rewriteInboxMessage(this.dir(project, task.id), { ...message, text });
+		});
 	}
 
 	/** A queued message past the model's window even alone: dropped so the queue behind it moves, and the card says why. */
@@ -2303,6 +2385,44 @@ export class HarnessConversations {
 		return readContextManifest(this.dir(project, task.id));
 	}
 
+	/** The chat's extensions with a fault, without those that were switched off, removed or changed since. */
+	private async shownExtensionFaults(task: ConversationTask, ledger: readonly LedgerRecord[]): Promise<ChatExtensionFault[]> {
+		const faults = extensionFaults(ledger);
+		if (faults.size === 0) return [];
+		const active = await turnAgentExtensions(task, this.activeAgentExtensions).catch(() => NO_AGENT_EXTENSIONS);
+		return active.extensions.flatMap((ext) => {
+			const known = faults.get(ext.id);
+			return known?.sha256 === ext.agentSha256 && !known.hidden ? [known.last] : [];
+		});
+	}
+
+	private pushExtensionFaults(project: StorageProject & { id: string }, task: ConversationTask, runId: string): void {
+		void this.shownExtensionFaults(task, readLedger(this.dir(project, task.id))).then((faults) => this.deps.push({ projectId: project.id, taskId: task.id, runId, kind: "extension-faults", faults }));
+	}
+
+	private noteExtensionFault(project: StorageProject & { id: string }, task: ConversationTask, runId: string, fault: ExtensionFault): void {
+		// Its own call says it, where it matters.
+		if (fault.kind === "bad-result") return;
+		const dir = this.dir(project, task.id);
+		const known = extensionFaults(readLedger(dir)).get(fault.id);
+		// The same tool is left out on every turn: once is enough.
+		if (!countsToPause(fault.kind) && known?.sha256 === fault.sha256 && known.last.why === fault.why) return;
+		appendLedger(dir, { type: "extension-fault", runId, at: new Date().toISOString(), ...fault });
+		this.pushExtensionFaults(project, task, runId);
+	}
+
+	/** The user's Dismiss: the notice goes, and a paused extension stays paused. */
+	hideExtensionFault(project: StorageProject & { id: string }, task: ConversationTask, id: string): void {
+		appendLedger(this.dir(project, task.id), { type: "extension-fault-hidden", id, at: new Date().toISOString() });
+		this.pushExtensionFaults(project, task, this.turns.get(task.id)?.runId ?? "");
+	}
+
+	/** The user's Try again: the extension starts clean in this chat, from the next turn on. */
+	clearExtensionFaults(project: StorageProject & { id: string }, task: ConversationTask, id: string): void {
+		appendLedger(this.dir(project, task.id), { type: "extension-cleared", id, at: new Date().toISOString() });
+		this.pushExtensionFaults(project, task, this.turns.get(task.id)?.runId ?? "");
+	}
+
 	contextChoices(project: StorageProject & { id: string }, task: ConversationTask): HarnessContextChoicesState {
 		this.assertEnabled();
 		return readContextChoices(this.dir(project, task.id));
@@ -2375,6 +2495,7 @@ export class HarnessConversations {
 			projectId: project.id,
 			key: task.id,
 			dir: this.dir(project, task.id),
+			extensionFault: (fault) => this.noteExtensionFault(project, task, this.turns.get(task.id)?.runId ?? "", fault),
 			lease: () => this.gate.admitTurn(this.workKey(project.id, task.id)),
 			pause: (lease, commit, resume) => this.gate.pauseBatch(lease, commit, () => resume(this.gate.hold(this.workKey(project.id, task.id)))),
 			restarting: () => this.gate.refusesTurns(),
@@ -2382,15 +2503,21 @@ export class HarnessConversations {
 			changed: () => this.pushSubagents(project, task),
 			confirm: (approval) => this.onSubagentConfirm(project, task, approval),
 			waits: (again) => this.onSubagentWaits(project, task, again),
-			ended: async () => {
-				await this.deliverNotices(project, task);
-				this.settleCard(project, task);
-			},
+			ended: () => this.workEnded(project, task),
 			subscription: this.subscription(task),
 			...(this.deps.imageGen && task.worktreePath ? { imageGen: this.deps.imageGen({ projectId: project.id, taskId: task.id }), worktreePath: task.worktreePath } : {}),
 			...(this.deps.terminal ? { terminal: this.deps.terminal({ projectId: project.id, taskId: task.id }) } : {}),
 			commands: this.subagentCommands(project, task),
 		};
+	}
+
+	/** Work beside the turns ended, or the card waits for it no longer: the agent hears of it, an idle one of several at once. */
+	private workEnded(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		const more = !this.turns.has(task.id) && this.commands.finite(task.id) + this.subagents.count(task.id) > 0;
+		return this.ends.ended(task.id, more, async () => {
+			await this.deliverNotices(project, task);
+			this.settleCard(project, task);
+		});
 	}
 
 	/** Whether the task goes on with no turn of its own: what runs beside it wakes the agent. */
@@ -2452,7 +2579,7 @@ export class HarnessConversations {
 		const now = this.subagents.tell(chat, call.toolCallId, message);
 		if (now) return now;
 		const finished = this.subagents.finished(chat, message.to);
-		return "error" in finished ? refused(finished) : this.subagents.goOn(chat, request, call, message, finished, routes);
+		return "error" in finished ? refused(finished) : this.subagents.answered(chat, this.subagents.goOn(chat, request, call, message, finished, routes));
 	}
 
 	private subagentRoutes(project: StorageProject & { id: string }, task: ConversationTask, extensionSet: string): SubagentRoutes | null {
@@ -2499,7 +2626,7 @@ export class HarnessConversations {
 		const live = await this.deps.liveTask(ids).catch(() => null);
 		if (!live?.worktreePath) return;
 		const cwd = live.worktreePath;
-		const [context, extensions] = await Promise.all([this.deps.turnContext?.(ids), turnAgentExtensions(live, this.activeAgentExtensions)]);
+		const [context, extensions] = await Promise.all([this.deps.turnContext?.(ids), turnAgentExtensions(live, this.activeAgentExtensions).then((all) => withoutPaused(all, extensionFaults(readLedger(chat.dir))))]);
 		if (this.closing.has(task.id) || this.turns.has(task.id)) return;
 		const routes = this.subagentRoutes(project, task, extensions.set);
 		const acquired = acquireRunLock(chat.dir, randomUUID());
@@ -2509,7 +2636,7 @@ export class HarnessConversations {
 				routes,
 				request: {
 					cwd, taskEnv: { DEV3_TASK_ID: task.id, ...context?.taskEnv, DEV3_SUBAGENT: "1" }, claudeDir: context?.claudeDir,
-					trustedExtensions: extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
+					trustedExtensions: trustedRefs(extensions),
 				},
 				approvals: this.approvalsOn(live),
 			});
@@ -2552,11 +2679,8 @@ export class HarnessConversations {
 			dir: this.dir(project, task.id),
 			lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)),
 			changed: () => this.pushCommands(project, task),
-			ended: async () => {
-				await this.deliverNotices(project, task);
-				this.settleCard(project, task);
-			},
-			released: () => this.settleCard(project, task),
+			ended: () => this.workEnded(project, task),
+			released: () => void this.workEnded(project, task),
 			remind: () => void this.remindOfCommands(project, task),
 			userWaits: () => userWaits(this.turns.get(task.id)),
 		};
@@ -2609,10 +2733,10 @@ export class HarnessConversations {
 		const chat = this.commandChat(project, task);
 		if (call.action === "look") return this.commands.look(chat, call);
 		const ending = entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id);
-		if (ending || (call.action !== "run" && call.action !== "start")) return this.endCall(task.id, call);
-		if (call.action === "run") return this.commands.run(chat, runId, call, !entry.running.has(call.toolCallId));
-		if (!entry.running.has(call.toolCallId)) return { ok: false, error: "not started: call bash with background: true directly, not from a script" };
-		return this.commands.start(chat, runId, call);
+		if (ending || call.action !== "run") return this.endCall(task.id, call);
+		const fromScript = !entry.running.has(call.toolCallId);
+		if (call.background && fromScript) return { ok: false, error: "not started: call bash with background: true directly, not from a script" };
+		return this.commands.run(chat, runId, call, fromScript);
 	}
 
 	/** The user's Stop of background command `commandId`, or of every one. With no turn running nobody is woken for it. */
@@ -2784,7 +2908,6 @@ export class HarnessConversations {
 		return {
 			open: questionOrder(state.open).map(({ deadline, ...question }) => ({ ...question, ...aboutTask(question), ...(deadline && running ? { waitUntil: deadline } : {}) })),
 			settled: this.settledView(taskId, heard, state.settled.slice(-MAX_SETTLED_QUESTIONS)),
-			...decisionsView(records),
 		};
 	}
 
@@ -2909,7 +3032,7 @@ export class HarnessConversations {
 	 * words. It is recorded before anything else and counts once. A call that waits gets it now, a running turn at its next
 	 * step; an idle conversation starts one turn with it. False when that question no longer waits.
 	 */
-	async answer(project: StorageProject & { id: string }, task: ConversationTask, id: string, choice: AnswerChoice): Promise<{ answered: boolean }> {
+	async answer(project: StorageProject & { id: string }, task: ConversationTask, id: string, choice: AnswerChoice | EarlierChoice): Promise<{ answered: boolean }> {
 		this.assertEnabled();
 		const question = this.desk.answer(this.questionChat(project, task), id, choice);
 		this.pushQuestions(project, task);
@@ -2984,8 +3107,8 @@ export class HarnessConversations {
 	}
 
 	/** The coordinator has it no more: from here on it is an ordinary question to the user. */
-	private passToUser(project: StorageProject & { id: string }, task: ConversationTask, id: string, why: PassReason): void {
-		const question = this.desk.pass(this.questionChat(project, task), id, why);
+	private passToUser(project: StorageProject & { id: string }, task: ConversationTask, id: string, why: PassReason, earlier?: HarnessEarlierAnswer): void {
+		const question = this.desk.pass(this.questionChat(project, task), id, why, earlier);
 		if (question === null) return;
 		this.countQuestion(project, task, id);
 		this.pushQuestions(project, task);
@@ -3003,19 +3126,32 @@ export class HarnessConversations {
 
 	/**
 	 * Looks at a question its coordinator has: the user is asked once that one is gone, asleep or late. One the coordinator
-	 * put to the user follows its copy, however long that waits. Never an answer by itself.
+	 * put to the user follows its copy, however long that waits; answered there and never handed over, it comes back with that answer. Never an answer by itself.
 	 */
 	private async checkHeld(project: StorageProject & { id: string }, task: ConversationTask, id: string): Promise<void> {
-		const heldNow = () => questionState(readLedger(this.dir(project, task.id))).open.find((each) => each.id === id)?.coordinator;
+		const heldNow = () => {
+			const question = questionState(readLedger(this.dir(project, task.id))).open.find((each) => each.id === id);
+			return question?.coordinator && { ...question.coordinator, question: question.question, priority: question.priority };
+		};
 		try {
 			const before = heldNow();
 			if (!before) return;
 			const [chat, own] = await Promise.all([this.deps.chatNow?.(before), this.deps.chatNow?.({ projectId: project.id, taskId: task.id })]);
 			const holder = heldNow();
 			if (!holder) return;
+			if (!own && !(await this.deps.chatDeleted?.({ projectId: project.id, taskId: task.id }))) return this.checkLater(project, task, id, HELD_CHECK_MS);
 			if (!own || own.state === "gone") return void (await this.closeOtherSide(project, task, id, true));
 			const there = chat && (chat.state === "live" || (chat.state === "parked" && !!holder.asked));
-			if (!there) return this.passToUser(project, task, id, "gone");
+			const copies = chat && holder.asked ? readLedger(this.dir(chat.project, chat.task.id)) : [];
+			const kept = heldAnswer(copies, holder.asked);
+			const since = kept && owedSince(copies, kept);
+			// A coordinator that never hands the answer over would leave the task waiting: the user sends it on themselves.
+			const forgotten = !!since && this.clock.now() - Date.parse(since) >= (holdFor({ priority: holder.priority }) ?? 0);
+			if (!there || forgotten) {
+				this.passToUser(project, task, id, there ? "late" : "gone", kept && earlierAnswer(copies, kept, holder.question));
+				if (kept && chat) this.noteHandedOver(chat.project, chat.task, kept.id);
+				return;
+			}
 			if (holder.asked) {
 				if (this.takeFromCopy(project, task, id, this.dir(chat.project, chat.task.id), holder.asked)) return;
 				return this.checkLater(project, task, id, ASKED_CHECK_MS);
@@ -3038,14 +3174,15 @@ export class HarnessConversations {
 		const { open, settled } = questionState(copies);
 		if (open.some((each) => each.id === asked)) return false;
 		const copy = settled.find((each) => each.id === asked);
-		if (!copy || copy.outcome === "withdrawn") {
-			this.passToUser(project, task, id, "returned");
+		// The task waits until its coordinator says which of the user's words are for it.
+		if (copy && handOverOwed(copy)) return false;
+		// Held and owed no more, yet still asked: the task was over and is open again.
+		if (!copy || copy.outcome === "withdrawn" || copy.held) {
+			this.passToUser(project, task, id, "returned", copy?.held && earlierAnswer(copies, copy, mine.question));
 			return true;
 		}
-		const wording = copies.find((record) => record.type === "question-asked" && record.id === asked);
-		const askedAs = wording?.type === "question-asked" && wording.question !== mine.question ? wording.question : undefined;
 		const question = copy.outcome === "dismissed" ? this.desk.dismiss(chat, id)
-			: this.desk.answerThrough(chat, id, copy.answer ?? "", { projectId: mine.coordinator?.projectId ?? mine.passed?.projectId ?? project.id, seq: mine.coordinator?.seq ?? mine.passed?.seq ?? 0, title: mine.coordinator?.title ?? "", words: "asked", ...(askedAs ? { askedAs } : {}) });
+			: this.desk.answerThrough(chat, id, passedAnswer(copy), { projectId: mine.coordinator?.projectId ?? mine.passed?.projectId ?? project.id, seq: mine.coordinator?.seq ?? mine.passed?.seq ?? 0, title: mine.coordinator?.title ?? "", words: "asked", ...askedAs(copies, asked, mine.question) });
 		if (question !== null) this.told(project, task, id, question);
 		return true;
 	}
@@ -3077,7 +3214,9 @@ export class HarnessConversations {
 			const mine = questionState(readLedger(dir)).settled.find((each) => each.id === id);
 			if (!mine && !over) return;
 			const chat = this.questionChat(holder.project, holder.task);
-			const question = mine?.outcome === "answered" ? this.desk.answer(chat, copy.asked, { text: mine.answer ?? "" })
+			// Whatever became of the task's question, a held answer to it is owed no more.
+			this.noteHandedOver(holder.project, holder.task, copy.asked);
+			const question = mine?.outcome === "answered" ? this.desk.answer(chat, copy.asked, { text: mine.answer ?? "" }, true)
 				: mine?.outcome === "dismissed" ? this.desk.dismiss(chat, copy.asked)
 				: this.desk.withdraw(chat, copy.asked, over ? "The task that asked is finished or started over" : "The task that asked no longer needs it").closed ?? null;
 			if (question === null) return;
@@ -3097,29 +3236,37 @@ export class HarnessConversations {
 		for (const id of frontedQuestions(records)) if (!open.some((each) => each.id === id)) void this.closeOtherSide(project, task, id);
 	}
 
-	/** A question of a task under this coordinator, while it may still settle it or put it to the user. */
-	private async taskQuestion(project: StorageProject & { id: string }, task: ConversationTask, id: string) {
+	/** A question of a task under this coordinator, while it may still settle it or put it to the user. `handingOver`: also the one whose answer is held. */
+	private async taskQuestion(project: StorageProject & { id: string }, task: ConversationTask, id: string, handingOver = false) {
 		const received = receivedQuestion(readLedger(this.dir(project, task.id)), id);
 		if (!received) return { error: `no task asked you a question ${id.slice(0, 40)}` };
 		const child = await this.deps.chatNow?.(received.from);
-		if (!child) return { error: "the task that asked it is gone" };
+		if (!child || child.state === "gone") return { error: "the task that asked it is gone", gone: !!child || !!(await this.deps.chatDeleted?.(received.from)) };
 		const { open, settled } = questionState(readLedger(this.dir(child.project, child.task.id)));
 		const question = open.find((each) => each.id === id);
-		if (!question) return { error: `question ${id} no longer waits: it was ${settled.find((each) => each.id === id)?.outcome ?? "dropped with its conversation"}. Nothing is left to do about it` };
-		if (question.coordinator?.asked) return { error: `you already asked the user about it (${question.coordinator.asked}). Their answer there goes to the task` };
-		if (!question.coordinator) return { error: `the time for you ran out, and the user is asked about ${id} on the task's own card. It is theirs now` };
-		if (question.coordinator.taskId !== task.id) return { error: "another coordinator has it" };
+		if (!question) return { error: `question ${id} no longer waits: it was ${settled.find((each) => each.id === id)?.outcome ?? "dropped with its conversation"}. Nothing is left to do about it`, gone: true };
+		if (question.coordinator?.asked && !handingOver) return { error: `you already asked the user about it (${question.coordinator.asked}). Their answer there goes to the task, or waits for you to hand it over by "user_answer"` };
+		if (!question.coordinator) return { error: `the time for you ran out, and the user is asked about ${id} on the task's own card. It is theirs now`, gone: true };
+		if (question.coordinator.taskId !== task.id) return { error: "another coordinator has it", gone: true };
 		return { project: child.project, task: child.task, from: received.from, question };
 	}
 
 	/** The coordinator's own answer to a task: words the user wrote, or a decision inside what the user lets it decide. */
 	private async answerTask(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, toolCallId: string, answer: TaskAnswer): Promise<HarnessTopicReply> {
 		const refuse = (error: string): HarnessTopicReply => ({ ok: false, error: `Not answered: ${error}` });
-		const about = await this.taskQuestion(project, task, answer.questionId);
+		const about = await this.taskQuestion(project, task, answer.questionId, answer.by === "user_answer");
 		const own = await this.deps.chatNow?.({ projectId: project.id, taskId: task.id });
-		if ("error" in about) return refuse(about.error ?? "");
+		if ("error" in about) {
+			// The question no longer waits for this coordinator: a held answer would be asked for in every note.
+			if (about.gone && answer.by === "user_answer") {
+				const records = readLedger(this.dir(project, task.id));
+				for (const { id } of heldAnswers(records)) if (sourceOfQuestion(records, id)?.questionId === answer.questionId) this.noteHandedOver(project, task, id);
+			}
+			return refuse(about.error ?? "");
+		}
 		if (entry.stoppedBy || entry.closed || !own || this.turns.get(task.id) !== entry) return refuse("the turn is ending");
 		const { question, from } = about;
+		if (answer.by === "user_answer") return this.clearAnswer(project, task, about, answer.conditions);
 		if (answer.answers.length !== (question.items?.length ?? 1)) return refuse(`the question has ${question.items?.length ?? 1} decisions, and answers has ${answer.answers.length}`);
 		const dir = this.dir(project, task.id);
 		const { seq, title } = question.coordinator ?? { seq: 0, title: "" };
@@ -3128,11 +3275,12 @@ export class HarnessConversations {
 		if (answer.by === "user_words") {
 			const unheard = (notice: string) => entry.steers.get(notice)?.delivered === false;
 			const records = this.heard(task.id, readLedger(dir));
-			// Words from before the question must say something by themselves: an old "yes" was about something else.
-			const long = answer.quote.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length > 2;
-			const found = userWrote(records, answer.quote, question.at ?? "", unheard) ?? (long ? userWrote(records, answer.quote, "", unheard) : null);
-			if (!found) return refuse("those words were not found in what the user wrote in this chat. Quote them exactly; one or two words count only when written after the question. Or ask the user with ask_user and taskQuestionId");
-			if (this.desk.answerThrough(chat, question.id, text, { projectId: project.id, seq, title, words: "quoted", quote: clip(found.words, MAX_DISCUSSION_TEXT_CHARS) }) === null) return refuse("the question no longer waits");
+			const found = wordsForTask(records, answer.quote, question, unheard);
+			if (!found) return refuse("those words were not found in what the user wrote in this chat, its topics or beside a reply, or they already settled another question. Quote them exactly; one or two words count only as a whole message written after the question, outside a topic. Or ask the user with ask_user and taskQuestionId");
+			const quote = clip(found.words, MAX_DISCUSSION_TEXT_CHARS);
+			// Bound before the answer is stored: should that fail, the words stay with this question only.
+			appendLedger(dir, { type: "words-used", at: new Date().toISOString(), questionId: question.id, quotedFrom: found.from, text: quote });
+			if (this.desk.answerThrough(chat, question.id, text, { projectId: project.id, seq, title, words: "quoted", quote }) === null) return refuse("the question no longer waits");
 			this.told(about.project, about.task, question.id, question.question);
 			return { ok: true, text: `Answered from the user's words: the task has it. Tell it nothing more about ${question.id}.` };
 		}
@@ -3148,6 +3296,31 @@ export class HarnessConversations {
 		for (const decision of decisions) this.keepDecision(project, task, runId, toolCallId, decision, sameBoard ? { seq: from.seq, title: from.title } : undefined);
 		this.told(about.project, about.task, question.id, question.question);
 		return { ok: true, text: `The task has your decision, as yours and not the user's, and it is recorded in "Decided for you". Tell it nothing more about ${question.id}.` };
+	}
+
+	/** The user's own answer, held back while it was not clear what they had written beside it, goes to the task. */
+	private clearAnswer(project: StorageProject & { id: string }, task: ConversationTask, about: { project: StorageProject & { id: string }; task: ConversationTask; question: OpenQuestion }, conditions: readonly string[]): HarnessTopicReply {
+		const { question } = about;
+		// Nothing the model has not got is handed over.
+		const records = this.heard(task.id, readLedger(this.dir(project, task.id)));
+		const { coordinator } = question;
+		const copy = heldAnswer(records, coordinator?.asked);
+		if (!coordinator || !copy) return { ok: false, error: `Not answered: no answer of the user's to ${question.id} waits for you. "user_answer" only hands over one that dev3 held back` };
+		const text = clearedAnswer(records, copy, conditions);
+		if (text === null) return { ok: false, error: "Not answered: a condition is not in what the user wrote since the question was asked. Quote each exactly; one or two words only as their whole message in that question's own topic" };
+		if (text.length > MAX_ANSWER_CHARS) return { ok: false, error: "Not answered: too long for one answer. Quote only the condition" };
+		if (this.desk.answerThrough(this.questionChat(about.project, about.task), question.id, text, { projectId: project.id, seq: coordinator.seq, title: coordinator.title, words: "asked", ...askedAs(records, copy.id, question.question) }) === null) return { ok: false, error: "Not answered: the question no longer waits" };
+		this.noteHandedOver(project, task, copy.id);
+		this.told(about.project, about.task, question.id, question.question);
+		return { ok: true, text: `The task has the user's answer${conditions.length ? " with those conditions" : ""}. Tell it nothing more about ${question.id}.` };
+	}
+
+	/** Marks the held answer to this coordinator's question `id` as owed no more; nothing when it holds none. */
+	private noteHandedOver(project: StorageProject & { id: string }, task: ConversationTask, id: string): void {
+		const dir = this.dir(project, task.id);
+		if (!heldAnswer(readLedger(dir), id)) return;
+		appendLedger(dir, { type: "answer-handed-over", at: new Date().toISOString(), id });
+		this.pushDiscussions(project, task);
 	}
 
 	/** The user wrote to this chat: they lead the task until its coordinator writes again. */
@@ -3171,13 +3344,13 @@ export class HarnessConversations {
 
 	/**
 	 * The ledger as the model has heard it, for a view or a call. Only this dev3's own run is known steer by steer:
-	 * in any other run without an end no steer opens a topic, whether its dev3 lives or not.
+	 * in any other run without an end no steer's words count, whether its dev3 lives or not.
 	 */
 	private heard(taskId: string, records: readonly LedgerRecord[]): readonly LedgerRecord[] {
 		const turn = this.turns.get(taskId);
 		const run = latestRun(records);
 		const unknown = run && !run.end && run.start.runId !== turn?.runId ? run.steers : [];
-		return withoutSteerTopics(records, (inbox) => turn?.steers.get(inbox)?.delivered === false || unknown.includes(inbox));
+		return withoutUnheardWords(records, (inbox) => turn?.steers.get(inbox)?.delivered === false || unknown.includes(inbox));
 	}
 
 	private discussionLive(taskId: string, dir: string, records: readonly LedgerRecord[]): DiscussionLive {
@@ -3208,7 +3381,22 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		const records = readLedger(dir);
 		if (!records.some((record) => record.type === "discussion-opened" || record.type === "topic-opened" || (record.type === "run-start" && record.topics) || (record.type === "steer" && record.topic))) return;
-		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "discussions", ...this.shownDiscussions(task, dir, records) });
+		const { away, ...shown } = this.discussionsAndAway(task, dir, records);
+		const ids = { projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "" };
+		this.deps.push({ ...ids, kind: "discussions", ...shown });
+		// Also when nothing is left: the last entry may have gone with this change.
+		this.deps.push({ ...ids, kind: "away", away });
+	}
+
+	private discussionsAndAway(task: ConversationTask, dir: string, records: readonly LedgerRecord[]) {
+		const shown = this.shownDiscussions(task, dir, records);
+		return { ...shown, ...awayView(records, shown.discussions) };
+	}
+
+	private pushAway(project: StorageProject & { id: string }, task: ConversationTask): void {
+		const dir = this.dir(project, task.id);
+		const { away } = this.discussionsAndAway(task, dir, readLedger(dir));
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "away", away });
 	}
 
 	/** Whether run `runId` owes the chat nothing: it began with only the user's messages in threads they see. */
@@ -3294,10 +3482,15 @@ export class HarnessConversations {
 		const { dir, records } = this.discussionLedger(project, task);
 		const thread = threadOf(records, discussionId);
 		if (!thread) throw new Error("That discussion is no longer part of this conversation");
-		if (!!thread.resolvedAt === resolved) return;
-		appendLedger(dir, { type: "discussion-resolved", at: new Date().toISOString(), id: thread.id, resolved });
+		// Their own close is stored over the agent's or dev3's: only theirs puts away a topic that still owes an answer.
+		if (!resolved && !thread.resolvedAt) return;
+		appendLedger(dir, { type: "discussion-resolved", at: new Date().toISOString(), id: thread.id, resolved, ...(resolved ? {} : { undo: true as const }) });
 		if (resolved) this.pushDiscussions(project, task);
-		else this.discussionChanged(project, task);
+		else {
+			this.discussionChanged(project, task);
+			// Undo may bring a linked action back.
+			this.topicActions?.look(task.id, { project, task });
+		}
 	}
 
 	/**
@@ -3339,29 +3532,21 @@ export class HarnessConversations {
 		return { entryId: thread?.origin && file ? await storedOrigin(file, thread.origin) : null };
 	}
 
-	/** The chat reply goes into the topics of the messages it answers; a failed write never breaks the turn. */
-	private copyReply(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, message: unknown): void {
-		try {
-			const dir = this.dir(project, task.id);
-			const text = clip(withoutTopicLine(textOf((message as { content?: unknown }).content)).trim(), MAX_DISCUSSION_TEXT_CHARS);
-			const ids = text ? repliedTopics(readLedger(dir), runId, (inbox) => entry.steers.get(inbox)?.delivered !== false) : [];
-			if (!ids.length) return;
-			appendLedger(dir, { type: "topic-said", at: new Date().toISOString(), ids, runId, text, messageId: randomUUID() });
-			this.pushDiscussions(project, task);
-		} catch (error) {
-			log.warn("Could not copy a reply into its topics", { taskId: task.id.slice(0, 8), error: String(error) });
-		}
-	}
-
-	/** The running turn's `manage_topic`, `settle_question`, `report_decision` and `answer_task_question` and `describe_task` and `start_job` calls. */
+	/** The running turn's `manage_topic`, `settle_question`, `report_decision`, `answer_task_question`, `describe_task` and `start_job` calls. */
 	private async onTopic(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, call: HarnessTopicCall): Promise<HarnessTopicReply> {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
 		if (call.action === "describe") return entry.ownTask && this.deps.describeTask ? this.deps.describeTask({ projectId: project.id, taskId: task.id }, call.details) : { ok: false, error: "not available in this conversation" };
 		if (call.action === "start-job") return this.startJob(project, task, entry, call.order);
 		if (call.action === "answer-task") return entry.coordinator ? this.answerTask(project, task, entry, runId, call.toolCallId, call.answer) : { ok: false, error: "not available in this conversation" };
 		if (call.action === "decided") return entry.coordinator ? this.recordDecision(project, task, entry, runId, call) : { ok: false, error: "not available in this conversation" };
+		if (call.action === "news") return entry.coordinator ? this.reportNews(project, task, entry, runId, call) : { ok: false, error: "not available in this conversation" };
 		if (!entry.topics) return { ok: false, error: "not available in this conversation" };
-		return call.action === "settle" ? this.settleQuestion(project, task, entry, call.questionId, call.answer) : this.manageTopic(project, task, runId, call);
+		if (call.action === "reply-end") return { ok: true, text: (entry.unlined && matterAsk(readLedger(this.dir(project, task.id)), entry.unlined.text, entry.unlined.cut)) || "" };
+		if (call.action === "reply-line") {
+			this.fileUnlined(project, task, entry, runId, call.answer);
+			return { ok: true, text: "" };
+		}
+		return call.action === "settle" ? this.settleQuestion(project, task, entry, call.questionIds, call.answer) : this.manageTopicAction(project, task, entry, runId, call);
 	}
 
 	/** The user's words are the yes: without them, from another agent's message say, nothing starts. */
@@ -3369,7 +3554,7 @@ export class HarnessConversations {
 		if (!entry.startsJobs || !this.deps.startJob) return { ok: false, error: "not available in this conversation" };
 		if (!job) return { ok: false, error: "Nothing started: say what the job is" };
 		const steered = [...entry.steers.values()].flatMap((steer) => (steer.delivered ? (steer.said ?? []) : []));
-		if (!saidIn([...entry.heard.said, ...steered], words)) {
+		if (wordsIn([...entry.heard.said, ...steered], words) === null) {
 			return { ok: false, error: "Nothing started: those words are not in what the user wrote to you now. Quote them exactly, or ask in your reply and end the turn: an answer to ask_user does not count here" };
 		}
 		// By the words, not the job: a turn sent again may put the same job another way.
@@ -3404,22 +3589,68 @@ export class HarnessConversations {
 		const { kinds: on, board } = this.deps.autonomy?.(project.id) ?? { kinds: [], board: false };
 		appendLedger(this.dir(project, task.id), { type: "decision-made", runId, at: new Date().toISOString(), id: `own-${randomUUID().slice(0, 8)}`, toolCallId, ...decision, setting: { on: [...on], ...(board ? { board: true as const } : {}) }, ...(about ? { task: about } : {}) });
 		this.deps.countOwnDecision?.("decided_for_you");
-		this.pushQuestions(project, task);
+		this.pushAway(project, task);
 	}
 
-	/** Every decision the coordinator made itself, newest first, whatever became of the conversation or the task. */
-	ownDecisions(project: StorageProject & { id: string }, task: ConversationTask): HarnessOwnDecision[] {
-		this.assertEnabled();
-		return [...ownDecisions(readLedger(this.dir(project, task.id)))].reverse();
+	/** One line the user must know. It raises no badge; a limit keeps the list to the few that matter. */
+	private async reportNews(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, { toolCallId, news }: Extract<HarnessTopicCall, { action: "news" }>): Promise<HarnessTopicReply> {
+		const refuse = (error: string): HarnessTopicReply => ({ ok: false, error: `Not listed: ${error}` });
+		const text = typeof news.text === "string" ? news.text.replace(/\s+/g, " ").trim() : "";
+		if (!AWAY_NEWS_KINDS.includes(news.kind)) return refuse(`kind is ${AWAY_NEWS_KINDS.join(", ")}`);
+		if (!text || text.length > MAX_NEWS_CHARS) return refuse(`text is one sentence of at most ${MAX_NEWS_CHARS} characters`);
+		if (news.task && !(await this.deps.boardTask?.({ projectId: project.id, seq: news.task }))) return refuse(`there is no task ${news.task} on this board`);
+		// Finding the task took time: the turn may have ended meanwhile.
+		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
+		const dir = this.dir(project, task.id);
+		const records = readLedger(dir);
+		if (records.some((record) => record.type === "news-reported" && record.runId === runId && record.toolCallId === toolCallId)) return { ok: true, text: "Already listed" };
+		if (news.topicId && !threadOf(this.heard(task.id, records), news.topicId)) return refuse(`there is no topic ${news.topicId}`);
+		const listed = awayEntries(records, []).entries.flatMap((each) => (each.kind === "decided" || each.kind === "answer" || each.seen ? [] : [each]));
+		const same = listed.find((each) => each.id !== news.replaces && each.text.toLowerCase() === text.toLowerCase());
+		if (same) return refuse(`the user already has this as ${same.id}`);
+		const replaced = news.replaces ? listed.find((each) => each.id === news.replaces) : undefined;
+		if (news.replaces && !replaced) return refuse(`${news.replaces} is not waiting for the user: they have seen it, or it never was. Leave replaces out`);
+		if (!replaced && listed.length >= MAX_UNSEEN_NEWS) return refuse(`${MAX_UNSEEN_NEWS} entries wait for the user, and more would not be read. If this matters more than one of them, call again with replaces:\n${listed.map((each) => `${each.id} (${each.kind}): ${each.text}`).join("\n")}`);
+		const at = new Date().toISOString();
+		const id = `news-${randomUUID().slice(0, 8)}`;
+		appendLedger(dir, { type: "news-reported", runId, at, id, toolCallId, kind: news.kind, text, ...(news.task ? { task: news.task } : {}), ...(news.pr ? { pr: news.pr } : {}), ...(news.topicId ? { topicId: news.topicId } : {}) });
+		// The one it replaces is not lost: it stands under Earlier.
+		if (replaced) appendLedger(dir, { type: "away-seen", at, ids: [replaced.id] });
+		this.pushAway(project, task);
+		return { ok: true, text: `Listed as ${id} for the user's return. It tells them, and is no answer or approval of theirs.` };
 	}
 
-	/** The user has read the list as far as `through`; what came after stays. */
-	seeDecisions(project: StorageProject & { id: string }, task: ConversationTask, through: string): void {
+	private awayNow(project: StorageProject & { id: string }, task: ConversationTask) {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
-		const decision = ownDecisions(readLedger(dir)).find((each) => each.id === through);
-		if (decision && !decision.seen) appendLedger(dir, { type: "decisions-seen", at: new Date().toISOString(), through });
-		this.pushQuestions(project, task);
+		const records = readLedger(dir);
+		return { dir, records, ...awayEntries(records, this.shownDiscussions(task, dir, records).discussions) };
+	}
+
+	/** The whole list, newest first, whatever became of the conversation or the tasks. */
+	async awayList(project: StorageProject & { id: string }, task: ConversationTask): Promise<{ entries: HarnessAwayEntry[]; facts?: HarnessAwayFacts }> {
+		const { entries, records } = this.awayNow(project, task);
+		const since = lastUserWords(records);
+		const counted = since ? await this.deps.awayFacts?.({ projectId: project.id, taskId: task.id }, since) : undefined;
+		return { entries, ...(since && counted?.finished ? { facts: { since, ...counted } } : {}) };
+	}
+
+	/** The user saw these entries; what came since stays. An answer such news told of is seen with it. */
+	seeAway(project: StorageProject & { id: string }, task: ConversationTask, ids: readonly string[]): void {
+		const { dir, entries, covered } = this.awayNow(project, task);
+		const fresh = entries.filter((entry) => !entry.seen && ids.includes(entry.id)).flatMap((entry) => [entry.id, ...(covered.get(entry.id) ?? [])]);
+		if (fresh.length) appendLedger(dir, { type: "away-seen", at: new Date().toISOString(), ids: fresh });
+		this.pushAway(project, task);
+	}
+
+	/** Where the agent reported the entry; an answer leads to where its topic began. */
+	async locateAway(project: StorageProject & { id: string }, task: ConversationTask, id: string): Promise<{ entryId: string | null }> {
+		const { dir, records, entries } = this.awayNow(project, task);
+		const entry = entries.find((each) => each.id === id);
+		if (entry?.kind === "answer") return this.locateDiscussion(project, task, entry.topicId);
+		const record = records.find((each) => (each.type === "news-reported" || each.type === "decision-made") && each.id === id) as Extract<LedgerRecord, { type: "news-reported" | "decision-made" }> | undefined;
+		const file = record ? findHarnessSessionFile(dir, harnessSessionId(task.id, records)) : null;
+		return { entryId: record && file ? await storedOrigin(file, record) : null };
 	}
 
 	/**
@@ -3440,89 +3671,239 @@ export class HarnessConversations {
 		} finally {
 			this.undoing.delete(key);
 		}
-		this.pushQuestions(project, task);
+		this.pushAway(project, task);
 		return { asked: true };
 	}
 
-	/** The user's decision given outside the card: only words dev3 finds in what they wrote after the question. */
-	private settleQuestion(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, id: string, answer: string): HarnessTopicReply {
+	/** The user's decision given outside the card: only words dev3 finds in what they wrote after the questions. */
+	private settleQuestion(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, asked: readonly string[], answer: string): HarnessTopicReply {
+		const ids = Array.isArray(asked) ? [...new Set(asked.map(String))] : [];
+		if (!ids.length || ids.length > MAX_SETTLE_IDS) return { ok: false, error: `questionIds names 1 to ${MAX_SETTLE_IDS} open questions` };
 		const records = this.heard(task.id, readLedger(this.dir(project, task.id)));
-		const question = questionState(records).open.find((each) => each.id === id);
-		if (!question) return { ok: false, error: `There is no open question ${String(id).slice(0, 40)}` };
-		const found = userWrote(records, answer, question.at ?? "", (notice) => entry.steers.get(notice)?.delivered === false, question.topicId);
-		if (found === null) {
-			return { ok: false, error: `Those words were not found in what the user wrote after question ${question.id} was asked: it stays open. Quote them exactly; one or two words count only as their whole message, or from the question's own topic. Or wait for their answer` };
+		const open = questionState(records).open;
+		const missing = ids.find((id) => !open.some((each) => each.id === id));
+		if (missing !== undefined) return { ok: false, error: `There is no open question ${missing.slice(0, 40)}: nothing was closed` };
+		const questions = open.filter((each) => ids.includes(each.id));
+		const found = userWrote(records, answer, questions, (notice) => entry.steers.get(notice)?.delivered === false);
+		if (!found) {
+			return { ok: false, error: `Those words were not found in what the user wrote after ${ids.join(", ")} was asked, or they already decided another question: nothing was closed. Quote them exactly. One or two words count only as their whole message or typed in the question's own topic, and never for several questions. Or wait for their answer` };
 		}
-		const closed = this.desk.settleFromChat(this.questionChat(project, task), question.id, clip(found.words, MAX_DISCUSSION_TEXT_CHARS), found.from);
-		if (closed === null) return { ok: false, error: `Question ${question.id} no longer waits` };
-		this.countQuestion(project, task, question.id);
-		this.questionClosed(project, task, question.id, closed);
-		return { ok: true, text: `Question ${question.id} is closed with the user's words.` };
+		const words = clip(found.words, MAX_DISCUSSION_TEXT_CHARS);
+		const closed = questions.filter((question) => {
+			const asked = this.desk.settleFromChat(this.questionChat(project, task), question.id, words, found.from);
+			if (asked === null) return false;
+			this.countQuestion(project, task, question.id);
+			this.questionClosed(project, task, question.id, asked);
+			return true;
+		});
+		if (!closed.length) return { ok: false, error: `${ids.join(", ")} no longer waits` };
+		// Their message counts as answered now, and may be all that held dev3's close of a linked topic.
+		this.topicActions?.look(task.id, { project, task });
+		const after = readLedger(this.dir(project, task.id));
+		const held = closed.flatMap(({ id }) => (heldAnswer(after, id) ? [sourceOfQuestion(after, id)?.questionId ?? ""] : []));
+		return { ok: true, text: `Closed with the user's words: ${closed.map((question) => question.id).join(", ")}.${held.map(heldText).join("")}` };
 	}
 
-	private manageTopic(project: StorageProject & { id: string }, task: ConversationTask, runId: string, call: Extract<HarnessTopicCall, { action: "manage" }>): HarnessTopicReply {
+	/** `manage_topic` behind what it must ask first: the event to link, and whether the linked one is over. */
+	private async manageTopicAction(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, call: Extract<HarnessTopicCall, { action: "manage" }>): Promise<HarnessTopicReply> {
+		const events = this.deps.topicEvents;
+		let link: LedgerTopicEvent | undefined;
+		if (call.event) {
+			if (!call.userAction) return { ok: false, error: "event goes with action" };
+			const linked = events ? await events.link(harnessOwnerTaskId(task.id), call.event) : { error: "Events cannot be waited on here" };
+			if ("error" in linked) return { ok: false, error: linked.error };
+			link = linked.event;
+		}
+		let over: LedgerTopicEvent | undefined;
+		if (call.topicId && (call.close || call.next === "none" || call.next === "status" || call.userAction)) {
+			const records = readLedger(this.dir(project, task.id));
+			const id = topicResolver(records)(call.topicId);
+			const held = linkedTopics(records).find((each) => each.topicId === id);
+			const state = held && (await events?.state(held.event));
+			if (state === "gone" || state === "absent") over = held?.event;
+		}
+		// The turn may have ended while these were asked.
+		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
+		const reply = this.manageTopic(project, task, runId, call, (notice) => entry.steers.get(notice)?.delivered === false, link, over);
+		if (reply.ok && link) this.topicActions?.look(task.id, { project, task });
+		return reply;
+	}
+
+	/** `over`: the linked event found no longer pending. Checked and written in one go. */
+	private manageTopic(project: StorageProject & { id: string }, task: ConversationTask, runId: string, call: Extract<HarnessTopicCall, { action: "manage" }>, unheard: (notice: string) => boolean, link?: LedgerTopicEvent, over?: LedgerTopicEvent): HarnessTopicReply {
 		const dir = this.dir(project, task.id);
 		const records = readLedger(dir);
 		const refuse = (error: string): HarnessTopicReply => ({ ok: false, error });
+		const listing = (id: string): HarnessTopicReply => {
+			const after = readLedger(dir);
+			return { ok: true, text: topicListing(this.heard(task.id, after), id, this.discussionLive(task.id, dir, after)) };
+		};
+		const oneLine = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
 		const title = call.title?.replace(/\s+/g, " ").trim();
-		const text = call.text?.trim();
+		const text = call.text && withoutTopicLine(call.text).trim();
+		const quote = call.quote?.trim();
+		const action = call.userAction && { reason: oneLine(call.userAction.reason), where: oneLine(call.userAction.where), todo: oneLine(call.userAction.todo) };
 		if (title && title.length > MAX_TOPIC_TITLE_CHARS) return refuse(`A title is limited to ${MAX_TOPIC_TITLE_CHARS} characters`);
 		if (text && text.length > MAX_DISCUSSION_TEXT_CHARS) return refuse(`A message is limited to ${MAX_DISCUSSION_TEXT_CHARS} characters`);
+		if (action && !Object.values(action).every((line) => line && line.length <= MAX_TOPIC_ACTION_CHARS)) return refuse(`action needs reason, where and todo, one line of up to ${MAX_TOPIC_ACTION_CHARS} characters each`);
 		if (call.task !== undefined && !(Number.isInteger(call.task) && call.task > 0)) return refuse("task is the task's number on this board");
-		if (call.next !== undefined && !(NEXT_PARAMETER.enum as readonly unknown[]).includes(call.next)) return refuse("next is user, agent or none");
-		if (text && !call.next) return refuse("text needs next: whose turn it is after the message, user, agent or none");
+		if (call.next !== undefined && !(NEXT_PARAMETER.enum as readonly unknown[]).includes(call.next)) return refuse("next is user, agent, none or status");
+		const { next: turn, quiet }: Partial<ReturnType<typeof storedNext>> = call.next ? storedNext(call.next) : {};
+		if (action && (call.next !== "user" || call.close || call.mergeInto)) return refuse('action needs next "user", without close or mergeInto');
+		// A call the model repeats stores nothing twice.
+		const stored = records.find((record): record is Extract<LedgerRecord, { type: "topic-opened" | "topic-heard" | "topic-post" | "topic-action" }> =>
+			(record.type === "topic-opened" || record.type === "topic-heard" || record.type === "topic-post" || record.type === "topic-action") && record.runId === runId && record.toolCallId === call.toolCallId);
+		if (stored) return listing(topicResolver(records)(stored.id));
+		// Nothing the model has not got is quoted or named.
+		const heard = this.heard(task.id, records);
+		// What may end a linked action: their later words, by the rule that decides a question.
+		const ending = call.topicId && call.close ? namedTopic(heard, call.topicId) : undefined;
+		const later = quote && ending?.action?.event ? userWrote(heard, quote, [{ at: ending.action.since, topicId: ending.id }], unheard) : null;
+		// Typed in the topic, they stand there already: nothing is filed.
+		const typed = !!later && !!ending?.messages.some((message) => message.id === later.from);
+		const found = quote && !typed ? quotedMessage(heard, quote) : null;
+		if (quote && !found && !typed) return refuse("Nothing was stored: quote is not in any message the user wrote in this chat. Copy their exact words from one message. What they typed in a topic counts only to end its linked action, after it was set");
+		const writes = !!(found || text || action);
+		if (call.next === "user" && !text && !action) return refuse('next "user" needs text or action: the user must see there what is asked of them');
+		if (writes && !call.next && !call.close) return refuse("quote and text need next: whose turn it is, user, agent, none or status");
 		const at = new Date().toISOString();
 		const seq = call.task ? { taskSeq: call.task } : {};
-		const next = call.next ? { next: call.next } : {};
-		const named = (topicId: string) => namedTopic(this.heard(task.id, records), topicId);
-		const said = records.some((record) => (record.type === "topic-opened" || record.type === "topic-post") && record.runId === runId && record.toolCallId === call.toolCallId);
+		const next = turn ? { next: turn } : {};
+		const write = (topicId: string) => {
+			// The quote goes first; `next` belongs to the agent's message when there is one.
+			if (found) appendLedger(dir, { type: "topic-heard", at, id: topicId, runId, toolCallId: call.toolCallId, message: found.message, text: found.text, ...(text ? {} : next) });
+			if (text) appendLedger(dir, { type: "topic-post", at, id: topicId, runId, toolCallId: call.toolCallId, text, ...next, ...(quiet ? { quiet } : {}) });
+			if (action) appendLedger(dir, { type: "topic-action", at, id: topicId, runId, toolCallId: call.toolCallId, ...action, ...(link ? { event: link } : {}) });
+		};
 		let id: string;
 		if (!call.topicId) {
-			if (call.mergeInto || call.close) return refuse("mergeInto and close need a topicId");
-			if (!title || !text) return refuse("A new topic needs a title and a text");
-			const opened = records.find((record): record is Extract<LedgerRecord, { type: "topic-opened" }> => record.type === "topic-opened" && record.runId === runId && record.toolCallId === call.toolCallId);
-			id = opened?.id ?? newDiscussionId(records, randomUUID);
-			if (!opened) appendLedger(dir, { type: "topic-opened", at, id, title, ...seq, text, ...next, runId, toolCallId: call.toolCallId });
+			if (call.mergeInto) return refuse("mergeInto needs a topicId");
+			if (call.close) return refuse("Not started: a topic is not born closed. For a complete answer leave close out and set next none");
+			if (quiet) return refuse('Not started: a bare "done" or "started" needs no new topic');
+			if (!title || !writes) return refuse("A new topic needs a title, next, and text, quote or action");
+			if (turn === "none" && !text) return refuse('Not started: next "none" needs text');
+			id = newDiscussionId(records, randomUUID);
+			appendLedger(dir, { type: "topic-opened", at, id, title, ...seq, runId, toolCallId: call.toolCallId });
+			write(id);
 		} else {
-			const topic = named(call.topicId);
+			const topic = namedTopic(heard, call.topicId);
 			if (!topic) return refuse(`There is no topic "${call.topicId.slice(0, 40)}"`);
 			id = topic.id;
 			if (call.mergeInto) {
-				if (text || title || call.close || call.next) return refuse("mergeInto goes without text, title, close and next");
-				const target = named(call.mergeInto);
+				if (quote || text || title || call.close || call.next) return refuse("mergeInto goes without quote, text, title, close and next");
+				const target = namedTopic(heard, call.mergeInto);
 				if (!target) return refuse(`There is no topic "${call.mergeInto.slice(0, 40)}"`);
 				if (target.id === id) return refuse("A topic cannot be merged into itself");
 				const clash = otherTask(target, topic.taskSeq) ?? otherTask(target, call.task) ?? otherTask(topic, call.task);
 				if (clash) return refuse(`Not merged: ${clash}: topics of different tasks stay apart`);
+				// A topic holds one action: the other would be dropped unseen.
+				if (topic.action && target.action) return refuse("Not merged: both hold an open action");
 				appendLedger(dir, { type: "topic-merged", at, id, into: target.id });
 				id = target.id;
 			} else {
+				if (call.next && !writes && !call.close) return refuse("next goes with quote, text or action");
+				// While the request is there, only a close with their later words ends it: no new action or next "none" does.
+				const held = topic.action?.event;
+				const ends = call.close || turn === "none" || (!!action && !(held && link && sameEvent(held, link)));
+				if (held && ends && !sameEvent(held, over) && !later) {
+					return refuse(`Not changed: still pending, the user does it in ${topic.action?.where}. Only close ends it, with a quote of what they wrote after it was set (not used for a decision; one or two words only as a whole message or typed here); a new action comes after. Or they close the topic`);
+				}
 				// An open question is about the topic's task: it takes no other meanwhile.
 				const clash = questionState(records).open.some((question) => question.topicId === id) ? otherTask(topic, call.task) : null;
 				if (clash) return refuse(`Not changed: ${clash}, and a question in it is open`);
-				const waits = call.close ? unansweredQuestionOrMessage(records, topic) : null;
+				const waits = call.close ? unansweredQuestionOrMessage(records, topic) : turn === "none" ? owedAnswer(records, topic.id) ?? unansweredMessage(topic) : null;
 				if (waits) return refuse(`Not closed: ${waits}`);
-				if (call.next && !text) {
-					// The host's own filter has taken the steers pi has not, so every topic left was really got.
-					const replied = repliedTopics(this.heard(task.id, records), runId, () => true).map(topicResolver(records));
-					if (!replied.includes(id)) return refuse("next without text is only for the topic your final reply is about to answer");
-					appendLedger(dir, { type: "topic-next", at, id, runId, next: call.next });
-				}
-				if (text && !said) {
-					if (topic.messages.length >= MAX_DISCUSSION_MESSAGES * 2) return refuse("This topic is full: start a new one");
-					appendLedger(dir, { type: "topic-post", at, id, runId, toolCallId: call.toolCallId, text, ...next });
-					// News the user must see: in a closed topic it would stay hidden among the done ones.
-					if (topic.resolvedAt && !call.close) appendLedger(dir, { type: "discussion-resolved", at, id, resolved: false });
-				}
+				if (topic.messages.length + Number(!!found) + Number(!!text) > MAX_DISCUSSION_MESSAGES * 2) return refuse("This topic is full: start a new one");
+				write(id);
+				// The matter goes on: in a closed topic it would stay hidden among the done ones.
+				if (writes && topic.resolvedAt && !call.close && turn !== "none") appendLedger(dir, { type: "discussion-resolved", at, id, resolved: false });
 				// Closed with news in it, it is the agent's close even over the user's: else the news is folded away unread.
-				if (call.close && (!topic.resolvedAt || (text && !said))) appendLedger(dir, { type: "discussion-resolved", at, id, resolved: true, by: "agent" });
+				if (call.close && (!topic.resolvedAt || text)) appendLedger(dir, { type: "discussion-resolved", at, id, resolved: true, by: "agent" });
 			}
 			if (title || call.task) appendLedger(dir, { type: "topic-named", at, id, ...(title ? { title } : {}), ...seq });
 		}
 		this.pushDiscussions(project, task);
 		if (call.mergeInto) this.pushQuestions(project, task);
-		const after = readLedger(dir);
-		return { ok: true, text: topicListing(this.heard(task.id, after), id, this.discussionLive(task.id, dir, after)) };
+		return listing(id);
+	}
+
+	/** Appends what files `reply` of run `runId` in its topic (`reply-filing.ts`), once. False: not done, still to file. */
+	private appendReply(project: StorageProject & { id: string }, task: ConversationTask, runId: string, reply: Reply, pending?: ReadonlySet<string>): boolean {
+		try {
+			if (this.runState(project, task).newerVersion) return false;
+			const dir = this.dir(project, task.id);
+			const filed = replyRecords(readLedger(dir), runId, reply, new Date().toISOString(), pending);
+			for (const record of filed) appendLedger(dir, record);
+			if (filed.length) {
+				this.pushDiscussions(project, task);
+				this.topicActions?.look(task.id, { project, task });
+			}
+			return true;
+		} catch (error) {
+			log.warn("Could not file a reply in its topic", { taskId: task.id.slice(0, 8), error: String(error) });
+			return false;
+		}
+	}
+
+	/** A whole reply pi just stored: filed at once with a usable line, else kept for the run's end. */
+	private fileStored(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, reply: { entryId: string; text: string; cut?: true }): void {
+		const records = readLedger(this.dir(project, task.id));
+		if (!runStartOf(records, runId)?.matters || !withoutTopicLine(reply.text, reply.cut).trim()) return;
+		if (matterAsk(records, reply.text, reply.cut)) entry.unlined = reply;
+		else if (!this.appendReply(project, task, runId, reply, undelivered(entry))) entry.unfiled = true;
+	}
+
+	/** Files the reply still without a line, by what the model answered or in a topic of dev3's own. Does nothing with none. */
+	private fileUnlined(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, answer?: string): void {
+		const { unlined } = entry;
+		entry.unlined = undefined;
+		if (unlined && !this.appendReply(project, task, runId, { ...unlined, answer }, undelivered(entry))) entry.unfiled = true;
+	}
+
+	/** The run ended by itself. Never throws. */
+	private closeReplies(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn): void {
+		const { runId } = entry;
+		try {
+			const dir = this.dir(project, task.id);
+			if (!runId || this.runState(project, task).newerVersion || !runStartOf(readLedger(dir), runId)?.matters) return;
+			// One reply not filed leaves the whole run to recovery.
+			this.fileUnlined(project, task, entry, runId);
+			if (entry.unfiled) return;
+			appendLedger(dir, { type: "reply-filed", runId, at: new Date().toISOString() });
+		} catch (error) {
+			log.warn("Could not mark a run's replies filed", { taskId: task.id.slice(0, 8), error: String(error) });
+		}
+	}
+
+	/** After a crash: files the replies of each run that left none filed, from the stored messages. At boot or before a send. */
+	private async fileReplies(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		const dir = this.dir(project, task.id);
+		try {
+			const records = readLedger(dir);
+			const due = unfiledRuns(records);
+			if (!due.length || this.runState(project, task).newerVersion) return;
+			const file = findHarnessSessionFile(dir, harnessSessionId(task.id, records));
+			for (const run of due) {
+				// Without its run-end a run another dev3 holds may still be writing.
+				if (!run.ended && runLockLive(dir)) continue;
+				const replies = file ? storedReplies(await readEntriesBetween(file, run.from, run.to)) : [];
+				const done = replies.map((reply) => this.appendReply(project, task, run.runId, reply));
+				if (done.every(Boolean)) appendLedger(dir, { type: "reply-filed", runId: run.runId, at: new Date().toISOString() });
+			}
+		} catch (error) {
+			log.warn("Could not read back a chat's replies", { taskId: task.id.slice(0, 8), error: String(error) });
+		}
+	}
+
+	/** A linked request is over: dev3 closes its topic. Read again, for another dev3 or the user may have got there first. */
+	private closeDoneTopic(project: StorageProject & { id: string }, task: ConversationTask, { topicId, event }: LinkedTopic): void {
+		if (this.runState(project, task).newerVersion) return;
+		const dir = this.dir(project, task.id);
+		const thread = discussionThreads(readLedger(dir)).find((each) => each.id === topicId);
+		// The user's unanswered message holds it: the agent's reply there looks again.
+		if (!thread?.action?.event || !sameEvent(event, thread.action.event) || unansweredMessage(thread)) return;
+		appendLedger(dir, { type: "discussion-resolved", at: new Date().toISOString(), id: topicId, resolved: true, by: "dev3", event });
+		this.discussionChanged(project, task);
 	}
 
 	private discussionChanged(project: StorageProject & { id: string }, task: ConversationTask): void {
@@ -3533,7 +3914,7 @@ export class HarnessConversations {
 	/** The thread `id` names, when the agent has read a message of it: only that one takes an answer. `read`: what the answer settles. */
 	private answerable(dir: string, entry: TaskTurn, id: string): { thread: DiscussionThread; read: string[]; pending: Set<string> } | null {
 		const records = readLedger(dir);
-		const pending = new Set([...entry.steers].flatMap(([steerId, steer]) => (steer.delivered ? [] : [steerId])));
+		const pending = undelivered(entry);
 		const thread = threadOf(records, id);
 		const read = thread && unansweredRead(records, thread, pending);
 		return thread && read ? { thread, read, pending } : null;
@@ -3551,7 +3932,8 @@ export class HarnessConversations {
 		} catch (error) {
 			return { ok: false, error: String((error as Error).message) };
 		}
-		if (entry.topics && !(NEXT_PARAMETER.enum as readonly unknown[]).includes(call.next)) return { ok: false, error: "next is required: user, agent or none" };
+		if (entry.topics && !(NEXT_PARAMETER.enum as readonly unknown[]).includes(call.next)) return { ok: false, error: "next is required: user, agent, none or status" };
+		const { next, quiet }: Partial<ReturnType<typeof storedNext>> = entry.topics && call.next ? storedNext(call.next) : {};
 		const dir = this.dir(project, task.id);
 		const records = readLedger(dir);
 		const found = this.answerable(dir, entry, String(call.discussionId));
@@ -3564,18 +3946,28 @@ export class HarnessConversations {
 		if (!seen) entry.replied = false;
 		if (!records.some((record) => record.type === "discussion-replied" && record.runId === runId && record.toolCallId === call.toolCallId)) {
 			if (thread.messages.length >= MAX_DISCUSSION_MESSAGES * 2) return { ok: false, error: "This discussion is full: write to the user in the main conversation" };
-			appendLedger(dir, { type: "discussion-replied", at: new Date().toISOString(), id: thread.id, runId, toolCallId: call.toolCallId, text, answers: read, ...(entry.topics ? { next: call.next } : {}) });
+			const at = new Date().toISOString();
+			appendLedger(dir, { type: "discussion-replied", at, id: thread.id, runId, toolCallId: call.toolCallId, text, answers: read, ...(next ? { next } : {}), ...(quiet ? { quiet } : {}) });
+			// Closed while the turn was answering, a matter that goes on opens again, as with manage_topic.
+			if (entry.topics && thread.resolvedAt && next !== "none") appendLedger(dir, { type: "discussion-resolved", at, id: thread.id, resolved: false });
 			this.pushDiscussions(project, task);
+			// The answer may be all that held dev3's close of a linked topic.
+			this.topicActions?.look(task.id, { project, task });
 		}
 		entry.previews?.accepted(call.toolCallId);
 		const after = readLedger(dir);
 		const left = leftToAnswer(after, runId, pending).filter((id) => !call.rest?.includes(id));
-		const only = (entry.replied ?? this.discussionsOnly(dir, after, runId, shown)) && [...entry.steers.values()].every((steer) => steer.delivered);
-		const done = only && left.length === 0 && !call.moreWork;
+		const only = (entry.replied ?? this.discussionsOnly(dir, after, runId, shown)) && [...entry.steers.values()].every((steer) => steer.delivered || steer.recalled);
+		// An answer owed in any topic keeps the run: another reply of the same batch may have just named it.
+		const done = only && left.length === 0 && !call.moreWork && !heldAnswers(after).length;
 		const more = left.length ? ` Still to answer: ${left.join(", ")}.` : done ? "" : " Go on with the rest of your work, if any is left.";
+		const action = next === "none" ? threadOf(after, thread.id)?.action : undefined;
+		const stays = action?.event ? ` The topic stays with the user: its action (${action.where}) is still open, and next "none" does not end it.` : "";
+		const owed = next === "none" ? owedAnswer(after, thread.id) : null;
+		const waits = owed ? ` The topic still waits for you: ${owed}.` : "";
 		const told = seen
-			? `The user sees your answer in discussion ${thread.id}.${more} Do not repeat it in the main conversation.`
-			: `Your answer is recorded in discussion ${thread.id}.${more} The user does not see that topic now: give the answer in your main reply too.`;
+			? `The user sees your answer in discussion ${thread.id}.${more} Do not repeat it in the main conversation.${stays}${waits}`
+			: `Your answer is recorded in discussion ${thread.id}.${more} The user does not see that topic now: give the answer in your main reply too.${stays}${waits}`;
 		return { ok: true, done, text: told };
 	}
 
@@ -3598,9 +3990,10 @@ export class HarnessConversations {
 			const minutes = again && Math.max(1, Math.round(((this.deps.now?.() ?? Date.now()) - asks.since) / 60_000));
 			return [{ notice, kind: "subagent-waits", part: { kind: "subagent-waits", subagentId: id, handle, label: visibleSummary(label), ...(again ? { again } : {}) }, text: () => subagentWaitsNotice(handle, label, { why: asks.why, ...(minutes ? { minutes } : {}) }) }];
 		});
-		const commands = commandState(readLedger(dir)).notices.map((command): AgentNotice => ({
+		// What still runs is said once, with the last of them.
+		const commands = commandState(readLedger(dir)).notices.map((command, i, all): AgentNotice => ({
 			notice: command.end.notice, kind: "command", quiet: command.end.quiet, part: commandPart(dir, command),
-			text: () => commandNotice(command, readCommandOutput(dir, command.id), commandState(readLedger(dir)).commands.filter((each) => !each.end)),
+			text: () => commandNotice(command, readCommandOutput(dir, command.id), i < all.length - 1 ? [] : commandState(readLedger(dir)).commands.filter((each) => !each.end)),
 		}));
 		const due = this.commands.reminder(task.id);
 		const reminders = due && !toldNotices(currentConversation(readLedger(dir))).has(due.notice)
@@ -3762,7 +4155,7 @@ export class HarnessConversations {
 		const stored = first ? await readStoredToolCalls(this.dir(project, task.id), harnessSessionId(task.id, ledger), first).catch(() => null) : null;
 		const calls: HarnessApprovalCall[] = parked.calls.map((call) => {
 			const found = stored?.find((each) => each.id === call.toolCallId && each.name === call.name && argsHash(each.arguments) === call.argsHash);
-			return { ...call, summary: visibleSummary(call.summary), detail: found ? approvalDetail(found) : null };
+			return { ...call, summary: visibleSummary(call.summary), ...(found ? approvalWords(found) : { detail: null }) };
 		});
 		return { calls, parkedAt: parked.parkedAt, expired: await this.approvalExpiry(parked, task), reviewable: calls.length > 0 && calls.every((call) => call.detail !== null) };
 	}
@@ -3940,6 +4333,7 @@ export class HarnessConversations {
 			try { returned = returnLostSteers(dir, task.id); } finally { acquired.lock.release(); }
 			if (returned.length) this.pushQueued(project, task);
 		}
+		await this.fileReplies(project, task);
 		if (this.resumeRetryWait(project, task)) return false;
 		// dev3 went while a long retry had its request out: one more failed try.
 		if (latest?.start.longRetry && !latest.end && !this.turns.has(task.id) && !runLockLive(dir) && (await this.waitToGoOn(project, task, latest.start.runId))) {
@@ -3984,7 +4378,7 @@ export class HarnessConversations {
 		const choices = readContextChoices(this.dir(project, task.id));
 		const newMessage = !compact && !approval && !options.retry && !options.goOn && !options.planned;
 		if (!inboxIds && newMessage) this.userSpoke(project, task);
-		const heard: HeardWords = newMessage ? { said: ownWords(userTopicMessages(this.dir(project, task.id), typed, pastes, options)), jobs: new Set() } : (this.heardWords.get(task.id) ?? { said: [], jobs: new Set() });
+		const heard: HeardWords = newMessage ? { said: ownWords(userMessages(this.dir(project, task.id), typed, pastes, options)), jobs: new Set() } : (this.heardWords.get(task.id) ?? { said: [], jobs: new Set() });
 		this.heardWords.set(task.id, heard);
 		const entry: TaskTurn = { heard, context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed, pastes } : {}), running: new Map(), ended: new Map(), steers: new Map() };
 		const resumed = options.retry?.runId ?? options.goOn?.runId ?? options.planned?.runId;
@@ -4020,7 +4414,7 @@ export class HarnessConversations {
 			// A planned resume acts unasked: once the chat moved to another account it waits for the user.
 			if (options.planned && composed.choice?.accountId !== choice.accountId) throw new HarnessNoAccountError();
 			if (!options.retry && !options.planned) await this.fixAccount(project, task, account, choice.model);
-			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
+			entry.extensions = withoutPaused(await turnAgentExtensions(task, this.activeAgentExtensions), extensionFaults(readLedger(this.dir(project, task.id))));
 			// A broken list never blocks the chat: the turn runs without MCP.
 			entry.mcp = await this.deps.mcpServers?.({ foreignCode: task.foreignCode === true, compact: entry.compact !== undefined, chatServers: entry.context.sent.serversOn }).catch(() => undefined);
 			if (entry.mcp && entry.context.sent.serversOff.length) {
@@ -4058,9 +4452,18 @@ export class HarnessConversations {
 				options.check?.(records);
 				const dir = this.dir(project, task.id);
 				const returned = !options.retry && !options.goOn && !compact && this.returnLostResults(project, task);
-				const messages = entry.topics ? userTopicMessages(dir, typed, pastes, options) : undefined;
+				const messages = entry.topics ? userMessages(dir, typed, pastes, options) : undefined;
 				return turnQuestions(returned ? readLedger(dir) : records, { ...options, retry: options.retry ?? options.goOn }, messages);
 			};
+			// A reply a crash left unfiled is in its topic before this run is told the topics.
+			if (!options.planned && unfiledRuns(readLedger(dir)).length) {
+				// First what that run never took waits again: its filing must not count it as read.
+				const acquired = acquireRunLock(dir, randomUUID());
+				if (acquired.ok) {
+					try { returnLostSteers(dir, task.id); } finally { acquired.lock.release(); }
+				}
+				await this.fileReplies(project, task);
+			}
 			return await this.start(project, task, prompt, { ...choice, model }, entry, release, inboxIds, parts, decide, question);
 		} catch (error) {
 			release();
@@ -4152,9 +4555,9 @@ export class HarnessConversations {
 			const nested = typeof event.parentToolCallId === "string";
 			const toolCallId = typeof event.toolCallId === "string" && !nested ? event.toolCallId : null;
 			if (event.type === CONTEXT_MANIFEST_EVENT) {
-				const manifest = parseHarnessContextManifest(event.manifest);
-				if (!manifest) return;
-				entry.manifest = manifest;
+				const listed = parseHarnessContextManifest(event.manifest);
+				if (!listed) return;
+				const manifest = (entry.manifest = dateNewTools(listed, entry.manifest ?? readContextManifest(this.dir(project, task.id))));
 				this.deps.push({ ...ids, runId, kind: "context", context: manifest });
 				void this.storeContext(project, task, async () => manifest);
 				return;
@@ -4169,7 +4572,7 @@ export class HarnessConversations {
 				} else {
 					// A `/compact` builds no list of its own: the last turn's gets the new states.
 					void this.storeContext(project, task, async (dir) => {
-						const manifest = await readContextManifest(dir);
+						const manifest = readContextManifest(dir);
 						return manifest && withContextSkills(manifest, skills);
 					}).then((manifest) => manifest && shown(manifest));
 				}
@@ -4205,7 +4608,13 @@ export class HarnessConversations {
 				entry.messagesEnded++;
 				if (endsTurn(event.message)) {
 					entry.replied = true;
-					if (entry.topics) this.copyReply(project, task, entry, runId, event.message);
+				}
+				if (whole) {
+					this.fileUnlined(project, task, entry, runId);
+					const { content } = event.message as { content?: unknown };
+					entry.whole = endsTurn(event.message) && Array.isArray(content)
+						? { text: content.map((block: { type?: unknown; text?: unknown }) => (block.type === "text" ? block.text : "")).join(""), ...(stopReason === "length" ? { cut: true as const } : {}) }
+						: undefined;
 				}
 				this.deps.push({ ...ids, runId, kind: "assistant-done" });
 				const said = finishedText(event.message);
@@ -4214,7 +4623,12 @@ export class HarnessConversations {
 				entry.stats?.usage.refresh();
 				entry.stats?.push.soon();
 			} else if (event.type === MESSAGE_STORED) {
-				if (typeof event.entryId === "string") this.deps.push({ ...ids, runId, kind: "assistant-stored", entryId: event.entryId, ended: entry.messagesEnded });
+				if (typeof event.entryId === "string") {
+					this.deps.push({ ...ids, runId, kind: "assistant-stored", entryId: event.entryId, ended: entry.messagesEnded });
+					// Filed now, before pi takes a steer in: nothing newer can be written ahead of it.
+					if (entry.topics && entry.whole !== undefined) this.fileStored(project, task, entry, runId, { entryId: event.entryId, ...entry.whole });
+					entry.whole = undefined;
+				}
 			} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "toolResult") {
 				// Stored with this message: the transcript carries the result from here.
 				const id = (event.message as { toolCallId?: unknown }).toolCallId;
@@ -4252,6 +4666,8 @@ export class HarnessConversations {
 				entry.stats?.push.now();
 			} else if (event.type === METER_CUT) {
 				entry.stats?.usage.refresh();
+			} else if (event.type === EXTENSION_FAULT) {
+				this.noteExtensionFault(project, task, runId, event.fault as ExtensionFault);
 			} else if (event.type === "compaction_start") {
 				entry.stats?.tracker.setPhase({ kind: "compacting" });
 				entry.stats?.push.now();
@@ -4280,10 +4696,10 @@ export class HarnessConversations {
 				if (!steerId || !steer || steer.delivered) return;
 				// What streamed before it is one message; what follows answers the steer.
 				stream.flush();
+				// The run goes on: nobody will say any more where the reply before it belongs.
+				this.fileUnlined(project, task, entry, runId);
 				steer.delivered = true;
 				if (!pendingUserSteers(entry).length) delete entry.interrupting;
-				// Its topic shows from now on.
-				if (entry.topics && !steer.agent && !steer.notice) this.pushDiscussions(project, task);
 				if (!steer.parts?.length || steer.parts.some((part) => owesChat(part, !!entry.topics))) entry.replied = false;
 				this.deps.push({ ...ids, runId, kind: "steer-delivered", steerId, prompt: clipPrompt(steer.typed), at: new Date().toISOString(), ...(steer.parts ? { parts: steer.parts.map(clipPart) } : {}), ...(steer.images ? { images: steer.images } : {}) });
 				// pi took one: what other senders sent past this step's share goes at the next.
@@ -4303,7 +4719,7 @@ export class HarnessConversations {
 		// The session as the turn found it, read before the worker starts: what the turn spent is every later read minus
 		// this one. An edit moves the session to another branch, where that difference means nothing: it counts events.
 		const before = entry.edit ? Promise.resolve(null) : this.usage(project, task).catch(() => null);
-		// Known before the run-start and any steer are written: both carry the topics of the user's words.
+		// Known before the run-start and any steer are written: both keep the user's words for topics.
 		const context = (this.deps.turnContext?.(ids) ?? Promise.resolve<HarnessTurnContext>({})).then((extra) => {
 			const topics = entry.keptTopics === undefined ? extra.topics : entry.keptTopics || undefined;
 			entry.topics = topics;
@@ -4368,7 +4784,8 @@ export class HarnessConversations {
 			project,
 			task: { id: task.id, worktreePath: task.worktreePath as string, foreignCode: task.foreignCode },
 			worker,
-			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
+			trustedExtensions: trustedRefs(entry.extensions, extensionFaults(readLedger(this.dir(project, task.id)))),
+			extensionNotes: untoldExtensionFaults(readLedger(this.dir(project, task.id))).map(extensionNote),
 			...(entry.mcp ? { mcp: entry.mcp } : {}),
 			contextChoices: entry.context.sent,
 			prompt,
@@ -4461,6 +4878,7 @@ export class HarnessConversations {
 				if (entry.context.changes) void this.markSent(project, task, entry.context.sent);
 				this.pushAnyQuestions(project, task);
 				this.pushDiscussions(project, task);
+				this.topicActions?.look(task.id, { project, task });
 				this.pushBeside(project, task);
 				countSubagents(entry.retry?.entryId ? undefined : parts);
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
@@ -4497,6 +4915,12 @@ export class HarnessConversations {
 					const recover = !entry.stoppedBy && !entry.goOn && (result.outcome === "interrupted" || result.outcome === "error");
 					// A run someone stopped waits no more; one that crashed keeps its question's deadline for the next.
 					if (entry.runId) this.desk.endRun(this.questionChat(project, task), entry.runId, !!entry.stoppedBy || result.outcome === "settled" || result.outcome === "aborted");
+					// A run that did not end by itself, or whose last reply pi never placed, is read back as after a crash.
+					// Another dev3 that took the run over files its replies.
+					if (entry.topics && result.error !== HARNESS_LOCK_TAKEN_OVER) {
+						if ((result.outcome === "settled" || result.outcome === "aborted") && entry.whole === undefined) this.closeReplies(project, task, entry);
+						else await this.fileReplies(project, task);
+					}
 					if (recover && entry.runId && await this.retry(project, task, entry.runId, true, entry).catch(() => false)) {
 						stream.close();
 						entry.previews?.close();
@@ -4507,9 +4931,7 @@ export class HarnessConversations {
 						return false;
 					}
 					const retrying = !entry.stoppedBy && entry.runId !== null && result.outcome !== "settled" && (await this.waitToGoOn(project, task, entry.runId).catch(() => false));
-					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
-					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, failure: result.failure, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(resultsNext || this.worksBeside(project, task.id) ? { beside: true as const } : {}), ...(retrying ? { retrying: true as const } : {}) }, release, result.promptSent === false);
 					const signIn = entry.runId && this.awsSignInAccount(project, task, entry.runId);
 					if (entry.runId && signIn) this.deps.awsSessionEnded?.(ids, { runId: entry.runId, accountId: signIn, again: !entry.answered && awsEnded(readLedger(this.dir(project, task.id)), entry.goOn?.runId ?? entry.retry?.runId) });
 					this.pushAnyQuestions(project, task);
@@ -4519,9 +4941,10 @@ export class HarnessConversations {
 					if (entry.steers.size) this.pushQueued(project, task);
 					return drainNext;
 				},
-				(error) => {
+				async (error) => {
 					after(false);
 					if (entry.runId) this.desk.endRun(this.questionChat(project, task), entry.runId, !!entry.stoppedBy);
+					if (entry.topics) await this.fileReplies(project, task);
 					this.ended(ids, entry, stream, progress, { outcome: "error", error: String((error as Error)?.message ?? error) }, release);
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
@@ -4656,11 +5079,11 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		end: { outcome: HarnessTurnOutcome; error?: string; failure?: HarnessProviderFailure; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; open?: string[]; approval?: string; beside?: true; retrying?: true },
+		end: { outcome: HarnessTurnOutcome; error?: string; failure?: HarnessProviderFailure; stopCause?: HarnessStopCause; open?: string[]; approval?: string; beside?: true; retrying?: true },
 		release: () => void,
 		notRun = false,
 	): void {
-		const { outcome, error, failed, ...status } = end;
+		const { outcome, error, ...status } = end;
 		stream.flush();
 		stream.close();
 		entry.previews?.close();
@@ -4672,8 +5095,7 @@ export class HarnessConversations {
 		release();
 		// A send refused before its run started has nothing to end: the caller got the error.
 		if (!entry.runId) return;
-		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome, error: failed ? agentExtensionFailure(failed) : error, ...status, ...(entry.reminder ? { reminder: true as const } : {}) }));
-		const extension = failed ? { id: failed.id, name: failed.name } : null;
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome, error, ...status, ...(entry.reminder ? { reminder: true as const } : {}) }));
 		this.deps.push({
 			...ids,
 			runId: entry.runId,
@@ -4681,7 +5103,6 @@ export class HarnessConversations {
 			outcome,
 			...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}),
 			...(end.failure ? { failure: end.failure } : {}),
-			...(extension ? { extension } : {}),
 			...(notRun ? { notRun: true as const } : {}),
 			...(end.retrying ? { retrying: true as const } : {}),
 		});

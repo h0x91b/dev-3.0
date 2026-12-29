@@ -1,11 +1,11 @@
-import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../../shared/extensions";
+import type { ExtensionInspection, ExtensionSource, ExtensionsOverview, InstalledExtension } from "../../shared/extensions";
 import type { ExtensionFailuresSnapshot } from "../../shared/extension-failures";
 import { forgetExtensionFailures, getExtensionFailures as readExtensionFailures, markExtensionLoaded, recordExtensionFailureReport } from "../extension-failures";
 import { forgetExtensionRuns, recordExtensionLoaded, recordExtensionRendered } from "../extension-runs";
 import {
 	getExtensionsOverview,
-	inspectExtensionFolder,
-	installExtensionFromFolder,
+	inspectExtension as inspectSource,
+	installExtension as installSource,
 	readExtensionSource,
 	removeExtension,
 	setBuiltinBoardViewEnabled,
@@ -28,14 +28,14 @@ async function listExtensions(): Promise<ExtensionsOverview> {
 	return getExtensionsOverview();
 }
 
-async function inspectExtension(params: { path: string }): Promise<ExtensionInspection> {
+async function inspectExtension(params: ExtensionSource): Promise<ExtensionInspection> {
 	desktopOnly("Installing extensions");
-	return inspectExtensionFolder(params.path);
+	return inspectSource(params);
 }
 
-async function installExtension(params: { path: string; consent: boolean; codeHash: string }): Promise<InstalledExtension> {
+async function installExtension(params: ExtensionSource & { consent: boolean; codeHash: string }): Promise<InstalledExtension> {
 	desktopOnly("Installing extensions");
-	return installExtensionFromFolder(params.path, params.consent, params.codeHash);
+	return installSource(params, params.consent, params.codeHash);
 }
 
 async function trustExtension(params: { id: string; codeHash: string }): Promise<InstalledExtension> {

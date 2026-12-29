@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Context } from "cordis";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import type { HarnessConversation, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessDiscussion } from "../../../shared/harness-discussions";
@@ -9,7 +9,10 @@ import type { Project, Task } from "../../../shared/types";
 import HarnessConversationView from "../../components/HarnessConversationView";
 import { ConfirmHost } from "../../confirm";
 import { I18nProvider } from "../../i18n";
+import { getAppRoot } from "../../plugins/root";
+import { resetPluginsForTests } from "../../plugins/runtime";
 import { TopicsPanel } from "../../task-panels/topics-panel";
+import { resetDecisionCounts, topicCount, unreadAnswerTopics } from "../decision-count";
 import { _resetDiscussionStore, keepReplyDraft } from "../discussion-store";
 import { _resetPickDrafts } from "../question-answer";
 import { forgetReplyCommentDrafts } from "../ReplyComments";
@@ -30,7 +33,7 @@ const ANCHOR: NonNullable<HarnessDiscussion["anchor"]> = { entryId: "a1", quote:
 const thread = (over: Partial<HarnessDiscussion> = {}): HarnessDiscussion => ({ id: "d-1", at, anchor: ANCHOR, messages: [{ id: "m1", at, from: "user", text: "Why 30?" }, { id: "m2", at, from: "agent", text: "**Peak** latency" }], ...over });
 const conversation = (over: Partial<HarnessConversation> = {}) => ({
 	messages, truncated: false, sessionId: "s1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {}, interrupted: false, newerVersion: false, queued: 0,
-	queue: { items: [], together: true, held: false, waitsFor: null }, questions: { open: [], settled: [] }, approval: null, extensionFailure: null, unsentTurn: null,
+	queue: { items: [], together: true, held: false, waitsFor: null }, questions: { open: [], settled: [] }, approval: null, unsentTurn: null,
 	composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: null, thinkingLevel: null } },
 	...over,
 }) as HarnessConversation;
@@ -90,6 +93,7 @@ beforeEach(() => {
 	localStorage.clear();
 	_resetDiscussionStore();
 	_resetTopicStore();
+	resetDecisionCounts();
 	setCoordinatorQuestions("both");
 	_resetPickDrafts();
 	forgetReplyCommentDrafts();
@@ -331,6 +335,36 @@ describe("a discussion's card", () => {
 		await waitFor(() => expect(request.readHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", to: at, merges: 0 }));
 	});
 
+	it("lets an extension's block answer its own chat once and load the chat's files, and stays off while the task sleeps", async () => {
+		onTestFinished(resetPluginsForTests);
+		request.sendHarnessButtonReply.mockReset().mockResolvedValue({ sent: true });
+		request.readHarnessImage.mockReset().mockResolvedValue({ dataUrl: null });
+		await act(async () => {
+			await getAppRoot().plugin({
+				name: "test-pick",
+				inject: ["harnessMarkdownBlocks"],
+				apply: (ctx: Context) => {
+					ctx.harnessMarkdownBlocks.register({
+						id: "x:pick",
+						languages: ["pick"],
+						render: (block) => <button type="button" disabled={!block.canReply} onClick={() => void Promise.all([block.reply("this one"), block.mediaUrl("shots/door.png")])}>Pick</button>,
+					});
+				},
+			});
+		});
+		const discussions = [thread({ messages: [{ id: "m1", at, from: "agent", text: "```pick\na\n```" }] })];
+		const awake = await show({ discussions });
+		const press = new MouseEvent("click", { bubbles: true, cancelable: true });
+		Object.defineProperty(press, "isTrusted", { value: true });
+		const button = await within(screen.getByTestId("harness-discussion")).findByText("Pick");
+		await act(async () => void button.dispatchEvent(press));
+		expect(request.sendHarnessButtonReply.mock.calls.map(([params]) => params)).toEqual([expect.objectContaining({ projectId: "p1", taskId: "t1", itemId: "x:pick", text: "this one" })]);
+		expect(request.readHarnessImage).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", src: "shots/door.png" });
+		awake.unmount();
+		await show({ discussions }, { hibernated: true });
+		expect(await within(screen.getByTestId("harness-discussion")).findByText("Pick")).toBeDisabled();
+	});
+
 	it("has its field at once, keeps the words after a failure and stays in the field after a send", async () => {
 		const user = userEvent.setup();
 		await show({ discussions: [thread()] });
@@ -428,12 +462,39 @@ describe("a coordinator's chat", () => {
 		showTopics();
 		const card = await screen.findByTestId("topic-card");
 		const dock = screen.getByTestId("harness-dock-scroll");
-		fireEvent.click(within(card).getAllByTestId("harness-sheet-option")[1]);
+		fireEvent.click(within(card).getAllByTestId("topic-option")[1]);
 		expect(within(dock).getAllByTestId("harness-sheet-option")[1]).toBeChecked();
 		// Separate radio groups: the copy it was picked in still shows it.
-		expect(within(card).getAllByTestId("harness-sheet-option")[1]).toBeChecked();
+		expect(within(card).getAllByTestId("topic-option")[1]).toBeChecked();
 		fireEvent.click(within(dock).getByTestId("harness-sheet-send"));
 		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", picks: [{ options: [1] }], draft: expect.anything() }));
+	});
+
+	it("sends the words as edited in Topics from the question's card above the composer that was open all along", async () => {
+		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
+		await show({ questions }, { topics: true });
+		showTopics();
+		const card = await screen.findByTestId("topic-card");
+		const dock = within(screen.getByTestId("harness-dock-scroll"));
+		const typed = (value: string) => ({ target: { value } });
+		fireEvent.click(dock.getByTestId("harness-question-other"));
+		fireEvent.change(dock.getByRole("textbox"), typed("Now"));
+		fireEvent.change(within(card).getByTestId("topic-question-words"), typed("After the release"));
+		expect(dock.getByRole("textbox")).toHaveValue("After the release");
+		fireEvent.click(dock.getByTestId("harness-question-send"));
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", questionId: "q1", text: "After the release", draft: expect.anything() }));
+	});
+
+	it("counts a late answer apart from what waits, and drops it once read in another window", async () => {
+		const late = (id: string, minute: number): HarnessDiscussion => {
+			const said = `2026-12-27T10:0${minute}:00.000Z`;
+			return { id, at: said, turn: "none", startedBy: "chat", messages: [{ id: `${id}-m`, at: said, from: "agent", text: "Merged" }] };
+		};
+		const [older, newer] = [late("d-2", 1), late("d-3", 2)];
+		await show({ discussions: [older, newer] }, { topics: true });
+		await waitFor(() => expect([topicCount("t1"), unreadAnswerTopics("t1")]).toEqual([0, ["d-3", "d-2"]]));
+		push({ kind: "discussions", discussions: [older, { ...newer, readTo: newer.at }] });
+		expect(unreadAnswerTopics("t1")).toEqual(["d-2"]);
 	});
 
 	it("asks above the composer and in Topics when set to both, and one answer closes both", async () => {

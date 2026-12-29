@@ -20,6 +20,7 @@ import { artifactsDisabled, COORDINATOR_DIGGING_RULES, inUsersFolder, isCoordina
 import * as data from "./data";
 import { FIRST_COORDINATOR_RULES, folderNote, JOB_CLOSES_ITSELF } from "./first-coordinator";
 import { dev3TaskEnv, harnessClaudeDir } from "./harness-task-env";
+import { leftOutFolders } from "./git";
 import type { HarnessTurnContext } from "./harness/conversation";
 import type { OpenAtStart } from "./harness/start-checklist";
 import type { HarnessOfferHost } from "./harness/offer-tool";
@@ -93,6 +94,7 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		log.warn("A coordinator's turn runs without its job list", { taskId: task.id.slice(0, 8), error: String(error) });
 		return null;
 	}) : null;
+	const leftOut = await leftOutFolders(task.worktreePath).catch(() => null);
 	const mode = taskProtocolMode(project, task);
 	const artifactsOff = artifactsDisabled(project, settings);
 	// A coordinator's work is other tasks: holding its first command to show the rules would only cost it a step.
@@ -113,6 +115,6 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		claudeDir: await harnessClaudeDir(project, task, task.worktreePath),
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
 		laterRules: { ...(speaksForTask(task, ownAgent) ? { open: openAtStart(task, mode) } : {}), mode, own: [task.id, `seq:${task.seq}`], ...(artifactsOff ? { artifactsOff: true as const } : {}), ...(taskRules ? { given: TASK_COMMAND_RULES } : {}) },
-		appendSystemPrompt: [{ part: "protocol", text: `${protocol}${taskRules}${brief}${autonomy}${ends}` }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes || folder || jobs ? [{ part: "notes" as const, text: [notes, folder, jobs].filter(Boolean).join("\n\n") }] : [])],
+		appendSystemPrompt: [{ part: "protocol", text: `${protocol}${taskRules}${brief}${autonomy}${ends}` }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes || folder || jobs || leftOut ? [{ part: "notes" as const, text: [leftOut, notes, folder, jobs].filter(Boolean).join("\n\n") }] : [])],
 	};
 }

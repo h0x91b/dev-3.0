@@ -1,0 +1,1 @@
+The dev3-extensions skill and the extension guide now say how an agent part gets an API key (dev3 hides key variables from it), how its tool saves files and shows a picture or a sound, and that it runs on Bun.

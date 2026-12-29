@@ -9,7 +9,7 @@ import { type HarnessBlockFold, type HarnessTranscriptMessage, type HarnessUserP
 import { DISCUSSION_TOOL, removedDiscussionPart } from "../../shared/harness-discussions";
 import { hasUserWords } from "../../shared/harness-user-words";
 import { INBOX_SEPARATOR, type InboxLogRecord, inboxTextHash, noticePartOf } from "./inbox";
-import type { LedgerRecord, PromptPiece } from "./ledger";
+import { type LedgerRecord, type PromptPiece, steerReturned } from "./ledger";
 import { pastedBody } from "./prompt-pastes";
 import { storedAnswer } from "./ask-user";
 import { type Line, parseLine, toMessage } from "./transcript";
@@ -186,9 +186,11 @@ function recordedTurns(ledger: readonly LedgerRecord[], recorded: ReadonlyMap<st
 	const log = withoutRemoved(ledger, recorded);
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of ledger) if (record.type === "run-end") ends.set(record.runId, record);
+	const returned = steerReturned(ledger);
 	const turns: RecordedTurn[] = [];
 	for (const record of ledger) {
 		if (record.type === "steer") {
+			if (returned(record.runId, record.inbox)) continue;
 			const steered = steerTurn(record, ends.get(record.runId), log);
 			if (steered) turns.push(steered);
 			continue;

@@ -19,7 +19,7 @@ dev3 task watch list [--parent <id|seq:N>] [--project <id>] [--all] [--limit <N>
 |---|---|
 | `column` | `status` + custom column: the board placement only |
 | `agent` | runtime: `running`, `exited`, `disconnected`, `launch-failed`, `hibernated`, `not-started`, `harness`, `unknown`… A terminal task migrated to a primary dev3 chat is `harness`: its empty or exited terminal is not an exit |
-| `turn` | `busy`/`idle` only from evidence: the main pane's last prompt/stop hook (`source: hooks`), or a live run lock of any of a dev3 Agent task's chats (`source: harness`); otherwise `unknown`. The column is never taken as proof |
+| `turn` | `busy`/`idle` only from evidence: the main pane's last prompt/stop hook (`source: hooks`), or a live run lock of any chat of a task on Bobr, dev3's built-in agent (`source: harness`); otherwise `unknown`. The column is never taken as proof |
 | `lastActivityAt` | last hook, prompt or output dev3 saw since the app started; `null` = not observed |
 | `lastUpdate` | newest overview change, note, artifact, report to the parent, PR or PR head commit — never a board move |
 | `lastReport` | newest message from the child to the parent group: time and subject, never the body |
@@ -77,7 +77,7 @@ No longer outstanding: <seq:19>
 - It is added only to a turn that runs anyway, and only for tasks whose facts changed, that left the context (compaction,
   a new session) or, at a terminal coordinator, whose context dev3 cannot see, were last shown 6 hours ago. Ages and the agent's state alone never repeat a line. A resolved task is
   named once.
-- A dev3 Agent coordinator gets it in its turn's digest. A terminal coordinator gets it as `<dev3-obligations>` at the end
+- A Bobr coordinator gets it in its turn's digest. A terminal coordinator gets it as `<dev3-obligations>` at the end
   of a message delivered to its main agent, before the board, within what one terminal read holds; the board waits for the
   next message when both do not fit. A prompt the user types carries neither.
 - It holds task refs, dev3's own words and the coordinator's own memo, never a child's title or text. Nothing in it asks

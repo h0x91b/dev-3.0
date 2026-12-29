@@ -5,6 +5,7 @@ import { STATUS_LABELS, getTaskTitle, hasGitWorkflow, taskCompletesManually, tas
 import { ARTIFACTS_OFF_HINT, projectArtifactsOff } from "../artifacts-off";
 import { detectContext, detectContextDiagnostics, readProjectDirect, readTaskDirect, type ProjectDirect } from "../context";
 import { sendRequest } from "../socket-client";
+import { leftOutFoldersHere } from "../left-out-folders";
 import { spaceFields } from "../spaces";
 import { printDetail, exitError } from "../output";
 import { BUILD_TIME, BUILD_COMMIT, BUILD_VERSION } from "../../shared/build-info.generated";
@@ -89,6 +90,7 @@ export async function handleCurrent(socketPath: string | null, opts: { brief?: b
 				if (task.selfCompletion === true) fields.push(["Self-completion:", SELF_COMPLETION_HINT]);
 				else if (taskCompletesManually(task)) fields.push(["Manual completion:", MANUAL_COMPLETION_HINT]);
 				fields.push(...workspaceFields(project, task, task.worktreePath, task.branchName));
+				fields.push(...await leftOutFields(task.worktreePath));
 				fields.push(...artifactFields(context.projectId));
 				const createdBy = describeTaskOrigin(task);
 				if (createdBy) fields.push(["Created by:", createdBy]);
@@ -159,6 +161,7 @@ export async function handleCurrent(socketPath: string | null, opts: { brief?: b
 			? null
 			: (worktreePath ? liveBranchName(worktreePath) : null) ?? (task.branchName as string | undefined);
 		fields.push(...workspaceFields(project, task as Pick<Task, "ownWorktree">, worktreePath, offlineBranch));
+		fields.push(...await leftOutFields(worktreePath));
 		fields.push(...artifactFields(context.projectId));
 		fields.push(...spaceFields(context.projectId));
 
@@ -204,6 +207,12 @@ export async function handleCurrent(socketPath: string | null, opts: { brief?: b
 	printCustomColumns(project);
 
 	process.stdout.write(`\nCLI build: v${BUILD_VERSION} (${BUILD_COMMIT}) ${BUILD_TIME}\n`);
+}
+
+/** Said only when the worktree lacks folders its commit has. */
+async function leftOutFields(worktreePath: string | null | undefined): Promise<Array<[string, string]>> {
+	const notice = worktreePath ? await leftOutFoldersHere(worktreePath) : null;
+	return notice ? [["Left out:", notice]] : [];
 }
 
 /** Said only when dev3 artifacts are off: an ordinary project prints nothing new. */

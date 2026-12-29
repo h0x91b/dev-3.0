@@ -872,6 +872,38 @@ describe("TaskDiffViewer", () => {
 		expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("<comment>Rename it to handleSubmit.</comment>"));
 	});
 
+	it("sends a comment once while its send runs, also after the diff is reopened, and offers text edited meanwhile again", async () => {
+		const user = userEvent.setup();
+		let release: () => void = () => {};
+		vi.mocked(api.request.sendAgentMessageNow).mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(undefined as never); }) as never);
+		vi.mocked(api.request.sendAgentMessageNow).mockResolvedValue(undefined as never);
+		const anchor = { kind: "diff-line", fileId: "src/app.ts", filePath: "src/app.ts", side: "newFile", startLine: 1, endLine: 1 } as const;
+		const stored: Task = { ...task, review: [{ id: "racing", body: "old text", createdAt: "2026-12-29T10:00:00.000Z", anchor }] };
+		const viewer = () => (
+			<I18nProvider>
+				<TaskDiffViewer task={stored} project={project} request={{ mode: "branch", compareRef: "origin/main", compareLabel: "origin/main" }} onBack={vi.fn()} />
+			</I18nProvider>
+		);
+		const first = render(viewer());
+		await user.click(await screen.findByTestId("inline-comment-send"));
+		await user.click(screen.getByTestId("review-send-button"));
+		first.unmount();
+		render(viewer());
+		await user.click(await screen.findByTestId("inline-comment-send"));
+		await user.click(screen.getByTestId("review-send-button"));
+		expect(api.request.sendAgentMessageNow).toHaveBeenCalledTimes(1);
+
+		await user.click(screen.getByRole("button", { name: "Edit comment" }));
+		const editor = screen.getByDisplayValue("old text");
+		await user.clear(editor);
+		await fillText(user, editor, "new text");
+		await user.click(screen.getByRole("button", { name: "Save comment" }));
+		await act(async () => release());
+
+		await user.click(screen.getByTestId("review-send-button"));
+		expect(vi.mocked(api.request.sendAgentMessageNow).mock.calls.map(([{ text }]) => /<comment>(.*)<\/comment>/.exec(text)?.[1])).toEqual(["old text", "new text"]);
+	});
+
 	it("renders the review from the task record and edits it through one RPC per change", async () => {
 		const user = userEvent.setup();
 		const stored: Task = {
@@ -1160,7 +1192,7 @@ describe("TaskDiffViewer", () => {
 			expect(screen.getByTestId("review-export-sent-marker")).toBeInTheDocument();
 		});
 		expect(screen.getAllByText("send me").length).toBeGreaterThan(0);
-		expect(api.request.markReviewCommentsSent).toHaveBeenCalledWith(expect.objectContaining({ taskId: "t1", commentIds: [expect.any(String)] }));
+		expect(api.request.markReviewCommentsSent).toHaveBeenCalledWith(expect.objectContaining({ taskId: "t1", sent: [{ id: expect.any(String), body: "send me" }] }));
 		expect(api.request.deleteReviewComment).not.toHaveBeenCalled();
 		// Nothing is sent twice, and clearing stays an explicit, confirmed action.
 		expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();

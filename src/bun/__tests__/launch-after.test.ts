@@ -17,8 +17,14 @@ vi.mock("../data", () => ({
 		return store[i];
 	}),
 	getTask: vi.fn(async (_project: unknown, taskId: string) => store.find((t) => t.id === taskId)),
-	loadTasks: vi.fn(async () => store.map((t) => ({ ...t }))),
+	loadTasks: vi.fn(async () => store.filter((t) => dev3.on || t.agentId !== "builtin-dev3").map((t) => ({ ...t }))),
+	loadHiddenHarnessTasks: vi.fn(async () => store.filter((t) => !dev3.on && t.agentId === "builtin-dev3").map((t) => ({ ...t }))),
 }));
+const dev3 = vi.hoisted(() => ({ on: true, signedIn: true }));
+vi.mock("../harness-visibility", () => ({ isOwnHarnessEnabled: () => dev3.on, isHiddenHarnessTask: (t: Task) => !dev3.on && t.agentId === "builtin-dev3" }));
+vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({})), loadSettingsSync: vi.fn(() => ({})) }));
+vi.mock("../harness/accounts", () => ({ harnessComposerAccounts: () => ({ accounts: [{ id: "x", signedIn: dev3.signedIn, signIns: [] }], activeId: "x" }) }));
+vi.mock("../coordinator-dev3-readiness", () => ({ accountModels: async () => [{ provider: "mock", id: "m", name: "M" }] }));
 const { moveTask, launchTaskWithAgentChoice, requestAgentLaunchApproval, pushMessage, pushCliAttention, getPullRequestSnapshot, resolveTaskAcrossProjects, validateLaunchVariant } = vi.hoisted(() => ({
 	moveTask: vi.fn(async (_params: unknown): Promise<unknown> => undefined),
 	launchTaskWithAgentChoice: vi.fn(async (_params: unknown): Promise<unknown> => []),
@@ -204,6 +210,29 @@ describe("start-after inherits the prerequisite's agent and login", () => {
 		await tick();
 		expect(moveTask).not.toHaveBeenCalled();
 		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ taskId: "b", choice: { variants: [ran] } }));
+	});
+
+	it("follows a dev3 Agent run on dev3 Agent, in Ask on someone else's code, and starts nothing when it cannot", async () => {
+		const never = "dev3-never-ask|model=mock/m";
+		const run = async (waiting: Partial<Task> = {}) => {
+			launchTaskWithAgentChoice.mockClear();
+			store = [task({ id: "a", status: "completed", agentId: "builtin-dev3", configId: never }), task({ id: "b", seq: 2, launchAfter: cond(), ...waiting })];
+			await tick();
+			return launchTaskWithAgentChoice.mock.calls.map(([params]) => (params as { choice: { variants: unknown[] } }).choice.variants);
+		};
+		try {
+			expect(await run()).toEqual([[{ agentId: "builtin-dev3", configId: never }]]);
+			expect(await run({ foreignCode: true })).toEqual([[{ agentId: "builtin-dev3", configId: "dev3-ask-changes|model=mock/m" }]]);
+			dev3.signedIn = false;
+			expect(await run()).toEqual([]);
+			expect(store[1].preparationError).toContain("not signed in");
+			dev3.on = false;
+			expect(await run()).toEqual([]);
+			expect(store[1].preparationError).toContain("is off");
+			expect(moveTask).not.toHaveBeenCalled();
+		} finally {
+			Object.assign(dev3, { on: true, signedIn: true });
+		}
 	});
 });
 

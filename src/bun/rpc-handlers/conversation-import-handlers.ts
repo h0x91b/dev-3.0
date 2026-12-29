@@ -125,7 +125,9 @@ async function importOne(
 	// the task. Importing must never boot a fleet of agents nobody asked for.
 	try {
 		const resolved = await repoConfig.resolveProjectConfig(project);
-		const worktree = await git.createWorktree(resolved, task);
+		const worktree = await git.createWorktree(resolved, task, undefined, undefined, {
+			filterRulesAt: (commit) => repoConfig.worktreeFilterRules(resolved, commit),
+		});
 		return await data.updateTask(project, task.id, {
 			worktreePath: worktree.worktreePath,
 			branchName: worktree.branchName,

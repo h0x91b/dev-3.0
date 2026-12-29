@@ -71,7 +71,8 @@ const stubs: Record<string, Stub> = {
 					cutIf("after-enter", text);
 					return "landed";
 				},
-				...(fate ? { fate } : {}),
+				// `quiet` stands in for the quiet window with the user's Enter, which a notice would not go with.
+				...(fate ? { fate: { ...fate, afterTurn: undefined } } : {}),
 			}, { taskId: task.id, paneId });
 			return { status: "held", paneId };
 		},

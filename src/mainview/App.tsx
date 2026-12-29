@@ -101,6 +101,9 @@ import FolderPickerHost from "./components/FolderPickerModal";
 import KeyboardShortcutsModal, { type ShortcutsTab } from "./components/KeyboardShortcutsModal";
 import UpdatePopoverSimulatorModal from "./components/UpdatePopoverSimulatorModal";
 import RemoteAccessDialog from "./components/RemoteAccessDialog";
+import RemoteAccessTabs, { loadRemoteAccessTab, type RemoteAccessTab } from "./components/RemoteAccessTabs";
+import MeshPanel from "./components/MeshPanel";
+import { useMesh } from "./hooks/useMesh";
 import RemoteAccessDownNotice from "./components/RemoteAccessDownNotice";
 import RemoteAccessLocalOnlyNotice from "./components/RemoteAccessLocalOnlyNotice";
 import RemoteSignIn from "./components/RemoteSignIn";
@@ -504,6 +507,13 @@ function App() {
 	// Remote access QR code modal
 	const [remoteQR, setRemoteQR] = useState<RemoteAccessQRData | null>(null);
 	const [remoteAccessActive, setRemoteAccessActive] = useState(false);
+	const mesh = useMesh();
+	const meshRef = useRef(mesh);
+	meshRef.current = mesh;
+	const [remoteTab, setRemoteTab] = useState<RemoteAccessTab>(loadRemoteAccessTab);
+	const onMeshTab = mesh !== null && remoteTab === "mesh";
+	/** The window opened on "My machines": the public tunnel starts only once the person turns to "Browser". */
+	const tunnelWaitsForTabRef = useRef(false);
 	const [tunnelWanted, setTunnelWanted] = useState(false);
 	const [tunnelStarting, setTunnelStarting] = useState(false);
 	const [cloudflaredCopied, setCloudflaredCopied] = useState(false);
@@ -3452,14 +3462,18 @@ function App() {
 	// Listen for the Remote Access open request (header button, kebab, native menu)
 	useEffect(() => {
 		function onShowRemoteQR(e: Event) {
-			const detail = (e as CustomEvent<RemoteAccessQRData & { autoStartTunnel?: boolean }>).detail;
+			const detail = (e as CustomEvent<RemoteAccessQRData & { autoStartTunnel?: boolean; tab?: RemoteAccessTab }>).detail;
 			if (!detail) return;
 			applyRemoteQR(detail);
 			setRemoteUrlCopyState("idle");
 			setQrConsumed(false); // Reset consumed state when opening fresh QR
 			// A share-intent open auto-starts the public tunnel in the background
 			// rather than blocking the modal on the handshake.
-			if (detail.autoStartTunnel && detail.tunnelBinaryInstalled && detail.tunnelState === "idle") {
+			const autoStart = detail.autoStartTunnel === true && detail.tunnelBinaryInstalled && detail.tunnelState === "idle";
+			const tab = detail.tab ?? loadRemoteAccessTab();
+			setRemoteTab(tab);
+			tunnelWaitsForTabRef.current = autoStart && tab === "mesh" && meshRef.current !== null;
+			if (autoStart && !tunnelWaitsForTabRef.current) {
 				startRemoteTunnel();
 				return;
 			}
@@ -3470,6 +3484,13 @@ function App() {
 		window.addEventListener("rpc:showRemoteAccessQR", onShowRemoteQR);
 		return () => window.removeEventListener("rpc:showRemoteAccessQR", onShowRemoteQR);
 	}, [applyRemoteQR, startRemoteTunnel]);
+
+	const selectRemoteTab = useCallback((tab: RemoteAccessTab) => {
+		setRemoteTab(tab);
+		if (tab !== "browser" || !tunnelWaitsForTabRef.current) return;
+		tunnelWaitsForTabRef.current = false;
+		startRemoteTunnel();
+	}, [startRemoteTunnel]);
 
 	// Auto-refresh QR code every 60 seconds while modal is open (JWT tokens expire in 65s)
 	// After a QR is consumed, keep polling without visually rotating the token:
@@ -3554,6 +3575,8 @@ function App() {
 				e.preventDefault();
 				// One level at a time: an agent's page steps back to the list of agents first.
 				if (settingsLocation(route).agentId) navigate(AGENTS_SETTINGS_ROUTE, { replace: true });
+				// Opened from a task, by a link in its chat above all: back to that place, not home.
+				else if (canGoBack(state) && routeTaskId(state.routeHistory[state.historyIndex - 1])) dispatch({ type: "goBack" });
 				else navigate({ screen: "dashboard" });
 			} else if (route.screen === "project-settings") {
 				e.preventDefault();
@@ -3697,6 +3720,7 @@ function App() {
 				<header ref={toastClearanceRef} aria-label={t("nav.appHeader")} className={mobileBrowser ? MOBILE_BROWSER_TOP_BAND : undefined}>
 					{!isElectrobun && <AppMenuBar context={menuContext} onAction={handleMenuBarAction} />}
 					<GlobalHeader
+						meshAvailable={mesh !== null}
 						route={route}
 						projects={state.projects}
 						tasks={state.currentProjectTasks}
@@ -3927,7 +3951,13 @@ function App() {
 				<RemoteAccessDialog
 					titleId="remote-access-dialog-title"
 					onClose={closeRemoteQR}
-					header={<h2 id="remote-access-dialog-title" className="text-fg text-lg font-semibold">{t("remote.title")}</h2>}
+					header={(
+						<>
+							<h2 id="remote-access-dialog-title" className="text-fg text-lg font-semibold">{t(mesh ? "mesh.windowTitle" : "remote.title")}</h2>
+							{mesh && <RemoteAccessTabs tab={remoteTab} onSelect={selectRemoteTab} />}
+						</>
+					)}
+					panel={onMeshTab ? <MeshPanel mesh={mesh} onClose={closeRemoteQR} /> : undefined}
 					footer={remoteQR.serverStatus && !remoteQR.serverStatus.running ? undefined : (
 						<div className="flex items-center justify-center gap-2">
 							{!noRemoteAddress && <button

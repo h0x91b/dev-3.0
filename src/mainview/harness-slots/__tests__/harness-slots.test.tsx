@@ -1,9 +1,10 @@
 // dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Context, Fiber } from "cordis";
 import type { HarnessConversation, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
-import type { Task } from "../../../shared/types";
+import type { Project, Task } from "../../../shared/types";
 import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
+import { _resetTopicStore, setCoordinatorQuestions } from "../../harness/topic-store";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
 import { applyBuiltinPlugins, getPluginsSnapshot, resetPluginsForTests, setExtensionImporterForTests, startPlugins, syncPlugins } from "../../plugins/runtime";
@@ -13,22 +14,25 @@ import { availableCommands } from "../../commands/available";
 import { resolveCommandTitle } from "../../commands/public";
 import TaskDock from "../../task-panels/TaskDock";
 import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
+import { TopicsPanel } from "../../task-panels/topics-panel";
 import { getTaskDock, openTaskPanel, resetTaskDocksForTests } from "../../task-panels/dock-store";
 import { BUILTIN_HARNESS_SLOTS_PLUGIN, openPanelCommandId } from "../panels";
-import type { HarnessPanelProps } from "../public";
+import type { HarnessCodeBlock, HarnessPanelProps } from "../public";
+import { type ReplyChat, ReplyChatContext } from "../reply";
 import { getHarnessMarkdownBlocksRegistry, getHarnessToolRenderersRegistry } from "../registry";
 import { ToolCardChain } from "../tool-renderers";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
-	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
+	readHarnessImage: vi.fn(async (_params: object) => ({ dataUrl: null })),
 	reportExtensionFailure: vi.fn(async () => {}),
 	reportExtensionLoaded: vi.fn(async () => {}),
 	listExtensions: vi.fn(),
 	getExtensionSource: vi.fn(async ({ id }: { id: string }) => id),
 	getExtensionFailures: vi.fn(async () => ({})),
+	sendHarnessButtonReply: vi.fn(async (_params: { text: string }) => ({ sent: true })),
 }));
-vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
+vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
 
 const ids = { projectId: "p1", taskId: "t1" };
 const dev3Task = { id: "t1", projectId: "p1", title: "T", description: "T", status: "in-progress", agentId: "builtin-dev3" } as unknown as Task;
@@ -60,6 +64,7 @@ const reply = (body: string, streaming = false) => (
 beforeEach(() => {
 	resetPluginsForTests();
 	resetTaskDocksForTests();
+	_resetTopicStore();
 	request.getHarnessConversation.mockResolvedValue(conversation([]));
 	vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -103,6 +108,86 @@ describe("harnessMarkdownBlocks", () => {
 		expect(errors).toHaveLength(5);
 		expect(String(errors[4])).toMatch(/"dev3" in languages/);
 		expect(getHarnessMarkdownBlocksRegistry().list()).toHaveLength(0);
+	});
+});
+
+describe("reply()", () => {
+	/** happy-dom marks no event as the user's own: this one is. */
+	function userClick(target: Element): void {
+		const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+		Object.defineProperty(event, "isTrusted", { value: true });
+		act(() => void target.dispatchEvent(event));
+	}
+
+	async function draw(blocked: ReplyChat["blocked"] = null, press: (block: HarnessCodeBlock) => void = (block) => void block.reply("this one")): Promise<Element> {
+		await contribute("harnessMarkdownBlocks", (ctx) => {
+			ctx.harnessMarkdownBlocks.register({
+				id: "x:pick",
+				languages: ["pick"],
+				render: (block) => {
+					void block.reply("while drawing");
+					return <button type="button" disabled={!block.canReply} onClick={() => press(block)}>Pick</button>;
+				},
+			});
+		});
+		render(<ReplyChatContext.Provider value={{ ...ids, blocked }}>{reply("```pick\na\n```")}</ReplyChatContext.Provider>);
+		return screen.findByText("Pick");
+	}
+
+	beforeEach(() => {
+		request.sendHarnessButtonReply.mockClear();
+		request.readHarnessImage.mockClear();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+	});
+
+	it("sends once for the user's own press, and never while drawing, from a script or later", async () => {
+		const later: (() => void)[] = [];
+		const button = await draw(null, (block) => {
+			void block.reply("this one");
+			void block.reply("and another");
+			later.push(() => void block.reply("on a timer"));
+		});
+		act(() => (button as HTMLElement).click());
+		expect(request.sendHarnessButtonReply).not.toHaveBeenCalled();
+		userClick(button);
+		later.forEach((run) => run());
+		await settle();
+		expect(request.sendHarnessButtonReply.mock.calls.map(([params]) => params)).toEqual([expect.objectContaining({ ...ids, itemId: "x:pick", text: "this one" })]);
+	});
+
+	it("tells the block when its chat takes nothing", async () => {
+		expect(await draw("asleep")).toBeDisabled();
+	});
+
+	it("works from a Topics card in the coordinator's own chat, and not once that sleeps", async () => {
+		await contribute("harnessMarkdownBlocks", (ctx) => {
+			ctx.harnessMarkdownBlocks.register({
+				id: "x:pick",
+				languages: ["pick"],
+				render: (block) => <><button type="button" disabled={!block.canReply} onClick={() => void Promise.all([block.reply("this one"), block.mediaUrl("shots/door.png")])}>Pick</button><input type="checkbox" /></>,
+			});
+		});
+		const at = "2026-12-29T10:00:00.000Z";
+		request.getHarnessConversation.mockResolvedValue({ ...conversation([]), discussions: [{ id: "t-1", startedBy: "agent", at, title: "Door", turn: "user", turnAt: at, messages: [{ id: "m1", at, from: "agent", text: "```pick\na\n```" }] }] });
+		setCoordinatorQuestions("topics");
+		const panel = (overrides: Partial<Task> = {}) => {
+			const task = { ...dev3Task, taskType: "coordinator", ...overrides } as Task;
+			return <I18nProvider><TopicsPanel ctx={{} as Context} taskId="t1" task={task} project={{ id: "p1" } as Project} tasks={[task]} presentation="docked" close={() => {}} /></I18nProvider>;
+		};
+		const view = render(panel());
+		const button = await screen.findByText("Pick");
+		userClick(button);
+		await settle();
+		expect(request.sendHarnessButtonReply.mock.calls.map(([params]) => params)).toEqual([expect.objectContaining({ ...ids, itemId: "x:pick", text: "this one" })]);
+		expect(request.readHarnessImage).toHaveBeenCalledWith({ ...ids, src: "shots/door.png" });
+		// The next keys belong to the block, not to the card's reply field.
+		const checkbox = screen.getByRole("checkbox");
+		checkbox.focus();
+		fireEvent.click(checkbox, { detail: 1 });
+		await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+		expect(checkbox).toHaveFocus();
+		view.rerender(panel({ hibernated: true }));
+		expect(button).toBeDisabled();
 	});
 });
 

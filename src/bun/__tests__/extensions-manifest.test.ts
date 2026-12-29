@@ -12,6 +12,16 @@ const valid = {
 };
 
 describe("validateExtensionManifest", () => {
+	it("never refuses a manifest for its description: an installed extension must not turn invalid", () => {
+		const described = (description: unknown) => {
+			const result = validateExtensionManifest({ ...valid, description });
+			return result.ok ? result.manifest.description : result.error;
+		};
+		expect(described(" Does it. ")).toBe("Does it.");
+		expect(described("x".repeat(1000))).toHaveLength(280);
+		expect(described({ en: "Does it" })).toBeUndefined();
+	});
+
 	it("rejects each malformed manifest with a specific error", () => {
 		for (const [name, raw, error] of [
 			["a non-object", "nope", /not a JSON object/],

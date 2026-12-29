@@ -93,15 +93,18 @@ let restartAttempt = 0;
 let nextRestartAt: number | undefined;
 
 /** Where the bundled binary may sit, mirroring the bundled-tmux layout: inside
- *  the app bundle's Resources, or beside the executable in a tarball. */
-export function bundledSidecarCandidates(realExecDir: string | undefined, binaryName = BINARY_NAME): string[] {
-	if (!realExecDir) return [];
-	return [
-		resolve(realExecDir, "..", "Resources", "app", "bifrost", binaryName),
-		join(realExecDir, "bifrost", binaryName),
-		// Windows / Linux packaging keeps resources beside the executable tree.
-		resolve(realExecDir, "..", "Resources", "bifrost", binaryName),
-	];
+ *  the app bundle's Resources, beside the executable in a tarball, or beside the
+ *  UI `dev3 remote` serves: the desktop app keeps a copy of the CLI outside its bundle. */
+export function bundledSidecarCandidates(realExecDir: string | undefined, binaryName = BINARY_NAME, viewsDir = process.env.DEV3_VIEWS_DIR): string[] {
+	const besideExecutable = realExecDir
+		? [
+				resolve(realExecDir, "..", "Resources", "app", "bifrost", binaryName),
+				join(realExecDir, "bifrost", binaryName),
+				// Windows / Linux packaging keeps resources beside the executable tree.
+				resolve(realExecDir, "..", "Resources", "bifrost", binaryName),
+			]
+		: [];
+	return viewsDir ? [...besideExecutable, resolve(viewsDir, "..", "bifrost", binaryName)] : besideExecutable;
 }
 
 function realExecDir(): string | undefined {

@@ -1,7 +1,8 @@
 /**
  * What the user changed in one dev3 Agent chat's context, from its Context tab: skills taken off the agent's list, skill
- * texts loaded or taken out, MCP servers loaded or taken out, tools loaded or taken out. It never touches a skill's file, the shared
- * MCP list or another chat (`decisions/2026/12/22/harness-context-choices.md`).
+ * texts loaded or taken out, MCP servers loaded or taken out, tools of extensions and MCP servers switched off. It never touches a
+ * skill's file, the shared MCP list, an extension's own state or another chat (`decisions/2026/12/22/harness-context-choices.md`,
+ * `decisions/2026/12/29/per-chat-tool-switches.md`).
  */
 
 export interface HarnessSkillChoice {
@@ -9,12 +10,6 @@ export interface HarnessSkillChoice {
 	id: string;
 	text?: "loaded" | "unloaded";
 	pinned?: boolean;
-}
-
-export interface HarnessToolChoice {
-	id: string;
-	loaded: boolean;
-	server: string;
 }
 
 export interface HarnessContextChoices {
@@ -25,9 +20,14 @@ export interface HarnessContextChoices {
 	serversOn: Record<string, string>;
 	/** By the skill's catalog name: the newest click on each. */
 	skills: Record<string, HarnessSkillChoice>;
-	/** By the tool's full name (`mcp__server__tool`). */
-	tools: Record<string, HarnessToolChoice>;
+	/** Single tools: an MCP tool by its full name (`mcp__server__tool`), an extension's by {@link extensionToolKey}. */
+	toolsOff: string[];
+	/** Extensions, by id, whose tools are all off, later ones included. Their other code goes on running. */
+	extensionsOff: string[];
 }
+
+/** An extension's id has no colon, so the first one ends it. */
+export const extensionToolKey = (extension: string, tool: string): string => `${extension}:${tool}`;
 
 /** `chosen` is what the tab shows; `applied` is what the newest message went out with. A difference waits for the next one. */
 export interface HarnessContextChoicesState {
@@ -42,13 +42,15 @@ export type HarnessContextChange =
 	| { kind: "skill-pin"; skill: string; pinned: boolean }
 	/** `shared`: it is on in every chat, so off here has to be remembered. Loading any other goes through its consent. */
 	| { kind: "server"; server: string; on: boolean; shared: boolean }
-	| { kind: "tool"; server: string; tool: string; loaded: boolean }
+	/** `extension`: the id of the extension it comes from; without one it is an MCP tool. */
+	| { kind: "tool"; tool: string; extension?: string; on: boolean }
+	| { kind: "extension-tools"; extension: string; on: boolean }
 	/** Everything that waits for the next message, taken back. */
 	| { kind: "undo" }
-	/** The chat follows the shared settings again: every skill listed, every approved server on. What is loaded stays. */
+	/** The chat follows the shared settings again: every skill listed, every approved server and every tool on. What is loaded stays. */
 	| { kind: "inherit" };
 
-export const NO_CONTEXT_CHOICES: HarnessContextChoices = { hiddenSkills: [], serversOff: [], serversOn: {}, skills: {}, tools: {} };
+export const NO_CONTEXT_CHOICES: HarnessContextChoices = { hiddenSkills: [], serversOff: [], serversOn: {}, skills: {}, toolsOff: [], extensionsOff: [] };
 
 const MAX_NAME_CHARS = 300;
 const MAX_ENTRIES = 1_000;
@@ -78,7 +80,8 @@ export function parseContextChoices(value: unknown): HarnessContextChoices {
 			const pinned = typeof entry.pinned === "boolean" ? entry.pinned : undefined;
 			return text === undefined && pinned === undefined ? null : { id: entry.id as string, ...(text ? { text } : {}), ...(pinned !== undefined ? { pinned } : {}) };
 		}),
-		tools: entries(raw.tools, (entry): HarnessToolChoice | null => (typeof entry.loaded === "boolean" && isName(entry.server) ? { id: entry.id as string, loaded: entry.loaded, server: entry.server } : null)),
+		toolsOff: names(raw.toolsOff),
+		extensionsOff: names(raw.extensionsOff),
 	};
 }
 
@@ -90,14 +93,18 @@ function without<T>(record: Record<string, T>, name: string): Record<string, T> 
 }
 
 const keyOf = (change: HarnessContextChange): string | null =>
-	change.kind === "server" ? change.server : change.kind === "tool" ? change.tool : "skill" in change ? change.skill : null;
+	change.kind === "server" ? change.server
+	: change.kind === "extension-tools" ? change.extension
+	: change.kind === "tool" ? (isName(change.tool) && change.extension !== undefined ? extensionToolKey(change.extension, change.tool) : change.tool)
+	: "skill" in change ? change.skill
+	: null;
 
 /** The state after one click. `id` names that click. Throws on a change no Context tab sends. */
 export function changeContextChoices(state: HarnessContextChoicesState, change: HarnessContextChange, id: string): HarnessContextChoicesState {
 	const { chosen, applied } = state;
 	if (change.kind === "undo") return { chosen: applied, applied };
 	if (change.kind === "inherit") {
-		return { applied, chosen: { ...chosen, hiddenSkills: [], serversOff: [] } };
+		return { applied, chosen: { ...chosen, hiddenSkills: [], serversOff: [], toolsOff: [], extensionsOff: [] } };
 	}
 	const name = keyOf(change);
 	if (!isName(name)) throw new Error("This context change names nothing");
@@ -118,13 +125,10 @@ export function changeContextChoices(state: HarnessContextChoicesState, change: 
 				const loads = waiting?.text === "loaded" && waiting.id !== applied.skills[name]?.id;
 				return { ...chosen, skills: { ...chosen.skills, [name]: { id, ...(loads ? { text: "loaded" as const } : {}), pinned: change.pinned } } };
 			}
-			case "tool": {
-				if (!isName(change.server)) throw new Error("This context change names nothing");
-				const [before, waiting] = [applied.tools[name], chosen.tools[name]];
-				// The opposite of a click that still waits takes that click back.
-				if (waiting && waiting.id !== before?.id && waiting.loaded !== change.loaded) return { ...chosen, tools: before ? { ...chosen.tools, [name]: before } : without(chosen.tools, name) };
-				return { ...chosen, tools: { ...chosen.tools, [name]: { id, loaded: change.loaded, server: change.server } } };
-			}
+			case "tool":
+				return { ...chosen, toolsOff: toggled(chosen.toolsOff, name, !change.on) };
+			case "extension-tools":
+				return { ...chosen, extensionsOff: toggled(chosen.extensionsOff, name, !change.on) };
 			default:
 				throw new Error("Unknown context change");
 		}
@@ -142,7 +146,8 @@ export interface PendingContextChoices {
 	skillsListed: { skill: string; listed: boolean }[];
 	skills: { skill: string; text?: "loaded" | "unloaded"; pinned?: boolean }[];
 	servers: { server: string; on: boolean }[];
-	tools: { tool: string; server: string; loaded: boolean }[];
+	tools: { tool: string; extension?: string; on: boolean }[];
+	extensions: { extension: string; on: boolean }[];
 }
 
 /** What the next message will change. */
@@ -155,8 +160,12 @@ export function pendingContextChoices({ chosen, applied }: HarnessContextChoices
 			...flips(chosen.serversOff, applied.serversOff).map(({ name, off }) => ({ server: name, on: !off })),
 			...Object.keys({ ...applied.serversOn, ...chosen.serversOn }).filter((name) => applied.serversOn[name] !== chosen.serversOn[name]).map((name) => ({ server: name, on: name in chosen.serversOn })),
 		],
-		tools: Object.entries(chosen.tools).filter(([name, choice]) => applied.tools[name]?.id !== choice.id).map(([tool, { server, loaded }]) => ({ tool, server, loaded })),
+		tools: flips(chosen.toolsOff, applied.toolsOff).map(({ name, off }) => {
+			const at = name.indexOf(":");
+			return { ...(at < 0 ? { tool: name } : { extension: name.slice(0, at), tool: name.slice(at + 1) }), on: !off };
+		}),
+		extensions: flips(chosen.extensionsOff, applied.extensionsOff).map(({ name, off }) => ({ extension: name, on: !off })),
 	};
 }
 
-export const pendingCount = (pending: PendingContextChoices): number => pending.skillsListed.length + pending.skills.length + pending.servers.length + pending.tools.length;
+export const pendingCount = (pending: PendingContextChoices): number => pending.skillsListed.length + pending.skills.length + pending.servers.length + pending.tools.length + pending.extensions.length;

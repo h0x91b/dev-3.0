@@ -3,6 +3,7 @@ import { exitError, exitUsage } from "../output";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { sendRequest } from "../socket-client";
+import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 
 export const WATCH_NOTIFY_USAGE = "Usage: dev3 task watch notify on|off|status [--task <id>] [--project <id>] [--json]";
 
@@ -22,7 +23,7 @@ interface NotifyStatus {
 
 /** Said every time notices are turned on: each one costs the coordinator a model turn. */
 export const NOTIFY_COST_WARNING =
-	"Heads-up: a notice to an idle coordinator starts a turn, which uses model tokens; a running dev3 Agent turn takes it at its next step. dev3 sends one per new event, at most one a minute, and never on a timer alone.";
+	`Heads-up: a notice to an idle coordinator starts a turn, which uses model tokens; a running turn of ${OWN_AGENT_FULL_NAME.en}, takes it at its next step. dev3 sends one per new event, at most one a minute, and never on a timer alone.`;
 
 const PARENT_STATE: Record<string, string> = {
 	receivable: "can be told now",

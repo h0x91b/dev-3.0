@@ -13,8 +13,9 @@ import { SubagentCard, SubagentLaunch } from "../harness/SubagentCard";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import type { SlotEntry } from "../plugins/slot-registry";
-import { frozenCopy, NEVER_RENDERED_TOOLS, type HarnessToolCall, type HarnessToolRendererDef } from "./public";
-import { getHarnessToolRenderersRegistry, reportItemThrow } from "./registry";
+import { frozenCopy, NEVER_RENDERED_TOOLS, type HarnessActions, type HarnessToolCall, type HarnessToolRendererDef } from "./public";
+import { drawItem, getHarnessToolRenderersRegistry } from "./registry";
+import { useChatActions } from "./reply";
 
 const SLOT = "harnessToolRenderers";
 
@@ -32,26 +33,34 @@ function HostCard(props: ToolCardProps) {
 	return props.state === "running" || props.result?.subagentStarted ? <SubagentLaunch {...props} /> : <SubagentCard {...props} />;
 }
 
+type Call = Omit<HarnessToolCall, keyof HarnessActions>;
+
+interface ChainProps {
+	chain: Chain;
+	from: number;
+	call: Call;
+	host: ToolCardProps;
+}
+
+function ToolChain(props: ChainProps): ReactNode {
+	const entry = props.chain[props.from];
+	return entry ? <ChainStep key={entry.def.id} {...props} entry={entry} /> : <HostCard {...props.host} />;
+}
+
 /**
  * One renderer of the chain. A throw, a nullish result or a render crash hands the call to `next()`: an
  * extension can wrap or replace dev3's card, never make a call vanish.
  */
-function ChainStep({ chain, from, call, host }: { chain: Chain; from: number; call: HarnessToolCall; host: ToolCardProps }): ReactNode {
-	if (from >= chain.length) return <HostCard {...host} />;
-	const entry = chain[from];
-	const next = () => <ChainStep chain={chain} from={from + 1} call={call} host={host} />;
-	let drawn: unknown;
-	try {
-		drawn = entry.def.render(call, next);
-	} catch (err) {
-		reportItemThrow(SLOT, entry.def, "render() threw", err);
-		return next();
-	}
-	if (drawn === null || drawn === undefined || drawn === false) return next();
+function ChainStep({ entry, ...props }: ChainProps & { entry: SlotEntry<HarnessToolRendererDef> }): ReactNode {
+	const { from, call } = props;
+	const { actions, pressed } = useChatActions(entry.def.id);
+	const next = () => <ToolChain {...props} from={from + 1} />;
+	const drawn = drawItem(SLOT, entry.def, () => entry.def.render(Object.freeze({ ...call, ...actions }), next));
+	if (drawn === null) return next();
 	return (
-		<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${call.state}`} fallback={next}>
+		<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${call.state}`} fallback={next} pending={next}>
 			<CordisContext.Provider value={entry.ctx}>
-				<div data-harness-tool-renderer={entry.def.id} className="min-w-0">{drawn as never}</div>
+				<div data-harness-tool-renderer={entry.def.id} className="min-w-0" {...pressed}>{drawn}</div>
 			</CordisContext.Provider>
 		</SlotErrorBoundary>
 	);
@@ -65,7 +74,7 @@ export const ToolCardChain = memo(function ToolCardChain(props: ToolCardProps) {
 	const { id, name, args, result, tail, state, projectId, taskId } = props;
 	const chain = useMemo(() => (NEVER_RENDERED_TOOLS.has(name) ? [] : entries.filter((entry) => entry.def.tools.includes(name))), [entries, name]);
 	const frozenArgs = useMemo(() => (chain.length > 0 ? frozenCopy(args) : null), [chain.length > 0, args]);
-	const call = useMemo((): HarnessToolCall | null => frozenArgs && Object.freeze({
+	const call = useMemo((): Call | null => frozenArgs && {
 		id,
 		name,
 		args: frozenArgs,
@@ -77,7 +86,7 @@ export const ToolCardChain = memo(function ToolCardChain(props: ToolCardProps) {
 		patch: result?.patch ?? null,
 		tail: tail ?? null,
 		scope: Object.freeze({ projectId, taskId: harnessOwnerTaskId(taskId), locale }),
-	}), [frozenArgs, id, name, state, result, tail, projectId, taskId, locale]);
+	}, [frozenArgs, id, name, state, result, tail, projectId, taskId, locale]);
 	if (!call) return <HostCard {...props} />;
-	return <ChainStep chain={chain} from={0} call={call} host={props} />;
+	return <ToolChain chain={chain} from={0} call={call} host={props} />;
 });

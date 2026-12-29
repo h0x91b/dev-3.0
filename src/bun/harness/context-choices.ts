@@ -39,9 +39,9 @@ export const saveServerLoad = (dir: string, server: string, approval: string): P
 /** A message went out with `sent`; a click made since then still waits. */
 export const markChoicesApplied = (dir: string, sent: HarnessContextChoices): Promise<HarnessContextChoicesState> => update(dir, ({ chosen }) => ({ chosen, applied: sent }));
 
-/** A new conversation holds no skill text and no tool record: those clicks were about the old one. */
+/** A new conversation holds no skill text: those clicks were about the old one. What is off stays off. */
 export const forgetSessionChoices = (dir: string): Promise<HarnessContextChoicesState> =>
 	update(dir, ({ chosen }) => {
-		const kept = { ...chosen, skills: {}, tools: Object.fromEntries(Object.entries(chosen.tools).filter(([, tool]) => !tool.loaded)) };
+		const kept = { ...chosen, skills: {} };
 		return { chosen: kept, applied: kept };
 	});

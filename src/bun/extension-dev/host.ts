@@ -9,7 +9,9 @@ import { cliTransportFor, startCliListener } from "../cli-listener";
 import { headlessViewsCandidates, readBundleSidecarViewsDir, resolveHeadlessViews } from "../headless-views";
 import { getConnectedClientCount, getServerPort, pushToBrowserClients, startRemoteAccessServer } from "../remote-access-server";
 import { handlers, setPushMessage } from "../rpc-handlers";
-import { devConversation, devHistoryPage, devUserMessage } from "./conversation";
+import { type ButtonReplyResult, buttonReplyText } from "../../shared/extension-reply";
+import { answeringExtension, ButtonReplies } from "../button-replies";
+import { devButtonReply, devConversation, devHistoryPage, devUserMessage } from "./conversation";
 import { FIXTURE_PROJECT_ID, moveFixtureTask, seedFixtureBoard } from "./fixture";
 import { EXTENSION_DEV_ANSWERS, extensionDevRefusal, isExtensionDevRpc } from "./rpc-policy";
 import { assertExtensionDevScope, extensionDevOrigin } from "./scope";
@@ -47,10 +49,25 @@ function locateSyntaxError(source: string): string | null {
 	}
 }
 
+const buttonReplies = new ButtonReplies();
+
+/** The same checks as in a real chat, so an author meets the same refusals; the words only join the sample. */
+async function pressButton({ projectId, taskId, itemId, text: said }: { projectId: string; taskId: string; itemId: string; text: string }): Promise<ButtonReplyResult> {
+	const text = buttonReplyText(said);
+	if (!text) return { sent: false, reason: "bad-text" };
+	const extension = await answeringExtension(itemId);
+	if (!extension) return { sent: false, reason: "failed" };
+	const sent = await buttonReplies.press(taskId, extension.id, text, async () => devButtonReply(extension, text));
+	if (!sent) return { sent: false, reason: "too-many" };
+	pushToBrowserClients("harnessConversationEvent", { projectId, taskId, runId: "", kind: "restarted" });
+	return { sent: true };
+}
+
 async function answer(method: string, params: unknown, conversation: string | null): Promise<unknown> {
 	if (method === "getHarnessConversation") return devConversation(conversation);
 	if (method === "getHarnessHistoryPage") return devHistoryPage(conversation, params as Parameters<typeof devHistoryPage>[1]);
 	if (method === "findHarnessUserMessage") return devUserMessage(conversation, params as Parameters<typeof devUserMessage>[1]);
+	if (method === "sendHarnessButtonReply") return pressButton(params as Parameters<typeof pressButton>[0]);
 	if (method === "moveTask") {
 		const task = await moveFixtureTask(params as { taskId: string; newStatus: TaskStatus });
 		pushToBrowserClients("taskUpdated", { projectId: FIXTURE_PROJECT_ID, task });

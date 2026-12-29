@@ -1,10 +1,12 @@
+import { OWN_AGENT_NAME, OWN_AGENT_WHAT } from "../../../../shared/own-agent-name";
+
 const userProfile = {
 	"contextPanel.part.profile": "Ваш профиль",
 	"settings.categoryProfile": "Профиль",
 	"settings.categoryProfileDesc": "Что агенты знают о вас, чтобы объяснять на нужном уровне.",
 	"userProfile.use": "Агенты используют мой профиль",
 	"userProfile.useDesc": "Агенты отмечают, насколько хорошо вы знаете каждую тему, в основном по вашим вопросам, и все агенты объясняют с учётом этого. Профиль хранится на этом компьютере, а агенты передают его поставщикам своих моделей вместе с запросами. Если выключить, записи сохранятся.",
-	"userProfile.answerLabels": "Показывать темы и уровни под ответами dev3 Agent",
+	"userProfile.answerLabels": `Показывать темы и уровни под ответами ${OWN_AGENT_NAME}`,
 	"userProfile.answerLabelsDesc": "Под развёрнутыми ответами, где агент назвал темы из вашего профиля. Там же уровень можно поправить.",
 	"userProfile.answer.title": "Ваш уровень в темах этого ответа",
 	"userProfile.answer.change": "Изменить уровень",
@@ -44,7 +46,7 @@ const userProfile = {
 	"userProfile.guess.removeOf": "Убрать «{name}» из профиля",
 	"userProfile.guess.removed": "Темы «{name}» больше нет в профиле, агенты её не добавят.",
 	"userProfile.topics": "Темы",
-	"userProfile.topicsDesc": "Пока тем меньше пяти, агенты оценивают вас почти по любому сообщению. Каждое изменение видно под ответом в чате dev3 Agent или в уведомлении. Уровень, который вы задали сами, остаётся, пока вы его не измените.",
+	"userProfile.topicsDesc": `Пока тем меньше пяти, агенты оценивают вас почти по любому сообщению. Каждое изменение видно под ответом в чате ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) или в уведомлении. Уровень, который вы задали сами, остаётся, пока вы его не измените.`,
 	"userProfile.empty": "Пока пусто. Агенты добавят темы по ходу разговоров, или добавьте тему сами.",
 	"userProfile.topicName": "Название темы",
 	"userProfile.topicPlaceholder": "Например, базы данных",

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { resolveUserHome } from "../shared/user-home";
@@ -171,6 +172,21 @@ async function locateCodexConversation(sessionId: string, homes: Set<string>): P
 export async function resolveCodexResumeHome(sessionId: string, additionalHomes: string[] = [], home = resolveUserHome()): Promise<string> {
 	if (!SESSION_ID.test(sessionId)) throw new Error("Invalid Codex conversation ID: expected a UUID. Check the saved session ID before resuming.");
 	return (await locateCodexConversation(sessionId, await codexHomes(additionalHomes, home))).home;
+}
+
+const rolloutFileOf = new Map<string, string>();
+
+/** The rollout of `sessionId`, or null when it cannot be found. */
+export async function codexRolloutFile(sessionId: string, additionalHomes: string[] = [], home = resolveUserHome()): Promise<string | null> {
+	const known = rolloutFileOf.get(sessionId);
+	if (known && existsSync(known)) return known;
+	try {
+		const { file } = await locateCodexConversation(sessionId, await codexHomes(additionalHomes, home));
+		rolloutFileOf.set(sessionId, file);
+		return file;
+	} catch {
+		return null;
+	}
 }
 
 /**

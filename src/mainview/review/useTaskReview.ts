@@ -11,6 +11,7 @@ import {
 	updateReviewCommentBody,
 	type ReviewComment,
 	type ReviewReplyAuthor,
+	type SentReviewComment,
 } from "../../shared/review";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -31,7 +32,8 @@ export interface TaskReviewApi {
 	/** Attaches the marked still of an image or video comment, saved after the comment itself. */
 	setStill(commentId: string, still: string): ReviewMutation;
 	remove(commentId: string): ReviewMutation;
-	markSent(commentIds: Iterable<string>): ReviewMutation;
+	/** Marks what the agent got; a comment edited meanwhile stays unsent. */
+	markSent(sent: readonly SentReviewComment[]): ReviewMutation;
 	resolve(commentId: string, by: ReviewReplyAuthor, reply?: string): ReviewMutation;
 	reopen(commentId: string): ReviewMutation;
 	/** Stores the user's answer under the comment; it never resolves or reopens the thread. */
@@ -85,11 +87,10 @@ export function useTaskReview(task: Pick<Task, "id" | "review">, projectId: stri
 		return run(api.request.deleteReviewComment({ taskId, projectId, commentId }));
 	}, [projectId, run, taskId]);
 
-	const markSent = useCallback((commentIds: Iterable<string>) => {
-		const ids = [...commentIds];
-		if (ids.length === 0) return Promise.resolve(true);
-		setComments((current) => markReviewCommentsSent(current, ids));
-		return run(api.request.markReviewCommentsSent({ taskId, projectId, commentIds: ids }));
+	const markSent = useCallback((sent: readonly SentReviewComment[]) => {
+		if (sent.length === 0) return Promise.resolve(true);
+		setComments((current) => markReviewCommentsSent(current, sent));
+		return run(api.request.markReviewCommentsSent({ taskId, projectId, sent: sent.map(({ id, body }) => ({ id, body })) }));
 	}, [projectId, run, taskId]);
 
 	const resolve = useCallback((commentId: string, by: ReviewReplyAuthor, reply?: string) => {

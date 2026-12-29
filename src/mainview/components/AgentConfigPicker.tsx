@@ -286,7 +286,7 @@ function AgentConfigPicker({
 		const keepsGeo = pickedGeo && next.configId && next.agentId === agentId && !mappedByHand(storedAgent && findAgentConfig(storedAgent, next.configId)?.model);
 		onPick(keepsGeo && next.configId ? { ...next, configId: geoConfigId(next.configId, pickedGeo) } : next);
 	};
-	const renderAgentOption = useAgentRenderOption(agentAvailability, t("settings.agentNotInstalled"));
+	const renderAgentOption = useAgentRenderOption(agentAvailability, t("settings.agentNotInstalled"), t("launch.ownAgentLine"));
 	// Captions the Model options with who serves them, and decides whether the
 	// open-source offers still have anything to teach. Null until it loads, and a
 	// caption that is not there yet costs nothing.
@@ -798,6 +798,7 @@ function AgentConfigPicker({
 							value={agentId ?? ""}
 							options={installedAgentsFirst(agents, agentAvailability).map((a) => ({ value: a.id, label: a.name }))}
 							onChange={(val) => handleProviderChange(val || null)}
+							growList
 							renderOption={renderAgentOption}
 						/>
 					</div>

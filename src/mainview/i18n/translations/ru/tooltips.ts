@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME, OWN_AGENT_WHAT } from "../../../../shared/own-agent-name";
+
 // Rich tooltip details (`ttip.*`) — Russian.
 export const tooltips = {
 	// Global header
@@ -64,9 +66,9 @@ export const tooltips = {
 	"ttip.infoPanel.changesSummaryBranch": "Ahead / behind считает коммиты относительно {branch}. Рабочее дерево чистое, поэтому откроется diff закоммиченной ветки.",
 	"ttip.infoPanel.showDiff": "Закоммиченные изменения этого файла в ветке, в сравнении с базовой веткой.",
 	"ttip.infoPanel.spawnAgent":
-		"У всех агентов одно рабочее дерево. Терминальные агенты открываются в панелях. Выберите dev3 Agent для чата в отдельной вкладке.",
+		`У всех агентов одно рабочее дерево. Терминальные агенты открываются в панелях. Выберите ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) для чата в отдельной вкладке.`,
 	"ttip.infoPanel.spawnAgentDev3":
-		"У всех агентов одно рабочее дерево. Терминальные агенты открываются во вкладке терминала рядом с dev3 Agent, который остаётся основным.",
+		`У всех агентов одно рабочее дерево. Терминальные агенты открываются во вкладке терминала рядом с ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}), который остаётся основным.`,
 	"ttip.infoPanel.bugHunters":
 		"Запускает несколько read-only агентов, которые параллельно прочёсывают worktree в поисках багов и докладывают о находках. Менять файлы они не могут.",
 	"ttip.infoPanel.worktreeConfig": "Переопределения настройки worktree для конкретной таски.",

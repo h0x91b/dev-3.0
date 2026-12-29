@@ -7,6 +7,7 @@ import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVE
 import { OFFER_TOOL } from "../../shared/message-offers";
 import { IMAGE_GEN_TOOL, parseImageGenResult } from "../../shared/image-gen";
 import { PERMISSION_TOOL } from "../../shared/permission-requests";
+import { commandTitle } from "../../shared/background-command";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentStart, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
@@ -43,7 +44,7 @@ export const SHORTENED_LIMIT = 600;
 
 /** The args each known tool's card renders; the rest (an edit's `edits`, say) never reaches the renderer. */
 const SHOWN_ARGS: Record<string, readonly string[]> = {
-	bash: ["command", "timeout", "background", "service"],
+	bash: ["command", "timeout", "background", "service", "title"],
 	read: ["path", "offset", "limit"],
 	edit: ["path"],
 	write: ["path", "content"],
@@ -67,6 +68,11 @@ export function clipToolArgs(name: string, args: unknown, limit = TOOL_TEXT_LIMI
 	const clipped: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
 		if (shown && !shown.includes(key)) continue;
+		if (name === "bash" && key === "title") {
+			const title = commandTitle(value);
+			if (title) clipped.title = title;
+			continue;
+		}
 		// A subagent's task and label are model-written prose its card shows as text: nothing in them may hide or reorder it (review 2679 W2).
 		if (typeof value === "string" && name === SUBAGENT_TOOL) clipped[key] = visibleClip(value, limit);
 		else if (typeof value === "string") clipped[key] = clipMiddle(value, limit);

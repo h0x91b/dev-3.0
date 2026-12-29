@@ -610,7 +610,10 @@ async function terminalLogins(accounts: AccountsReading, pinnedDirs: ReadonlySet
 		claude(homedir(), null),
 		...accounts.claudeDirs.map((dir) => claude(dir, basename(dir))),
 		...[...pinnedDirs].map((dir) => claude(dir, null, dir)),
-		...codexSessionRoots(accounts.codexDirs).map(async ({ home, accountId }) => ({ login: { source: "codex" as const, accountId }, subscription: codexLoginKey(await accounts.codexIdentityIn(home)) })),
+		...codexSessionRoots(accounts.codexDirs).map(async ({ home, accountId }) => {
+			const identity = await accounts.codexIdentityIn(home);
+			return { login: { source: "codex" as const, accountId }, subscription: codexLoginKey(identity), email: identity?.email };
+		}),
 	]);
 	const left = new Map(byAccount);
 	const logins: LoginUsage[] = known.map((each) => {

@@ -69,6 +69,8 @@ export interface HarnessWorkerPolicy {
 	 * compiles TypeScript on its thread. Silence then ends the worker only after this long.
 	 */
 	loadWindowMs: number;
+	/** A turn still open this long after its Stop ran out of grace is ended by the host: something in the worker lost its end. */
+	stopOverdueMs: number;
 }
 
 export const DEFAULT_WORKER_POLICY: HarnessWorkerPolicy = {
@@ -78,6 +80,7 @@ export const DEFAULT_WORKER_POLICY: HarnessWorkerPolicy = {
 	notRespondingMs: 10_000,
 	silenceLimitMs: 60_000,
 	loadWindowMs: 120_000,
+	stopOverdueMs: 10_000,
 };
 
 /** A thread stuck in native code ignores its end until that code returns: the host then goes on without it. */
@@ -642,10 +645,11 @@ export class HarnessAccountWorker {
 		turn.stopAsked = true;
 		if (!this.exited) this.send({ op: "abort", runId, graceMs });
 		if (this.silent) void this.endSilently(runId, turn);
+		else setTimeout(() => void (this.live.get(runId) === turn && this.endSilently(runId, turn)), graceMs + this.policy.stopOverdueMs).unref?.();
 	}
 
 	/**
-	 * Ends one turn of a silent worker from here; its neighbours keep their chance. The thread may come back, so the turn
+	 * Ends one turn from here, of a silent worker or of one that lost its end; its neighbours keep their chance. The thread may come back, so the turn
 	 * is fenced first (`ended`): it stores nothing more in a session its chat may already be using again.
 	 */
 	private async endSilently(runId: string, turn: LiveTurn): Promise<void> {

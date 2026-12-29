@@ -72,6 +72,7 @@ function main(): void {
 	// carry its signature before electrobun signs the outer bundle. Cross-platform
 	// TypeScript because Windows ships too and has no bash.
 	runOrExit([process.execPath, "scripts/stage-bifrost.ts"], "bifrost staging");
+	runOrExit([process.execPath, "scripts/build-mesh-sidecar.ts"], "mesh sidecar");
 
 	for (const script of plan.shellSteps) runOrExit(["bash", script], script);
 

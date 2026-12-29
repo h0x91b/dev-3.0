@@ -10,6 +10,9 @@
  * `subscribeFolderPicker` and displays the modal when a request arrives.
  */
 
+import type { FolderListing } from "../shared/types";
+import type { TFunction } from "./i18n";
+
 export interface FolderPickerOptions {
 	initialPath?: string | null;
 	title?: string;
@@ -34,6 +37,8 @@ export interface FolderPickerOptions {
 	confineTo?: string | null;
 	/** Sidebar label for the confinement root. Defaults to its folder name. */
 	confineLabel?: string;
+	/** The caller wants a folder that holds a dev3 extension: such folders are marked, and only they can be selected. */
+	find?: "extension";
 	/** Enable multi-selection (Cmd/Shift+click). */
 	multi: boolean;
 }
@@ -71,6 +76,12 @@ export function relativeToRoot(root: string, full: string): string {
 	const f = normalizeSeparators(full);
 	if (f === r) return "";
 	return f.startsWith(r + "/") ? f.slice(r.length + 1) : full;
+}
+
+/** What is true about a folder with nothing to list. */
+export function emptyFolderText(listing: FolderListing | undefined, t: TFunction): string {
+	if (listing?.unlistedFiles) return t.plural("folderPicker.onlyFiles", listing.unlistedFiles);
+	return t(listing?.unlistedHidden ? "folderPicker.onlyHidden" : "folderPicker.emptyFolder");
 }
 
 function resolveResult(options: FolderPickerOptions, result: string[] | null): string[] | null {

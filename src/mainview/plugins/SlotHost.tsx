@@ -1,8 +1,9 @@
-import { Component, useSyncExternalStore, type ComponentType, type ErrorInfo, type ReactNode } from "react";
+import { Component, Suspense, useEffect, useLayoutEffect, useSyncExternalStore, type ComponentType, type ErrorInfo, type ReactNode } from "react";
 import type { Context } from "cordis";
 import { CordisContext } from "./react";
-import { failedExtensionForItem, getPluginsSnapshot, reportSlotItemFailure, reportSlotItemRendered, subscribePlugins } from "./runtime";
+import { failedExtensionForItem, getPluginsSnapshot, isExtensionItem, itemRunning, reportSlotItemFailure, reportSlotItemRendered, subscribePlugins } from "./runtime";
 import type { SlotEntry, SlotItem } from "./slot-registry";
+import { noteFinished } from "./tripwire";
 import { reportRenderCrash } from "../report-render-crash";
 
 /** What a replace slot shows: one component, rendered under its plugin's context. */
@@ -19,6 +20,21 @@ export function SlotComponent({ ctx, component: Item }: { ctx: Context; componen
 	);
 }
 
+/**
+ * Stands before and after an extension's item. React runs siblings in order, in the render and in both effect
+ * phases, so a loop in the item's own components leaves the tripwire's note behind.
+ */
+function RunMark({ itemId, start }: { itemId: string; start: boolean }) {
+	const mark = () => {
+		if (start) itemRunning(itemId);
+		else noteFinished();
+	};
+	mark();
+	useLayoutEffect(mark);
+	useEffect(mark);
+	return null;
+}
+
 interface BoundaryProps {
 	/** Names the slot in the console. */
 	slot: string;
@@ -27,6 +43,8 @@ interface BoundaryProps {
 	/** The item it isolates, when `resetKey` is not that item's id; an extension's crash is reported to its failure state. */
 	itemId?: string;
 	fallback: (error: Error) => ReactNode;
+	/** Shown while an extension's item suspends: an async component never settles, and must not take the screen with it. */
+	pending?: () => ReactNode;
 	/** Runs after the console line, for crashes that must also reach diagnostics. */
 	onCatch?: (error: Error, info: ErrorInfo) => void;
 	children: ReactNode;
@@ -58,13 +76,23 @@ export class SlotErrorBoundary extends Component<BoundaryProps, { error: Error |
 	}
 
 	componentDidCatch(error: Error, info: ErrorInfo) {
+		noteFinished();
 		console.error(`[slots] ${this.props.slot} item ${this.props.itemId ?? (this.props.resetKey || "(fallback)")} crashed:`, error, info.componentStack);
 		reportSlotItemFailure(this.props.slot, this.props.itemId ?? this.props.resetKey, "render", "", error);
 		this.props.onCatch?.(error, info);
 	}
 
 	render() {
-		return this.state.error ? this.props.fallback(this.state.error) : this.props.children;
+		if (this.state.error) return this.props.fallback(this.state.error);
+		const itemId = this.props.itemId ?? this.props.resetKey;
+		if (!isExtensionItem(itemId)) return this.props.children;
+		return (
+			<Suspense fallback={this.props.pending?.() ?? null}>
+				<RunMark itemId={itemId} start />
+				{this.props.children}
+				<RunMark itemId={itemId} start={false} />
+			</Suspense>
+		);
 	}
 }
 

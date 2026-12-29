@@ -1,3 +1,5 @@
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_LINE } from "../../../../shared/own-agent-name";
+
 const kanban = {
 	"autoHibernateSuggestion.inactive_one": "Sin actividad durante {count} minuto",
 	"autoHibernateSuggestion.inactive_other": "Sin actividad durante {count} minutos",
@@ -209,7 +211,6 @@ const kanban = {
 	"task.preparingStage.resolvingConfig": "Resolviendo la configuración del proyecto",
 	"task.preparingStage.fetchingOrigin": "Obteniendo origin",
 	"task.preparingStage.creatingWorktree": "Creando worktree",
-	"task.preparingStage.applyingSparseCheckout": "Aplicando sparse checkout",
 	"task.preparingStage.cloningSharedPaths": "Clonando rutas compartidas",
 	"task.preparingStage.runningSetup": "Ejecutando el script de setup",
 	"task.setupOutputLabel": "Salida del script de setup",
@@ -476,7 +477,8 @@ const kanban = {
 	"launch.accountForLaunchTitle": "Cuenta para este lanzamiento",
 	"launch.accountForLaunchSubtitle": "Se aplica solo a este lanzamiento — tu cuenta predeterminada no cambia.",
 	"launch.accountForLaunchHint": "El uso proviene de los límites de cada cuenta, según el último informe del agente.",
-	"launch.dev3NeedsAccount": "Inicia sesión para usar dev3 Agent, con una suscripción o una clave de API.",
+	"launch.ownAgentLine": OWN_AGENT_LINE.es,
+	"launch.dev3NeedsAccount": `Inicia sesión para usar ${OWN_AGENT_FULL_NAME.es}, con una suscripción o una clave de API.`,
 	"launch.dev3SignIn": "Iniciar sesión",
 	"launch.dev3AccountForLaunchSubtitle": "La variante conserva esta cuenta toda su vida. Otra cuenta significa otra variante.",
 	"launch.dev3AccountDefaultSubtitle": "Preseleccionada para los nuevos inicios; cada uno puede usar otra cuenta. Auto vuelve a comparar el uso en cada inicio.",
@@ -597,7 +599,7 @@ const kanban = {
 
 	// SpawnAgentModal
 	"spawnAgent.title": "Agregar agente a esta tarea",
-	"spawnAgent.joinsDev3": "Se abrirá en una pestaña de terminal junto a dev3 Agent, que sigue siendo el principal. La pestaña se cierra cuando termina todo lo que se ejecuta en ella, incluida cualquier shell que quede, y la tarea sigue abierta.",
+	"spawnAgent.joinsDev3": `Se abrirá en una pestaña de terminal junto a ${OWN_AGENT_FULL_NAME.es}, que sigue siendo el principal. La pestaña se cierra cuando termina todo lo que se ejecuta en ella, incluida cualquier shell que quede, y la tarea sigue abierta.`,
 	"spawnAgent.spawn": "Agregar agente",
 	"spawnAgent.spawning": "Agregando…",
 	"spawnAgent.failed": "No se pudo agregar el agente. {error}",

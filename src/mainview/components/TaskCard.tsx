@@ -64,7 +64,7 @@ import BackgroundWorkLine from "./BackgroundWorkLine";
 import { useBackgroundWork } from "../background-work";
 import AgentLauncherBadge from "./AgentLauncherBadge";
 import { taskCardAgent } from "../utils/taskCardAgent";
-import { preparingLabels } from "./TaskPreparingView";
+import { PreparingStepTime, preparingLabels } from "./TaskPreparingView";
 import Tooltip from "./Tooltip";
 import TaskShutdownOverlay from "./TaskShutdownOverlay";
 import TaskPrBadges from "./TaskPrBadges";
@@ -1031,8 +1031,9 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 								{preparingTitle}
 							</span>
 						</div>
-						<div className="mt-1.5 truncate text-sm font-medium text-fg">
-							{preparingStageLabel}
+						<div className="mt-1.5 flex items-baseline justify-between gap-2 text-sm font-medium text-fg">
+							<span className="min-w-0 truncate">{preparingStageLabel}</span>
+							{task.preparingStartedAt && <PreparingStepTime since={task.preparingStartedAt} />}
 						</div>
 						<div
 							className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-fg/10"

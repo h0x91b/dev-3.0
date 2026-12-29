@@ -192,7 +192,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		seenEnd.current = last;
 	}, []);
 
-	const settle = useCallback((rescaled = false, committing = false) => {
+	/** `pushed`: how far down the screen the view itself was just moved; the reader's line goes up in it by as much. */
+	const settle = useCallback((rescaled = false, committing = false, pushed = 0) => {
 		const el = scrollRef.current;
 		const stream = content.current;
 		if (!el) return;
@@ -223,7 +224,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 			place.current = null;
 		} else if (stream) {
 			const target = landing.current === null ? null : stream.querySelector<HTMLElement>(`[data-entry-id~="${CSS.escape(landing.current)}"]`) ?? (committing ? stream.querySelector<HTMLElement>("[data-entry-id]") : null);
-			const shift = target ? target.getBoundingClientRect().top - el.getBoundingClientRect().top - JUMP_TOP_PX : place.current ? readingShift(el, stream, place.current, rescaled) : 0;
+			const shift = target ? target.getBoundingClientRect().top - el.getBoundingClientRect().top - JUMP_TOP_PX : place.current ? readingShift(el, stream, place.current, rescaled) + pushed : 0;
 			if (target) {
 				landing.current = null;
 				shifted = true;
@@ -517,6 +518,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	}, [leave, resume, selectedText, stay]);
 
 	const observer = useRef<ResizeObserver | null>(null);
+	/** Where the view stood on the screen, and its height, when it last changed size. */
+	const frame = useRef<{ top: number; height: number } | null>(null);
 	const contentRef = useCallback((node: HTMLDivElement | null) => {
 		observer.current?.disconnect();
 		observer.current = null;
@@ -527,6 +530,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		height.current = 0;
 		seenEnd.current = 0;
 		pastEnds.current = [];
+		frame.current = null;
 		if (!node) {
 			if (floorRef.current) floorRef.current.style.height = "0px";
 			return;
@@ -534,7 +538,13 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		observer.current = new ResizeObserver(() => {
 			const el = scrollRef.current;
 			if (!el || !el.clientHeight) return;
-			settle();
+			const { top } = el.getBoundingClientRect();
+			const shown = { top, height: el.clientHeight };
+			// A row that came or went above took its height from the view: the line read stays where it is on the screen.
+			const pushed = frame.current && Math.abs(shown.height - frame.current.height + top - frame.current.top) < 1 ? top - frame.current.top : 0;
+			frame.current = shown;
+			settle(false, false, pushed);
+			if (pushed && !following.current) stirred();
 			// What the reader opened may have put the end far away.
 			if (near.current && !late.current) markNear(el);
 			// A wider layout can fit the whole reply without firing a scroll event.
@@ -542,7 +552,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		});
 		observer.current.observe(node);
 		if (node.parentElement) observer.current.observe(node.parentElement);
-	}, [follow, markNear, settle]);
+	}, [follow, markNear, settle, stirred]);
 
 	useLayoutEffect(() => {
 		// Held, the reader being near the end is no reason to go back to it later.

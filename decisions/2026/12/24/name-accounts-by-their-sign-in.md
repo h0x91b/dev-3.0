@@ -1,6 +1,8 @@
 # A dev3 account is named by the sign-in that serves the model, not by its stored name
 
 > Extended by `decisions/2026/12/24/dev3-account-cards-share-the-usage-list.md`: the plan is kept too, the profile is asked for again after a day, and pickers show an account as a card.
+>
+> Extended by `decisions/2026/12/28/model-picker-connects-a-provider.md`: an account with no sign-in for the model's provider offers "Connect a provider…", not "Add sign-in".
 
 ## Context
 

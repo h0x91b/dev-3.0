@@ -1,3 +1,5 @@
+import { OWN_AGENT_FULL_NAME } from "../../../../shared/own-agent-name";
+
 // Rich tooltip details (`ttip.*`) — the second, explanatory tier of the
 // Tooltip primitive. The first line (content) says WHAT the control is; these
 // strings explain WHY it exists and what happens when you use it.
@@ -66,9 +68,9 @@ export const tooltips = {
 	"ttip.infoPanel.changesSummaryBranch": "Ahead / behind counts commits against {branch}. The working tree is clean, so this opens the committed branch diff.",
 	"ttip.infoPanel.showDiff": "This file's committed changes on the branch, compared against the base branch.",
 	"ttip.infoPanel.spawnAgent":
-		"All agents share this worktree. Terminal agents open in a pane. Choose dev3 Agent for a separate chat tab.",
+		`All agents share this worktree. Terminal agents open in a pane. Choose ${OWN_AGENT_FULL_NAME.en}, for a separate chat tab.`,
 	"ttip.infoPanel.spawnAgentDev3":
-		"All agents share this worktree. Terminal agents open in a terminal tab beside dev3 Agent, which stays primary.",
+		`All agents share this worktree. Terminal agents open in a terminal tab beside ${OWN_AGENT_FULL_NAME.en}, which stays primary.`,
 	"ttip.infoPanel.bugHunters":
 		"Launches several read-only agents that comb this worktree for bugs in parallel and report what they find. They cannot modify files.",
 	"ttip.infoPanel.worktreeConfig": "Per-task overrides for how this worktree is set up.",

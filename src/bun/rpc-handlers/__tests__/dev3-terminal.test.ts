@@ -16,9 +16,11 @@ const mocks = vi.hoisted(() => ({
 	createNative: vi.fn(async () => {}),
 	nativeLayout: vi.fn(),
 	nativeSplit: vi.fn(),
+	attached: vi.fn(),
 }));
 
-vi.mock("../tmux-pty/task-state", () => ({ findTaskAcrossProjects: mocks.find }));
+vi.mock("../tmux-pty/task-state", () => ({ findTaskAcrossProjects: mocks.find, markTerminalAttached: mocks.attached }));
+vi.mock("../../harness-visibility", () => ({ isOwnHarnessEnabled: () => true }));
 vi.mock("../../data", () => ({ updateTaskWith: mocks.updateTaskWith, getProject: mocks.getProject, getTask: mocks.getTask }));
 vi.mock("../../pty-server", () => ({ tmuxSessionExists: mocks.tmuxSessionExists, createSession: mocks.createSession, hasSession: mocks.hasSession, destroySessionAwaited: mocks.destroySessionAwaited, createNativeTaskSession: mocks.createNative, isNativeSessionSettling: () => false }));
 vi.mock("../../native-task-panes", () => ({ nativeShellLaunch: () => ({ executable: "/bin/sh", argv: [] }), nativeTaskPaneLayout: mocks.nativeLayout, splitNativeTaskPane: mocks.nativeSplit, nativeTaskPanesAlive: async () => !!(await mocks.nativeLayout()) }));
@@ -84,6 +86,25 @@ describe("the user's own terminal beside dev3 Agent", () => {
 		expect(mocks.createSession).toHaveBeenCalledWith("t1", "p1", "/wt", "/bin/zsh", { DEV3_TASK_ID: "t1", CSV_LIMIT: "500", DEV3_WORKTREE_ROOT: "/wt" }, "dev3");
 		expect(recorded()).toEqual({ userTerminal: { backend: "tmux", openedAt: expect.any(String) } });
 		expect(mocks.push).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: "p1" }));
+	});
+
+	it("opens one where a chat took over from an ended terminal, with the old conversation parked before the shell starts", async () => {
+		// The shell gets the ended agent's pane id: an entry that kept it would send that agent's messages to the shell.
+		const old = { main: true, paneId: "%5", agentCmd: "claude", sessionId: "old-conversation" };
+		let stored: Record<string, any> = { ...dev3, agentId: "builtin-claude", primaryChatId: "one", worktreePath: "/wt", sessionState: { panes: [old] } };
+		mocks.getTask.mockImplementation(async () => stored);
+		mocks.updateTaskWith.mockImplementation(async (_project: unknown, _id: string, mutate: (task: typeof stored) => { updates: object; result: unknown }) => {
+			const { updates, result } = mutate(stored);
+			return { task: (stored = { ...stored, ...updates }), result };
+		});
+		let atStart: unknown;
+		mocks.createSession.mockImplementationOnce(() => { atStart = stored.sessionState.panes; });
+		await openUserTerminal(ids);
+		expect(atStart).toEqual([{ ...old, paneId: null, parked: true }]);
+		expect(stored).toMatchObject({ primaryChatId: "one", sessionState: { panes: atStart }, userTerminal: { backend: "tmux" } });
+		mocks.find.mockResolvedValue({ project, task: stored });
+		await forgetEndedDev3Terminal("t1");
+		expect(stored).toMatchObject({ userTerminal: null, sessionState: { panes: atStart } });
 	});
 
 	it("refuses a terminal task, which has its own", () => {

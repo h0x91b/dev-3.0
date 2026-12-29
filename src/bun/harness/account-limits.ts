@@ -4,6 +4,7 @@ import type { AgentRateLimitSnapshot } from "../../shared/rate-limits";
 import { createLogger } from "../logger";
 import { defaultHarnessAccountsRoot, listHarnessAccounts, readHarnessAccountIds } from "./accounts";
 import { loadUsageReadings, readSilentProviders, readUsageReadings } from "./usage-readings";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 const log = createLogger("harness-limits");
 
@@ -39,6 +40,6 @@ function limitsOf(id: string, known: Record<string, HarnessUsageReading>, silent
 }
 
 function none(err: unknown): AgentRateLimitSnapshot[] {
-	log.warn("Could not list dev3 Agent accounts for their limits", { error: String(err) });
+	log.warn(`Could not list ${OWN_AGENT_NAME} accounts for their limits`, { error: String(err) });
 	return [];
 }

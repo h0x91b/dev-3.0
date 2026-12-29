@@ -16,6 +16,8 @@ import {
 	resetPluginsForTests,
 	setExtensionImporterForTests,
 	setExtensionLoadForTests,
+	setLoadTimeoutForTests,
+	clearExtensionFailure,
 	startPlugins,
 	syncPlugins,
 } from "../runtime";
@@ -99,6 +101,45 @@ async function load(...extensions: InstalledExtension[]): Promise<void> {
 	vi.mocked(api.request.listExtensions).mockResolvedValue(overview(extensions));
 	await syncPlugins();
 }
+
+describe("the tripwire", () => {
+	const NOTE = "dev3-extension-running:";
+	const left = () => Object.keys(localStorage).filter((key) => key.startsWith(NOTE));
+
+	it("leaves off the extension that froze a window, and only that one, until it is retried or its code changes", async () => {
+		localStorage.setItem(`${NOTE}frozen`, JSON.stringify({ id: "loop", codeHash: HASH, doing: "loop:v", at: Date.now() - 60_000 }));
+		localStorage.setItem(`${NOTE}busy`, JSON.stringify({ id: "fine", codeHash: HASH, doing: "loading", at: Date.now() }));
+		modules = { loop: viewPlugin("loop", []), fine: viewPlugin("fine", []) };
+		await load(extension("loop", ["v"]), extension("fine", ["v"]));
+		expect(getPluginsSnapshot().loads).toMatchObject({ loop: { state: "failed" }, fine: { state: "loaded" } });
+		expect(reports()).toEqual([expect.objectContaining({ extensionId: "loop", message: expect.stringContaining("loop:v") })]);
+		clearExtensionFailure("loop");
+		await syncPlugins();
+		expect(getPluginsSnapshot().loads.loop).toEqual({ state: "loaded" });
+		localStorage.clear();
+	});
+
+	it("has the note in storage while the code runs, and wipes it after", async () => {
+		const seen: string[] = [];
+		const look = (what: string) => left().length === 1 && seen.push(what);
+		modules["noted"] = { name: "noted", apply: () => void look("apply") };
+		await load(extension("noted", ["v"]));
+		function Item() {
+			look("render");
+			return null;
+		}
+		render(<SlotErrorBoundary slot="boardViews" resetKey="noted:v" fallback={() => null}><Item /></SlotErrorBoundary>);
+		expect(new Set(seen)).toEqual(new Set(["apply", "render"]));
+		expect(left()).toEqual([]);
+	});
+
+	it("gives up an extension that never finishes loading, and loads the next one", async () => {
+		setLoadTimeoutForTests(20);
+		modules = { stuck: { name: "stuck", apply: () => new Promise(() => {}) }, next: viewPlugin("next", []) };
+		await load(extension("stuck", ["v"]), extension("next", ["v"]));
+		expect(getPluginsSnapshot().loads).toMatchObject({ stuck: { state: "failed" }, next: { state: "loaded" } });
+	});
+});
 
 describe("load and start failures", () => {
 	it("reports a bundle that does not load, with its reason", async () => {

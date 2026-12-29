@@ -13,7 +13,7 @@ export { SUBAGENT_EXTENSION };
 import { type HarnessSpend, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
-import { NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
+import { type HarnessContextChoices, NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
 import { READ_ONLY_VENT_RULE, SUBAGENT_VENT_RULE } from "../../shared/agent-skill-content";
 import { CHAT_IMAGE_REF } from "../../shared/harness-chat-images";
 import { AGENT_MESSAGE_CLOSE, AGENT_MESSAGE_LEAD, AGENT_MESSAGE_OPEN, HARNESS_THINKING_LEVELS, type HarnessPromptImage, type HarnessThinkingLevel, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
@@ -179,6 +179,13 @@ export function subagentWallMs(timeoutMinutes: number | undefined, limits: Subag
 	return Math.min(timeoutMinutes * 60_000, limits.maxWallMs);
 }
 
+/** What the user hid or switched off for this chat's agent is so for the agents it starts. */
+function inheritedChoices(parent: HarnessContextChoices | undefined): Pick<HarnessTurnRequest, "contextChoices"> {
+	if (!parent) return {};
+	const { hiddenSkills, toolsOff, extensionsOff } = parent;
+	return hiddenSkills.length + toolsOff.length + extensionsOff.length ? { contextChoices: { ...NO_CONTEXT_CHOICES, hiddenSkills, toolsOff, extensionsOff } } : {};
+}
+
 /** The child's turn: the parent's worktree, trust and approvals, with a clean context and its own session. Who runs it comes later (`routedRequest`). */
 export function subagentRequest(
 	parent: HarnessTurnRequest,
@@ -205,8 +212,7 @@ export function subagentRequest(
 		...(parent.taskEnvUnset ? { taskEnvUnset: parent.taskEnvUnset } : {}),
 		...(parent.extensionPaths ? { extensionPaths: parent.extensionPaths } : {}),
 		...(parent.trustedExtensions ? { trustedExtensions: parent.trustedExtensions } : {}),
-		// A skill the user hid from this chat's agent is hidden from the agents it starts.
-		...(parent.contextChoices?.hiddenSkills.length ? { contextChoices: { ...NO_CONTEXT_CHOICES, hiddenSkills: parent.contextChoices.hiddenSkills } } : {}),
+		...inheritedChoices(parent.contextChoices),
 		appendSystemPrompt: [{ part: "subagent-preamble", text: instructions ? `${preamble}\n\n${instructions}` : preamble }],
 		...(parent.defaultTools ? { defaultTools: parent.defaultTools } : {}),
 		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.
@@ -274,13 +280,13 @@ export function restartNotice(handle: string, details: SubagentDetails): string 
 	return [
 		`${restartOpening(handle, details.run)} ("${details.label}", role ${subagentRoleName(details)}), which ended as ${details.outcome}${why && details.stopCause !== "user-aborted" ? `: ${why}` : ""}.`,
 		`${touched} Do not just run it again. First check the current state: the files, the other subagents' results, and what you did since.`,
-		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.own ? `"${details.own.name}"` : details.role} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user if its account still cannot.`,
+		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.own ? `"${details.own.name}"` : details.role} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user first if its account still cannot, or if they agreed to pay for that one start only.`,
 	].join("\n\n");
 }
 
 /** Where a child stands that no account may run by itself, wherever its parent reads of it. */
 const CHOOSING = "waiting for an account, not started";
-const WAITING_RULES = "Nothing of it has run, and dev3 never uses an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If nobody is chosen for its role, it cannot start until the user chooses: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. For any other wait: it may end by itself once a subscription can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
+const WAITING_RULES = "It is not at work, and dev3 never uses an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If nobody is chosen for its role, it cannot start until the user chooses: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. For any other wait: it may end by itself once a subscription can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
 
 /** What tells a parent that its child waits for the user. `minutes`: how long it has, the second time. */
 export function subagentWaitsNotice(handle: string, label: string, { why, minutes }: { why?: string; minutes?: number }): string {
@@ -424,7 +430,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 						: `${who} has not begun: it begins with your message added. Its result comes as before.`;
 					return { content: [{ type: "text" as const, text: said }], details: { started: start } };
 				}
-				if (state === "choosing") return { content: [{ type: "text" as const, text: `${who} is ${CHOOSING}${why ? ` (${why})` : ""}. ${WAITING_RULES} Once it runs, its result comes in a [dev3] message of its own.` }], details: { started: { ...start, choosing: true as const } } };
+				if (state === "choosing") return { content: [{ type: "text" as const, text: `${who} is ${CHOOSING}${why ? ` (${why})` : ""}. ${run ? "Your message is kept for it. " : ""}${WAITING_RULES} Once it runs, its result comes in a [dev3] message of its own.` }], details: { started: { ...start, choosing: true as const } } };
 				const now = state === "queued" ? `is queued: ${MAX_RUNNING_SUBAGENTS} already run, and it starts when one ends`
 					: state === "held" ? "is queued: dev3 is about to restart, and it starts once dev3 is back"
 					: state === "setup" ? "is starting" : "is at work";

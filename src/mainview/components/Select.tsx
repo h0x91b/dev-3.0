@@ -1,5 +1,6 @@
 import { Fragment, useState, useRef, useEffect, useLayoutEffect, useCallback, useId, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import type { AgentCheckResult } from "../../shared/types";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import { useReducedMotion } from "../utils/useReducedMotion";
@@ -772,9 +773,17 @@ function Select({
 
 export default Select;
 
-/** Shared renderOption callback that shows a red "Not Installed" badge for unavailable agents. */
-export function useAgentRenderOption(availability: AgentCheckResult[], notInstalledLabel: string): (opt: SelectOption) => ReactNode {
-	return useCallback((opt: SelectOption) => {
+/** Shared renderOption callback: a red "Not Installed" badge for unavailable agents, and what dev3's own agent is under its name in the list. */
+export function useAgentRenderOption(availability: AgentCheckResult[], notInstalledLabel: string, ownAgentLine: string): (opt: SelectOption, where: "row" | "trigger") => ReactNode {
+	return useCallback((opt: SelectOption, where: "row" | "trigger") => {
+		if (where === "row" && opt.value === DEV3_AGENT_ID) {
+			return (
+				<span className="flex flex-col">
+					<span className="font-semibold text-accent-emphasis">{opt.label}</span>{" "}
+					<span className="text-fg-2 text-micro">{ownAgentLine}</span>
+				</span>
+			);
+		}
 		const avail = availability.find((a) => a.agentId === opt.value);
 		const notInstalled = avail && !avail.installed;
 		return (
@@ -787,5 +796,5 @@ export function useAgentRenderOption(availability: AgentCheckResult[], notInstal
 				)}
 			</span>
 		);
-	}, [availability, notInstalledLabel]);
+	}, [availability, notInstalledLabel, ownAgentLine]);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type DiscussionLive, discussionNotices, discussionThreads, shownDiscussions, withoutSteerTopics } from "../discussions";
+import { type DiscussionLive, discussionNotices, discussionThreads, shownDiscussions, withoutUnheardWords, writtenInChat } from "../discussions";
 import { currentConversation, type LedgerRecord } from "../ledger";
 import { ledgerCursor, requireFullFold } from "../ledger-cursor";
 import { questionState } from "../questions";
@@ -31,6 +31,8 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 	const notices = ["n-none"];
 	const steers = ["in-none"];
 	const said: { id: string; messageId: string }[] = [{ id: "d-none", messageId: "n-none" }];
+	const chat = ["w-none"];
+	const event = () => ({ projectId: "p1", taskId: "t1", id: pick(["e1", "e2"]), version: "1" });
 	let made = 0;
 	const fresh = (list: string[], prefix: string) => {
 		list.push(`${prefix}-${++made}`);
@@ -49,13 +51,14 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 	const some = <T>(odds: number, make: () => T) => (chance(odds) ? [make()] : []);
 	const start = () => {
 		const taken = [...(chance(0.5) ? [pick(notices)] : []), ...some(0.2, () => fresh(steers, "in"))];
+		const heard = some(0.5, () => ({ id: chance(0.8) ? fresh(chat, "w") : pick(chat), text: words(), ...wording(), ...maybe(0.3, { inbox: pick(steers) }) }));
 		const opened = some(0.5, () => {
 			const id = chance(0.7) ? fresh(topics, "d") : topic();
 			say(id, `chat:${id}`);
 			return { id, text: words(), ...wording(), ...maybe(0.3, { inbox: pick(steers) }) };
 		});
 		return {
-			type: "run-start", runId: fresh(runs, "r"), pid: 1, instance: "i", inbox: taken, topics: opened,
+			type: "run-start", runId: fresh(runs, "r"), pid: 1, instance: "i", inbox: taken, topics: opened, said: heard,
 			...maybe(0.2, { told: [pick(notices)] }),
 			...maybe(0.3, { checkpoint: { inputHash: "h", binding: "b", origin: pick(["o1", "o2", "o3"]) } }),
 			...maybe(0.15, { longRetry: { attempt: 1, origin: pick(["o1", "o2"]) } }),
@@ -77,13 +80,14 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 	};
 	const makers: (() => object)[] = [
 		start, start, start, end, end, end, message, message,
-		() => ({ type: "steer", runId: run(), inbox: fresh(steers, "in"), ...maybe(0.7, { topic: { id: chance(0.5) ? fresh(topics, "d") : topic(), text: words(), ...wording() } }) }),
+		() => ({ type: "steer", runId: run(), inbox: fresh(steers, "in"), ...maybe(0.7, { topic: { id: chance(0.5) ? fresh(topics, "d") : topic(), text: words(), ...wording() } }), ...maybe(0.5, { said: { id: fresh(chat, "w"), text: words(), ...wording() } }) }),
 		() => ({ type: "steers-returned", runId: run(), inbox: [pick(steers)] }),
 		() => ({ type: "input-requeued", runId: run() }),
 		() => ({ type: "question-asked", runId: run(), id: chance(0.9) ? fresh(questions, "q") : pick(questions), toolCallId: `c-${made}`, question: "Open the PR?", options: ["Yes"], ...maybe(0.6, { topicId: topic() }), ...maybe(0.3, { deadline: "2027-01-01T00:00:00.000Z" }), ...maybe(0.4, { coordinator: holder }) }),
 		() => ({ type: "question-fronted", id: pick(questions), asked: pick(questions) }),
 		() => ({ type: "question-passed", id: pick(questions), why: pick(["late", "gone", "returned"]) }),
-		() => ({ type: "question-answered", id: pick(questions), text: words(), notice: fresh(notices, "n"), ...maybe(0.2, { fromChat: true }), ...maybe(0.3, { quotedFrom: pick(said).messageId }) }),
+		() => ({ type: "answer-handed-over", id: pick(questions) }),
+		() => ({ type: "question-answered", id: pick(questions), text: words(), notice: fresh(notices, "n"), ...maybe(0.2, { fromChat: true }), ...maybe(0.3, { quotedFrom: chance(0.5) ? pick(said).messageId : pick(chat) }), ...maybe(0.2, { option: 0 }), ...pick([{}, {}, { held: true }, { beside: [words()] }]) }),
 		() => ({ type: "question-closed", id: pick(questions), by: pick(["user", "agent"]), ...maybe(0.7, { notice: fresh(notices, "n") }) }),
 		() => ({ type: "question-timeout", id: pick(questions), notice: fresh(notices, "n") }),
 		() => ({ type: "question-notice", id: pick(questions), notice: fresh(notices, "n") }),
@@ -96,6 +100,8 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 		() => ({ type: "topic-next", id: topic(), runId: run(), next: pick(["user", "agent", "none"]) }),
 		() => ({ type: "topic-named", id: topic(), ...maybe(0.7, { title: words() }), ...maybe(0.4, { taskSeq: 7 }) }),
 		() => ({ type: "topic-merged", id: topic(), into: topic() }),
+		() => ({ type: "topic-heard", id: topic(), runId: run(), toolCallId: chance(0.5) ? `c-${made}` : `c-${++made}`, message: pick(chat), text: words(), ...next() }),
+		() => ({ type: "topic-action", id: topic(), runId: run(), toolCallId: `c-${++made}`, reason: "It waits", where: "A terminal", todo: "Answer", ...maybe(0.5, { event: event() }) }),
 		() => {
 			const id = fresh(topics, "d");
 			const notice = fresh(notices, "n");
@@ -108,7 +114,7 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 			return { type: "discussion-replied", id, runId: run(), toolCallId: `c-${++made}`, text: words(), answers: [messageId], ...next() };
 		},
 		() => ({ type: "discussion-read", id: topic(), to: new Date(Date.UTC(2026, 11, 25) + Math.floor(random() * length) * 1_000).toISOString() }),
-		() => ({ type: "discussion-resolved", id: topic(), resolved: chance(0.7), ...maybe(0.3, { by: "agent" }) }),
+		() => ({ type: "discussion-resolved", id: topic(), ...pick([{ resolved: true }, { resolved: true, by: "agent" }, { resolved: true, by: "dev3", event: event() }, { resolved: false }, { resolved: false, undo: true }]) }),
 		() => (chance(0.2) ? { type: "discussion-removed", id: topic() } : chance(0.1) ? { type: "new-conversation", generation: ++made } : message()),
 	];
 	for (let index = 0; index < length; index++) {
@@ -126,7 +132,7 @@ function replayed(records: readonly LedgerRecord[]): readonly LedgerRecord[] {
 }
 
 function read(records: readonly LedgerRecord[], lives: readonly DiscussionLive[]) {
-	return { questions: questionState(records), threads: discussionThreads(records), notices: discussionNotices(records), shown: lives.map((live) => shownDiscussions(records, live, true)) };
+	return { questions: questionState(records), threads: discussionThreads(records), notices: discussionNotices(records), chat: writtenInChat(records), shown: lives.map((live) => shownDiscussions(records, live, true)) };
 }
 
 const runStart = (runId: string) => ({ type: "run-start", runId, pid: 1, instance: "i" });
@@ -167,10 +173,10 @@ describe("folding a ledger from the state before its newest run", () => {
 				expect(result, `${where}: differs from a full replay`).toEqual(read(replayed(records), lives));
 				if (earlier) expect(earlier.result, `${where}: changed the result before it`).toEqual(earlier.copy);
 				const copy = structuredClone(result);
-				const steered = records.flatMap((record) => (record.type === "steer" && record.topic ? [record.inbox] : []));
+				const steered = records.flatMap((record) => (record.type === "steer" && (record.topic || record.said) ? [record.inbox] : []));
 				const unheard = (inbox: string) => inbox === steered[step % steered.length];
-				const hidden = read(withoutSteerTopics([...records], unheard), lives);
-				expect(hidden, `${where}: differs with a steer hidden`).toEqual(read(replayed(withoutSteerTopics(records, unheard)), lives));
+				const hidden = read(withoutUnheardWords([...records], unheard), lives);
+				expect(hidden, `${where}: differs with a steer hidden`).toEqual(read(replayed(withoutUnheardWords(records, unheard)), lives));
 				// A new array of the step before reads from the kept state, which the reads above must have left alone.
 				if (earlier) expect(read(all.slice(0, step - stride), earlier.lives), `${where}: changed the kept state`).toEqual(earlier.copy);
 				earlier = { result, copy, lives };

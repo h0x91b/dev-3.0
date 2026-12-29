@@ -47,7 +47,7 @@ tell them apart later.
 ### Credentials are excluded on purpose
 
 `model-catalog-keys.json` (upstream API keys), `web-push-keys.json` (the VAPID
-keypair), `remote-jwt-secret` and `dev-web-access-code` are **not** copied.
+keypair), `mesh/mesh.json` (the mesh group secret and device key), `remote-jwt-secret` and `dev-web-access-code` are **not** copied.
 
 A live API key's safety comes from existing in exactly one place at mode `0600`.
 Snapshotting it hourly would multiply it into up to 72 dated files, each living

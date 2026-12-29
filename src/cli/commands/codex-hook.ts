@@ -9,7 +9,8 @@ import { findApprovalHoldReply } from "../../shared/agent-stop-failure";
 import type { CliContext } from "../context";
 import { sendRequest } from "../socket-client";
 import { codexCallDigest } from "./codex-permission-wait";
-import { loadRecentNotesBlock, sessionStartContextOutput } from "./recent-notes";
+import { leftOutFoldersHere } from "../left-out-folders";
+import { loadRecentNotesBlock, sessionStartContextOutput, startContext } from "./recent-notes";
 
 interface CodexHookPayload {
 	event: AgentStatusHookEvent;
@@ -117,9 +118,8 @@ export async function handleCodexHook(
 	const payload = parsePayload(rawInput);
 	// Only a brand-new conversation lacks the notes; a resumed rollout already
 	// carries the block it was given at its own startup.
-	const recentNotes = payload?.event === "SessionStart" && payload.source === "startup"
-		? loadRecentNotesBlock(socketPath, context?.taskId, context?.projectId)
-		: null;
+	const starts = payload?.event === "SessionStart" && payload.source === "startup";
+	const recentNotes = starts ? loadRecentNotesBlock(socketPath, context?.taskId, context?.projectId) : null;
 
 	if (payload && socketPath && context?.taskId) {
 		// The hook runs inside the Codex pane, so $TMUX_PANE identifies which pane
@@ -161,6 +161,6 @@ export async function handleCodexHook(
 		}
 	}
 
-	const notes = recentNotes ? await recentNotes : null;
-	process.stdout.write(notes?.kind === "block" ? sessionStartContextOutput(notes.block) : CODEX_STOP_HOOK_SUCCESS_JSON);
+	const block = starts ? startContext(await leftOutFoldersHere(), await recentNotes) : null;
+	process.stdout.write(block ? sessionStartContextOutput(block) : CODEX_STOP_HOOK_SUCCESS_JSON);
 }

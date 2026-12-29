@@ -11,6 +11,7 @@ import { senderIdentity, speaksForTask } from "../harness-sender";
 import { requireExternalSender } from "../external-senders";
 import type { ExternalSenderRequester } from "../../shared/external-senders";
 import { log } from "./shared";
+import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 
 const MIN_PREFIX_LENGTH = ID_PREFIX_MIN_LENGTH;
 
@@ -203,7 +204,7 @@ export async function hiddenHarnessTaskError(ref: string, projects: Project[]): 
 		}
 		if (!match) continue;
 		return new Error(
-			`${HARNESS_TASK_HIDDEN_PREFIX}Task ${ref} is run by dev3's own harness, which is off ` +
+			`${HARNESS_TASK_HIDDEN_PREFIX}Task ${ref} is run by ${OWN_AGENT_FULL_NAME.en}, which is off ` +
 			"(Settings → Advanced Experience). Nothing was sent or changed.",
 		);
 	}

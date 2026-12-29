@@ -3,10 +3,12 @@ import { CodeBlock, type CustomRenderer, type CustomRendererProps } from "stream
 import { HarnessIcon } from "../HarnessIcon";
 import { useLocale, useT } from "../../i18n";
 import { TaskRefLink } from "../../components/TaskRefText";
+import { SettingsRefLink } from "../../components/SettingsRefLink";
 import { cellTextAttrs } from "../../components/pr-review/table-cells";
 import { refUri } from "../../../shared/task-refs";
 import { MAX_BLOCK_SOURCE_CHARS, sanitizeBlock, type BlockNode } from "./sanitize";
 import { INLINE_BLOCK_LANGUAGE } from "./language";
+import { ExtensionCard } from "./ExtensionCard";
 import { MediaGroup } from "./MediaGroup";
 import { useStreamingBlock } from "./partial";
 import "./inline-blocks.css";
@@ -55,6 +57,8 @@ function inMediaRun(nodes: BlockNode[], index: number): boolean {
 function blockText(node: BlockNode): string {
 	if (node.kind === "text") return node.text;
 	if (node.kind === "ref") return refUri(node.ref);
+	if (node.kind === "extension") return node.path;
+	if (node.kind === "settings") return `settings:${node.name}`;
 	return node.kind === "element" ? `${node.children.map(blockText).join("")}${node.linkHost ? ` ${node.linkHost}` : ""}` : "";
 }
 
@@ -63,6 +67,8 @@ function renderNodes(nodes: BlockNode[], list?: ListStyle): ReactNode[] {
 		if (node.kind === "text") return node.text;
 		if (node.kind === "media") return inMediaRun(nodes, index) ? null : <MediaGroup key={index} items={mediaRun(nodes, index).map((item) => item.media)} />;
 		if (node.kind === "ref") return <TaskRefLink key={index} taskRef={node.ref}>{refUri(node.ref)}</TaskRefLink>;
+		if (node.kind === "settings") return <SettingsRefLink key={index} name={node.name} />;
+		if (node.kind === "extension") return <ExtensionCard key={index} path={node.path} />;
 		const { tag, attrs, children, linkHost } = node;
 		const props: Record<string, unknown> = { key: index, ...attrs };
 		if (tag === "a") Object.assign(props, { target: "_blank", rel: "noopener noreferrer" });

@@ -119,6 +119,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	extensionFailuresChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:extensionFailuresChanged", { detail: payload })),
 	epicsUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:epicsUpdated", { detail: payload })),
 	userProfileUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:userProfileUpdated", { detail: payload })),
+	meshUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:meshUpdated", { detail: payload })),
 	userProfileNotice: (payload) => window.dispatchEvent(new CustomEvent("rpc:userProfileNotice", { detail: payload })),
 	taskSound: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskSound", { detail: payload })),
 	ptyDied: (payload) => window.dispatchEvent(new CustomEvent("rpc:ptyDied", { detail: payload })),

@@ -11,6 +11,8 @@ vi.mock("../focus-tracker", () => ({
 	startFocusTracker: record("startFocusTracker"),
 	stopFocusTracker: record("stopFocusTracker"),
 }));
+vi.mock("../mesh-service", () => ({ meshService: { startIfWanted: async () => {}, stop: async () => {} } }));
+
 vi.mock("../automations-scheduler", () => ({
 	startAutomationsScheduler: record("startAutomationsScheduler"),
 	stopAutomationsScheduler: record("stopAutomationsScheduler"),
@@ -39,6 +41,7 @@ vi.mock("../leftover-sweep-scheduler", () => ({
 	startLeftoverSweepScheduler: record("startLeftoverSweepScheduler"),
 	stopLeftoverSweepScheduler: record("stopLeftoverSweepScheduler"),
 }));
+vi.mock("../turn-end-notices", () => ({ startTurnEndNotices: vi.fn(), stopTurnEndNotices: vi.fn() }));
 vi.mock("../worktree-cleanup-scheduler", () => ({
 	startWorktreeCleanupScheduler: record("startWorktreeCleanupScheduler"),
 	stopWorktreeCleanupScheduler: record("stopWorktreeCleanupScheduler"),

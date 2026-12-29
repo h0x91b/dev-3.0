@@ -6,6 +6,7 @@ import { handleSpaces } from "./commands/spaces";
 import { handleEpic } from "./commands/epic";
 import { handleSubagent } from "./commands/subagent";
 import { handleUserProfile } from "./commands/user-profile";
+import { handleMesh } from "./commands/mesh";
 import { handleTasks } from "./commands/tasks";
 import { handleTask } from "./commands/task";
 import { handleCurrent } from "./commands/current";
@@ -617,6 +618,8 @@ async function main(): Promise<void> {
 				return await handleEpic(subcommand, args, socketPath, context);
 			case "subagent":
 				return await handleSubagent(subcommand, args, socketPath, context);
+			case "mesh":
+				return await handleMesh(subcommand, args, socketPath, context);
 			case "user-profile":
 				return await handleUserProfile(subcommand, args, socketPath, context);
 			case "tasks":

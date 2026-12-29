@@ -5,7 +5,6 @@
 import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
-import { failedAgentExtension } from "./trusted-tier";
 import { harnessSkillsDir } from "./skill-catalog";
 import { clearInput, recoveryFor, type RetryInput, type RetryPlan, saveInput, untoldDecision } from "./recovery";
 import type { LongRetryPlan } from "./long-retry";
@@ -27,7 +26,7 @@ import { inboxLedgerState, removeInboxMessages } from "./inbox";
 import { knownAnswerTopics, type ProfileTopic } from "../../shared/user-profile";
 import { levelNote } from "./level-notes";
 import { approvedCallId } from "./approvals";
-import { LEDGER_FILE, type LedgerTopic, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
+import { LEDGER_FILE, type LedgerWords, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessSpend, HarnessSystemPart, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
@@ -45,6 +44,7 @@ import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { createLogger } from "../logger";
+import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
 const log = createLogger("harness");
 
@@ -120,6 +120,7 @@ export interface HarnessTaskTurn {
 	extensionPaths?: string[];
 	/** Installed agent parts (the trusted tier); the worker drops them on someone else's code. */
 	trustedExtensions?: TrustedExtensionRef[];
+	extensionNotes?: string[];
 	/** Approved MCP servers resolved for this turn, and those that could not be (a missing variable): noted in its run-end. */
 	mcp?: { servers: HarnessMcpLaunch[]; secrets: string[]; problems: HarnessMcpProblem[] };
 	/** What the user changed in this chat's context, as this turn goes out with it. */
@@ -144,12 +145,12 @@ export interface HarnessTaskTurn {
 	 * What the turn's opening note says about the agent's questions, decided under the lock from the ledger as it is
 	 * then: the notices it tells, and the questions an edit leaves behind. A throw starts nothing.
 	 */
-	question?: (records: readonly LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; droppedCommands?: string[]; spend?: HarnessSpend[]; topics?: LedgerTopic[] };
+	question?: (records: readonly LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; droppedCommands?: string[]; spend?: HarnessSpend[]; said?: LedgerWords[] };
 	/** The host's answer to the turn's `ask_user` and `withdraw_question` calls. */
 	onAskUser?: (runId: string, call: HarnessAskCall) => Promise<HarnessAskReply>;
 	/** Stores what the turn's `reply_in_discussion` says. */
 	onDiscussion?: (runId: string, call: HarnessDiscussionCall) => Promise<HarnessDiscussionReply>;
-	/** A coordinator's primary conversation: its user messages open topics, and the turn gets the topic tools. */
+	/** A coordinator's primary conversation: its user messages are kept for topics, and the turn gets the topic tools. */
 	topics?: true;
 	/** The turn gets `describe_task`. */
 	ownTask?: true;
@@ -214,7 +215,7 @@ function cancelledTurn(runId: string, piVersion: string): HarnessTurnResult {
 export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<HarnessTurnResult> {
 	// Off means nothing on disk either, whoever handed us a worker.
 	if (!isOwnHarnessEnabled()) {
-		throw new HarnessUnavailableError("disabled", "dev3 Agent is off (Settings → Advanced Experience)");
+		throw new HarnessUnavailableError("disabled", `${OWN_AGENT_OFF} (Settings → Advanced Experience)`);
 	}
 	const dir = harnessTaskDataDir(turn.dev3Home, turn.project, turn.task.id);
 	mkdirSync(dir, { recursive: true });
@@ -349,8 +350,9 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(question.droppedDiscussions?.length ? { droppedDiscussions: question.droppedDiscussions } : {}),
 			...(question.droppedSubagents?.length ? { droppedSubagents: question.droppedSubagents } : {}),
 			...(question.droppedCommands?.length ? { droppedCommands: question.droppedCommands } : {}),
-			...(question.topics?.length ? { topics: question.topics } : {}),
+			...(question.said?.length ? { said: question.said } : {}),
 			...(turn.topics ? { showsTopics: true as const } : {}),
+			...(turn.topics && !turn.task.foreignCode && !turn.compact ? { matters: true as const } : {}),
 			...(decision ? { decided: { ...decision, at: untold?.at ?? at, ...(clicked ? { clicked: true as const } : {}) } } : {}),
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),
@@ -402,6 +404,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			extensionPaths: turn.extensionPaths,
 			skillPaths: [harnessSkillsDir(turn.dev3Home)],
 			...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),
+			...(turn.extensionNotes?.length ? { extensionNotes: turn.extensionNotes } : {}),
 			...(turn.mcp?.servers.length ? { mcpServers: turn.mcp.servers, mcpSecrets: turn.mcp.secrets } : {}),
 			...(turn.approvals ? { approvals: turn.approvals, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
 			...(turn.contextChoices ? { contextChoices: turn.contextChoices } : {}),
@@ -515,7 +518,6 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		if (lockLost || !lock.touch()) return { ...result, error: HARNESS_LOCK_TAKEN_OVER };
 		const mcpProblems = [...(turn.mcp?.problems ?? []), ...(result.mcp ?? [])];
 		const topics = result.outcome === "settled" && !stoppedBy ? knownAnswerTopics(result.topics ?? [], turn.profileTopics ?? []) : [];
-		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;
 		// Queued messages wait again, and a stopped one returns to the composer. A direct one that failed stays in the
 		// saved input, for its Retry. An edit has no saved input: its text goes to the queue.
 		if (lost && (inboxIds.length || stoppedBy || result.outcome === "aborted")) result = { ...result, promptSent: false };
@@ -542,7 +544,6 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(result.promptSent === false ? { promptSent: false } : {}),
 				...(stoppedBy ? { stoppedBy } : {}),
 				...(result.parked ? { parked: { calls: result.parked, head, worktree: turn.task.worktreePath } } : {}),
-				...(failed ? { extension: failed } : {}),
 				...(stats ? { stats } : {}),
 				...(topics.length ? { topics } : {}),
 				...(undelivered.length ? { steersUndelivered: [...undelivered] } : {}),

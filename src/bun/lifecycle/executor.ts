@@ -711,7 +711,9 @@ async function prepareTask(
 		if (workDir) {
 			const opsWorktree = project.kind === "virtual" && isOpsWorktreeTask(task)
 				? await preparationStep(task, effect.runId, "creating-worktree", "createOpsWorktree", () => (
-					git.createOpsWorktree(task.attachedRepo!, task, workDir, task.baseBranch)
+					git.createOpsWorktree(task.attachedRepo!, task, workDir, task.baseBranch, {
+						filterRulesAt: (commit) => repoConfig.worktreeFilterRules(rootProjectFor(project, task), commit),
+					})
 				))
 				: null;
 			if (!opsWorktree) {
@@ -723,11 +725,6 @@ async function prepareTask(
 				resolveLaunchProject(project, task, workDir)
 			));
 			if (opsWorktree) {
-				if (launchProject.sparseCheckoutEnabled && launchProject.sparseCheckoutPaths?.length) {
-					await preparationStep(task, effect.runId, "applying-sparse-checkout", "applySparseCheckout", () => (
-						git.applySparseCheckout(workDir, launchProject.sparseCheckoutPaths!)
-					));
-				}
 				await preparationStep(task, effect.runId, "cloning-shared-paths", "runCowClones", () => (
 					runCowClones(launchProject, task, workDir, task.attachedRepo!)
 				));
@@ -753,14 +750,18 @@ async function prepareTask(
 			"resolveProjectConfig",
 			() => repoConfig.resolveProjectConfig(project),
 		);
+		const createOptions: git.CreateWorktreeOptions = {
+			terminalAlive: () => taskTerminalAlive(task),
+			filterRulesAt: (commit) => repoConfig.worktreeFilterRules(resolvedProject, commit, { foreignCode: task.foreignCode }),
+		};
 		const worktree = await preparationStep(
 			task,
 			effect.runId,
 			"creating-worktree",
 			"createWorktree",
 			() => launch.label === "variant" || launch.label === "attempt"
-				? git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, launch.variantBranchName, { terminalAlive: () => taskTerminalAlive(task) })
-				: git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, undefined, { terminalAlive: () => taskTerminalAlive(task) }),
+				? git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, launch.variantBranchName, createOptions)
+				: git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, undefined, createOptions),
 		);
 		if (worktree.variantBranchesKept) await noteFreshVariantBranch(project, task, worktree.variantBranchesKept);
 		markRecoveredLaunch(task.id, worktree.adopted === true);
@@ -771,16 +772,7 @@ async function prepareTask(
 			"resolveOperationalProjectConfig",
 			() => resolveOperationalProjectConfig(resolvedProject, worktree.worktreePath, { foreignCode: task.foreignCode }),
 		);
-		// A folder taken back from an earlier run already had both, and a clone replaces its paths.
-		if (!worktree.adopted && resolved.sparseCheckoutEnabled && resolved.sparseCheckoutPaths?.length) {
-			await preparationStep(
-				task,
-				effect.runId,
-				"applying-sparse-checkout",
-				"applySparseCheckout",
-				() => git.applySparseCheckout(worktree.worktreePath, resolved.sparseCheckoutPaths!),
-			);
-		}
+		// A folder taken back from an earlier run already had its clones, and a clone replaces its paths.
 		if (!worktree.adopted) await preparationStep(
 			task,
 			effect.runId,

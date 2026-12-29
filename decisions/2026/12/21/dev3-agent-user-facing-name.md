@@ -1,5 +1,7 @@
 # dev3 Agent: the built-in harness gets its own name, and its settings their own section
 
+Superseded on 2026-12-29 by `decisions/2026/12/29/built-in-agent-is-called-bobr.md`: the name is Bobr now. What stays internal, and the agent's own settings page, still hold.
+
 ## Context
 
 The agent choices listed the built-in harness as plain "dev3" beside Claude and Codex, the beta switch was "Own harness", and Response style sat between the Default agent and Coordinator agent pickers in Settings → Agents. Users could not tell the app (dev3) from the agent built into it, and a dev3-only control read as a setting of whatever terminal agent was the default.

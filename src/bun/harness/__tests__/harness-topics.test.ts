@@ -1,103 +1,134 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { turnQuestions } from "../conversation";
-import { type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, repliedTopics, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutSteerTopics } from "../discussions";
-import type { LedgerRecord, LedgerTopic } from "../ledger";
+import { replyRecords } from "../reply-filing";
+import { type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, quotedMessage, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, userWrote, withoutUnheardWords, wordsForTask } from "../discussions";
+import { appendLedger, type LedgerRecord, type LedgerWords, readLedger } from "../ledger";
 import { hostEvent } from "../host-event";
 import { QUESTION_NOTE_TYPE, questionNoteExtension, questionNoteText } from "../question-note";
 import { questionState } from "../questions";
+import { createTopicEvents } from "../topic-actions";
 import { type HarnessTopicCall, type HarnessTopicReply, topicExtension } from "../topic-tool";
+import { noteRequeued } from "../unsent-prompt";
 
 const at = (second: number) => `2026-12-24T10:00:${String(second).padStart(2, "0")}.000Z`;
-const start = (runId: string, second: number, topics: LedgerTopic[] = [], more: object = {}) => ({ type: "run-start", runId, at: at(second), pid: 1, instance: "i", ...(topics.length ? { topics } : {}), ...more }) as LedgerRecord;
+const words = (id: string, text: string, more: object = {}): LedgerWords => ({ id, text, ...more });
+const start = (runId: string, second: number, said: LedgerWords[] = [], more: object = {}) => ({ type: "run-start", runId, at: at(second), pid: 1, instance: "i", ...(said.length ? { said } : {}), ...more }) as LedgerRecord;
 const end = (runId: string, more: object = {}) => ({ type: "run-end", runId, at: at(59), outcome: "settled", piVersion: "1.7.0", ...more }) as LedgerRecord;
-const steer = (runId: string, second: number, inbox: string, id: string, text: string) => ({ type: "steer", runId, at: at(second), inbox, topic: { id, text } }) as LedgerRecord;
-const said = (ids: string[], second: number, text = "Done.", runId = "r1") => ({ type: "topic-said", at: at(second), ids, runId, text, messageId: `said-${second}` }) as LedgerRecord;
+const steer = (runId: string, second: number, inbox: string, said: LedgerWords) => ({ type: "steer", runId, at: at(second), inbox, said }) as LedgerRecord;
+const quote = (id: string, second: number, message: string, text: string, more: object = {}) => ({ type: "topic-heard", at: at(second), id, runId: "r1", toolCallId: `h-${second}`, message, text, ...more }) as LedgerRecord;
+const post = (id: string, second: number, next = "agent", text = "On it") => ({ type: "topic-post", at: at(second), id, runId: "r1", toolCallId: `p-${second}`, text, next }) as LedgerRecord;
 const openedByAgent = (id: string, second: number, more: object = {}) => ({ type: "topic-opened", at: at(second), id, runId: "r1", toolCallId: `c-${id}`, ...more }) as LedgerRecord;
 const asked = (id: string, second: number, topicId: string, question = "Open the PR?") => ({ type: "question-asked", at: at(second), id, toolCallId: `c-${id}`, question, options: ["Yes", "No"], topicId }) as LedgerRecord;
 const wrote = (id: string, second: number, text: string, notice = `n-${second}`) => ({ type: "discussion-message", at: at(second), id, text, notice }) as LedgerRecord;
 const resolved = (id: string, second: number, more: object = {}) => ({ type: "discussion-resolved", at: at(second), id, resolved: true, ...more }) as LedgerRecord;
 const merged = (id: string, into: string, second: number) => ({ type: "topic-merged", at: at(second), id, into }) as LedgerRecord;
+const action = (id: string, second: number, more: object = {}) => ({ type: "topic-action", at: at(second), id, runId: "r1", toolCallId: `a-${second}`, reason: "Stuck", where: "seq:4", todo: "Answer it", ...more }) as LedgerRecord;
+/** A question in topic `topicId`, asked at `second`, as a decision reads it. */
+const question = (second = 2, topicId = "d-1") => ({ at: at(second), topicId });
 
 const idle: DiscussionLive = { runId: null, pending: new Set() };
-const view = (records: LedgerRecord[], live = idle) => shownDiscussions(records, live, true).discussions.map((thread) => ({ id: thread.id, messages: thread.messages.map((message) => [message.from, message.text, message.state ?? ""]) }));
-const delivered = () => true;
+const view = (records: readonly LedgerRecord[], live = idle) => shownDiscussions(records, live, true).discussions.map((thread) => ({ id: thread.id, messages: thread.messages.map((message) => [message.from, message.text, message.state ?? ""]) }));
+const texts = (records: readonly LedgerRecord[]) => discussionThreads(records).map((thread) => [thread.id, thread.messages.map((message) => message.text)]);
 
-describe("a topic from the user's chat message", () => {
-	it("opens with the message and takes the run's first reply, and nothing after it", () => {
-		const running = [start("r1", 1, [{ id: "d-1", text: "Fix the build" }])];
-		expect(view(running, { runId: "r1", pending: new Set() })).toEqual([{ id: "d-1", messages: [["user", "Fix the build", "answering"]] }]);
-		expect(shownDiscussions(running, idle, true).discussions[0]).toMatchObject({ startedBy: "chat", at: at(1) });
-		expect(repliedTopics(running, "r1", delivered)).toEqual(["d-1"]);
-		const replied = [...running, said(["d-1"], 2)];
-		expect(view(replied)).toEqual([{ id: "d-1", messages: [["user", "Fix the build", ""], ["agent", "Done.", ""]] }]);
-		// Whatever the agent says next, this message is answered.
-		expect(repliedTopics(replied, "r1", delivered)).toEqual([]);
+describe("the user's words from the chat", () => {
+	it("open no topic by themselves", () => {
+		const taken = turnQuestions([], {}, [{ text: "Fix the build" }]);
+		expect(taken.said?.[0].id).toMatch(/^w-/);
+		expect(discussionThreads([start("r1", 1, taken.said)])).toEqual([]);
 	});
 
-	it("never comes from a run the model did not get, or a steer pi did not take", () => {
-		const unreached = [start("r1", 1, [{ id: "d-1", text: "Hi" }]), end("r1", { promptSent: false })];
-		expect(discussionThreads(unreached)).toEqual([]);
-		const records = [start("r1", 1), steer("r1", 2, "m1", "d-2", "Skip it"), end("r1", { steersUndelivered: ["m1"] }), start("r2", 3, [{ id: "d-3", text: "Skip it", inbox: "m1" }])];
-		expect(discussionThreads(records).map((thread) => thread.id)).toEqual(["d-3"]);
-		// Words that went back to the queue unsent open their topic when a turn takes them.
-		expect(discussionThreads([start("r1", 1, [{ id: "d-1", text: "Hi" }]), end("r1", { outcome: "error" }), { type: "input-requeued", at: at(2), runId: "r1" }])).toEqual([]);
+	const filed = [
+		openedByAgent("d-1", 1, { title: "Release" }),
+		start("r1", 2, [words("w-1", "ship it and squash")]), quote("d-1", 3, "w-1", "ship it", { next: "agent" }),
+		steer("r1", 4, "m1", words("w-2", "not the docs")), quote("d-1", 5, "w-2", "not the docs", { next: "agent" }),
+	];
+
+	it("leave the topic with an undelivered steer or an edit of their message, and count for nothing", () => {
+		expect(view(filed, { runId: "r1", pending: new Set() })).toEqual([{ id: "d-1", messages: [["user", "ship it", "answering"], ["user", "not the docs", "answering"]] }]);
+		const undelivered = [...filed, end("r1", { steersUndelivered: ["m1"] })];
+		expect(texts(undelivered)).toEqual([["d-1", ["ship it"]]]);
+		expect(quotedMessage(undelivered, "not the docs")).toBeNull();
+		expect(texts(withoutUnheardWords(filed, (inbox) => inbox === "m1"))).toEqual([["d-1", ["ship it"]]]);
+		const edited = [...filed, end("r1"), start("r2", 10, [], { droppedDiscussions: discussionsAfter(filed, at(2)) })];
+		expect(texts(edited)).toEqual([["d-1", []]]);
+		expect(userWrote(edited, "ship it and squash", [question(1)])).toBeNull();
+		// A steer the user took back did not bring the message under edit: the words before it did.
+		const takenBack: LedgerRecord[] = [...filed, { type: "steers-returned", runId: "r1", at: at(6), inbox: ["m1"] }, end("r1")];
+		expect(discussionsAfter(takenBack, at(7))).toContain("w-1");
 	});
 
-	it("keeps its id through a retry of the run that took it", () => {
-		const records = [start("r1", 1, [{ id: "d-1", text: "Hi" }]), steer("r1", 2, "m1", "d-2", "Also this"), end("r1", { outcome: "error" })];
-		const retried = turnQuestions(records, { retry: { runId: "r1" } as never }, []);
-		// A long retry sends no prompt, so it names no topic as new.
-		expect(turnQuestions(records, { retry: { runId: "r1" }, goOn: {} as never }, []).note).toBeUndefined();
-		expect(retried.topics?.map((topic) => topic.id)).toEqual(["d-1", "d-2"]);
-		const after = [...records, start("r2", 3, retried.topics)];
-		expect(view(after, { runId: "r2", pending: new Set() }).map((thread) => [thread.id, thread.messages.length])).toEqual([["d-1", 1], ["d-2", 1]]);
-		expect(repliedTopics(after, "r2", delivered)).toEqual(["d-1", "d-2"]);
+	it("never come from a run the model did not get, and count once when they are sent again", () => {
+		expect(quotedMessage([start("r1", 1, [words("w-1", "Hi")]), end("r1", { promptSent: false })], "hi")).toBeNull();
+		const requeued = [start("r1", 1, [words("w-1", "Hi")]), end("r1", { outcome: "error" }), { type: "input-requeued", at: at(2), runId: "r1" } as LedgerRecord];
+		expect(quotedMessage(requeued, "hi")).toBeNull();
+		expect(quotedMessage([...requeued, start("r2", 3, [words("w-2", "Hi", { inbox: "m1" })])], "hi")?.message).toBe("w-2");
+		// A direct send that crashed leaves no usable first copy of the words.
+		const dir = mkdtempSync(join(tmpdir(), "harness-topics-"));
+		appendLedger(dir, start("r1", 1, [words("w-1", "Hi")]));
+		noteRequeued(dir, "r1");
+		expect(quotedMessage(readLedger(dir), "hi")).toBeNull();
 	});
 
-	it("goes on into the run after an approval decision, which names no new topic", () => {
-		const parked = [start("r1", 1, [{ id: "d-1", text: "Clean up" }]), end("r1", { parked: { calls: [], head: null, worktree: "/wt" } })];
+	it("keep their ids through a retry and through the run after an approval decision", () => {
+		const records = [start("r1", 1, [words("w-1", "Hi")]), steer("r1", 2, "m1", words("w-2", "Also this")), end("r1", { outcome: "error" })];
+		expect(turnQuestions(records, { retry: { runId: "r1" } as never }, []).said?.map((each) => each.id)).toEqual(["w-1", "w-2"]);
+		const parked = [start("r1", 1, [words("w-1", "Clean up")]), end("r1", { parked: { calls: [], head: null, worktree: "/wt" } })];
 		const decision = turnQuestions(parked, { approval: { run: false } as never }, []);
-		expect(decision.topics).toEqual([{ id: "d-1", text: "Clean up" }]);
-		expect(decision.note).toBeUndefined();
-		const after = [...parked, start("r2", 3, decision.topics)];
-		expect(view(after, { runId: "r2", pending: new Set() })).toEqual([{ id: "d-1", messages: [["user", "Clean up", "answering"]] }]);
-		expect(repliedTopics(after, "r2", delivered)).toEqual(["d-1"]);
-		// Editing dev3's decision message leaves the user's topic alone.
-		expect(discussionsAfter(after, at(4))).toEqual([]);
+		expect(decision.said).toEqual([{ id: "w-1", text: "Clean up" }]);
+		// Editing dev3's decision message leaves the user's words alone.
+		expect(discussionsAfter([...parked, start("r2", 3, decision.said)], at(4))).toEqual([]);
 	});
 
-	it("leaves with an edit of its message, though its run started a little before the message was stored", () => {
-		const records = [start("r1", 1, [{ id: "d-1", text: "First" }]), said(["d-1"], 2), end("r1"), start("r2", 10, [{ id: "d-2", text: "Secnd" }]), said(["d-2"], 12, "Ok", "r2"), end("r2")];
-		expect(discussionsAfter(records, at(11))).toEqual(["d-2"]);
-		// A run that began in the message's own millisecond brought it, not the run before.
-		expect(discussionsAfter(records, at(10))).toEqual(["d-2"]);
-		const edit = turnQuestions(records, { editedAt: at(11) }, [{ text: "Second" }]);
-		const after = [...records, start("r3", 20, edit.topics, { droppedDiscussions: edit.droppedDiscussions })];
-		expect(discussionThreads(after).map((thread) => thread.messages[0].text)).toEqual(["First", "Second"]);
+	it("are quoted from the newest message that holds them, as the user spelt them", () => {
+		const records = [start("r1", 1, [words("w-1", "Open the  PR"), words("w-2", "OPEN THE PR now")]), start("r2", 3, [words("w-3", "open the pr", { quoted: true })])];
+		expect(quotedMessage(records, "open the pr")).toMatchObject({ message: "w-2", text: "OPEN THE PR" });
+		expect(quotedMessage(records, "merge the pr")).toBeNull();
+	});
+});
+
+describe("an older dev3's ledger", () => {
+	const older = (runId: string, second: number, topics: LedgerWords[]) => start(runId, second, [], { topics });
+	const said = (second: number, text: string, runId = "r1") => ({ type: "topic-said", at: at(second), ids: ["d-1"], runId, text, messageId: `said-${second}` }) as LedgerRecord;
+	const next = { type: "topic-next", at: at(2), id: "d-1", runId: "r1", next: "user" } as LedgerRecord;
+
+	it("still shows a topic per message with the copied reply, and uses a next given without a text once", () => {
+		const topics = [words("d-1", "Hi")];
+		const lost = [older("r1", 1, topics), next, end("r1", { outcome: "error" }), older("r2", 3, topics), end("r2")];
+		const first = [...lost, said(4, "Which one?", "r2")];
+		expect(view(first)).toEqual([{ id: "d-1", messages: [["user", "Hi", ""], ["agent", "Which one?", ""]] }]);
+		expect(shownDiscussions(first, idle, true).discussions[0]).toMatchObject({ startedBy: "chat", turn: "user" });
+		expect(shownDiscussions([...first, said(5, "Noted.", "r2")], idle, true).discussions[0].turn).toBe("none");
+		// Its words still decide a question, but no other topic quotes them.
+		expect(userWrote(first, "hi", [question(0)])?.from).toBe("chat:d-1");
+		expect(quotedMessage(first, "hi")).toBeNull();
+	});
+});
+
+describe("a filed reply", () => {
+	const topic = openedByAgent("d-1", 1, { title: "Build", text: "Checking.", next: "agent" });
+
+	it("leaves an existing topic when the message before it is edited", () => {
+		const records = [topic, start("r1", 3, [words("w-1", "And?")]), { type: "topic-post", at: at(5), id: "d-1", runId: "r1", toolCallId: "reply:e1", text: "Broken.", next: "none" } as LedgerRecord, end("r1")];
+		// pi stored the message after its run had started.
+		const { droppedDiscussions } = turnQuestions(records, { editedAt: at(4) }, []);
+		expect(texts([...records, start("r2", 6, [], { droppedDiscussions })])).toEqual([["d-1", ["Checking."]]]);
 	});
 
-	it("opens one per message of a batch, and the one reply goes into both", () => {
-		const batch = turnQuestions([], { inboxIds: ["m1", "m2"] }, [{ text: "One", inbox: "m1" }, { text: "Two", inbox: "m2" }]);
-		expect(new Set(batch.topics?.map((topic) => topic.id)).size).toBe(2);
-		expect(batch.note).toMatchObject({ settle: true, topics: { fresh: batch.topics?.map((topic) => topic.id), others: [] } });
-		const records = [start("r1", 1, batch.topics)];
-		const ids = repliedTopics(records, "r1", delivered);
-		expect(ids).toHaveLength(2);
-		expect(discussionThreads([...records, said(ids, 2)]).map((thread) => thread.messages.map((message) => message.text))).toEqual([["One", "Done."], ["Two", "Done."]]);
+	it("read back after a crash, does not reopen a topic the user closed since", () => {
+		const records = [topic, start("r1", 2), { type: "discussion-resolved", at: at(5), id: "d-1", resolved: true } as LedgerRecord];
+		const filed = replyRecords(records, "r1", { entryId: "e1", text: "Broken.\n<!-- dev3-matter: d-1; user -->", at: at(4) }, at(9));
+		expect(shownDiscussions([...records, ...filed], idle, true).discussions[0]).toMatchObject({ resolvedAt: expect.any(String), turn: "none", messages: [{ text: "Checking." }, { text: "Broken." }] });
+		const quiet = replyRecords(records, "r1", { entryId: "e1", text: "Done.\n<!-- dev3-matter: d-1; status -->", at: at(4) }, at(9));
+		expect(shownDiscussions([...records, ...quiet], idle, true).discussions[0]).toMatchObject({ turn: "none", messages: [{ text: "Checking." }, { text: "Done." }] });
 	});
 
-	it("waits for its steer to be taken before the reply goes into it", () => {
-		const records = [start("r1", 1), steer("r1", 2, "m1", "d-1", "Wait")];
-		expect(repliedTopics(records, "r1", () => false)).toEqual([]);
-		expect(repliedTopics(records, "r1", delivered)).toEqual(["d-1"]);
-	});
-
-	it("can be answered in the thread instead, and then takes no chat reply", () => {
-		const records = [start("r1", 1, [{ id: "d-1", text: "Hi" }])];
-		const thread = discussionThreads(records)[0];
-		expect(unansweredRead(records, thread, new Set())).toEqual(["chat:d-1"]);
-		const answered = [...records, { type: "discussion-replied", at: at(2), id: "d-1", runId: "r1", toolCallId: "c1", text: "Yes", answers: ["chat:d-1"] } as LedgerRecord];
-		expect(repliedTopics(answered, "r1", delivered)).toEqual([]);
+	it("read back after a crash, does not move the topic off what its run said there since", () => {
+		const records = [topic, start("r1", 2), post("d-1", 5, "user", "Which branch?")];
+		const filed = replyRecords(records, "r1", { entryId: "e1", text: "Broken.\n<!-- dev3-matter: d-1; none -->", at: at(4) }, at(9));
+		expect(shownDiscussions([...records, ...filed], idle, true).discussions[0]).toMatchObject({ turn: "user", messages: [{ text: "Checking." }, { text: "Which branch?" }, { text: "Broken." }] });
 	});
 });
 
@@ -118,26 +149,22 @@ describe("a topic's question and messages", () => {
 		expect(notice.text).toContain('reply_in_discussion (discussionId "d-1")');
 	});
 
-	it("cannot be closed with an open question or an unanswered message in it", () => {
+	it("cannot be closed with an open question or an unanswered message in it, a quote from the chat aside", () => {
 		expect(unansweredQuestionOrMessage(records, discussionThreads(records)[0])).toContain("q-1");
 		const answered = [...records, { type: "question-answered", at: at(3), id: "q-1", text: "Yes", notice: "x" } as LedgerRecord, wrote("d-1", 4, "And?")];
 		expect(unansweredQuestionOrMessage(answered, discussionThreads(answered)[0])).toContain("no answer yet");
-		const chat = [start("r1", 1, [{ id: "d-2", text: "ok" }])];
+		const chat = [openedByAgent("d-2", 1), start("r1", 2, [words("w-1", "ok")]), quote("d-2", 3, "w-1", "ok", { next: "agent" })];
 		expect(unansweredQuestionOrMessage(chat, discussionThreads(chat)[0])).toBeNull();
 	});
 
 	it("moves into an older topic with its messages and questions, which opens again", () => {
 		const moved = [
-			start("r1", 1, [{ id: "d-old", text: "Old matter" }]), said(["d-old"], 2), end("r1"), resolved("d-old", 3),
-			start("r2", 4, [{ id: "d-new", text: "About that again" }]), asked("q-1", 5, "d-new"), merged("d-new", "d-old", 6),
+			openedByAgent("d-old", 1), post("d-old", 2, "none", "Old matter"), resolved("d-old", 3),
+			openedByAgent("d-new", 4), asked("q-1", 5, "d-new"), post("d-new", 6, "user", "About that again"), merged("d-new", "d-old", 7),
 		];
-		const threads = discussionThreads(moved);
-		expect(threads.map((thread) => [thread.id, thread.resolvedAt, thread.messages.map((message) => message.text)])).toEqual([["d-old", undefined, ["Old matter", "Done.", "About that again"]]]);
+		expect(discussionThreads(moved).map((thread) => [thread.id, thread.resolvedAt, thread.messages.map((message) => message.text)])).toEqual([["d-old", undefined, ["Old matter", "About that again"]]]);
 		expect(questionState(moved).open).toMatchObject([{ id: "q-1", topicId: "d-old" }]);
-		// The reply of the run that took the message follows it.
-		expect(repliedTopics(moved, "r2", delivered)).toEqual(["d-new"]);
 		expect(namedTopic(moved, "d-new")?.id).toBe("d-old");
-		expect(namedTopic(moved, "latest")?.id).toBe("d-old");
 	});
 
 	it("goes on from a cursor whose topic was reopened", () => {
@@ -150,17 +177,19 @@ describe("a topic's question and messages", () => {
 		expect(rest.next).toBeNull();
 	});
 
-	it("never reuses an id of any kind of thread", () => {
-		const used = [openedByAgent("d-aaaaaaaa", 1), start("r1", 2, [{ id: "d-bbbbbbbb", text: "Hi" }]), steer("r1", 3, "m1", "d-cccccccc", "Yo")];
-		const random = ["aaaaaaaa", "bbbbbbbb", "cccccccc", "dddddddd", "eeeeeeee"];
-		expect(newDiscussionId(used, () => random.shift()!, ["d-dddddddd"])).toBe("d-eeeeeeee");
+	it("never reuses an id of a thread or of a chat message", () => {
+		const used = [openedByAgent("d-aaaaaaaa", 1), start("r1", 2, [], { topics: [words("d-bbbbbbbb", "Hi")] }), steer("r1", 3, "m1", words("w-cccccccc", "Yo"))];
+		const random = ["aaaaaaaa", "bbbbbbbb", "cccccccc", "cccccccc", "dddddddd"];
+		expect(newDiscussionId(used, () => random.shift()!)).toBe("d-cccccccc");
+		expect(newDiscussionId(used, () => random.shift()!, [], "w")).toBe("w-dddddddd");
 	});
 });
 
 describe("whose turn a topic is", () => {
 	const news = (next?: string) => openedByAgent("d-1", 1, { text: "News", ...(next ? { next } : {}) });
-	const question = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1")];
-	const chat = start("r1", 1, [{ id: "d-1", text: "Hi" }]);
+	const open = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1")];
+	const hi = [openedByAgent("d-1", 1), start("r1", 1, [words("w-1", "Hi")])];
+	const chat = [...hi, quote("d-1", 1, "w-1", "Hi", { next: "agent" })];
 	const answered = (more: object = {}) => ({ type: "question-answered", at: at(3), id: "q-1", text: "Yes", notice: "n", ...more }) as LedgerRecord;
 	const dismissed = { type: "question-closed", at: at(3), id: "q-1", by: "user", notice: "n" } as LedgerRecord;
 	const took = [start("r2", 4, [], { inbox: ["n"] }), end("r2")];
@@ -171,51 +200,61 @@ describe("whose turn a topic is", () => {
 
 	it.each<[string, LedgerRecord[], DiscussionLive, object]>([
 		["1 closed, nothing newer", [news("user"), resolved("d-1", 3)], idle, none(3)],
-		["2 the user's message still being answered", [chat], running, agent],
-		["2 a question its answering run asked, while it goes on", [chat, asked("q-1", 2, "d-1")], running, user],
-		["3 its turn ended without an answer", [chat, end("r1", { outcome: "error" })], idle, user],
-		["3 its run waits to go on by itself", [chat, end("r1", { outcome: "error" }), { type: "retry-wait", at: at(60), runId: "r1", attempt: 1, due: 1 } as LedgerRecord], idle, agent],
-		["4 a question open", question, idle, user],
-		["5 a decision nobody has taken", [...question, answered()], idle, agent],
-		["5 a decision whose run crashed", [...question, answered(), start("r2", 4, [], { inbox: ["n"] })], idle, user],
-		["5 a decision whose run failed", [...question, answered(), start("r2", 4, [], { inbox: ["n"] }), end("r2", { outcome: "error" })], idle, user],
-		["6 a decision whose run ended with nothing said", [...question, answered(), ...took], idle, none(59)],
-		["6 words recorded as a decision: the settling run ends it", [start("r1", 1), ...question, answered({ fromChat: true }), end("r1")], idle, none(59)],
-		["7 the last question dismissed", [...question, dismissed], idle, none(3)],
+		["2 the user's words still being answered", chat, running, agent],
+		["2 a question its answering run asked, while it goes on", [...chat, asked("q-1", 2, "d-1")], running, user],
+		["3 the quote's run failed", [...chat, end("r1", { outcome: "error" })], idle, user],
+		["3 a quote goes by the run that filed it, not the one that took the words", [...hi, end("r1", { outcome: "error" }), start("r2", 2), quote("d-1", 3, "w-1", "Hi", { runId: "r2", next: "none" }), end("r2")], idle, none(1)],
+		["3 its run waits to go on by itself", [...chat, end("r1", { outcome: "error" }), { type: "retry-wait", at: at(60), runId: "r1", attempt: 1, due: 1 } as LedgerRecord], idle, agent],
+		["3 the quote's run settled: as its next says", [...hi, quote("d-1", 1, "w-1", "Hi", { next: "none" }), end("r1")], idle, none(1)],
+		["3 a reply typed there, whose turn ended without an answer", [news(), wrote("d-1", 3, "And?"), start("r2", 4, [], { inbox: ["n-3"] }), end("r2")], idle, user],
+		["4 a question open", open, idle, user],
+		["5 a decision nobody has taken", [...open, answered()], idle, agent],
+		["5 a decision whose run crashed", [...open, answered(), start("r2", 4, [], { inbox: ["n"] })], idle, user],
+		["5 a decision whose run failed", [...open, answered(), start("r2", 4, [], { inbox: ["n"] }), end("r2", { outcome: "error" })], idle, user],
+		["6 a decision whose run ended with nothing said", [...open, answered(), ...took], idle, none(59)],
+		["6 words recorded as a decision: the settling run ends it", [start("r1", 1), ...open, answered({ fromChat: true }), end("r1")], idle, none(59)],
+		["7 the last question dismissed", [...open, dismissed], idle, none(3)],
+		["7 an open action outlasts a dismissed question", [...open, action("d-1", 2), dismissed], idle, user],
+		["7 an open action outlasts an answered question", [...open, action("d-1", 2), answered()], idle, user],
 		["8 the agent goes on", [news("agent")], idle, agent],
 		["8 the agent needs the user", [news("user")], idle, user],
 		["8 the agent only told", [news()], idle, none(1)],
+		["8 the newest next in the ledger, though its words are older", [...hi, post("d-1", 3, "user"), quote("d-1", 4, "w-1", "Hi", { next: "none" }), end("r1")], idle, none(3)],
 	])("says whose turn it is: %s", (_row, records, live, expected) => {
 		const [thread] = shownDiscussions(records, live, true).discussions;
 		expect({ turn: thread.turn, ...(thread.turn === "none" ? { turnAt: thread.turnAt } : {}) }).toEqual(expected);
 	});
 
-	it("says since when the topic has been on that side", () => {
-		const post = (second: number) => ({ type: "topic-post", at: at(second), id: "d-1", runId: "r1", toolCallId: `p-${second}`, text: "On it", next: "agent" }) as LedgerRecord;
-		const side = (records: LedgerRecord[]) => shownDiscussions(records, idle, true).discussions.map((thread) => [thread.turn, thread.turnAt])[0];
-		const open = [news("agent"), asked("q-1", 3, "d-1")];
-		expect(side(open)).toEqual(["user", at(3)]);
-		expect(side([...open, { type: "question-answered", at: at(5), id: "q-1", text: "Yes", notice: "n" } as LedgerRecord, post(7)])).toEqual(["agent", at(5)]);
+	it("brings an action back only after the user's own close, and dev3 closes only the request it saw end", () => {
+		const event = { projectId: "p1", taskId: "t4", id: "prompt", version: "r-1" };
+		const linked = [openedByAgent("d-1", 1), action("d-1", 2, { event })];
+		const held = (records: LedgerRecord[]) => discussionThreads(records)[0].action;
+		const reopened = resolved("d-1", 4, { resolved: false, undo: true });
+		expect(held([...linked, resolved("d-1", 3), reopened])).toMatchObject({ event });
+		// Writing there again is no Undo, and the agent's later "none" ends it for good.
+		expect(held([...linked, resolved("d-1", 3), resolved("d-1", 4, { resolved: false })])).toBeUndefined();
+		expect(held([...linked, resolved("d-1", 3), post("d-1", 4, "none"), reopened])).toBeUndefined();
+		for (const by of ["agent", "dev3"]) expect(held([...linked, resolved("d-1", 3, { by, event }), reopened])).toBeUndefined();
+		const newer = [...linked, action("d-1", 3, { event: { ...event, version: "r-2" } }), resolved("d-1", 4, { by: "dev3", event })];
+		expect(discussionThreads(newer)[0].resolvedAt).toBeUndefined();
 	});
 
-	it("keeps a next given without a text for the first reply of any run, and uses it once", () => {
-		const topics = [{ id: "d-1", text: "Hi" }];
-		const lost = [start("r1", 1, topics), { type: "topic-next", at: at(2), id: "d-1", runId: "r1", next: "user" } as LedgerRecord, end("r1", { outcome: "error" }), start("r2", 3, topics), end("r2")];
-		const turn = (records: LedgerRecord[]) => shownDiscussions(records, idle, true).discussions[0].turn;
-		const first = [...lost, said(["d-1"], 4, "Which one?", "r2")];
-		expect(turn(first)).toBe("user");
-		expect(turn([...first, said(["d-1"], 5, "Noted.", "r2")])).toBe("none");
+	it("says since when the topic has been on that side", () => {
+		const side = (records: LedgerRecord[]) => shownDiscussions(records, idle, true).discussions.map((thread) => [thread.turn, thread.turnAt])[0];
+		const waiting = [news("agent"), asked("q-1", 3, "d-1")];
+		expect(side(waiting)).toEqual(["user", at(3)]);
+		expect(side([...waiting, { type: "question-answered", at: at(5), id: "q-1", text: "Yes", notice: "n" } as LedgerRecord, post("d-1", 7)])).toEqual(["agent", at(5)]);
 	});
 
 	it("answers only the message the recorded words came from", () => {
 		const records = (...follow: LedgerRecord[]) => [
-			...question, wrote("d-1", 3, "Open it"), ...follow, start("r2", 6, [], { inbox: ["n-3", "n-4"] }),
+			...open, wrote("d-1", 3, "Open it"), ...follow, start("r2", 6, [], { inbox: ["n-3", "n-4"] }),
 			answered({ fromChat: true, quotedFrom: "n-3" }), end("r2"),
 		];
 		expect(unansweredQuestionOrMessage(records(), discussionThreads(records())[0])).toBeNull();
 		expect(view(records(wrote("d-1", 4, "And the tests?")))[0].messages.map((message) => message[2])).toEqual(["", "silent"]);
 		const twice = [...records(), wrote("d-1", 7, "Open it"), start("r3", 8, [], { inbox: ["n-7"] })];
-		expect(userWrote(twice, "open it", at(2), undefined, "d-1")?.from).toBe("n-7");
+		expect(userWrote(twice, "open it", [question()])?.from).toBe("n-7");
 	});
 
 	it("keeps what the user has seen, and a merge leaves unread news unread", () => {
@@ -240,99 +279,153 @@ describe("whose turn a topic is", () => {
 	});
 });
 
+describe("a request a topic waits on", () => {
+	it("is not over for a prompt never seen here, as after a restart, nor while another prompt is open", async () => {
+		let open: { id: string; version: string }[] = [];
+		const events = createTopicEvents({ watched: async () => [], current: async () => open, onChange: () => () => {} });
+		const prompt = { projectId: "p1", taskId: "t4", id: "prompt", version: "r-1" };
+		expect(await events.state(prompt)).toBe("absent");
+		expect(await events.state({ ...prompt, id: "launch-failed" })).toBe("gone");
+		open = [{ id: "prompt", version: "r-1" }];
+		expect(await events.state(prompt)).toBe("present");
+		open = [{ id: "prompt", version: "r-2" }];
+		expect(await events.state(prompt)).toBe("absent");
+		open = [];
+		expect(await events.state(prompt)).toBe("gone");
+	});
+});
+
+describe("a withdrawn question", () => {
+	it("sends its topic to the Archive and leaves another topic's open one for the user", () => {
+		const withdrawn = { type: "question-closed", at: at(5), id: "q-1", by: "agent", reason: "Answered in the task", notice: "n" } as LedgerRecord;
+		const records = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), openedByAgent("d-2", 3), asked("q-2", 4, "d-2"), withdrawn];
+		const turns = shownDiscussions(records, idle, true).discussions.map((thread) => [thread.id, thread.turn]);
+		expect(Object.fromEntries(turns)).toEqual({ "d-1": "none", "d-2": "user" });
+	});
+});
+
 describe("settling a question with the user's words", () => {
-	const records = [start("r1", 1, [{ id: "d-1", text: "Open the PR when ready" }]), asked("q-1", 2, "d-1"), steer("r1", 3, "m1", "d-2", "Yes, OPEN  it\nnow"), openedByAgent("d-3", 4, { text: "Shall I merge?" })];
+	const records = [openedByAgent("d-1", 1), start("r1", 1, [words("w-1", "Open the PR when ready")]), asked("q-1", 2, "d-1"), steer("r1", 3, "m1", words("w-2", "Yes, OPEN  it\nnow")), openedByAgent("d-3", 4, { text: "Shall I merge?" })];
 
 	it("finds them in what the user wrote after the question, whitespace and case aside", () => {
-		expect(userWrote(records, "open it now", at(2))).toEqual({ words: "OPEN  it\nnow", from: "chat:d-2" });
-		expect(userWrote([...records, wrote("d-1", 5, "Merge it"), start("r2", 6, [], { inbox: ["n-5"] })], "merge it", at(2))?.words).toBe("Merge it");
+		expect(userWrote(records, "open it now", [question()])).toEqual({ words: "OPEN  it\nnow", from: "w-2" });
+		expect(userWrote([...records, wrote("d-1", 5, "Merge it"), start("r2", 6, [], { inbox: ["n-5"] })], "merge it", [question()])?.words).toBe("Merge it");
 	});
 
 	it("matches whole words only, in any script, whatever punctuation surrounds the quote", () => {
 		const after = (text: string) => [asked("q-1", 2, "d-1"), openedByAgent("d-1", 1), wrote("d-1", 3, text), start("r2", 4, [], { inbox: ["n-3"] })];
-		expect(userWrote(after("Это другая задача"), "да", at(2), undefined, "d-1")).toBeNull();
-		expect(userWrote(after("Rotate the token"), "ok", at(2), undefined, "d-1")).toBeNull();
-		expect(userWrote(after("Да, открывай"), "«да».", at(2), undefined, "d-1")?.words).toBe("Да");
-		expect(userWrote(after("ok, go on"), '"OK!"', at(2), undefined, "d-1")?.words).toBe("ok");
-		expect(userWrote(after("Открывай PR (черновик)"), "открывай pr (черновик)", at(2), undefined, "d-1")?.words).toBe("Открывай PR (черновик)");
-		expect(userWrote(after("Да"), "...", at(2), undefined, "d-1")).toBeNull();
+		expect(userWrote(after("Это другая задача"), "да", [question()])).toBeNull();
+		expect(userWrote(after("Rotate the token"), "ok", [question()])).toBeNull();
+		expect(userWrote(after("Да, открывай"), "«да».", [question()])?.words).toBe("Да");
+		expect(userWrote(after("ok, go on"), '"OK!"', [question()])?.words).toBe("ok");
+		expect(userWrote(after("Открывай PR (черновик)"), "открывай pr (черновик)", [question()])?.words).toBe("Открывай PR (черновик)");
+		expect(userWrote(after("Да"), "...", [question()])).toBeNull();
 	});
 
 	it("refuses words written before it, the agent's own, a quote too short or one never written", () => {
-		expect(userWrote(records, "when ready", at(2))).toBeNull();
-		expect(userWrote(records, "Shall I merge?", at(2))).toBeNull();
-		expect(userWrote(records, "y", at(2))).toBeNull();
-		expect(userWrote(records, "do not open it", at(2))).toBeNull();
+		expect(userWrote(records, "when ready", [question()])).toBeNull();
+		expect(userWrote(records, "Shall I merge?", [question()])).toBeNull();
+		expect(userWrote(records, "y", [question()])).toBeNull();
+		expect(userWrote(records, "do not open it", [question()])).toBeNull();
 	});
 
-	it("takes a word or two only as a whole message, or from the question's own topic", () => {
-		const after = (id: string, text: string) => [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), openedByAgent("d-2", 3), wrote(id, 4, text), start("r2", 5, [], { inbox: ["n-4"] })];
-		const ok = (id: string, text: string) => userWrote(after(id, text), "ok", at(2), undefined, "d-1")?.words;
-		expect(ok("d-2", "ok, now the tests")).toBeUndefined();
-		expect(ok("d-2", "«OK!»")).toBe("OK");
-		expect(ok("d-1", "ok, now the tests")).toBe("ok");
+	it("gives a task's question no reply another decision was read from, but what the user said before it", () => {
+		const decision = (id: string, from: string, text: string) => ({ type: "question-answered", at: at(4), id, text, notice: `n-${id}`, fromChat: true, quotedFrom: from }) as LedgerRecord;
+		const spent = [...records, decision("q-1", "w-2", "open it now"), decision("q-0", "w-1", "Open the PR when ready")];
+		const task = { id: "q-t", at: at(2) };
+		expect(wordsForTask(records, "open it now", task)?.from).toBe("w-2");
+		expect(wordsForTask(spent, "open it now", task)).toBeNull();
+		expect(wordsForTask(spent, "open the PR when ready", task)?.from).toBe("w-1");
 	});
 
-	it("names the topic the quoted words are in now", () => {
-		const records = [
-			openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), openedByAgent("d-2", 3), wrote("d-2", 4, "Open it"), start("r2", 5, [], { inbox: ["n-4"] }),
-			{ type: "question-answered", at: at(6), id: "q-1", text: "Open it", notice: "x", fromChat: true, quotedFrom: "n-4" } as LedgerRecord,
-		];
-		expect(sourceTopics(records).get("q-1")).toBe("d-2");
-		expect(sourceTopics([...records, openedByAgent("d-3", 7), merged("d-2", "d-3", 8)]).get("q-1")).toBe("d-3");
+	it("answers a task's question with three words or more typed in a topic, and never with one or two", () => {
+		const chat = [openedByAgent("d-1", 1), wrote("d-1", 3, "always use Postgres for storage"), wrote("d-1", 4, "yes"), start("r2", 5, [], { inbox: ["n-3", "n-4"] })];
+		const task = { id: "q-a", at: at(2) };
+		expect(wordsForTask(chat, "always use Postgres for storage", task)?.from).toBe("n-3");
+		expect(wordsForTask(chat, "always use Postgres for storage", { id: "q-b", at: at(6) })?.from).toBe("n-3");
+		expect(wordsForTask(chat, "yes", task)).toBeNull();
+		expect(userWrote(chat, "always use Postgres for storage", [question(2, "d-2")])).toBeNull();
+		const used = [...chat, { type: "words-used", at: at(6), questionId: "q-a", quotedFrom: "n-3", text: "always use Postgres for storage" } as LedgerRecord];
+		expect(wordsForTask(used, "always use Postgres for storage", { id: "q-c", at: at(2) })).toBeNull();
+		expect(wordsForTask(used, "always use Postgres for storage", task)?.from).toBe("n-3");
+	});
+
+	it("takes a word or two only as a whole message, or typed in the question's own topic", () => {
+		const topics = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1")];
+		const inChat = (text: string) => [...topics, start("r2", 5, [words("w-1", text)]), quote("d-1", 6, "w-1", text)];
+		const inTopic = (text: string) => [...topics, wrote("d-1", 4, text), start("r2", 5, [], { inbox: ["n-4"] })];
+		const ok = (records: LedgerRecord[]) => userWrote(records, "ok", [question()])?.words;
+		// Filed there by the agent is not typed there.
+		expect(ok(inChat("ok, now the tests"))).toBeUndefined();
+		expect(ok(inChat("«OK!»"))).toBe("OK");
+		expect(ok(inTopic("ok, now the tests"))).toBe("ok");
+	});
+
+	it("takes what was typed in a topic for that topic's questions only", () => {
+		const typed = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), openedByAgent("d-2", 3), wrote("d-2", 4, "Open the new one"), start("r2", 5, [], { inbox: ["n-4"] })];
+		expect(userWrote(typed, "open the new one", [question()])).toBeNull();
+		expect(userWrote(typed, "open the new one", [question(2, "d-2")])?.from).toBe("n-4");
+		expect(userWrote(typed, "open the new one", [question(), question(2, "d-2")])).toBeNull();
+	});
+
+	const answeredFrom = (message: string, text: string) => ({ type: "question-answered", at: at(6), id: "q-1", text, notice: "x", fromChat: true, quotedFrom: message }) as LedgerRecord;
+
+	it("never decides a second question with words one was already read from", () => {
+		const later = [start("r1", 3, [words("w-1", "yes to the PR, ship the docs too")]), answeredFrom("w-1", "yes to the PR")];
+		expect(userWrote(later, "yes to the PR", [question(2, "d-2")])).toBeNull();
+		expect(userWrote(later, "to the PR, ship", [question(2, "d-2")])).toBeNull();
+		expect(userWrote(later, "ship the docs too", [question(2, "d-2")])?.from).toBe("w-1");
+	});
+
+	it("decides several questions only with three words or more, written after each was asked", () => {
+		const both = [question(), question(3, "d-2")];
+		const said = [start("r1", 4, [words("w-1", "yes do both")])];
+		expect(userWrote(said, "do both", both)).toBeNull();
+		expect(userWrote(said, "yes do both", both)?.from).toBe("w-1");
+		expect(userWrote(said, "yes do both", [question(), question(5, "d-2")])).toBeNull();
+	});
+
+	it("names the topic the quoted words are in now, and none when two hold them", () => {
+		const filed = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), openedByAgent("d-2", 3), start("r2", 5, [words("w-1", "Open it now please")]), answeredFrom("w-1", "Open it now")];
+		expect(sourceTopics(filed).has("q-1")).toBe(false);
+		const once = [...filed, quote("d-2", 7, "w-1", "Open it now")];
+		expect(sourceTopics(once).get("q-1")).toBe("d-2");
+		expect(sourceTopics([...once, openedByAgent("d-3", 8), merged("d-2", "d-3", 9)]).get("q-1")).toBe("d-3");
+		// A fragment without the deciding words links nothing.
+		expect(sourceTopics([...once, quote("d-1", 8, "w-1", "please")]).get("q-1")).toBe("d-2");
+		expect(sourceTopics([...once, quote("d-1", 8, "w-1", "Open it now please")]).has("q-1")).toBe(false);
 	});
 
 	it("counts queued words from when the user wrote them, not from when a turn took them", () => {
-		const queued = [openedByAgent("d-1", 1), asked("q-1", 5, "d-1"), start("r2", 9, [{ id: "d-2", text: "Open it", inbox: "m1", wrote: at(3) }])];
-		expect(userWrote(queued, "open it", at(5))).toBeNull();
-		expect(userWrote(queued, "open it", at(2))?.words).toBe("Open it");
-		expect(discussionThreads(queued)[1].messages[0].at).toBe(at(9));
+		const queued = [openedByAgent("d-1", 1), asked("q-1", 5, "d-1"), start("r2", 9, [words("w-1", "Open it", { inbox: "m1", wrote: at(3) })])];
+		expect(userWrote(queued, "open it", [question(5)])).toBeNull();
+		expect(userWrote(queued, "open it", [question()])?.words).toBe("Open it");
 	});
 
 	it("does not settle from a topic message no run has taken", () => {
 		const waiting = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), wrote("d-1", 3, "Merge it")];
-		expect(userWrote(waiting, "merge it", at(2))).toBeNull();
-		expect(userWrote([...waiting, start("r2", 4, [], { inbox: ["n-3"] })], "merge it", at(2))?.words).toBe("Merge it");
+		expect(userWrote(waiting, "merge it", [question()])).toBeNull();
+		expect(userWrote([...waiting, start("r2", 4, [], { inbox: ["n-3"] })], "merge it", [question()])?.words).toBe("Merge it");
 	});
 });
 
 describe("topics that change under the user's words", () => {
-	it("takes \"latest\" from what the model has got, not from a steer it has not", () => {
-		const records = [start("r1", 1, [{ id: "d-1", text: "First" }]), steer("r1", 2, "m1", "d-2", "Second")];
-		expect(namedTopic(withoutSteerTopics(records, (inbox) => inbox === "m1"), "latest")?.id).toBe("d-1");
-		expect(namedTopic(records, "latest")?.id).toBe("d-2");
-	});
-
-	it("counts for nothing a steer the model has not got: no topic, no quote", () => {
-		const records = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), steer("r1", 3, "m1", "d-2", "Open it"), wrote("d-1", 4, "Merge it", "n-4"), start("r1", 1, [], { inbox: ["n-4"] })];
-		const got = withoutSteerTopics(records, (inbox) => inbox === "m1");
-		expect(discussionThreads(got).map((thread) => thread.id)).toEqual(["d-1"]);
-		expect(userWrote(got, "open it", at(2))).toBeNull();
-		expect(userWrote(got, "merge it", at(2), (notice) => notice === "n-4")).toBeNull();
-		expect(userWrote(got, "merge it", at(2))?.words).toBe("Merge it");
+	it("counts for nothing a steer the model has not got", () => {
+		const records = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), steer("r1", 3, "m1", words("w-1", "Open it")), wrote("d-1", 4, "Merge it", "n-4"), start("r1", 1, [], { inbox: ["n-4"] })];
+		const got = withoutUnheardWords(records, (inbox) => inbox === "m1");
+		expect(quotedMessage(got, "open it")).toBeNull();
+		expect(userWrote(got, "open it", [question()])).toBeNull();
+		expect(userWrote(got, "merge it", [question()], (notice) => notice === "n-4")).toBeNull();
+		expect(userWrote(got, "merge it", [question()])?.words).toBe("Merge it");
 	});
 
 	it("leaves a question in its topic when the topic it merged into is edited away", () => {
-		const records = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), start("r1", 3, [{ id: "d-2", text: "About that" }]), merged("d-1", "d-2", 4)];
+		const records = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), openedByAgent("d-2", 3), merged("d-1", "d-2", 4)];
 		expect(questionState(records).open).toMatchObject([{ topicId: "d-2" }]);
 		const edited = [...records, start("r2", 10, [], { droppedDiscussions: ["d-2"] })];
 		expect(discussionThreads(edited).map((thread) => thread.id)).toEqual(["d-1"]);
 		expect(questionState(edited).open).toMatchObject([{ topicId: "d-1" }]);
 		expect(threadOf(edited, "d-1")?.id).toBe("d-1");
-	});
-
-	it("takes a merged message's reply away with an edit of the message", () => {
-		const before = [start("r1", 1, [{ id: "d-1", text: "Old" }]), said(["d-1"], 2), end("r1"), start("r2", 10, [{ id: "d-2", text: "New" }]), merged("d-2", "d-1", 11)];
-		const records = [...before, said(repliedTopics(before, "r2", delivered), 12, "About the new one", "r2"), end("r2")];
-		expect(discussionsAfter(records, at(11))).toEqual(["d-2"]);
-		const edited = [...records, start("r3", 20, [], { droppedDiscussions: ["d-2"] })];
-		expect(discussionThreads(edited).map((thread) => thread.messages.map((message) => message.text))).toEqual([["Old", "Done."]]);
-	});
-
-	it("opens one topic for words requeued after a failed retry", () => {
-		const topics = [{ id: "d-1", text: "Hi" }];
-		const records = [start("r1", 1, topics), end("r1", { outcome: "error" }), start("r2", 2, topics), end("r2", { outcome: "error" }), { type: "input-requeued", at: at(3), runId: "r2" } as LedgerRecord];
-		expect(discussionThreads([...records, start("r3", 4, [{ id: "d-2", text: "Hi", inbox: "m1" }])]).map((thread) => thread.id)).toEqual(["d-2"]);
 	});
 
 	it("opens a done topic again when one still going on is merged into it", () => {
@@ -344,37 +437,47 @@ describe("topics that change under the user's words", () => {
 	});
 
 	it("follows a long retry: the message is still being answered", () => {
-		const records = [openedByAgent("d-1", 1), wrote("d-1", 2, "Yes", "n-2"), start("r1", 3, [{ id: "d-2", text: "Hi" }], { inbox: ["n-2"] }), end("r1", { outcome: "error" }), start("r2", 4, [{ id: "d-2", text: "Hi" }], { longRetry: { attempt: 1, origin: at(3) } })];
+		const hi = [words("w-1", "Hi")];
+		const records = [
+			openedByAgent("d-1", 1), wrote("d-1", 2, "Yes", "n-2"), openedByAgent("d-2", 3), start("r1", 3, hi, { inbox: ["n-2"] }), quote("d-2", 4, "w-1", "Hi", { next: "agent" }),
+			end("r1", { outcome: "error" }), start("r2", 4, hi, { longRetry: { attempt: 1, origin: at(3) } }),
+		];
 		expect(view(records, { runId: "r2", pending: new Set() }).map((thread) => thread.messages[0][2])).toEqual(["answering", "answering"]);
 	});
 
-	it("keeps the topic of an earlier message when an edit meets a long retry", () => {
-		const records = [start("r1", 1, [{ id: "d-1", text: "First" }]), steer("r1", 3, "m1", "d-2", "Second"), end("r1", { outcome: "error" }), start("r2", 10, [{ id: "d-1", text: "First" }, { id: "d-2", text: "Second", inbox: "m1" }], { longRetry: { attempt: 1, origin: at(1) } })];
-		expect(discussionsAfter(records, at(4))).toEqual(["d-2"]);
+	it("keeps the words of an earlier message when an edit meets a long retry", () => {
+		const records = [start("r1", 1, [words("w-1", "First")]), steer("r1", 3, "m1", words("w-2", "Second")), end("r1", { outcome: "error" }), start("r2", 10, [words("w-1", "First"), words("w-2", "Second", { inbox: "m1" })], { longRetry: { attempt: 1, origin: at(1) } })];
+		expect(discussionsAfter(records, at(4))).toEqual(["w-2"]);
 	});
 });
 
 describe("the run's note in a coordinator's chat", () => {
-	it("allows the user's own words, names the new topics and the open ones, with or without a question", () => {
+	const listed = { open: [{ id: "d-1", name: "Release" }], finished: [{ id: "d-2", name: "Docs" }] };
+
+	it("allows the user's own words to settle a question", () => {
 		const text = questionNoteText({ open: [{ id: "q-1", question: "Which?" }], dismissed: [], settle: true });
 		expect(text).toContain("settle_question");
 		expect(text).not.toContain("never another message");
-		const topics = questionNoteText({ open: [], dismissed: [], settle: true, topics: { fresh: ["d-2"], others: [{ id: "d-1", name: "Release", taskSeq: 4 }] } });
-		expect(topics).toContain("opened topic d-2");
-		expect(topics).toContain('- d-1 "Release" (task #4)');
 		expect(questionNoteText({ open: [{ id: "q-1", question: "Which?" }], dismissed: [] })).toContain("never another message");
 	});
 
-	it("names the topic a message opened also when the open questions were told before", () => {
+	it("lists the open and the finished topics for every run, one that only goes on too", () => {
+		const records = [openedByAgent("d-1", 1, { title: "Release", text: "Out?", next: "user" }), openedByAgent("d-2", 2, { title: "Docs", text: "Done.", next: "none" })];
+		expect(turnQuestions(records, {}, [{ text: "Hi" }]).note?.topics).toEqual(listed);
+		const run = [...records, start("r1", 3, [words("w-1", "Hi")])];
+		expect(turnQuestions(run, { retry: { runId: "r1" }, goOn: {} as never }, []).note?.topics).toEqual(listed);
+	});
+
+	it("lists them also when the open questions were told before", () => {
 		const note = { open: [{ id: "q-1", question: "Which?" }], dismissed: [], settle: true as const };
 		const told = [{ role: "custom", customType: QUESTION_NOTE_TYPE, content: questionNoteText(note) }];
-		const sent = (topics?: { fresh: string[]; others: [] }) => {
+		const sent = (topics?: typeof listed) => {
 			let start: ((event: unknown, ctx: unknown) => { message: { content: string } } | undefined) | undefined;
 			questionNoteExtension({ ...note, ...(topics ? { topics } : {}) })({ on: (_name: string, run: typeof start) => void (start = run) } as never);
 			return start?.({}, { sessionManager: { buildSessionProjection: () => ({ messages: told }) } })?.message.content;
 		};
 		expect(sent()).toBeUndefined();
-		expect(sent({ fresh: ["d-2"], others: [] })).toBe(questionNoteText({ ...note, open: [], topics: { fresh: ["d-2"], others: [] } }));
+		expect(sent(listed)).toBe(questionNoteText({ ...note, open: [], topics: listed }));
 	});
 });
 
@@ -398,16 +501,16 @@ describe("the topic tools", () => {
 	const load = (reply: HarnessTopicReply) => {
 		const tools: Tool[] = [];
 		const host = vi.fn(async (_call: HarnessTopicCall) => reply);
-		(topicExtension(host) as unknown as (api: unknown) => void)({ registerTool: (tool: Tool) => tools.push(tool) });
+		(topicExtension(host) as unknown as (api: unknown) => void)({ on: () => {}, registerTool: (tool: Tool) => tools.push(tool) });
 		return { manage: tools[0], settle: tools[1], host };
 	};
 
 	it("passes each call to the host and fails when it refuses", async () => {
 		const done = load({ ok: true, text: "Done: topic d-1." });
 		expect([done.manage.name, done.settle.name, done.manage.exposure]).toEqual(["manage_topic", "settle_question", "model-only"]);
-		expect((await done.manage.execute("c1", { topicId: "latest", title: "Release" })).content[0].text).toBe("Done: topic d-1.");
-		await done.settle.execute("c2", { questionId: "q-1", answer: "yes" });
-		expect(done.host.mock.calls).toEqual([[{ action: "manage", toolCallId: "c1", topicId: "latest", title: "Release" }], [{ action: "settle", toolCallId: "c2", questionId: "q-1", answer: "yes" }]]);
+		expect((await done.manage.execute("c1", { topicId: "d-1", title: "Release" })).content[0].text).toBe("Done: topic d-1.");
+		await done.settle.execute("c2", { questionIds: ["q-1"], answer: "yes" });
+		expect(done.host.mock.calls).toEqual([[{ action: "manage", toolCallId: "c1", topicId: "d-1", title: "Release" }], [{ action: "settle", toolCallId: "c2", questionIds: ["q-1"], answer: "yes" }]]);
 		await expect(load({ ok: false, error: "stays open" }).settle.execute("c1", {})).rejects.toThrow("settle_question: stays open");
 	});
 });

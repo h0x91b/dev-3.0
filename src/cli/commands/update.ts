@@ -4,6 +4,7 @@ import { rejectUnknownFlags } from "../flag-validation";
 import { sendRequest } from "../socket-client";
 import { CLI_EXIT_CODE_COMMAND_FAILED, CLI_EXIT_CODE_UPDATE_REFUSED } from "../../shared/cli-exit-codes";
 import { isProcessAlive, readRemoteState } from "../../bun/remote-state";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 /** A full stage+apply, not a question — the default socket timeout is 30 s. */
 const SELF_UPDATE_TIMEOUT_MS = 15 * 60 * 1000;
@@ -24,10 +25,10 @@ What it does:
   process rather than done here, because only it can pass its port and its live
   Cloudflare tunnel to the replacement. Detached helper restarts preserve tmux
   agents and the browser session. A systemd or container supervisor can terminate
-  running agents, so wait for them before applying a manual update. A dev3 Agent
-  turn that is running is never cut off: the server answers at once, installs and
+  running agents, so wait for them before applying a manual update. A
+  running turn of ${OWN_AGENT_FULL_NAME.en}, is never cut off: the server answers at once, installs and
   restarts by itself once every one of them is done and nobody has typed in the
-  app for 30 seconds, and while a dev3 Agent chat in an open window or tab holds
+  app for 30 seconds, and while a ${OWN_AGENT_NAME} chat in an open window or tab holds
   unsent text (cancel it from the Update chip, or Restart Anyway there to lose
   that text on purpose).
 

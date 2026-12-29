@@ -8,7 +8,7 @@ import { toast } from "../toast";
 import { confirm } from "../confirm";
 import { formatBytes } from "../utils/formatBytes";
 import { hibernateConfirmBody } from "../utils/hibernateConfirm";
-import { focusHarnessChat } from "../harness/chat-selection";
+import { clearTaskTerminalEnded, focusHarnessChat } from "../harness/chat-selection";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
 import { notifyTmuxWindowsChanged } from "../terminal-window-nav";
 import SpawnAgentModal from "../components/SpawnAgentModal";
@@ -18,7 +18,7 @@ import BugHuntersLightbox from "../components/BugHuntersLightbox";
 /** One per mounted header: the items, the sheet rows and the restore control act on it. */
 export interface TaskSessionController {
 	openSpawnAgent: () => void;
-	/** A shell of the user's own beside dev3 Agent, on screen once it runs. */
+	/** A shell of the user's own beside the chat that leads the task, on screen once it runs. */
 	openTerminal: () => Promise<void>;
 	openingTerminal: boolean;
 	/** The + Agent dialog fixed to a dev3 chat that continues this conversation and becomes primary. */
@@ -53,6 +53,7 @@ export function useTaskSessionController({ task, project, dispatch }: SessionCon
 		try {
 			const updated = await api.request.openUserTerminal({ taskId: task.id, projectId: project.id });
 			dispatch({ type: "updateTask", task: updated });
+			clearTaskTerminalEnded(task.id);
 			focusHarnessChat(task.id, null);
 			notifyTmuxWindowsChanged(task.id);
 			requestTaskTerminalFocus(task.id);

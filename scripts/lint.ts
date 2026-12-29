@@ -14,6 +14,7 @@ import { copyFileSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:f
 import { join, resolve } from "node:path";
 import { evaluateTscOutput } from "../src/bun/lint-tsc-output";
 import { pickLintCompiler } from "./lint-compiler";
+import { ownAgentNameFindings } from "./own-agent-name-guard";
 import { claimLintSlot, type LintOutcome, type LintSlot, treeFingerprint } from "./lint-slot";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -102,6 +103,8 @@ async function typeCheck(slot: LintSlot | undefined): Promise<LintOutcome> {
 		} catch {}
 		rmSync(draft, { force: true });
 	}
+	const typedNames = ownAgentNameFindings(ROOT);
+	if (typedNames.length && !evaluation.failed) return { failed: true, text: typedNames.join("\n") };
 	if (!evaluation.failed) return { failed: false, text: "TypeScript: no errors in src/" };
 	return {
 		failed: true,

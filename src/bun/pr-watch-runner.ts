@@ -74,6 +74,11 @@ export function releaseMergeOfferHoldOnSubmission(project: Project, taskId: stri
 	}
 }
 
+/** The merged notice is on its way to the agents, which handle the merge first. Said again while it waits for a turn to end. */
+export function holdMergeOffer(taskId: string, noticeTexts: string[], handover: MergeCompletionFingerprint | null): void {
+	mergeOfferHolds.set(taskId, { until: Date.now() + MERGE_OFFER_WATCH_HOLD_MS, noticeTexts, ...(handover ? { handover } : {}) });
+}
+
 /** Persist the offer for `head` as answered, so no merge path raises it for that head. */
 async function handMergeCompletionToAgent(project: Project, taskId: string, head: MergeCompletionFingerprint): Promise<void> {
 	const task = await data.getTask(project, taskId);
@@ -370,7 +375,16 @@ async function deliverFired(
 			const completion = mergedCompletion(fresh, prNumber, { byNumber: pinnedPr !== undefined, noOffer, mergeCoversHead, handedOver: !!handover, otherOpen: otherOpen.length > 0 });
 			text = wrapPrStatusMessage({ prNumber, url: prUrl, notices, remaining, otherWatched, unwatched, byNumber: pinnedPr !== undefined, completion });
 			const target = paneId === DEV3_INBOX ? null : { kind: "pane" as const, paneId };
-			const delivery = await sendMessageImmediately(fresh, text, target, null, { subject: prStatusSubject(prNumber, notices), origin: "dev3" });
+			const delivery = await sendMessageImmediately(fresh, text, target, null, {
+				subject: prStatusSubject(prNumber, notices),
+				origin: "dev3",
+				afterTurn: {
+					about: `pr:${prUrl || prNumber}`,
+					notDuringQuestion: true,
+					...(live[0]!.watch.author ? { subscriber: live[0]!.watch.author } : {}),
+					...(pinnedPr === undefined && notices.some(({ kind }) => kind === "merged") ? { merge: { handover } } : {}),
+				},
+			});
 			log.info("PR watch delivered", {
 				taskId: taskId.slice(0, 8), pr: prNumber, paneId, status: delivery.status, notices: notices.map(({ kind }) => kind).join(","),
 			});
@@ -383,7 +397,7 @@ async function deliverFired(
 		if (pinnedPr === undefined && notices.some(({ kind }) => kind === "merged")) {
 			// Every pane's text from this run: a later send must not stop an earlier pane's proof from matching.
 			mergedTexts.push(text);
-			mergeOfferHolds.set(taskId, { until: Date.now() + MERGE_OFFER_WATCH_HOLD_MS, noticeTexts: [...mergedTexts], ...(handover ? { handover } : {}) });
+			holdMergeOffer(taskId, [...mergedTexts], handover);
 		}
 		await persistWatches(project, taskId, settle);
 	}

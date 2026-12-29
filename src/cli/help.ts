@@ -8,6 +8,7 @@
 // `OWNS_HELP` below).
 
 import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES, MAX_SCHEDULED_MESSAGE_LENGTH, MAX_SHARED_MEDIA_BYTES, formatMediaCap } from "../shared/types";
+import { DEV3_AGENT, DEV3_MODE_NEVER_ASK } from "../shared/dev3-agent";
 import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../shared/agent-message-subject";
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
@@ -16,6 +17,7 @@ import { EXTENSION_DEV_VERB } from "../shared/extension-dev";
 import { WATCH_MEMORY_HELP_LINES, WATCH_MEMORY_HELP_USAGE } from "./commands/task-watch-memory";
 import { WATCH_NOTIFY_HELP_LINES } from "./commands/task-watch-notify";
 import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED, CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_EXTENSION_PROBLEM, CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
+import { OWN_AGENT_FULL_NAME } from "../shared/own-agent-name";
 
 /** The bulk selectors every multi-task command shares (`src/cli/bulk.ts`). */
 const BULK_HELP = [
@@ -97,7 +99,11 @@ const COMMANDS: CommandHelp[] = [
 				name: "list",
 				usage: "dev3 agent list [--json]",
 				summary: "List agent IDs and their configuration/preset IDs.",
-				details: ["Use these exact IDs with agent spawn; --json adds each preset's model and effort."],
+				details: [
+					"Use these exact IDs with agent spawn, task create and task move; --json adds each preset's model and effort.",
+					`${DEV3_AGENT.id} (${OWN_AGENT_FULL_NAME.en}) is listed while it is on. It runs whole tasks, so agent spawn refuses it.`,
+					`Its presets are modes. To name a model too: --config "${DEV3_MODE_NEVER_ASK}|model=<provider>/<model id>".`,
+				],
 			},
 			{
 				name: "aws-profiles",
@@ -134,7 +140,7 @@ const COMMANDS: CommandHelp[] = [
 					"From a task worktree, asks the user to approve and pick the agent in the app.",
 					"The configured launch auto-approval policy applies; decline exits 10.",
 					"Outside a task worktree, runs directly as a user-initiated launch.",
-					"The target terminal must already be running; no task or worktree is created. A dev3 Agent task opens one for the agent (tmux only; it stays primary, so no --handoff, --as-main or --window).",
+					`The target terminal must already be running; no task or worktree is created. A task of ${OWN_AGENT_FULL_NAME.en}, opens one for the agent (tmux only; it stays primary, so no --handoff, --as-main or --window).`,
 					"A task whose terminal is gone (after a restart) needs agent resume first.",
 				],
 			},
@@ -347,7 +353,7 @@ const COMMANDS: CommandHelp[] = [
 					"                         running, instead of exit 2. For generated hooks.",
 					"Built-in: todo, in-progress, user-questions, review-by-ai, review-by-user.",
 					'"completed" and "cancelled" ask the user for approval (exit 6 / 22 if declined).',
-					"A dev3 Agent chat does not wait: the command exits 0 once the user is asked, and their",
+					`A chat with ${OWN_AGENT_FULL_NAME.en}, does not wait: the command exits 0 once the user is asked, and their`,
 					"answer comes as a message.",
 					"Your OWN task, before the user reacted to your result: refused (exit 63), unless a",
 					"pull request merged since their last message. End your turn instead.",
@@ -620,7 +626,7 @@ const COMMANDS: CommandHelp[] = [
 				usage: "dev3 stats failures [--json]",
 				summary: "dev3's own failures per kind, today against the last 7 days, beside the vents filed.",
 				details: [
-					"Failed dev3 commands by exit code, refused or lost tool calls of dev3 Agent, and the text dev3 adds to its chats (count, average size, how often it equalled the one before).",
+					`Failed dev3 commands by exit code, refused or lost tool calls of ${OWN_AGENT_FULL_NAME.en}, and the text dev3 adds to its chats (count, average size, how often it equalled the one before).`,
 					"Read from daily counters in ~/.dev3.0/failure-counts, kept 90 days and never sent. They hold fixed words and numbers only: no arguments, paths, titles, ids or error text. Works with the app closed.",
 					"A declined approval and a check that reports a problem (doctor, extension status) are not failures.",
 					"VENTS counts only vents filed with --kind; the last line counts all of them.",
@@ -762,7 +768,7 @@ const COMMANDS: CommandHelp[] = [
 			{
 				name: "show",
 				usage: "dev3 automations show <id>",
-				summary: "Automation details, prompt, and run history: how each dev3 Agent run went, and why one did not start.",
+				summary: `Automation details, prompt, and run history: how each run of ${OWN_AGENT_FULL_NAME.en}, went, and why one did not start.`,
 			},
 			{
 				name: "create",
@@ -772,7 +778,7 @@ const COMMANDS: CommandHelp[] = [
 					'--rrule        RFC 5545 subset: FREQ=HOURLY|DAILY|WEEKLY|MONTHLY, INTERVAL, BYDAY, BYMONTHDAY, BYHOUR, BYMINUTE.',
 					"--timezone     IANA name (default: this machine's timezone).",
 					"--agent <id>   Agent to launch, or `default` for the user's default agent (which it is when left out).",
-					"--config <id>  Its preset. An API key pays for a dev3 Agent run only after the user allows it in the app.",
+					`--config <id>  Its preset. An API key pays for a run of ${OWN_AGENT_FULL_NAME.en}, only after the user allows it in the app.`,
 					"--catch-up     skip | runOnce — what to do with runs missed while the app was offline (default skip).",
 					"--self-completion on|off  Let each task it creates complete itself with",
 					"               `dev3 task move --status completed --force`, no approval dialog (default off).",
@@ -1214,7 +1220,7 @@ const COMMANDS: CommandHelp[] = [
 	},
 	{
 		name: "subagent",
-		summary: "The user's own subagents for dev3 Agent, beside Worker, Scout and Vision.",
+		summary: `The user's own subagents for ${OWN_AGENT_FULL_NAME.en}, beside Worker, Scout and Vision.`,
 		subcommands: [
 			{
 				name: "propose",
@@ -1228,7 +1234,7 @@ const COMMANDS: CommandHelp[] = [
 					"--instructions       What it is told before every task: what to check, how, what to report.",
 					"--instructions-file  The same, read from a file.",
 					"--this-project       Offer it for this project only; otherwise for every project.",
-					"The model is the user's choice. Only a dev3 Agent chat on the user's own code may propose (exit 64).",
+					`The model is the user's choice. Only a chat with ${OWN_AGENT_FULL_NAME.en}, on the user's own code may propose (exit 64).`,
 				],
 			},
 		],
@@ -1314,7 +1320,7 @@ const COMMANDS: CommandHelp[] = [
 		usage: 'dev3 vents "short name" "markdown body" [--kind <kind>]',
 		details: [
 			"--kind <kind>   The counted failure it reports, as dev3's reminder names it (e.g. pr-create:1); an unknown form is left out.",
-			"Writes one local markdown file for the dev3 maintainer. dev3 adds its version and the agent family (dev3 Agent or terminal), nothing else.",
+			`Writes one local markdown file for the dev3 maintainer. dev3 adds its version and the agent family (built-in or terminal), nothing else.`,
 			"Prints similar recent vents by title: if yours is among them, do not report that problem again.",
 			"Describe ONLY dev3 the tool — never include code, paths, or task content.",
 		],
@@ -1467,7 +1473,7 @@ const COMMANDS: CommandHelp[] = [
 		details: [
 			"<report-dir>          Publish the directory: its index.html plus every CSS, classic JS, raster, MP4/WebM video and MP3/M4A/WAV/OGG audio file under it.",
 			"<notes.md | .txt>     Publish Markdown or plain text as-is when the user explicitly asked for it or for no HTML (raw HTML shows as text, no --assets).",
-			"                      Text files skip the dev3 artifact template CSS. In a dev3 Agent chat a report is the reply itself: publish only what is for",
+			`                      Text files skip the dev3 artifact template CSS. In a chat with ${OWN_AGENT_FULL_NAME.en}, a report is the reply itself: publish only what is for`,
 			"                      other people, asked for, or needs a working page. In a terminal every other human-facing report, prose-only briefs included,",
 			"                      defaults to the template. Either way: copy $DEV3_ARTIFACT_TEMPLATE_DIR (or run dev3 artifact-template), read AUTHORING.md, publish the directory.",
 			"                      With $DEV3_ARTIFACT_TEMPLATE=off (Settings, or per project) or on request, publish your own free-form .html or directory instead.",
@@ -1794,7 +1800,7 @@ COMMAND_INDEX.set("space", COMMAND_INDEX.get("spaces") as CommandHelp);
  * `cli-command-specs.test.ts` fails when main.ts grows a command missing from both.
  */
 const UNLISTED_COMMANDS = [
-	"live", "show-image", "epics", "hook", "statusline", "local", "remote", "gui", "update",
+	"live", "mesh", "show-image", "epics", "hook", "statusline", "local", "remote", "gui", "update",
 	PANE_RUN_VERB, DEV_SERVER_LOG_SINK_VERB, EXTENSION_DEV_VERB,
 ];
 

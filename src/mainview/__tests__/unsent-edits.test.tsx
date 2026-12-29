@@ -35,10 +35,14 @@ beforeEach(async () => {
 	root = mkdtempSync(join(tmpdir(), "unsent-edits-"));
 	disk = new UnsentTextStore(root);
 	request.listUnsentText.mockImplementation(async () => ({ entries: disk.list() }));
-	request.saveUnsentText.mockImplementation(async (params: Parameters<UnsentTextStore["save"]>[0]) => disk.save(params));
+	request.saveUnsentText.mockImplementation(async (params: Parameters<UnsentTextStore["save"]>[0]) => {
+		const saved = disk.save(params);
+		await disk.written(params.key);
+		return saved;
+	});
 	await newPage();
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => vi.waitFor(() => rmSync(root, { recursive: true, force: true })));
 
 it("gives every cut-off edit back, each once and only to its own task", async () => {
 	editor("t1", "one window");

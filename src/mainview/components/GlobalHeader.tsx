@@ -98,6 +98,8 @@ interface GlobalHeaderProps {
 	canGoBack: boolean;
 	canGoForward: boolean;
 	updateVersion?: string | null;
+	/** The mesh beta is open: a browser session, which has no QR button, then reaches it from the menu. */
+	meshAvailable?: boolean;
 	/** Counter bumped on every update announcement, including repeats of the same version. */
 	updateAnnouncement?: number;
 	updateChangelog?: UpdateChangelog | null;
@@ -163,7 +165,7 @@ function UpdateSpinner() {
 	);
 }
 
-function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForward, canGoBack, canGoForward, updateVersion, updateAnnouncement, updateChangelog, remoteAccessActive, helpDiscovered, tourRunning, suppressHelpCallout, digitsFollowSpaces = false }: GlobalHeaderProps) {
+function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForward, canGoBack, canGoForward, updateVersion, meshAvailable = false, updateAnnouncement, updateChangelog, remoteAccessActive, helpDiscovered, tourRunning, suppressHelpCallout, digitsFollowSpaces = false }: GlobalHeaderProps) {
 	const t = useT();
 	const { status: downloadStatus, progress: downloadProgress } = useUpdateDownloadProgress();
 	// The host holds a restart off while dev3 Agent chats work and runs it by itself after them.
@@ -250,11 +252,11 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	// tunnel-start path) so the modal opens on the first click, then flag the
 	// renderer to bring the public tunnel up in the background. Awaiting a
 	// tunnel handshake here is what used to make the button need several clicks.
-	const openRemoteAccess = async () => {
+	const openRemoteAccess = async (detail: { autoStartTunnel?: boolean; tab?: "mesh" } = { autoStartTunnel: true }) => {
 		try {
 			const result = await api.request.getRemoteAccessQR({ tunnel: false });
 			window.dispatchEvent(
-				new CustomEvent("rpc:showRemoteAccessQR", { detail: { ...result, autoStartTunnel: true } }),
+				new CustomEvent("rpc:showRemoteAccessQR", { detail: { ...result, ...detail } }),
 			);
 		} catch {
 			// Remote access server may not be running.
@@ -1421,6 +1423,19 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									variant="menu"
 								/>
 								{viewedOverRemote && <ConnectionQualityIndicator variant="menu" />}
+								{viewedOverRemote && meshAvailable && (
+									<button
+										role="menuitem"
+										onClick={() => {
+											setShowOverflowMenu(false);
+											void openRemoteAccess({ tab: "mesh" });
+										}}
+										className="header-anim w-full text-left px-3 py-2 flex items-center gap-2.5 text-fg-2 hover:bg-overlay-hover hover:text-fg transition-colors"
+									>
+										<RemoteQRIcon className="w-[1.125rem] h-[1.125rem] flex-shrink-0" />
+										<span className="text-sm">{t("mesh.tab")}</span>
+									</button>
+								)}
 								<TmuxSessionManager navigate={navigate} variant="menu" />
 								<button
 									role="menuitem"

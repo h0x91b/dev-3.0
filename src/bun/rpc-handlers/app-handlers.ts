@@ -1,6 +1,6 @@
 import { interfaceOnboarding } from "../interface-onboarding";
 import { getAutoHibernateSuggestion, presentAutoHibernateSuggestion, respondAutoHibernateSuggestion } from "../auto-hibernate";
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { PATHS, Updater, Utils } from "../electrobun-platform";
@@ -9,11 +9,12 @@ import { quitWhenIdle, quitWork } from "../quit-request";
 import { restartWhenIdle } from "../restart-gate";
 import { readHostClipboardImage } from "../clipboard-image-reader";
 import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../drag-file-paths";
-import type { AddProjectFailure, AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FirstVersionPlan, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
-import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, GIT_MISSING_ERROR, STUCK_PREPARATION_FETCH_THRESHOLD_MS, extractRepoName } from "../../shared/types";
+import type { AddProjectFailure, AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FolderExtension, FirstVersionPlan, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
+import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, GIT_MISSING_ERROR, STUCK_PREPARATION_THRESHOLD_MS, extractRepoName } from "../../shared/types";
 import { parseChangelogCredits } from "../../shared/changelog-credits";
 import { launchableExternalApps } from "../../shared/external-apps";
 import { buildUpdateChangelog, changedKeysFromPaths, changelogEntryKey, countMergedPrs, resolvePrevTag, selectReleaseWindow } from "../../shared/update-changelog";
+import { isZipName, peekExtension } from "../extensions";
 import * as data from "../data";
 import * as spacesData from "../spaces-data";
 import { pushSpacesUpdated } from "./spaces";
@@ -322,7 +323,7 @@ function normalizeRequestedPath(requested: string | null | undefined): string {
  * Called from both the Electrobun and browser transports — replaces the old
  * native `openFileDialog` which cannot work in headless/remote mode.
  */
-async function listDirectory(params?: { path?: string | null; includeFiles?: boolean; showHidden?: boolean }): Promise<FolderListing> {
+async function listDirectory(params?: { path?: string | null; includeFiles?: boolean; showHidden?: boolean; markExtensions?: boolean }): Promise<FolderListing> {
 	const requestedPath = normalizeRequestedPath(params?.path);
 	const includeFiles = params?.includeFiles === true;
 	const showHidden = params?.showHidden === true;
@@ -344,14 +345,28 @@ async function listDirectory(params?: { path?: string | null; includeFiles?: boo
 			roots,
 			entries: [],
 			error: "Path does not exist",
+			errorKind: "not-found",
 		};
 	}
 
 	try {
+		if (!statSync(requestedPath).isDirectory()) {
+			// Looking for an extension, a zip is opened like a folder: its content is the extension, nothing to list.
+			if (params?.markExtensions && isZipName(requestedPath)) {
+				const extension = await peekExtension(requestedPath);
+				return { path: requestedPath, parent: parentOf(requestedPath), home, roots, entries: [], ...(extension ? { extension } : {}) };
+			}
+			return { path: requestedPath, parent: parentOf(requestedPath), home, roots, entries: [], error: "Not a folder", errorKind: "not-a-folder" };
+		}
 		const names = readdirSync(requestedPath);
 		const entries: FolderEntry[] = [];
+		let unlistedFiles = 0;
+		let unlistedHidden = 0;
 		for (const name of names) {
-			if (!showHidden && name.startsWith(".")) continue;
+			if (!showHidden && name.startsWith(".")) {
+				if (name !== ".DS_Store") unlistedHidden++;
+				continue;
+			}
 			const fullPath = join(requestedPath, name);
 			let isDir: boolean;
 			try {
@@ -362,8 +377,19 @@ async function listDirectory(params?: { path?: string | null; includeFiles?: boo
 				// Permission denied, broken symlink, etc. Skip silently.
 				continue;
 			}
-			if (!includeFiles && !isDir) continue;
+			if (!includeFiles && !isDir && !(params?.markExtensions && isZipName(name))) {
+				if (name !== ".DS_Store") unlistedFiles++;
+				continue;
+			}
 			entries.push({ name, path: fullPath, isDir });
+		}
+		let extension: FolderExtension | null = null;
+		if (params?.markExtensions) {
+			extension = await peekExtension(requestedPath);
+			await Promise.all(entries.filter((e) => e.isDir).map(async (entry) => {
+				const found = await peekExtension(entry.path);
+				if (found) entry.extension = found;
+			}));
 		}
 		// Directories first, then files, alphabetical (case-insensitive).
 		entries.sort((a, b) => {
@@ -377,6 +403,9 @@ async function listDirectory(params?: { path?: string | null; includeFiles?: boo
 			home,
 			roots,
 			entries,
+			unlistedFiles,
+			unlistedHidden,
+			...(extension ? { extension } : {}),
 		};
 	} catch (err) {
 		log.error("listDirectory failed", { path: requestedPath, error: String(err) });
@@ -1078,6 +1107,18 @@ async function openSystemSettings(params: { pane: "fullDiskAccess" }): Promise<{
 	return { ok: true };
 }
 
+/** macOS opens this file, never read here, only for a process that has Full Disk Access; asking shows no prompt. */
+const FULL_DISK_ACCESS_PROBE = "/Library/Application Support/com.apple.TCC/TCC.db";
+
+async function hasFullDiskAccess(): Promise<{ granted: boolean }> {
+	try {
+		closeSync(openSync(FULL_DISK_ACCESS_PROBE, "r"));
+		return { granted: true };
+	} catch {
+		return { granted: false };
+	}
+}
+
 async function getStuckPreparationThresholdMs(): Promise<{ ms: number }> {
 	const raw = process.env.DEV3_STUCK_PREP_THRESHOLD_SEC;
 	if (raw) {
@@ -1087,7 +1128,7 @@ async function getStuckPreparationThresholdMs(): Promise<{ ms: number }> {
 		}
 		log.warn("getStuckPreparationThresholdMs: invalid DEV3_STUCK_PREP_THRESHOLD_SEC, using default", { raw });
 	}
-	return { ms: STUCK_PREPARATION_FETCH_THRESHOLD_MS };
+	return { ms: STUCK_PREPARATION_THRESHOLD_MS };
 }
 
 /**
@@ -1332,6 +1373,7 @@ export const appHandlers = {
 	openInApp,
 	openSystemSettings,
 	getStuckPreparationThresholdMs,
+	hasFullDiskAccess,
 	getAvailableApps,
 	getTipState,
 	updateTipState,

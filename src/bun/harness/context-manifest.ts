@@ -37,7 +37,7 @@ export interface ContextManifestInput {
 	contextFiles: readonly { path: string; content: string }[];
 	/** Every skill of the chat; `listed` is false for one the prompt does not name. */
 	skills: readonly ContextSkillInput[];
-	tools: readonly { name: string; description?: string; parameters?: unknown; promptGuidelines?: unknown; exposure?: string }[];
+	tools: readonly { name: string; description?: string; parameters?: unknown; promptGuidelines?: unknown; exposure?: string; extension?: { id: string; name: string }; off?: true }[];
 	activeTools: readonly string[];
 	mcpServers: readonly string[];
 	/** Servers that had offered no tool when the run started: failed, with why, or still connecting. */
@@ -45,7 +45,7 @@ export interface ContextManifestInput {
 	/** The turn's MCP secrets, redacted from tool descriptions before they are clipped and stored. */
 	mcpSecrets?: readonly string[];
 	subagentRoles: readonly string[];
-	extensions: readonly { name: string; path?: string }[];
+	extensions: readonly { id: string; name: string; path?: string }[];
 	/** Text dev3 sends as a conversation message beside the prompt. */
 	messages: readonly HarnessSystemPart[];
 	/** A file's size in bytes, for what loads on use; undefined when it cannot be read. */
@@ -126,9 +126,9 @@ export function contextManifest(input: ContextManifestInput): HarnessContextMani
 	// Longest first: a server's name can start with another's (`team`, `team__docs`).
 	const byPrefix = [...servers].sort((a, b) => b.prefix.length - a.prefix.length);
 	for (const tool of input.tools) {
-		if (tool.exposure === "hidden") continue;
+		if (tool.exposure === "hidden" && !tool.off) continue;
 		// A deferred tool the agent has loaded is in every request from then on: it counts in full.
-		const onDemand = ON_DEMAND_EXPOSURES.has(tool.exposure ?? "") && !active.has(tool.name);
+		const onDemand = tool.off || (ON_DEMAND_EXPOSURES.has(tool.exposure ?? "") && !active.has(tool.name));
 		if (!onDemand && !active.has(tool.name)) continue;
 		const size = tool.name.length + (tool.description?.length ?? 0) + json(tool.parameters) + json(tool.promptGuidelines);
 		const server = byPrefix.find((candidate) => tool.name.startsWith(candidate.prefix));
@@ -139,6 +139,8 @@ export function contextManifest(input: ContextManifestInput): HarnessContextMani
 			chars: onDemand ? 0 : size,
 			...(onDemand ? { onDemand: true as const, onDemandChars: size } : {}),
 			...(server ? { group: server.name } : {}),
+			...(tool.extension ? { extension: tool.extension } : {}),
+			...(tool.off ? { off: true as const } : {}),
 		});
 	}
 	// A server that offered nothing is still listed, so its silence shows, with why when it failed or is still connecting.
@@ -149,6 +151,6 @@ export function contextManifest(input: ContextManifestInput): HarnessContextMani
 		const detail = clip(problem?.error);
 		items.push({ section: "mcp", name: server.name, group: server.name, chars: 0, ...(problem ? { mcpState: problem.state } : {}), ...(detail ? { detail } : {}) });
 	}
-	for (const extension of input.extensions) items.push({ section: "extensions", name: extension.name, ...(extension.path ? { path: extension.path } : {}), chars: 0 });
+	for (const extension of input.extensions) items.push({ section: "extensions", name: extension.name, extension: { id: extension.id, name: extension.name }, ...(extension.path ? { path: extension.path } : {}), chars: 0 });
 	return { runId: input.runId, at: input.at, ...(input.model ? { model: input.model } : {}), ...(input.foreignCode ? { foreignCode: true as const } : {}), items: items.slice(0, HARNESS_CONTEXT_MAX_ITEMS) };
 }

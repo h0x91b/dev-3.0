@@ -65,8 +65,6 @@ interface TaskTerminalProps {
 	background?: boolean;
 	/** A chat took over: report the session's end through `onEnded` instead of offering to close the task. */
 	secondary?: boolean;
-	/** The user asked for this terminal back: a missing session shows the resume offer instead of `onEnded`. */
-	reopened?: boolean;
 	onEnded?: () => void;
 	/** The workspace's tab row lists this terminal's windows: draw no window bar here. */
 	workspaceTabs?: boolean;
@@ -110,7 +108,7 @@ function LaunchFailureBlock({ failure, showTitle = true }: { failure: NonNullabl
 	);
 }
 
-function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, reopened = false, onEnded, workspaceTabs = false, toolbarSlot, activeWindowId }: TaskTerminalProps) {
+function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, onEnded, workspaceTabs = false, toolbarSlot, activeWindowId }: TaskTerminalProps) {
 	const t = useT();
 	const touchInput = !isElectrobun && isTouchPrimary();
 	// Which pane is scrolled into history, by pane id (the single tmux view uses
@@ -570,20 +568,19 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	}, [taskId, task?.worktreePath, sessionGone]);
 
 	// The host found no session to attach and, a chat being primary, restored nothing. Until this view knows the
-	// chat took over (its agents load later), or once the user reopened it, it shows the resume offer: never a launch.
+	// chat took over (its agents load later) it shows the resume offer: never a launch.
 	const [sessionAbsent, setSessionAbsent] = useState(false);
 	function showEndedSession() {
 		setSessionAbsent(true);
 		setRecoverable(task?.sessionState ?? { panes: [] });
 		setHibernated(false);
 	}
-	const yieldsToChat = secondary && !reopened;
 	useEffect(() => {
-		if (sessionAbsent && yieldsToChat) endedRef.current?.();
-	}, [sessionAbsent, yieldsToChat]);
+		if (sessionAbsent && secondary) endedRef.current?.();
+	}, [sessionAbsent, secondary]);
 
 	// A replaced terminal that ends hands the view back to the chat: no native "host gone" screen either.
-	const nativeEnded = yieldsToChat && isNative && absentReads >= NATIVE_ABSENT_READS;
+	const nativeEnded = secondary && isNative && absentReads >= NATIVE_ABSENT_READS;
 	useEffect(() => {
 		if (nativeEnded) endedRef.current?.();
 	}, [nativeEnded]);
@@ -960,7 +957,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	}
 
 	// Handed back to the chat: no resume card flashes before the tab goes away.
-	if (sessionAbsent && yieldsToChat) return null;
+	if (sessionAbsent && secondary) return null;
 
 	if (recoverable) {
 		// A hibernated task with no stored panes has no conversation to resume —

@@ -1,5 +1,6 @@
 import type { Task } from "../../shared/types";
 import { getTaskTitle } from "../../shared/types";
+import { withFormerAgentNames } from "../../shared/own-agent-name";
 import { earlierPullRequests } from "../../shared/task-pull-requests";
 import { normalizeChildrenValue } from "./taskLineage";
 
@@ -99,7 +100,7 @@ const FACET_DEFS: Record<FacetKey, FacetDef> = {
 	agent: {
 		key: "agent",
 		kind: "free",
-		match: (ctx, v) => ctx.agentName != null && ctx.agentName.toLowerCase().includes(v),
+		match: (ctx, v) => ctx.agentName != null && withFormerAgentNames(ctx.agentName).toLowerCase().includes(v),
 	},
 	status: {
 		key: "status",

@@ -1,10 +1,12 @@
 /**
  * The worker's side of the agents' commands. Every `bash` call runs on the host, so that one that takes long can go on in
- * the background as the same process; with `background: true` it starts there. `background_command` reads or stops one.
+ * the background as the same process; with `background: true` it does so after seconds. `background_command` reads or stops one.
  * The command is resolved, and its output shaped, by pi's own `bash`, once the approval gate let the call through.
- * decisions/2026/12/24/background-bash-commands.md, decisions/2026/12/26/long-commands-move-to-the-background.md
+ * decisions/2026/12/24/background-bash-commands.md, decisions/2026/12/26/long-commands-move-to-the-background.md,
+ * decisions/2026/12/29/short-background-commands-cost-no-call.md
  */
 import { randomUUID } from "node:crypto";
+import { commandTitle } from "../../shared/background-command";
 import { BACKGROUND_COMMAND_TOOL } from "../../shared/harness-conversation";
 import { BACKGROUND_EXTENSION } from "./approvals";
 import type { CommandEndCause, CommandFeed, CommandShell } from "./command-process";
@@ -13,9 +15,8 @@ import type { ExtensionFactory, PiModule } from "./turn";
 export { BACKGROUND_EXTENSION };
 
 export type HarnessCommandCall =
-	| { action: "start"; toolCallId: string; command: string; cwd: string; env: Record<string, string>; shell: CommandShell; timeoutMs?: number; service?: true }
-	/** The call waits for its end, or until the host moves it to the background. */
-	| { action: "run"; id: string; toolCallId: string; command: string; cwd: string; env: Record<string, string>; shell: CommandShell; feed: CommandFeed; timeoutMs?: number }
+	/** The call waits for its end, or until the host moves it to the background: soon, when the agent asked for that. */
+	| { action: "run"; id: string; toolCallId: string; command: string; title?: string; cwd: string; env: Record<string, string>; shell: CommandShell; feed: CommandFeed; timeoutMs?: number; background?: true; service?: true }
 	| { action: "abort"; id: string }
 	/** The host's own: the turn is over, and what it waited for goes with it. */
 	| { action: "end" }
@@ -31,10 +32,13 @@ export type HarnessCommandHost = (call: HarnessCommandCall) => Promise<HarnessCo
 type BashTool = ReturnType<PiModule["createBashTool"]>;
 type BashOptions = NonNullable<Parameters<PiModule["createBashTool"]>[1]>;
 type BashOperations = NonNullable<BashOptions["operations"]>;
-interface BashParams { command: string; timeout?: number; background?: boolean; service?: boolean }
+interface BashParams { command: string; timeout?: number; background?: boolean; service?: boolean; title?: string }
 
-const DESCRIPTION = " With background: true it returns a handle at once and goes on beside your work, also after your turn; its end comes later in a [dev3] message.";
+const DESCRIPTION = " With background: true it goes on beside your work, also after your turn: you get its result if it ends within 10 s, else a handle, and its end later in a [dev3] message.";
 const MOVES = " A call that takes over 2 minutes moves to the background by itself.";
+
+/** Asked for, never insisted on: a refused call costs more than a name made from the command (`commandGist`). */
+const TITLE = "Required with background: what it does or waits for, for the user, in 5 to 8 plain words of their language. No shell, no secrets";
 
 const GUIDELINES = [
 	"Run a server, a watcher or anything long with bash background: true, never with nohup or &. Its end wakes you: never sleep or poll for it. Nothing left to do until then: say what runs and end your turn; your task stays in progress. Add service: true for what never ends by itself. Give a job that may run over 2 hours, or 30 minutes without output, a generous timeout of its own.",
@@ -99,7 +103,7 @@ class FeedReader {
 const LATE_OUTPUT_MS = 5_000;
 
 /** Runs a call's command on the host. `moved` gets what the agent is told of one that goes on in the background. */
-function hostOperations(pi: PiModule, host: HarnessCommandHost, toolCallId: string, moved: (text: string) => void): BashOperations {
+function hostOperations(pi: PiModule, host: HarnessCommandHost, call: { toolCallId: string; title?: string; background?: true; service?: true }, moved: (text: string) => void): BashOperations {
 	return {
 		exec: async (command, cwd, { onData, signal, timeout, env }) => {
 			if (signal?.aborted) throw new Error("aborted");
@@ -110,7 +114,7 @@ function hostOperations(pi: PiModule, host: HarnessCommandHost, toolCallId: stri
 			try {
 				const total = Promise.withResolvers<number>();
 				const output = reader.read(onData, total.promise);
-				const reply = await host({ action: "run", id, toolCallId, command, cwd, env: plainEnv(env ?? process.env), shell: shellOf(pi), feed: reader.feed, ...(timeout ? { timeoutMs: timeout * 1000 } : {}) });
+				const reply = await host({ action: "run", id, ...call, command, cwd, env: plainEnv(env ?? process.env), shell: shellOf(pi), feed: reader.feed, ...(timeout ? { timeoutMs: timeout * 1000 } : {}) });
 				total.resolve(reply.ok && reply.end ? reply.end.bytes : 0);
 				await output;
 				if (!reply.ok) throw new Error(signal?.aborted ? "aborted" : reply.error);
@@ -140,25 +144,13 @@ export function hostBash(pi: PiModule, cwd: string, options: BashOptions, host: 
 	const bash = pi.createBashTool(cwd, options);
 	const parameters = bash.parameters as unknown as { properties: Record<string, unknown> };
 	const execute: BashTool["execute"] = async (toolCallId, params, signal, onUpdate, ...rest) => {
-		const { background, service, ...normal } = params as BashParams;
-		const { command, timeout } = normal;
-		checkTimeout(timeout);
-		if ((!background && !service) || !offered) {
-			let moved: string | undefined;
-			const result = await pi.createBashTool(cwd, { ...options, operations: hostOperations(pi, host, toolCallId, (text) => (moved = text)) }).execute(toolCallId, normal, signal, onUpdate, ...rest);
-			return moved === undefined ? result : { content: [{ type: "text", text: moved }], details: { background: true } as never };
-		}
-		let resolved: { command: string; cwd: string; env: NodeJS.ProcessEnv } | undefined;
-		// pi's own tool prepares the command, its folder and its environment, and hands them here instead of running them.
-		const prepare = pi.createBashTool(cwd, { ...options, operations: { exec: async (prepared, folder, { env }) => {
-			resolved = { command: prepared, cwd: folder, env: env ?? process.env };
-			return { exitCode: 0 };
-		} } });
-		await prepare.execute(toolCallId, { command }, signal, undefined, ...rest);
-		if (!resolved || signal?.aborted) throw new Error("Command aborted");
-		const reply = await host({ action: "start", toolCallId, command: resolved.command, cwd: resolved.cwd, env: plainEnv(resolved.env), shell: shellOf(pi), ...(timeout ? { timeoutMs: timeout * 1000 } : {}), ...(service ? { service } : {}) });
-		if (!reply.ok) throw new Error(reply.error);
-		return { content: [{ type: "text", text: reply.text }], details: { background: true } as never };
+		const { background, service, title: said, ...normal } = params as BashParams;
+		checkTimeout(normal.timeout);
+		const asked = offered && (background || service) ? { background: true as const, ...(service ? { service: true as const } : {}) } : {};
+		const title = commandTitle(said);
+		let moved: string | undefined;
+		const result = await pi.createBashTool(cwd, { ...options, operations: hostOperations(pi, host, { toolCallId, ...(title ? { title } : {}), ...asked }, (text) => (moved = text)) }).execute(toolCallId, normal, signal, onUpdate, ...rest);
+		return moved === undefined ? result : { content: [{ type: "text", text: moved }], details: { background: true } as never };
 	};
 	const promptGuidelines = [...((bash as { promptGuidelines?: string[] }).promptGuidelines ?? []), ...(offered ? GUIDELINES : [])];
 	if (!offered) return { ...bash, description: `${bash.description}${MOVES}`, promptGuidelines, execute } as BashTool;
@@ -166,7 +158,7 @@ export function hostBash(pi: PiModule, cwd: string, options: BashOptions, host: 
 		...bash,
 		description: `${bash.description}${DESCRIPTION}${MOVES}`,
 		promptGuidelines,
-		parameters: { ...parameters, properties: { ...parameters.properties, background: { type: "boolean", description: "true: run it in the background" }, service: { type: "boolean", description: "true, with background: it never ends by itself" } } } as never,
+		parameters: { ...parameters, properties: { ...parameters.properties, background: { type: "boolean", description: "true: run it in the background" }, service: { type: "boolean", description: "true, with background: it never ends by itself" }, title: { type: "string", description: TITLE } } } as never,
 		execute,
 	} as BashTool;
 }

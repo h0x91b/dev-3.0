@@ -3,7 +3,7 @@
  *
  * Thin on purpose, like decide-canary-publish.ts: every rule lives in
  * `src/shared/canary-release.ts` where it is unit tested, and this file only does the I/O —
- * read the artifacts, move the tag, create-or-edit the release, upload the files.
+ * read the artifacts, upload them, move the tag, edit the text, put the files in place.
  *
  * PRERELEASE AND NOT-LATEST ARE ASSERTED ON BOTH PATHS, create and edit. GitHub keeps
  * `/releases/latest` off prereleases, and that URL is load-bearing in two places outside CI:
@@ -15,7 +15,7 @@
  * whatever the release carries beyond them is from an older build and is removed.
  */
 
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { linkSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	CANARY_RELEASE_TAG,
@@ -75,7 +75,7 @@ if (!manifest) {
 const { version } = JSON.parse(readFileSync(join(artifactDir, manifest), "utf8")) as { version: string };
 
 // ── Does the rolling release exist yet? ─────────────────────────────────────
-const existing = await gh(["release", "view", CANARY_RELEASE_TAG, "--repo", repo, "--json", "assets", "--jq", ".assets[].name"], "reading the Canary release");
+const existing = await gh(["release", "view", CANARY_RELEASE_TAG, "--repo", repo, "--json", "tagName"], "reading the Canary release");
 if (!existing.ok && !/release not found/i.test(existing.stderr)) {
 	console.error(`::error::reading the Canary release failed: ${existing.stderr}`);
 	process.exit(1);
@@ -95,6 +95,31 @@ const notesPath = join(artifactDir, "canary-release-notes.md");
 writeFileSync(notesPath, renderCanaryReleaseBody({ assets, version, repoUrl, generatedAt: builtAt }));
 console.log("=== Release body ===");
 console.log(readFileSync(notesPath, "utf8"));
+
+// ── Attach the files beside the current ones ────────────────────────────────
+// `gh release upload --clobber` deletes the old file and only then uploads the new one: on 2026-12-29 the
+// Windows zip answered 404 for 125 seconds. So a file arrives under another name and takes over at the end.
+const INCOMING = "incoming-";
+if (!releaseExists) {
+	await ghOrDie(
+		[
+			"release", "create", CANARY_RELEASE_TAG, "--repo", repo,
+			"--target", sha,
+			"--title", `Canary ${version}`,
+			"--notes-file", notesPath,
+			"--prerelease",
+			"--latest=false",
+		],
+		`creating the ${CANARY_RELEASE_TAG} release`,
+		{ repeatHung: false },
+	);
+}
+const incomingDir = mkdtempSync(join(artifactDir, "incoming-"));
+for (const asset of uploads) {
+	const path = join(incomingDir, `${INCOMING}${asset}`);
+	linkSync(join(artifactDir, asset), path);
+	await ghOrDie(["release", "upload", CANARY_RELEASE_TAG, path, "--repo", repo, "--clobber"], `uploading ${asset}`, { bytes: statSync(path).size });
+}
 
 // ── Point the tag at this commit ────────────────────────────────────────────
 // `gh release create --target` only creates a tag that does not exist yet; an existing tag
@@ -116,45 +141,48 @@ if (tag.ok && tag.stdout === sha) {
 	else console.log(`::warning title=Canary tag::the ${CANARY_RELEASE_TAG} tag stays at ${tag.stdout.slice(0, 9)}, only the files are refreshed: ${moved.stderr}`);
 }
 
-// ── Create or refresh the release ───────────────────────────────────────────
-if (releaseExists) {
-	await ghOrDie(
-		[
-			"release", "edit", CANARY_RELEASE_TAG, "--repo", repo,
-			"--title", `Canary ${version}`,
-			"--notes-file", notesPath,
-			// Re-asserted every run: if anything ever flips these by hand, the next publish puts
-			// them back rather than leaving an unsigned build wearing the Latest badge.
-			"--prerelease",
-			"--latest=false",
-		],
-		`updating the ${CANARY_RELEASE_TAG} release`,
-	);
-} else {
-	await ghOrDie(
-		[
-			"release", "create", CANARY_RELEASE_TAG, "--repo", repo,
-			"--target", sha,
-			"--title", `Canary ${version}`,
-			"--notes-file", notesPath,
-			"--prerelease",
-			"--latest=false",
-		],
-		`creating the ${CANARY_RELEASE_TAG} release`,
-		{ repeatHung: false },
-	);
+// ── Switch the page to this build ───────────────────────────────────────────
+await ghOrDie(
+	[
+		"release", "edit", CANARY_RELEASE_TAG, "--repo", repo,
+		"--title", `Canary ${version}`,
+		"--notes-file", notesPath,
+		// Re-asserted every run: if anything ever flips these by hand, the next publish puts
+		// them back rather than leaving an unsigned build wearing the Latest badge.
+		"--prerelease",
+		"--latest=false",
+	],
+	`updating the ${CANARY_RELEASE_TAG} release`,
+);
+
+const listed = await ghOrDie(["release", "view", CANARY_RELEASE_TAG, "--repo", repo, "--json", "assets", "--jq", '.assets[] | .name + " " + .apiUrl'], "listing the Canary files");
+const assetUrls = new Map(listed.split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string]));
+
+async function deleteAsset(name: string): Promise<void> {
+	const url = assetUrls.get(name);
+	if (!url) return;
+	const deleted = await gh(["api", "-X", "DELETE", url], `removing ${name}`);
+	// 404: an earlier attempt whose answer was lost already removed it.
+	if (deleted.ok || /HTTP 404/.test(deleted.stderr)) return;
+	console.error(`::error::removing ${name} failed: ${deleted.stderr}`);
+	process.exit(1);
 }
 
-// ── Attach the files ────────────────────────────────────────────────────────
-// `--clobber` because the names are stable by design: one link in the app's own refusal
-// message, one link in a bug report, and they keep resolving to the current canary.
+// The names are stable by design: one link in the app's own refusal message, one link in a bug report,
+// and they keep resolving to the current canary. Each is gone only between these two calls.
 for (const asset of uploads) {
-	const path = join(artifactDir, asset);
-	await ghOrDie(["release", "upload", CANARY_RELEASE_TAG, path, "--repo", repo, "--clobber"], `uploading ${asset}`, { bytes: statSync(path).size });
+	const incoming = assetUrls.get(`${INCOMING}${asset}`);
+	if (!incoming) {
+		console.error(`::error::${asset} was uploaded, but the release does not list it`);
+		process.exit(1);
+	}
+	await deleteAsset(asset);
+	await ghOrDie(["api", "-X", "PATCH", incoming, "-f", `name=${asset}`], `putting ${asset} in place`);
 }
 
-for (const stale of existing.ok ? existing.stdout.split("\n").filter((name) => name && !uploads.includes(name)) : []) {
-	await ghOrDie(["release", "delete-asset", CANARY_RELEASE_TAG, stale, "--repo", repo, "--yes"], `removing ${stale}`);
+for (const stale of assetUrls.keys()) {
+	if (uploads.includes(stale) || uploads.includes(stale.replace(INCOMING, ""))) continue;
+	await deleteAsset(stale);
 	console.log(`Removed ${stale}: this build does not carry it`);
 }
 

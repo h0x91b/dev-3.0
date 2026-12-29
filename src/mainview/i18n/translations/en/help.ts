@@ -1,3 +1,5 @@
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 /**
  * Inline-help topics (bible §5.4): titles/bodies for HelpCard, rendered from
  * the `HELP_TOPICS` registry in `src/mainview/help.ts`. Bullet lists are one
@@ -154,7 +156,7 @@ const help = {
 	"help.settings.devtools.body": "Terminal keymap presets and the dev3 CLI installation status.",
 	"help.settings.rateLimits.title": "Rate-limit tracking",
 	"help.settings.rateLimits.body":
-		"Show live Claude/Codex rate-limit usage in the header, and a Claude subscription's limits in dev3 Agent chats, so you see a limit coming before it stalls your agents. The percent turns yellow near the cap; toggle it off if you don't want the indicator.",
+		`Show live Claude/Codex rate-limit usage in the header, and a Claude subscription's limits in chats with ${OWN_AGENT_FULL_NAME.en}, so you see a limit coming before it stalls your agents. The percent turns yellow near the cap; toggle it off if you don't want the indicator.`,
 	"help.settings.pxpipe.title": "Token-saving proxy",
 	"help.settings.pxpipe.body":
 		"An experimental local proxy (pxpipe) that renders bulky context as images to cut input tokens — often ~2× cheaper, a little slower. Off by default; enabling it unlocks the \"Fable 5 (cost trick)\" preset.",
@@ -199,10 +201,10 @@ const help = {
 		"Claude Code and Codex conversations that ran in this project's folder outside dev3 become ordinary tasks: a title, a retelling of the conversation as the description, and the `imported` label. Claude names its own conversations; a Codex one is named after the first request. Work from the last week keeps a worktree; older work lands in Completed.",
 	"help.modal.spawnAgent.title": "Spawn an agent",
 	"help.modal.spawnAgent.body":
-		"All agents share this worktree. Terminal agents open in a pane. Choose dev3 Agent for a separate chat tab.",
-	"help.modal.migrateToDev3.title": "Migrate to dev3 Agent",
+		`All agents share this worktree. Terminal agents open in a pane. Choose ${OWN_AGENT_FULL_NAME.en}, for a separate chat tab.`,
+	"help.modal.migrateToDev3.title": `Migrate to ${OWN_AGENT_NAME}`,
 	"help.modal.migrateToDev3.body":
-		"A coordinator keeps its card, worktree and terminal. dev3 Agent summarizes this conversation into a chat tab, which becomes primary once the summary is ready and continues once. Stop the terminal agent yourself when you no longer need it.",
+		`A coordinator keeps its card, worktree and terminal. ${OWN_AGENT_FULL_NAME.en}, summarizes this conversation into a chat tab, which becomes primary once the summary is ready and continues once. Stop the terminal agent yourself when you no longer need it.`,
 	"help.modal.taskDetail.title": "Task details",
 	"help.modal.taskDetail.body":
 		"Edit everything about the task: title, description (the agent's prompt), labels, priority, and status. The terminal backend row overrides tmux/native for this task's next launch, and is locked while its terminal is live.",
@@ -225,7 +227,7 @@ const help = {
 		"An interactive HTML report an agent built with `dev3 show-artifact`, sandboxed and opened as a popup over the task — the same way images open. Go fullscreen, step through past artifacts, or download it as HTML (or a ZIP when it bundles images). Escape closes it.",
 	"help.workspace.topics.title": "Topics",
 	"help.workspace.topics.body":
-		"Your questions to the coordinator and its questions to you, one card per subject. For you holds what waits on you, In progress what the coordinator still owes you, Archive what is over. A picked option answers a question; plain words only discuss it. A click on a card's title opens the task it is about.",
+		"What is still open between you and the coordinator, one card per matter. For you holds what waits on you, In progress what the coordinator still owes you, Archive what is over. A picked option answers a question; plain words only discuss it. A click on the task in a card's header opens it.",
 
 	// ── Terminal ──
 	"help.terminal.quickShell.title": "Project shell",
@@ -261,7 +263,7 @@ const help = {
 	"help.traffic.log.title": "Explore live agent traffic",
 	"help.traffic.log.body": "Pick a presentation on the left: Experiment 2 draws task cards wired to whoever they messaged, Experiment 1 flies you around a 3D orbit. Select a task or message to inspect its delivery status; double-click a task to open it. The timeline filters messages; task columns remain current.",
 	"help.header.memory.title": "The memory pill shows what is LEFT",
-	"help.header.memory.body": "The number is free memory, not used — hover it to see who actually took the rest. The app itself, the dev3 Agent engine and each task have their own line, next to whatever else is running.",
+	"help.header.memory.body": `The number is free memory, not used — hover it to see who actually took the rest. The app itself, the engine of ${OWN_AGENT_FULL_NAME.en}, and each task have their own line, next to whatever else is running.`,
 	"help.header.systemLoad.title": "The CPU and disk pills mean it is getting tight",
 	"help.header.systemLoad.body": "They appear only while CPU load or free disk space crosses your levels (Settings → System), then disappear. Hover one to see who is using it.",
 	"help.header.connectionQuality.title": "How slow this connection is",

@@ -23,10 +23,12 @@ const mocks = vi.hoisted(() => ({
 	startOpenCodePrompt: vi.fn(async () => {}),
 	stopOpenCodeServer: vi.fn(async () => {}),
 	createSession: vi.fn(),
+	createNativeTaskSession: vi.fn(async () => {}),
 	tmuxSessionExists: vi.fn(async () => false),
 	hasSession: vi.fn(() => false),
 	destroySessionAwaited: vi.fn(async () => {}),
 	listPaneIds: vi.fn(async () => ["%5"]),
+	dispatchLifecycleEvent: vi.fn(async () => {}),
 }))
 
 vi.mock("../../task-workspace-guard", async (importOriginal) => ({
@@ -39,6 +41,10 @@ vi.mock("../../data", () => ({
 	getProject: mocks.getProject,
 	getTask: mocks.getTask,
 	updateTask: mocks.updateTask,
+	updateTaskWith: async (project: unknown, id: string, change: (current: any) => { updates: any; result: unknown }) => {
+		const { updates, result } = change(await mocks.getTask());
+		return { task: await mocks.updateTask(project, id, updates), result };
+	},
 }));
 
 vi.mock("../../task-aux-panes", () => ({
@@ -50,6 +56,7 @@ vi.mock("../../task-aux-panes", () => ({
 	hasStablePaneIdentity: (handle: { backend: string; paneId: string }) => handle.backend === "tmux" ? /^%\d+$/.test(handle.paneId.trim()) : !!handle.paneId.trim(),
 	nativeAuxPaneShellPid: vi.fn(),
 	openAuxPane: vi.fn(),
+	nameCreatedWindow: vi.fn(async () => {}),
 	openTaskPaneInNamedWindow: mocks.openTaskPaneInNamedWindow,
 	openTaskPaneWindow: mocks.openTaskPaneWindow,
 	AuxPaneUnavailableError: class AuxPaneUnavailableError extends Error {},
@@ -79,6 +86,8 @@ vi.mock("../../native-agent-attribution", () => ({
 	writeNativeAgentAttribution: mocks.writeNativeAgentAttribution,
 	listNativeTaskAgents: vi.fn(async () => []),
 }));
+vi.mock("../../harness-visibility", () => ({ isOwnHarnessEnabled: () => true }));
+vi.mock("../../lifecycle/service", () => ({ dispatchLifecycleEvent: mocks.dispatchLifecycleEvent }));
 vi.mock("../../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => ({})) }));
 vi.mock("../../artifact-template", () => ({ ensureArtifactTemplateEnv: vi.fn(() => ({})) }));
 vi.mock("../../agent-hooks", () => ({ setupAgentHooks: vi.fn(async () => null) }));
@@ -89,7 +98,7 @@ vi.mock("../../spawn", () => ({ spawn: vi.fn(), spawnSync: vi.fn() }));
 vi.mock("../../port-pool", () => ({ getPortAssignments: vi.fn(() => []), buildPortEnv: vi.fn(() => ({})) }));
 vi.mock("../../pty-server", () => ({
 	getSessionSocket: mocks.getSessionSocket, getSessionTmuxName: () => "dev3-abcdef12", installPaneHooks: mocks.installPaneHooks, refreshStalePaneHooks: mocks.refreshStalePaneHooks,
-	createSession: mocks.createSession, tmuxSessionExists: mocks.tmuxSessionExists, hasSession: mocks.hasSession, destroySessionAwaited: mocks.destroySessionAwaited, listPaneIds: mocks.listPaneIds,
+	createSession: mocks.createSession, createNativeTaskSession: mocks.createNativeTaskSession, isNativeSessionSettling: () => false, tmuxSessionExists: mocks.tmuxSessionExists, hasSession: mocks.hasSession, destroySessionAwaited: mocks.destroySessionAwaited, listPaneIds: mocks.listPaneIds,
 }));
 vi.mock("../../native-task-panes", () => ({
 	nativeTaskPanesAlive: vi.fn(async () => false),
@@ -99,7 +108,7 @@ vi.mock("../../native-task-panes", () => ({
 }));
 
 vi.mock("../settings-config", () => ({ resolveOperationalProjectConfig: vi.fn() }));
-vi.mock("../../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux"), openTerminalBackend: () => "tmux" }));
+vi.mock("../../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux"), openTerminalBackend: (task: { terminalBackend?: string }) => task.terminalBackend ?? "tmux" }));
 vi.mock("../../process-reaper", () => ({ getPidCwd: vi.fn(), terminatePidsVerified: vi.fn(async () => []) }));
 vi.mock("../../resource-monitor", () => ({ getResourceUsage: vi.fn(() => undefined) }));
 vi.mock("../../port-scanner", () => ({
@@ -199,7 +208,7 @@ describe("a terminal agent joining a dev3 task", () => {
 
 	it("refuses a takeover, the native backend and a parked task before opening anything", async () => {
 		for (const extra of [{ handoff: true }, { asMain: true }, { closeSource: true, handoff: true }, { window: "Agents" }]) {
-			await expect(tmuxPtyHandlers.spawnAgentInTask({ ...JOIN, ...extra })).rejects.toThrow("dev3 Agent stays this task's primary agent");
+			await expect(tmuxPtyHandlers.spawnAgentInTask({ ...JOIN, ...extra })).rejects.toThrow("stays this task's primary agent");
 		}
 		stored = { ...DEV3_TASK, hibernated: true };
 		await expect(tmuxPtyHandlers.spawnAgentInTask(JOIN)).rejects.toThrow("wake it before adding an agent");
@@ -209,5 +218,37 @@ describe("a terminal agent joining a dev3 task", () => {
 		expect(mocks.createSession).not.toHaveBeenCalled();
 		expect(mocks.splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(mocks.updateTask).not.toHaveBeenCalled();
+	});
+});
+
+describe("a terminal agent joining a task whose chat took over from an ended terminal", () => {
+	// The new terminal hands the old pane id out again: it must name the new agent only.
+	const old = { main: true, paneId: "%5", agentCmd: "claude", agentId: "builtin-claude", configId: null, sessionId: "old-conversation" };
+	const parked = { ...old, paneId: null, parked: true };
+	const led = { ...DEV3_TASK, agentId: "builtin-claude", primaryChatId: "one", harnessChats: [{ id: "one" }], sessionState: { panes: [old] } };
+
+	it("opens a new terminal with the old conversation parked before the agent starts", async () => {
+		stored = led;
+		let atStart: unknown;
+		mocks.createSession.mockImplementation(() => {
+			atStart = stored.sessionState.panes;
+			mocks.tmuxSessionExists.mockResolvedValue(true);
+		});
+		await tmuxPtyHandlers.spawnAgentInTask(JOIN);
+		expect(atStart).toEqual([parked]);
+		expect(mocks.splitExtraAgentPane).not.toHaveBeenCalled();
+		expect(stored.sessionState.panes).toEqual([parked, joined("%5")]);
+		expect(stored.primaryChatId).toBe("one");
+		expect(mocks.dispatchLifecycleEvent).toHaveBeenCalledWith(PROJECT.id, TASK_ID, { type: "terminalAttached" }, expect.anything());
+	});
+
+	it("puts the agent first on the native backend, where the first record names the first pane", async () => {
+		stored = { ...led, terminalBackend: "native" };
+		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
+		await tmuxPtyHandlers.spawnAgentInTask(JOIN);
+		expect(mocks.createNativeTaskSession).toHaveBeenCalledTimes(1);
+		expect(mocks.createSession).not.toHaveBeenCalled();
+		expect(stored.sessionState.panes).toEqual([expect.objectContaining({ main: true, paneId: null, agentId: "builtin-claude", configId: "claude-default" }), { ...parked, main: false }]);
+		expect(stored.sessionState.panes[0].parked).toBeUndefined();
 	});
 });

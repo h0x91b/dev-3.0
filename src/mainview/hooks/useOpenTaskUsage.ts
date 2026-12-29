@@ -1,5 +1,6 @@
 import { type AgentAccountKind, type AgentAccountsState, agentAccountKind, type PinnedClaudeLogin } from "../../shared/agent-accounts";
 import { DEV3_AGENT_ID, isDev3Variant } from "../../shared/dev3-agent";
+import { harnessSignInName } from "../../shared/harness-accounts";
 import { harnessConversationKey } from "../../shared/harness-chats";
 import { type AgentRateLimitSnapshot, type AgentRateLimitsReport, findAgySnapshotByEmail, findDev3AgentLimits, findRateLimitSnapshot } from "../../shared/rate-limits";
 import type { CodingAgent, Task } from "../../shared/types";
@@ -14,6 +15,10 @@ export interface OpenTaskUsage {
 	team: string | null;
 	name: string | null;
 	snap: AgentRateLimitSnapshot | null;
+	/** What pays is billed per use, so it has no limits to show. */
+	payPerUse: boolean;
+	/** The sign-in of a dev3 Agent chat, by its provider's name; null for a terminal agent. */
+	signIn: string | null;
 }
 
 interface TerminalLogin {
@@ -43,20 +48,20 @@ function terminalLogin(task: Task, agents: CodingAgent[]): TerminalLogin | null 
 
 export function terminalUsage(login: TerminalLogin, report: AgentRateLimitsReport, accounts: AgentAccountsState | null, pin: PinnedClaudeLogin | null): OpenTaskUsage {
 	const { kind, agentName } = login;
-	const unknown = { team: null, name: agentName, snap: null };
+	const unknown = { team: null, name: agentName, snap: null, payPerUse: false, signIn: null };
 	if (login.paidElsewhere || !accounts || (kind !== "claude" && kind !== "codex" && kind !== "agy")) return unknown;
 	const managed = accounts[kind].accounts;
 	let { accountId } = login;
 	// A project's own folder runs what names no login, and the system login too while there is nothing to switch.
 	if (kind === "claude" && pin && (accountId === undefined || (accountId === null && managed.length === 0))) {
-		if (pin.accountId === null) return { team: pin.identity?.organization ?? null, name: pin.identity?.email ?? agentName, snap: findRateLimitSnapshot(report, "claude", null, pin.configDir) };
+		if (pin.accountId === null) return { ...unknown, team: pin.identity?.organization ?? null, name: pin.identity?.email ?? agentName, snap: findRateLimitSnapshot(report, "claude", null, pin.configDir) };
 		accountId = pin.accountId;
 	}
 	if (accountId === undefined && managed.length === 0) accountId = null;
 	const account = accountId === undefined ? null : resolveAccount(kind, accounts, accountId);
 	if (accountId === undefined || (accountId !== null && !account)) return unknown;
 	const snap = account?.isApi ? null : kind === "agy" ? findAgySnapshotByEmail(report, account?.email) : findRateLimitSnapshot(report, kind, accountId);
-	return { team: account?.organization ?? null, name: account?.email ?? account?.name ?? agentName, snap };
+	return { team: account?.organization ?? null, name: account?.email ?? account?.name ?? agentName, snap, payPerUse: !!account?.isApi, signIn: null };
 }
 
 /** The usage of the open task's account: of the chat on screen, else of its terminal agent. Null when no agent's task is open. */
@@ -67,7 +72,13 @@ export function useOpenTaskUsage(task: Task | undefined, report: AgentRateLimits
 	const account = useChatAccount(conversation);
 	if (!task || !report) return null;
 	if (conversation) {
-		return { team: account?.team ?? null, name: account?.name ?? agents.find((agent) => agent.id === DEV3_AGENT_ID)?.name ?? null, snap: account && findDev3AgentLimits(report, account.accountId, account.provider) };
+		return {
+			team: account?.team ?? null,
+			name: account?.name ?? agents.find((agent) => agent.id === DEV3_AGENT_ID)?.name ?? null,
+			snap: account && !account.payPerUse ? findDev3AgentLimits(report, account.accountId, account.provider) : null,
+			payPerUse: account?.payPerUse ?? false,
+			signIn: account && harnessSignInName({ provider: account.provider, type: account.payPerUse ? "api_key" : "oauth" }),
+		};
 	}
 	const login = terminalLogin(task, agents);
 	return login && terminalUsage(login, report, accounts, pin);

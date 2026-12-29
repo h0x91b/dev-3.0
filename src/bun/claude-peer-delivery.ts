@@ -10,6 +10,7 @@
  * See decisions/2026/12/22/peer-messages-through-the-claude-mod.md.
  */
 import { agentKey } from "../shared/agent-adapters/families";
+import { AGENT_MESSAGE_BURST_SEPARATOR } from "../shared/agent-message-envelope";
 import { AGENT_PROMPT_CLAUDE_MOD, AGENT_PROMPT_QUEUED_IN_CLAUDE, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
 import { type ClaudeInboxReceipt, type ClaudeInboxState, claudeInboxDir, dropClaudeInboxReceipt, isClaudeInboxId, readClaudeInboxLink, readClaudeInboxReceipt, writeClaudeInboxReceipt } from "../shared/claude-inbox";
 import { NATIVE_FIRST_PANE_ID } from "../shared/split-tree";
@@ -35,6 +36,9 @@ const log = createLogger("claude-peer-delivery");
 /** A session says hello within two seconds of its start; the rest is a busy machine. Leaves room in the CLI's 30 s. */
 export const CLAUDE_CONNECT_WAIT_MS = 8_000;
 const CONNECT_POLL_MS = 500;
+
+/** The `detail` when a check took the message back without a reason to tell. */
+export const NO_LONGER_WANTED = "the message was no longer wanted";
 
 const NOT_CONNECTED =
 	"this Claude was started with dev3's message channel, but the channel is not connected: it is still starting, turned off, or blocked by a policy. " +
@@ -244,7 +248,7 @@ export async function deliverClaudePeerMessage(
 		onLinedUp?.();
 		switch (await handedOver) {
 			case "missed": return settle({ status: "not-delivered", reason: AGENT_PROMPT_CLAUDE_MOD, detail: NOT_CONNECTED });
-			case "withdrawn": return settle({ status: "not-delivered", reason: AGENT_PROMPT_CLAUDE_MOD, detail: withdrawn || "the message was no longer wanted" });
+			case "withdrawn": return settle({ status: "not-delivered", reason: AGENT_PROMPT_CLAUDE_MOD, detail: withdrawn || NO_LONGER_WANTED });
 			case "silent": return settle({ status: "unconfirmed", reason: AGENT_PROMPT_CLAUDE_MOD, detail: "Claude got the message and did not say what became of it" });
 			case "acked": return settle(entry.first ? verdict(entry.first.state, entry.first.detail) : { status: "unconfirmed", reason: AGENT_PROMPT_CLAUDE_MOD });
 		}
@@ -252,6 +256,56 @@ export async function deliverClaudePeerMessage(
 		// Thrown only while the message is being put up for the session, so it never left dev3.
 		return settle({ status: "not-delivered", reason: "backend-failure", detail: String(err) });
 	}
+}
+
+/** What waited for one turn's end comes from several stores within seconds. */
+export const CLAUDE_NOTICE_GATHER_MS = 5_000;
+
+type NoticeArgs = Parameters<typeof deliverClaudePeerMessage>;
+interface GatheredNotice { message: NoticeArgs[2]; check: NoticeArgs[3]; answer: (delivery: AgentPromptDelivery) => void }
+const gathering = new Map<string, GatheredNotice[]>();
+
+/**
+ * A notice that waited for this session's turn to end. Claude starts a turn on the first message it gets, and would read
+ * the next one in the middle of it, so all that arrive within a few seconds go as one.
+ */
+export function deliverClaudeNotice(task: Task, route: NoticeArgs[1], message: NoticeArgs[2], check?: NoticeArgs[3], onLinedUp?: () => void): Promise<AgentPromptDelivery> {
+	onLinedUp?.();
+	const key = `${task.id}:${route.target.sessionId}`;
+	return new Promise((answer) => {
+		const open = gathering.get(key);
+		if (open) {
+			open.push({ message, check, answer });
+			return;
+		}
+		const batch: GatheredNotice[] = [{ message, check, answer }];
+		gathering.set(key, batch);
+		setTimeout(() => {
+			gathering.delete(key);
+			void deliverGathered(task, route, batch).catch((err) => {
+				for (const each of batch) each.answer({ status: "unconfirmed", reason: AGENT_PROMPT_CLAUDE_MOD, detail: String(err), paneId: route.paneId });
+			});
+		}, CLAUDE_NOTICE_GATHER_MS);
+	});
+}
+
+async function deliverGathered(task: Task, route: NoticeArgs[1], batch: GatheredNotice[]): Promise<void> {
+	if (batch.length === 1) {
+		const [{ message, check, answer }] = batch;
+		answer(await deliverClaudePeerMessage(task, route, message, check));
+		return;
+	}
+	const wanted: GatheredNotice[] = [];
+	for (const each of batch) {
+		const why = await composeReleaseVerify(undefined, each.check)?.() ?? null;
+		if (why === null) wanted.push(each);
+		else each.answer({ status: "not-delivered", reason: AGENT_PROMPT_CLAUDE_MOD, detail: why || NO_LONGER_WANTED, paneId: route.paneId });
+	}
+	const [first] = wanted;
+	if (!first) return;
+	const text = wanted.map(({ message }) => message.text).join(AGENT_MESSAGE_BURST_SEPARATOR);
+	const delivery = await deliverClaudePeerMessage(task, route, { id: first.message.id, text }, { onRefused: (why) => { for (const { check } of wanted) check?.onRefused?.(why); } });
+	for (const { answer } of wanted) answer(delivery);
 }
 
 recordClaudeInboxAcks("peer", async (stored, state, detail) => {
@@ -360,4 +414,5 @@ export function resetClaudePeerDeliveryForTests(): void {
 	pending.clear();
 	missing.clear();
 	lines.clear();
+	gathering.clear();
 }

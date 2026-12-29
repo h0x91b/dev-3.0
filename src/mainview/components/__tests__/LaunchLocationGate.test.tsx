@@ -6,6 +6,7 @@ import { api } from "../../rpc";
 import type { LaunchLocationIssue } from "../../../shared/types";
 import type { RestartWaitState } from "../../../shared/restart-wait";
 import { resetRestartWaitForTests } from "../../hooks/useRestartWait";
+import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -62,10 +63,10 @@ describe("LaunchLocationGate", () => {
 		renderGate();
 		await user.click(screen.getByRole("button", { name: "Move to Applications" }));
 		pushWait({ phase: "waiting", working: 2, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
-		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once 2 dev3 Agent chats finish");
+		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent(`once 2 ${OWN_AGENT_NAME} chats finish`);
 		expect(screen.getByRole("button", { name: "Quit" })).toBeEnabled();
 		pushWait({ phase: "waiting", working: 1, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts: 0, source: "move-to-applications", since: 1, failure: null });
-		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent("once 1 dev3 Agent chat finishes");
+		expect(screen.getByTestId("launch-location-waiting")).toHaveTextContent(`once 1 ${OWN_AGENT_NAME} chat finishes`);
 		await user.click(screen.getByTestId("launch-location-cancel-wait"));
 		expect(api.request.cancelPendingRestart).toHaveBeenCalledOnce();
 		expect(screen.queryByTestId("launch-location-waiting")).not.toBeInTheDocument();

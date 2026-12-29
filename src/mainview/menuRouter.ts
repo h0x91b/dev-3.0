@@ -31,6 +31,7 @@ import {
 	toggleTaskWatch,
 	type AppActionContext,
 } from "./app-actions";
+import { restartWithExtensionsOff } from "./plugins/runtime";
 import { reloadPage } from "./tab-close-guard";
 import { toggleFullscreen } from "./fullscreen";
 
@@ -95,6 +96,9 @@ export async function handleMenuAction(action: string, ctx: AppActionContext): P
 		}
 		case "hard-refresh":
 			reloadPage();
+			return;
+		case "reload-extensions-off":
+			await restartWithExtensionsOff();
 			return;
 		// Browser menu bar only: element fullscreen, which is what lets Keyboard
 		// Lock hand ⌘W / Ctrl+W to the page. The native menu keeps its own role.
@@ -345,7 +349,7 @@ export const BROWSER_HANDLED_ACTIONS: ReadonlySet<string> = new Set<string>([
 	// App
 	"set-theme-light", "set-theme-dark", "set-theme-auto",
 	"set-locale-en", "set-locale-ru", "set-locale-es", "set-locale-pt-br",
-	"about", "hard-refresh", BROWSER_TOGGLE_FULLSCREEN_ACTION,
+	"about", "hard-refresh", "reload-extensions-off", BROWSER_TOGGLE_FULLSCREEN_ACTION,
 	// View / navigation
 	"view-dashboard", "view-board",
 	"view-board:builtin:kanban", "view-board:builtin:table", "view-board:builtin:tree", "view-board:builtin:attention",

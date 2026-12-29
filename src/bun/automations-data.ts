@@ -7,6 +7,7 @@ import { RRuleParseError, isValidTimezone, nextOccurrence, parseRRule } from "..
 import { atomicWriteFile } from "./atomic-write";
 import { withFileLock } from "./file-lock";
 import { createLogger } from "./logger";
+import { OWN_AGENT_FULL_NAME } from "../shared/own-agent-name";
 
 const log = createLogger("automations-data");
 
@@ -46,7 +47,7 @@ export function validateAutomationDraft(draft: Partial<AutomationDraft>): void {
 		throw new AutomationValidationError(`Invalid catch-up policy: "${draft.catchUp}" (skip | runOnce)`);
 	}
 	if (isDev3Variant(draft) && !parseDev3ConfigId(draft.configId)) {
-		throw new AutomationValidationError("Select a mode for dev3 Agent (dev3-never-ask | dev3-ask-changes, optionally with |model=<provider>/<id>)");
+		throw new AutomationValidationError(`Select a mode for ${OWN_AGENT_FULL_NAME.en} (dev3-never-ask | dev3-ask-changes, optionally with |model=<provider>/<id>)`);
 	}
 }
 

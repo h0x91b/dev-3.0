@@ -1,7 +1,8 @@
 import { AUTO_ACCOUNT_ID, isAutoAccountId } from "./agent-accounts";
-import type { CodingAgent, LaunchVariant, UserTerminal } from "./types";
+import type { CodingAgent, LaunchVariant, Task, UserTerminal } from "./types";
 import type { TerminalBackendIdentity } from "./terminal-backend-identity";
 import type { HarnessModelRef } from "./harness-conversation";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME, OWN_AGENT_OFF } from "./own-agent-name";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
  * The id is never written to `agents.json`: an older build would run it in a terminal. It resolves nowhere, so an
@@ -14,6 +15,11 @@ export function isDev3Variant(task: { agentId?: string | null } | null | undefin
 	return task?.agentId === DEV3_AGENT_ID;
 }
 
+/** A To Do task that never had a worktree: the only kind a terminal agent may still hand to dev3's own harness. */
+export function isUnstartedTask(task: Pick<Task, "status" | "worktreePath">): boolean {
+	return task.status === "todo" && !task.worktreePath;
+}
+
 /** How long a dev3 variant's setup script may run during preparation before it is stopped. */
 export const DEV3_SETUP_TIMEOUT_MS = 30 * 60_000;
 
@@ -24,14 +30,19 @@ export function hasExternalAgents(task: ExternalAgentsTask | null | undefined): 
 	return isDev3Variant(task) && !!task?.sessionState?.panes?.some((pane) => !!pane.paneId && !pane.parked);
 }
 
-type UserTerminalTask = { agentId?: string | null; userTerminal?: UserTerminal | null };
+type UserTerminalTask = { agentId?: string | null; primaryChatId?: string | null; userTerminal?: UserTerminal | null };
 
-/** The user opened a plain shell of their own in a dev3 task. No agent lives there, so nothing about agents may ask this. */
-export function hasUserTerminal(task: UserTerminalTask | null | undefined): boolean {
-	return isDev3Variant(task) && !!task?.userTerminal;
+/** A dev3 conversation leads the task: it began on dev3's own harness, or a chat took over from its terminal agent. */
+export function isChatLed(task: { agentId?: string | null; primaryChatId?: string | null } | null | undefined): boolean {
+	return isDev3Variant(task) || !!task?.primaryChatId;
 }
 
-/** A dev3 task has a terminal to show, reattach or clean up, whoever opened it. */
+/** The user opened a plain shell of their own beside the chat that leads the task. No agent lives there, so nothing about agents may ask this. */
+export function hasUserTerminal(task: UserTerminalTask | null | undefined): boolean {
+	return isChatLed(task) && !!task?.userTerminal;
+}
+
+/** A terminal beside a chat that leads the task, opened by an agent that joined a dev3 task or by the user. */
 export function hasDev3Terminal(task: (ExternalAgentsTask & UserTerminalTask) | null | undefined): boolean {
 	return hasExternalAgents(task) || hasUserTerminal(task);
 }
@@ -104,7 +115,7 @@ export function storedDev3Config(task: Dev3ModeHolder & { agentId?: string | nul
  */
 export const DEV3_AGENT: CodingAgent = {
 	id: DEV3_AGENT_ID,
-	name: "dev3 Agent",
+	name: OWN_AGENT_NAME,
 	baseCommand: "",
 	agentFamily: "none",
 	configurations: [
@@ -125,11 +136,11 @@ export function withoutDev3Agent<T extends { id: string }>(agents: readonly T[])
 	return agents.filter((agent) => agent.id !== DEV3_AGENT_ID);
 }
 
-export const DEV3_LAUNCH_OFF_ERROR = "dev3 Agent is off. Turn it on in Settings → Advanced Experience → dev3 Agent (beta), or pick another agent.";
+export const DEV3_LAUNCH_OFF_ERROR = `${OWN_AGENT_OFF}. Turn it on in Settings → Advanced Experience, or pick another agent.`;
 
 /** An extra pane or a Bug Hunter runs a terminal agent, which dev3 never is. */
 export function assertTerminalAgent(agentId: string | null | undefined): void {
-	if (agentId === DEV3_AGENT_ID) throw new Error("dev3 Agent runs as a task of its own, never in a terminal pane. Pick another agent.");
+	if (agentId === DEV3_AGENT_ID) throw new Error(`${OWN_AGENT_FULL_NAME.en}, runs as a task of its own, never in a terminal pane. Pick another agent.`);
 }
 
 /**

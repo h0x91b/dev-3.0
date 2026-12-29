@@ -64,7 +64,7 @@ export function useContextChoices(projectId: string, taskId: string): ContextCho
  * tool lists stand first, so changing them can cost everything: `total`, null when it is not known.
  */
 export function pendingCacheCost(pending: PendingContextChoices, items: readonly HarnessContextItem[], total: number | null): number | null {
-	if (pending.skillsListed.length || pending.servers.length || pending.tools.length) return total;
+	if (pending.skillsListed.length || pending.servers.length || pending.tools.length || pending.extensions.length) return total;
 	const after = pending.skills.map(({ skill, text }) => {
 		const state = items.find((item) => item.section === "skills" && item.name === skill)?.skill;
 		return text && state?.present ? state.after ?? 0 : 0;

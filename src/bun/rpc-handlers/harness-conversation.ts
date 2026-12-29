@@ -2,10 +2,15 @@
  * The conversation view's RPC (H2b): a harness task's transcript, composer and turns. Every
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
+import { finishedSince } from "../../shared/harness-away";
+import { chatExtension } from "../chat-extension";
+import { currentPrStatuses } from "../waited-pr-statuses";
 import type { UnsentSend } from "../../shared/unsent-text";
 import { takingUnsentText } from "../unsent-text-service";
 import { withdrawCompletionRequest } from "../agent-requests";
 import { noteLastWord } from "../task-last-word";
+import { answeringExtension, ButtonReplies } from "../button-replies";
+import { type ButtonReplyResult, buttonReplyText } from "../../shared/extension-reply";
 import { countOwnDecision, countPassage, countQuestion, countUserMessage } from "../attention-counts";
 import { homedir } from "node:os";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
@@ -35,6 +40,7 @@ import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type
 import type { ChatOfferContext } from "../harness/offer-context";
 import { primaryChat, provenDev3Agent, sendingChatId, speaksForTask } from "../harness-sender";
 import { taskWatchAllowed, topicsAllowed } from "../harness-task-watch";
+import { harnessTopicEvents } from "../harness-topic-events";
 import { autonomyOn } from "../../shared/coordinator-autonomy";
 import { readAutonomy } from "../harness/autonomy-store";
 import { chunkPiVersion } from "../harness/account-worker";
@@ -62,7 +68,6 @@ import { ptyHttpUrl } from "../pty-server-access";
 import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harness-usage";
 import { previewHarnessAutoAccount } from "../harness/auto-account";
 import { usageSink } from "../harness/usage-readings";
-import { loadSettingsSync } from "../settings";
 import { settingsInMemory } from "../settings-memory";
 import { DEV3_HOME } from "../paths";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
@@ -74,6 +79,7 @@ import { deliveryOf, trackDelivery } from "../harness-deliveries";
 import { wakeIfHibernated } from "./tmux-pty/task-state";
 import { isScratchPlaceholderDescription } from "../board-operations/task-metadata";
 import { firstWords } from "../first-words";
+import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
 export function harnessTaskTakesMessages(task: Task): boolean {
@@ -301,7 +307,7 @@ const defaultDeps: ConversationDeps = {
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
 	// A chat's task keeps its owner's fields but the agent, so a chat speaks for it only as the primary one.
-	hasTopics: (task) => topicsAllowed(task as Task, isPrimaryChat(task as Task), loadSettingsSync),
+	hasTopics: (task) => topicsAllowed(task as Task, isPrimaryChat(task as Task), settingsInMemory),
 	coordinatorChat: (task) => taskWatchAllowed(task as Task, isPrimaryChat(task as Task)),
 	autonomy: (projectId) => autonomyOn(readAutonomy(), projectId),
 	describeTask: async (ids, details) => (await import("../harness-own-task")).describeOwnTask(ids, details),
@@ -311,14 +317,25 @@ const defaultDeps: ConversationDeps = {
 		const task = (await data.loadTasks(await data.getProject(projectId))).find((each) => each.seq === seq);
 		return task ? { seq, title: getTaskTitle(task) } : null;
 	},
+	awayFacts: async ({ projectId, taskId }, since) => {
+		const owner = harnessOwnerTaskId(taskId);
+		const own = (await data.loadTasks(await data.getProject(projectId))).filter((task) => task.origin?.kind === "task" && task.origin.taskId === owner);
+		return finishedSince(own, since);
+	},
 	coordinatorFor: async (ids) => (await import("../question-coordinator")).coordinatorFor(ids),
 	chatNow: async (ids) => (await import("../question-coordinator")).chatNow(ids),
+	chatDeleted: async (ids) => (await import("../question-coordinator")).chatDeleted(ids),
+	topicEvents: harnessTopicEvents,
 	reloadTask: async (ids) => (await harnessTask(ids)).task,
 	liveTask: async (ids) => {
 		const { task } = await loadHarnessTask(ids);
 		const id = harnessChatId(task.id);
 		if (id && chatOf(task, id).handoff?.state === "preparing") return null;
 		return harnessTaskTakesMessages(task) ? task : null;
+	},
+	currentNotices: async (ids, waited) => {
+		const { task } = await loadHarnessTask(ids);
+		return currentPrStatuses(task, { chatId: harnessChatId(task.id) }, waited);
 	},
 	replied: (ids, text) => keepFinishedReply(ids, text, tellTask),
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
@@ -474,7 +491,7 @@ export async function enqueueHarnessPrompt(
 	task: Task,
 	text: string,
 	/** `userLeads`: the text is the user's own words, so its questions go to them and not to its coordinator. */
-	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string; composed?: true; userLeads?: true } = {},
+	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string; composed?: true; userLeads?: true; afterTurn?: { about?: string } } = {},
 ): Promise<{ id: string }> {
 	const { chatId, origin, composed, userLeads, ...delivery } = options;
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });
@@ -483,7 +500,7 @@ export async function enqueueHarnessPrompt(
 	const preparing = chatId && chatOf(fresh, chatId).handoff?.state === "preparing";
 	const waits = hold || !!preparing;
 	if (userLeads) conversations.userLeads(project, fresh);
-	if (origin === "user") return conversations.enqueueUser(project, fresh, text, { id: delivery.id, hold: waits, composed });
+	if (origin === "user") return conversations.enqueueUser(project, fresh, text, { id: delivery.id, hold: waits, composed, ...(delivery.afterTurn ? { later: true as const } : {}) });
 	return conversations.enqueue(project, fresh, text, { ...delivery, origin, hold: waits });
 }
 
@@ -619,6 +636,32 @@ export function drainAllHarnessInboxes(tasks: readonly Task[]): void {
 	}
 }
 
+const buttonReplies = new ButtonReplies();
+
+/**
+ * The user pressed a button an extension drew in this chat. Everything the page says is checked again here: which
+ * extension it is, whose code the task holds, the length and how often. The task's last word is the user's from now on,
+ * which only takes from the agent: it may not close the task before they saw what came of their pick.
+ */
+async function buttonReply(params: { projectId: string; taskId: string; itemId: string; text: string }): Promise<ButtonReplyResult> {
+	const refused = (reason: Extract<ButtonReplyResult, { sent: false }>["reason"]): ButtonReplyResult => ({ sent: false, reason });
+	const text = buttonReplyText(params.text);
+	if (!text) return refused("bad-text");
+	const extension = await answeringExtension(params.itemId);
+	if (!extension) return refused("failed");
+	const { project, task } = await harnessTask(params);
+	if (task.foreignCode) return refused("foreign-code");
+	if (task.hibernated) return refused("asleep");
+	const chatId = harnessChatId(task.id);
+	if (!harnessTaskTakesMessages(task) || (chatId && chatOf(task, chatId).handoff?.state === "preparing")) return refused("closed");
+	let open = true;
+	const pressed = await buttonReplies.press(task.id, extension.id, text, async () => {
+		open = conversations.buttonMessage(project, task, text, extension);
+		if (open) noteLastWord(harnessOwnerTaskId(task.id), "user");
+	});
+	return !pressed ? refused("too-many") : open ? { sent: true } : refused("closed");
+}
+
 /** A page size a caller may ask for, or undefined for none. */
 function pageSize(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isInteger(value) && value > 0 ? Math.min(value, MAX_WINDOW_MESSAGES) : undefined;
@@ -697,7 +740,7 @@ export const harnessConversationHandlers = {
 		return (await import("../coordinator-dev3-readiness")).readCoordinatorDev3Block(params.configId, params.accountId);
 	},
 	async previewHarnessAutoAccount(params: HarnessAutoRequest): Promise<HarnessAutoPreview> {
-		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off (Settings → Advanced Experience)");
+		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_OFF} (Settings → Advanced Experience)`);
 		return previewHarnessAutoAccount(params);
 	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
@@ -767,6 +810,9 @@ export const harnessConversationHandlers = {
 			return queued;
 		}));
 	},
+	async sendHarnessButtonReply(params: { projectId: string; taskId: string; itemId: string; text: string; sendId?: string }) {
+		return trackDelivery(params, () => buttonReply(params));
+	},
 	async getHarnessDelivery(params: { projectId: string; taskId: string; sendId: string }) {
 		return deliveryOf(params);
 	},
@@ -825,12 +871,12 @@ export const harnessConversationHandlers = {
 			return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 		}));
 	},
-	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[]; sendId?: string; draft?: UnsentSend }) {
+	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string; earlier?: true; picks?: HarnessQuestionPick[]; sendId?: string; draft?: UnsentSend }) {
 		return trackDelivery(params, async () => {
 			const { project, task } = await harnessTask(params);
 			assertAwake(task);
 			const text = typeof params.text === "string" ? { text: params.text } : null;
-			const choice = Array.isArray(params.picks) ? { picks: params.picks } : Number.isInteger(params.option) ? { option: params.option as number, ...text } : text;
+			const choice = params.earlier === true ? { earlier: true as const, ...text } : Array.isArray(params.picks) ? { picks: params.picks } : Number.isInteger(params.option) ? { option: params.option as number, ...text } : text;
 			if (typeof params.questionId !== "string" || !choice) throw new Error("An answer names the question and an option, its text or a pick for each item");
 			conversations.reopen(task.id);
 			const answer = await conversations.answer(project, task, params.questionId, choice);
@@ -844,16 +890,21 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.dismissQuestion(project, task, params.questionId);
 	},
-	async getHarnessDecisions(params: { projectId: string; taskId: string }) {
+	async getHarnessAway(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);
-		return { decisions: conversations.ownDecisions(project, task) };
+		return conversations.awayList(project, task);
 	},
-	async seeHarnessDecisions(params: { projectId: string; taskId: string; through: string }) {
+	async seeHarnessAway(params: { projectId: string; taskId: string; ids: string[] }) {
 		// Reading, not running: a hibernated task allows it.
 		const { project, task } = await harnessTask(params);
-		if (typeof params.through !== "string") throw new Error("Seen names the newest decision that was read");
-		conversations.seeDecisions(project, task, params.through);
+		if (!Array.isArray(params.ids) || !params.ids.every((id) => typeof id === "string")) throw new Error("Seen names the entries that were on screen");
+		conversations.seeAway(project, task, params.ids);
 		return { ok: true as const };
+	},
+	async locateHarnessAway(params: { projectId: string; taskId: string; id: string }) {
+		const { project, task } = await harnessTask(params);
+		if (typeof params.id !== "string") throw new Error("Locating names the entry");
+		return conversations.locateAway(project, task, params.id);
 	},
 	async undoHarnessDecision(params: { projectId: string; taskId: string; decisionId: string; text: string }) {
 		const { project, task } = await harnessTask(params);
@@ -933,7 +984,7 @@ export const harnessConversationHandlers = {
 		return dataUrl ? { dataUrl, version: imageVersion(Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64")) } : { dataUrl };
 	},
 	async keepHarnessMedia(params: { projectId: string; taskId: string; items: ChatMediaRequest[] }) {
-		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off");
+		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_OFF}`);
 		await harnessTask(params);
 		return keepReplyMedia(params, params.items, { filed: tellTask, read: (image) => readChatImage(params, image) });
 	},
@@ -945,6 +996,11 @@ export const harnessConversationHandlers = {
 		// Pinned to the path just checked: a symlink swapped in later serves nothing.
 		const path = mintFileLink({ kind: "file", path: file }, { resolved: true });
 		return { url: ptyHttpUrl(getPtyPort(), path), path, version: await clipVersion(file) };
+	},
+	/** Reads a folder an agent named, so like every other step of an install it is for the desktop app only (D12). */
+	async checkHarnessExtension(params: { projectId: string; taskId: string; path: string }) {
+		if (isRemoteRpcCall()) return null;
+		return chatExtension((await harnessTask(params)).task, params.path);
 	},
 	/** Whether a reply's `<media>` names a 3D model in the worktree, and the version its stored copy will carry. */
 	async findHarnessModel(params: { projectId: string; taskId: string; src: string }) {
@@ -1006,6 +1062,14 @@ export const harnessConversationHandlers = {
 	async getHarnessContextChoices(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.contextChoices(project, task);
+	},
+	async hideHarnessExtensionFault(params: { projectId: string; taskId: string; extensionId: string }) {
+		const { project, task } = await harnessTask(params);
+		conversations.hideExtensionFault(project, task, String(params.extensionId));
+	},
+	async clearHarnessExtensionFaults(params: { projectId: string; taskId: string; extensionId: string }) {
+		const { project, task } = await harnessTask(params);
+		conversations.clearExtensionFaults(project, task, String(params.extensionId));
 	},
 	/** This chat only, and only from its next message on: no skill file, server list or other chat changes. */
 	async changeHarnessContext(params: { projectId: string; taskId: string; change: HarnessContextChange }) {

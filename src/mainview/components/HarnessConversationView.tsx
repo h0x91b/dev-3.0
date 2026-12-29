@@ -1,13 +1,17 @@
+import type { ChatExtensionFault } from "../../shared/extension-faults";
+import { ExtensionFaults } from "../harness/ExtensionFaults";
 import "../harness/conversation.css";
 import { type AnswerActions, AnswerActionsContext, answerOpening, AnswerTopics } from "../harness/AnswerTopics";
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { commandName } from "../../shared/background-command";
 import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, type HarnessActiveSubagent, type HarnessComposerAccount, type HarnessCommandPart, type HarnessCommandsRunningPart, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessSubagentWaitsPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, approvalHeading, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, type ToolState } from "../harness/HarnessBlocks";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
+import { replyBlocked, type ReplyChat, ReplyChatContext } from "../harness-slots/reply";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { ToolAbortRunContext } from "../harness/AbortToolButton";
 import { RestartedSubagentsContext } from "../harness/RestartSubagentButton";
@@ -26,7 +30,7 @@ import { registerCardReveal, useSeenCards, useWaitingCards } from "../harness/wa
 import { useWaitingCardReveal } from "../harness/useWaitingCardReveal";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, taskApprovalDecision, DECIDED_TAB, HELD_TAB, type DockedAside, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, taskApprovalDecision, AWAY_TAB, HELD_TAB, type DockedAside, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { useRestartWait } from "../hooks/useRestartWait";
@@ -74,10 +78,11 @@ import { DiscussionTrace, flat, ThreadLine, useDiscussions } from "../harness/Di
 import { openTopic, registerTopicReveal, useCoordinatorQuestions } from "../harness/topic-store";
 import { OpenableTopics, RecordedAnswerNote } from "../harness/RecordedAnswerNote";
 import { forUser } from "../harness/decision-count";
-import { DecidedCard } from "../harness/OwnDecisions";
+import { useAwayTab } from "../harness/away";
+import { AwayCard, awayLine } from "../harness/AwayList";
 import { AnsweredBy } from "../harness/QuestionHolder";
 import { questionTopicKey } from "../harness/topics";
-import { TopicsWaiting } from "../harness/TopicsWaiting";
+import { TopicsWaiting, useTopicsWaiting } from "../harness/TopicsWaiting";
 import { CHAT_STRIP_CLEARANCE } from "./task-info-panel/TaskCompletionStrip";
 import { useTaskStripOffer } from "../completion-offers";
 import { rowsOf } from "../harness/chat-window-view";
@@ -88,7 +93,7 @@ import { CHAT_TEXT_ATTR } from "../harness/reply-selection";
 import { CHAT_SEARCH_ATTR } from "../harness/chat-search-highlight";
 import { ChatSearch, type OpenChatSearch } from "../harness/ChatSearch";
 import type { ReviewComment } from "../../shared/review";
-import { DEFAULT_PRIORITY, type SharedMediaLists } from "../../shared/types";
+import { DEFAULT_PRIORITY, type SharedMediaLists, type Task } from "../../shared/types";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
 import { type CoordinatorJob, JOB_ROLE } from "../../shared/coordinator-jobs";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
@@ -99,10 +104,10 @@ import { markJumped, USER_WORDS_ATTR, useUserJump } from "../harness/user-jump";
 import { UserJump } from "../harness/UserJump";
 import type { HistorySide } from "../harness/chat-window";
 import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
+import { useSettingsReturn } from "../harness/settings-return";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
-import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
-import { useAdoptions } from "../unsent-text";
+import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useAnswerWords, useQuestionActions } from "../harness/question-answer";
 import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import { JobCard, useCoordinatorJobs } from "../harness/JobCard";
 import { WorkQuestion } from "../harness/WorkQuestion";
@@ -130,7 +135,7 @@ interface HarnessConversationViewProps {
 	/** The task's review comments: those on reply text are written and sent from this view. */
 	review?: ReviewComment[];
 	/** The task's own record: its Media, for the files replies show. */
-	task?: SharedMediaLists;
+	task?: SharedMediaLists & Partial<Pick<Task, "status">>;
 	/** The agent a chat's handoff summarizes, when the task has exactly one kind of agent. */
 	handoffSource?: string | null;
 	/** False while the view stays mounted out of sight; showing it again counts as entering it. */
@@ -200,6 +205,22 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	);
 }
 
+/** What the user sent by pressing a button that an extension drew: their pick, in the extension's words, so it says whose. */
+function ButtonReplyCard({ part, name, projectId, taskId }: { part: HarnessAgentMessagePart; name: string; projectId: string; taskId: string }) {
+	const t = useT();
+	const sentWith = t("harness.sentWith", { name });
+	return (
+		<article className={`${MESSAGE_CARD} border-accent bg-accent/[0.07]`} data-testid="harness-button-reply">
+			<h3 className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-accent-emphasis">
+				<HarnessIcon name="puzzle" className="size-3.5 shrink-0" />
+				<span className="sr-only">{t("harness.you")}.</span>
+				<span className="min-w-0 truncate" title={sentWith}>{sentWith}</span>
+			</h3>
+			<UserText text={part.body} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} className="mt-1 whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_SEARCH_ATTR]: "" }} />
+		</article>
+	);
+}
+
 /** What dev3 told the agent about one of its questions, where the agent read it: the user's answer, or that none came. */
 function QuestionNoticeCard({ part, projectId, taskId }: { part: HarnessQuestionPart; projectId: string; taskId: string }) {
 	const t = useT();
@@ -252,7 +273,7 @@ function SubagentWaitsRow({ part, projectId, taskId }: { part: HarnessSubagentWa
 type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessCommandPart | HarnessCommandsRunningPart | HarnessSubagentPart | HarnessSubagentRestartPart | HarnessSubagentWaitsPart | Dev3Event;
 
 function rowGlyph(part: MessageRow): RowGlyph {
-	if (part.kind === "agent-message") return trafficSpeaker(part);
+	if (part.kind === "agent-message") return part.from.kind === "extension" ? "you" : trafficSpeaker(part);
 	if (part.kind === "question") return part.event === "answered" && (!part.by || part.by.words === "asked") ? "you" : "dev3";
 	if (part.kind === "subagent-restart") return "you";
 	if (part.kind === "subagent-waits" || part.kind === "commands-running") return "dev3";
@@ -300,6 +321,7 @@ function withImageRows(rows: readonly MessageRow[], total: number): { rows: Mess
 }
 
 const NO_SUBAGENTS: readonly HarnessActiveSubagent[] = [];
+const NO_FAULTS: readonly ChatExtensionFault[] = [];
 const NO_ACCOUNTS: readonly HarnessComposerAccount[] = [];
 const NO_RESTARTS: readonly string[] = [];
 
@@ -353,8 +375,10 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 	return (
 		<>
 			{shown.map((part, index) => (
-				<StreamRow key={index} entries={entryId} at={index === 0 ? at : null} day={index === 0 && day} glyph={rowGlyph(part)} userWords={part.kind === "text" ? !!part.text || pasted.length > 0 || total > 0 : part.kind !== "subagent-restart" && rowGlyph(part) === "you"}>
-					{part.kind === "agent-message" ? (
+				<StreamRow key={index} entries={entryId} at={index === 0 ? at : null} day={index === 0 && day} glyph={rowGlyph(part)} userWords={part.kind === "text" ? !!part.text || pasted.length > 0 || total > 0 : part.kind !== "subagent-restart" && part.kind !== "agent-message" && rowGlyph(part) === "you"}>
+					{part.kind === "agent-message" && part.from.kind === "extension" ? (
+						<ButtonReplyCard part={part} name={part.from.label} projectId={projectId} taskId={taskId} />
+					) : part.kind === "agent-message" ? (
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "question" ? (
 						<QuestionNoticeCard part={part} projectId={projectId} taskId={taskId} />
@@ -455,10 +479,9 @@ export const _resetAnswerDrafts = () => answerWords.clear();
 
 /** An open `ask_user` question (H4b-1), by its kind. Only its card answers it, while the agent works too; the composer's messages never do. */
 export function QuestionCard(props: QuestionCardProps) {
-	const adopted = useAdoptions(answerKey(props.taskId, props.question.id));
 	if (props.question.items) return <DecisionSheetCard {...props} />;
 	if (props.question.pictures) return <PictureQuestionCard {...props} />;
-	return <PlainQuestionCard key={adopted} {...props} />;
+	return <PlainQuestionCard {...props} />;
 }
 
 /** One question: an option, its text taken from the host's record, or the user's own words typed here. */
@@ -466,15 +489,17 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 	const t = useT();
 	const id = useId();
 	const draftKey = answerKey(taskId, question.id);
-	const [draft, setDraft] = useState(() => answerWords.get(draftKey)?.text ?? "");
+	const draft = useAnswerWords(draftKey);
 	const free = question.options.length === 0;
-	const [writing, setWriting] = useState(() => free || draft !== "");
+	const [asked, setAsked] = useState(() => free || draft !== "");
+	// Its topic may show and change the same words.
+	const writing = asked || draft !== "";
 	const field = useRef<HTMLTextAreaElement | null>(null);
 	const other = useRef<HTMLButtonElement>(null);
 	const hint = useQuestionHint(question, running);
 	const describedBy = hint ? questionHintId(id) : undefined;
 	const updateDraft = (value: string) => {
-		setDraft(value);
+		setAsked(true);
 		if (value) answerWords.set(draftKey, { text: value });
 		else answerWords.delete(draftKey);
 	};
@@ -485,7 +510,7 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 		if (text) void send({ text });
 	};
 	const startWriting = () => {
-		setWriting(true);
+		setAsked(true);
 		requestAnimationFrame(() => field.current?.focus());
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -495,7 +520,7 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 			sendText();
 		} else if (e.key === "Escape" && !free && !draft) {
 			e.preventDefault();
-			setWriting(false);
+			setAsked(false);
 			requestAnimationFrame(() => other.current?.focus());
 		}
 	};
@@ -506,7 +531,7 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 		const consequence = consequences?.[index];
 		const advised = index === recommended;
 		return (
-			<OptionButton key={index} text={option} detail={consequence} note={advised ? t("topics.advised") : undefined} disabled={sending} aria-describedby={describedBy} onClick={() => void send({ option: index })} contentClass={`flex max-w-full items-center px-3 py-2 text-left ${ANSWER_CONTROL}${listed ? " w-full" : ""}`} data-testid="harness-question-option">
+			<OptionButton key={index} text={option} detail={consequence} note={advised ? t("topics.advised") : undefined} disabled={sending} aria-describedby={describedBy} onClick={() => void send({ option: index, ...(draft.trim() ? { text: draft.trim() } : {}) })} contentClass={`flex max-w-full items-center px-3 py-2 text-left ${ANSWER_CONTROL}${listed ? " w-full" : ""}`} data-testid="harness-question-option">
 				{consequence || advised
 					? (words) => (
 						<>
@@ -555,14 +580,14 @@ const OPTION_CHIP = "inline-flex max-w-full items-center gap-1.5 rounded-full px
  * the question and when it was answered, its options as chips (the chosen one marked, the rest struck through) or the
  * user's own words under them. A question nobody answered keeps its options plain.
  */
-export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks" | "fromChat" | "by" | "sourceTopicId"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
+export function QuestionRecord({ question, settled, yours = false, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "option" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks" | "fromChat" | "by" | "sourceTopicId"> & { at: string | null }; yours?: boolean; projectId: string; taskId: string }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const headingId = `harness-question-${question.toolCallId}`;
 	const pictures = settled?.pictures ?? 0;
 	// The picks say it all, in their place; the composed text is the agent's.
 	const answer = settled?.outcome === "answered" && !settled.picks ? (settled.answer ?? "") : null;
-	const chosen = answer === null ? -1 : question.options.findIndex((option) => option === answer.trim());
+	const chosen = settled?.option ?? (answer === null ? -1 : question.options.findIndex((option) => option === answer.trim()));
 	const when = settled ? clockMinute(settled.at, locale) : null;
 	const whenKey = settled ? QUESTION_WHEN[settled.outcome] : null;
 	return (
@@ -615,7 +640,7 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg-2"><TaskRefText text={settled.reason} pathLinks={false} /></span>
 				</div>
 			)}
-			{answer !== null && chosen < 0 && (
+			{answer !== null && (chosen < 0 || settled?.option !== undefined) && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-accent bg-accent/[0.08] px-2.5 py-1.5" data-testid="harness-question-answer">
 					{!settled?.fromChat && !settled?.by && <span className="shrink-0 whitespace-nowrap text-micro font-bold text-accent-emphasis">{t("harness.questionYourAnswer")}</span>}
 					<UserText text={answer} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />
@@ -899,70 +924,11 @@ function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 	const t = useT();
 	if (end.outcome === "settled") return null;
 	const error = failureText(t, end) ?? end.outcome;
-	const text = end.extension
-		? t("harness.extensionFailed", { name: end.extension.name, error })
-		: end.outcome === "aborted"
-			? t("harness.turnStopped")
-			: end.outcome === "refused"
-				? t("harness.turnRefused", { error })
-				: t("harness.turnFailed", { error });
+	const text = end.outcome === "aborted" ? t("harness.turnStopped") : end.outcome === "refused" ? t("harness.turnRefused", { error }) : t("harness.turnFailed", { error });
 	return (
-		<div className="flex flex-col items-start gap-1.5">
 			<p role={end.outcome === "aborted" ? "status" : "alert"} className={end.outcome === "aborted" ? "text-xs text-fg-muted" : "text-sm text-danger-strong [overflow-wrap:anywhere]"} data-testid="harness-turn-end">
 				{text}
 			</p>
-			{end.extension && <DisableExtension extension={end.extension} />}
-		</div>
-	);
-}
-
-/** A turn an agent extension failed: switching it off (everywhere, as it is enabled) lets the next turn run. */
-function DisableExtension({ extension }: { extension: { id: string; name: string } }) {
-	const t = useT();
-	const [state, setState] = useState<"idle" | "busy" | "done">("idle");
-	// Reopened after a Disable, a Remove or a change: the failure is still the newest turn's, but the part cannot load.
-	useEffect(() => {
-		let current = true;
-		api.request.listExtensions().then(
-			(overview) => {
-				const ext = overview.extensions.find((candidate) => candidate.id === extension.id);
-				if (current && (!overview.enabled || ext?.status !== "active")) setState((now) => (now === "idle" ? "done" : now));
-			},
-			() => {},
-		);
-		return () => {
-			current = false;
-		};
-	}, [extension.id]);
-	const disable = async () => {
-		setState("busy");
-		try {
-			await api.request.setExtensionEnabled({ id: extension.id, enabled: false });
-			setState("done");
-		} catch (error) {
-			setState("idle");
-			toast.error(t("harness.disableExtensionFailed", { name: extension.name, error: String((error as Error)?.message ?? error) }));
-		}
-	};
-	if (state === "done") {
-		return (
-			<p className="text-xs text-fg-muted" role="status" data-testid="harness-extension-disabled">
-				{t("harness.extensionDisabled", { name: extension.name })}
-			</p>
-		);
-	}
-	return (
-		<span className="dev3-ui">
-			<button
-				type="button"
-				disabled={state === "busy"}
-				onClick={() => void disable()}
-				className="text-xs"
-				data-testid="harness-disable-extension"
-			>
-				{t("harness.disableExtension", { name: extension.name })}
-			</button>
-		</span>
 	);
 }
 
@@ -1063,7 +1029,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	);
 }
 
-function TaskConversation({ projectId, taskId, completion, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topics = false }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, completion, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topics = false, task }: HarnessConversationViewProps) {
 	const t = useT();
 	const restartWait = useRestartWait();
 	// The first message on screen's page, set by the window below: what is read again starts there.
@@ -1180,6 +1146,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		onLanded: (place) => setAnnouncement(`${t("harness.you")}: ${(place.querySelector("p") ?? place).textContent?.trim().slice(0, 120) ?? ""}`),
 	});
 	const chatSession = state.status === "ready" ? state.conversation.sessionId : undefined;
+	useSettingsReturn(taskId, chatSession, paging, view);
 	const { reveal: showWaitingCard, onMove: onRevealMove } = useWaitingCardReveal({ projectId, taskId, sessionId: chatSession, paging, view, onFailed: () => toast.error(t("waitingCards.showFailed")) });
 	jumpMoved.current = () => {
 		onJumpMove();
@@ -1196,16 +1163,16 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		if (!chatSession) return;
 		return paging.nav.reveal({ sessionId: chatSession, entryId: anchor.entryId }, { target: () => { const stream = view.current?.stream(); return (stream && anchorRanges(anchor, stream)[0]) ?? null; } });
 	}, [chatSession, paging.nav]);
-	// The Topics tab scrolls this chat to where a topic began, and marks the message for a moment.
+	// The Topics tab and "While you were away" scroll this chat to where a matter began, and mark the message for a moment.
 	useEffect(() => {
-		if (!topics || !chatSession) return;
+		if (!chatSession) return;
 		return registerTopicReveal(taskId, async (entryId) => {
 			if ((await paging.nav.reveal({ sessionId: chatSession, entryId })) !== "shown") return false;
 			const stream = view.current?.stream();
 			for (const row of stream ? rowsOf(stream, entryId) : []) markJumped(row);
 			return true;
 		});
-	}, [topics, taskId, chatSession, paging.nav]);
+	}, [taskId, chatSession, paging.nav]);
 	const settleView = useCallback(() => rest(false), [rest]);
 	const discussions = useDiscussions({
 		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, offer: offered, hold, release, keepHolds, reload, composerInput,
@@ -1214,6 +1181,8 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		loaded: state.status === "ready",
 		settle: settleView, reveal: revealAnchor, announce: setAnnouncement,
 	});
+	const awayTab = useAwayTab({ projectId, taskId, away: state.status === "ready" ? state.conversation.away : undefined, ready: state.status === "ready", onScreen: shown !== false });
+	const waitingTopics = useTopicsWaiting(taskId);
 	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput, onDiscuss: discussions.start, discussSending: discussions.sending });
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
 	const earlierPrompts = state.status === "ready" ? state.conversation.earlierPrompts : undefined;
@@ -1415,7 +1384,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		const first = endedCommands.current === null;
 		endedCommands.current ??= new Set();
 		for (const part of fresh) endedCommands.current.add(part.commandId);
-		if (!first && fresh.length > 0) setAnnouncement(fresh.map((part) => t("harnessCommand.announceEnd", { command: part.command, status: commandEnd(part) })).join(" "));
+		if (!first && fresh.length > 0) setAnnouncement(fresh.map((part) => t("harnessCommand.announceEnd", { command: commandName(part), status: commandEnd(part) })).join(" "));
 	}, [commands, commandEnd, t]);
 	// A result the agent has not read yet waits at the end; once a message brings it, that message shows it.
 	const { untold, untoldCommands } = useMemo(() => {
@@ -1501,25 +1470,15 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	}, [paymentAsked, t]);
 
 	// The newest turn's end, still said after a reopen: one that never sent its prompt gives its window the text back
-	// (review 2595 W1), and one an agent extension failed keeps its Disable (review 2594 W4). Memoized: the composer's
+	// (review 2595 W1). Memoized: the composer's
 	// restore effect depends on it, and a stream of deltas must not re-run it (review 2595 D-N1).
 	const conversationNow = state.status === "ready" ? state.conversation : null;
 	const idle = conversationNow !== null && runningRunIdOf(conversationNow, live) === null;
 	const unsent = idle ? conversationNow.unsentTurn : null;
-	const failed = idle ? conversationNow.extensionFailure : null;
 	const shownEnd = useMemo((): HarnessTurnEnd | null => {
 		if (ended) return ended;
-		const lastRun = unsent ?? (failed ? { runId: failed.runId, outcome: "error", error: failed.error } : null);
-		if (!lastRun) return null;
-		const failedHere = failed && failed.runId === lastRun.runId ? failed : null;
-		return {
-			runId: lastRun.runId,
-			outcome: lastRun.outcome,
-			error: failedHere ? failedHere.error : lastRun.error,
-			...(unsent ? { notRun: true } : {}),
-			...(failedHere ? { extension: { id: failedHere.id, name: failedHere.name } } : {}),
-		};
-	}, [ended, unsent, failed]);
+		return unsent ? { runId: unsent.runId, outcome: unsent.outcome, error: unsent.error, notRun: true } : null;
+	}, [ended, unsent]);
 
 	// Each ended turn's reply as Markdown, keyed by its last message: joined once per transcript, not per streamed delta.
 	// A turn that began before the window is joined by the host from all of its messages, once copied.
@@ -1556,6 +1515,9 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			}
 		},
 	}), [projectId, taskId, canRewrite, working, focusComposer, onSending, t]);
+
+	const replyBlock = replyBlocked(readyConversation, task, hibernated);
+	const replyChat = useMemo<ReplyChat>(() => ({ projectId, taskId, blocked: replyBlock, onSending }), [projectId, taskId, replyBlock, onSending]);
 
 	if (state.status === "loading") {
 		return (
@@ -1673,15 +1635,23 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			label: plainRefs(visibleApprovalText(question.question)),
 			...(question.about ? { task: question.about.seq } : {}),
 			priority: question.priority ?? DEFAULT_PRIORITY,
-			tall: !!question.items || !!question.pictures || !!question.waits || !!question.context || !!question.consequences,
+			tall: !!question.items || !!question.pictures || !!question.waits || !!question.context || !!question.consequences || !!question.passed?.earlier,
 			card: (
 				<QuestionCard key={question.id} question={question} onAnswer={answerQuestion} onDismiss={dismissQuestion} running={running !== null} projectId={projectId} taskId={taskId} docked />
 			),
 		})),
 	];
 	const heldQuestions = docksQuestions ? openQuestions.filter((question) => question.coordinator) : [];
-	const aside: DockedAside | null = !readOnly && listed?.decided?.unseen.length
-		? { key: DECIDED_TAB, label: t("harness.decidedCount", { count: String(listed.decided.unseenCount) }), card: <DecidedCard decided={listed.decided} projectId={projectId} taskId={taskId} /> }
+	const topicsWait = topics && !readOnly && !docksQuestions ? waitingTopics : 0;
+	const aside: DockedAside | null = !readOnly && (awayTab.count > 0 || awayTab.opened)
+		? {
+			key: AWAY_TAB,
+			label: awayTab.count > 0 ? t("away.count", { count: String(awayTab.count) }) : t("away.title"),
+			count: awayTab.count,
+			...(awayTab.unseen[0] ? { beside: visibleApprovalText(awayLine(awayTab.unseen[0])) } : {}),
+			onOpen: awayTab.onOpen,
+			card: <AwayCard opened={awayTab.opened ?? { fresh: awayTab.unseen, all: null }} projectId={projectId} taskId={taskId} topics={topics} />,
+		}
 		: heldQuestions.length
 			? {
 				key: HELD_TAB,
@@ -1865,6 +1835,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			</p>
 			<div className="harness-chat-view relative min-h-0 flex-1">
 				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onPointerDown={onPointerDown} onFocus={onFocus} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+					<ReplyChatContext.Provider value={replyChat}>
 					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
@@ -1875,6 +1846,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
+							<p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyWho")}</p>
 							{composer.choice && <p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyBody", { model })}</p>}
 							{/* The first message is the likeliest to be refused before it runs: its reason shows here too (review 2595 W2). */}
 							{shownEnd && <div className="mt-3"><TurnEndLine end={shownEnd} /></div>}
@@ -1964,6 +1936,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 					</RestartedSubagentsContext.Provider>
 					<div ref={floorRef} aria-hidden className="pointer-events-none invisible absolute start-0 top-0 w-px" data-testid="harness-scroll-floor" />
 					{discussions.layer}
+					</ReplyChatContext.Provider>
 					{replyComments.menu}
 				</div>
 				<ChatSearch projectId={projectId} taskId={taskId} viewRef={viewRef} clickedInside={clickedInside} scrollRef={scrollRef} revision={stored?.[stored.length - 1]?.id ?? ""} nav={paging.nav} openRef={openSearch} />
@@ -1971,14 +1944,16 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				<div className={`${HARNESS_COLUMN} pointer-events-none absolute inset-x-0 bottom-0 z-[5]`}>{completion}</div>
 			</div>
 			{replyComments.dock}
-			{!docksQuestions && !readOnly && <TopicsWaiting taskId={taskId} />}
 			<DecisionDock
 				taskId={taskId}
 				decisions={decisions}
 				away={awayCards.length > 0 ? { count: awayCards.length, urgent: awayCards[0].kind === "permission", line: <WaitingLine key="away" cards={awayCards} newest={newestCard} projectId={projectId} taskId={taskId} onShow={showWaitingCard} onGone={focusComposer} /> } : null}
 				aside={aside}
+				lead={topicsWait > 0 && <TopicsWaiting taskId={taskId} count={topicsWait} />}
 				onEmpty={focusComposer}
 			/>
+			{/* Between what waits for the user and what merely runs. */}
+			<ExtensionFaults projectId={projectId} taskId={taskId} faults={readyConversation?.extensionFaults ?? NO_FAULTS} onGone={focusComposer} />
 			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
 			<HarnessComposer
 				handoffPending={handoff?.state === "preparing"}

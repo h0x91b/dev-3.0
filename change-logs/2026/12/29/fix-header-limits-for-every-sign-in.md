@@ -1,0 +1,3 @@
+Short: ChatGPT limits agree everywhere
+
+A dev3 Agent chat on "Sign in with ChatGPT", which reports no limits itself, now shows those of the Codex sign-in with the same email, as long as only one workspace is known for that email: the header, its menu, the message box and Auto read the same number, and the menu says where it comes from. ChatGPT chats show their limits beside the message box as Claude chats do, and a plan without limits or with monthly credits reads the same everywhere. "No recent data" is left for accounts nobody measured: an API key says it is paid per use, and a sign-in whose provider names no limits says that.

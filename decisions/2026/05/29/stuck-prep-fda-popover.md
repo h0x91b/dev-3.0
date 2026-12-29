@@ -1,4 +1,6 @@
 # 057 — Stuck-preparation popover: anchored, macOS-only, env-configurable
+Superseded on 2026-12-29 by `decisions/2026/12/29/slow-preparation-window-closes.md`: Escape and an X close it, it covers two git steps, and it no longer assumes that Full Disk Access is the cause.
+
 
 ## Context
 

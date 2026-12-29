@@ -14,6 +14,7 @@ import { epicHandlers } from "./cli-socket/epic-commands";
 import { extensionHandlers } from "./cli-socket/extension-commands";
 import { subagentKindCommandHandlers } from "./cli-socket/subagent-kind-commands";
 import { userProfileCommandHandlers } from "./cli-socket/user-profile-commands";
+import { meshCommandHandlers } from "./cli-socket/mesh-commands";
 import { externalSenderHandlers } from "./cli-socket/external-sender-commands";
 import { claudeInboxHandlers } from "./cli-socket/claude-inbox-commands";
 import { claudeLifecycleHandlers } from "./cli-socket/claude-lifecycle-commands";
@@ -96,6 +97,7 @@ const handlers: Record<string, Handler> = {
 	...epicHandlers,
 	...extensionHandlers,
 	...userProfileCommandHandlers,
+	...meshCommandHandlers,
 	...subagentKindCommandHandlers,
 	...projectSettingsHandlers,
 	...globalSettingsHandlers,

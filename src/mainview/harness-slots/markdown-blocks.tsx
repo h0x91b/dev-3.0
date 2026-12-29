@@ -5,8 +5,9 @@ import { useLocale } from "../i18n";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import type { SlotEntry } from "../plugins/slot-registry";
-import type { HarnessCodeBlock, HarnessMarkdownBlockDef, HarnessScope } from "./public";
-import { getHarnessMarkdownBlocksRegistry, reportItemThrow } from "./registry";
+import type { HarnessActions, HarnessCodeBlock, HarnessMarkdownBlockDef, HarnessScope } from "./public";
+import { drawItem, getHarnessMarkdownBlocksRegistry } from "./registry";
+import { useChatActions } from "./reply";
 
 const SLOT = "harnessMarkdownBlocks";
 
@@ -21,30 +22,38 @@ function PlainCodeBlock({ code, language, isIncomplete }: CustomRendererProps) {
 	);
 }
 
+type Block = Omit<HarnessCodeBlock, keyof HarnessActions>;
+
+interface ChainProps {
+	chain: Chain;
+	from: number;
+	block: Block;
+	fence: CustomRendererProps;
+	Tail: ComponentType<CustomRendererProps>;
+}
+
 /**
  * Each renderer for this language in turn: a throw or a null passes the block on, a render crash falls to the
  * rest of the chain, and the end of the chain is dev3's own renderer for the language, else the plain code block.
  */
-function CodeBlockChain({ chain, from, block, fence, Tail }: { chain: Chain; from: number; block: HarnessCodeBlock; fence: CustomRendererProps; Tail: ComponentType<CustomRendererProps> }) {
-	for (let index = from; index < chain.length; index++) {
-		const entry = chain[index];
-		let drawn: unknown;
-		try {
-			drawn = entry.def.render(block);
-		} catch (err) {
-			reportItemThrow(SLOT, entry.def, "render() threw", err);
-			continue;
-		}
-		if (drawn === null || drawn === undefined || drawn === false) continue;
-		return (
-			<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${block.complete}`} fallback={() => <CodeBlockChain chain={chain} from={index + 1} block={block} fence={fence} Tail={Tail} />}>
-				<CordisContext.Provider value={entry.ctx}>
-					<div data-harness-block={entry.def.id} className="my-2 min-w-0">{drawn as never}</div>
-				</CordisContext.Provider>
-			</SlotErrorBoundary>
-		);
-	}
-	return <Tail {...fence} />;
+function CodeBlockChain(props: ChainProps) {
+	const { chain, from, fence, Tail } = props;
+	return from < chain.length ? <ChainStep key={chain[from].def.id} {...props} entry={chain[from]} /> : <Tail {...fence} />;
+}
+
+function ChainStep({ entry, ...props }: ChainProps & { entry: SlotEntry<HarnessMarkdownBlockDef> }) {
+	const { block, from } = props;
+	const { actions, pressed } = useChatActions(entry.def.id);
+	const next = () => <CodeBlockChain {...props} from={from + 1} />;
+	const drawn = drawItem(SLOT, entry.def, () => entry.def.render(Object.freeze({ ...block, ...actions })));
+	if (drawn === null) return next();
+	return (
+		<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${block.complete}`} fallback={next} pending={next}>
+			<CordisContext.Provider value={entry.ctx}>
+				<div data-harness-block={entry.def.id} className="my-2 min-w-0" {...pressed}>{drawn}</div>
+			</CordisContext.Provider>
+		</SlotErrorBoundary>
+	);
 }
 
 const NO_BUILTINS: readonly CustomRenderer[] = [];
@@ -76,7 +85,7 @@ export function useHarnessCodeRenderers(projectId: string, taskId: string, Markd
 			return {
 				language,
 				component: (fence: CustomRendererProps) => {
-					const block: HarnessCodeBlock = Object.freeze({ code: fence.code, language, meta: fence.meta ?? null, complete: !fence.isIncomplete, scope, Markdown });
+					const block: Block = { code: fence.code, language, meta: fence.meta ?? null, complete: !fence.isIncomplete, scope, Markdown };
 					return <CodeBlockChain chain={chain} from={0} block={block} fence={fence} Tail={Tail} />;
 				},
 			};
