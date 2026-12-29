@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Dev3RepoConfig, SetupScriptLaunchMode } from "../../../shared/types";
 import { api } from "../../rpc";
 import { useT } from "../../i18n";
+import { FileFilterEditor } from "./FileFilterEditor";
 import { ListEditor, type ListEditorBrowse } from "../ListEditor";
 import { openFolderPicker, openFolderPickerMulti } from "../../folder-picker";
 import SettingsSection from "../global-settings/SettingsSection";
@@ -290,7 +291,7 @@ export function ConfigForm({
 			)}
 
 			{/* Worktree File Filter (Sparse Checkout) */}
-			<div data-config-keys="sparseCheckoutEnabled sparseCheckoutPaths">
+			<div data-config-keys="sparseCheckoutEnabled sparseCheckoutPaths sparseCheckoutExclude">
 				<span className="block text-fg text-sm font-semibold mb-2">
 					{t("projectSettings.sparseCheckout")}
 				</span>
@@ -316,22 +317,15 @@ export function ConfigForm({
 						onToggle={() => {
 							const next = !(config.sparseCheckoutEnabled ?? false);
 							const updates: Partial<Dev3RepoConfig> = { sparseCheckoutEnabled: next };
-							if (next && !(config.sparseCheckoutPaths?.length)) {
-								updates.sparseCheckoutPaths = [""];
+							if (next && !config.sparseCheckoutPaths?.length && !config.sparseCheckoutExclude?.length) {
+								updates.sparseCheckoutExclude = [""];
 							}
 							onChange({ ...config, ...updates });
 						}}
 					/>
 				</div>
 				{(config.sparseCheckoutEnabled ?? false) && (
-					<ListEditor
-						items={config.sparseCheckoutPaths ?? []}
-						onChange={(items) => update("sparseCheckoutPaths", items)}
-						placeholder={t("projectSettings.sparseCheckoutPlaceholder")}
-						addLabel={t("projectSettings.sparseCheckoutAddPath")}
-						removeLabel={t("listEditor.removeItem")}
-						browse={repoBrowse}
-					/>
+					<FileFilterEditor config={config} onChange={onChange} browse={repoBrowse} />
 				)}
 			</div>
 

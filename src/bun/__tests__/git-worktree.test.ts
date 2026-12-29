@@ -28,6 +28,7 @@ vi.mock("../spawn", async () => {
 	return createSpawnMock();
 });
 
+import { exceptFoldersRules } from "../../shared/left-out-folders";
 import { removeWorktree, createWorktree, leftOutFolders, _resetFetchState, _setWorktreeAddRetryPolicy, getDefaultBranch, recoverStaleInitializingWorktrees, taskDir, lockTaskWorktree, TASK_WORKTREE_LOCK_REASON } from "../git";
 import { createTestRepo, cleanup, makeTaskCommits, g, spawnedCommands, setSpawnOverride, type TestRepo } from "./git-test-helpers";
 
@@ -793,6 +794,32 @@ describe("a worktree made with the file filter", () => {
 		expect(g("git diff --name-status main HEAD", wt).trim()).toBe("M\tapps/web/a.ts");
 		expect(g("git status --porcelain", wt)).toBe("");
 		expect(existsSync(join(wt, "big"))).toBe(false);
+	});
+
+	it("leaves out only the excluded folders, takes a folder added later, and says what is missing until it is brought back", async () => {
+		const except = { filterRulesAt: async () => exceptFoldersRules(["big", "apps/a[p]i", "gone"], [".dev3"]) };
+		mkdirSync(join(repo.local, "apps/a[p]i"));
+		writeFileSync(join(repo.local, "apps/a[p]i/c.ts"), "1\n");
+		g("git add . && git commit -q -m bracket && git push -q origin main", repo.local);
+
+		const { worktreePath: wt } = await createWorktree(makeProject(repo.local), makeTask(), undefined, undefined, except);
+
+		const onDisk = (path: string) => existsSync(join(wt, path));
+		expect(["app.ts", "apps/web/a.ts", "apps/api/b.ts", "apps/a[p]i", "big"].map(onDisk)).toEqual([true, true, true, false, false]);
+		expect(await leftOutFolders(wt)).toContain("not deleted: apps/a[p]i, big.");
+		writeFileSync(join(wt, "app.ts"), "2\n");
+		g("git add -A && git commit -q -m work", wt);
+		expect(g("git show --name-status --format= HEAD", wt).trim()).toBe("M\tapp.ts");
+
+		mkdirSync(join(repo.local, "fresh"));
+		writeFileSync(join(repo.local, "fresh/d.ts"), "1\n");
+		g("git add . && git commit -q -m fresh", repo.local);
+		g("git rebase -q main", wt);
+		expect([onDisk("fresh/d.ts"), onDisk("big")]).toEqual([true, false]);
+
+		g("git sparse-checkout add big", wt);
+		expect(onDisk("big/data.txt")).toBe(true);
+		expect(await leftOutFolders(wt)).toContain("not deleted: apps/a[p]i.");
 	});
 });
 
