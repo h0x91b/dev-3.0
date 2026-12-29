@@ -8,6 +8,7 @@ function show(nodes: BlockNode[]): string {
 			if (node.kind === "text") return node.text;
 			if (node.kind === "media") return `<media ${JSON.stringify(node.media)}>`;
 			if (node.kind === "ref") return `{${node.ref.kind}:${node.ref.number}}`;
+			if (node.kind === "settings") return `{settings:${node.name}}`;
 			const attrs = Object.entries(node.attrs)
 				.map(([name, value]) => ` ${name}=${JSON.stringify(value)}`)
 				.join("");

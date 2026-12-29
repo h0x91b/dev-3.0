@@ -98,6 +98,7 @@ import { markJumped, USER_WORDS_ATTR, useUserJump } from "../harness/user-jump";
 import { UserJump } from "../harness/UserJump";
 import type { HistorySide } from "../harness/chat-window";
 import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
+import { useSettingsReturn } from "../harness/settings-return";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
@@ -1179,6 +1180,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		onLanded: (place) => setAnnouncement(`${t("harness.you")}: ${(place.querySelector("p") ?? place).textContent?.trim().slice(0, 120) ?? ""}`),
 	});
 	const chatSession = state.status === "ready" ? state.conversation.sessionId : undefined;
+	useSettingsReturn(taskId, chatSession, paging, view);
 	const { reveal: showWaitingCard, onMove: onRevealMove } = useWaitingCardReveal({ projectId, taskId, sessionId: chatSession, paging, view, onFailed: () => toast.error(t("waitingCards.showFailed")) });
 	jumpMoved.current = () => {
 		onJumpMove();

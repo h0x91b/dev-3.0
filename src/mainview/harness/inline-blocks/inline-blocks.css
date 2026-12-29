@@ -406,5 +406,5 @@
 .dev3-ui .dev3-block-pending-count::before { content: "·"; margin-inline-end: 8px; }
 
 /* A task or PR ref is a <button> chip: the kit's button lift and focus offset would move it inside a line of text. */
-.dev3-ui.dev3-block button[data-task-ref],
-.dev3-ui.dev3-block button[data-task-ref]:hover { transform: none; outline-offset: 0; }
+.dev3-ui.dev3-block button:is([data-task-ref], [data-settings-ref]),
+.dev3-ui.dev3-block button:is([data-task-ref], [data-settings-ref]):hover { transform: none; outline-offset: 0; }

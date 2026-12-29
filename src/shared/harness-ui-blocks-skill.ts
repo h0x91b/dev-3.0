@@ -69,6 +69,7 @@ dev3 draws a fenced block tagged \`dev3\` as real UI in your reply, in the user'
 - Anything not listed here is removed without a trace: unknown tags keep their text, unknown classes and attributes vanish. A block with nothing left, or over ~24 KB, shows as its source.
 - Links: \`<a href>\`, \`https:\` or \`http:\` only. No class, never in a pill.
 - Write task and PR refs as plain text (\`seq:12\`, \`pr:7\`), not in \`<code>\` or links: they become ref chips.
+- \`<settings:NAME>\`, here and in plain prose, is a button that opens that place in dev3's Settings; dev3 writes its label. Use it whenever you send the user there. NAME: \`accounts\`, \`extensions\`, \`agents\`, \`dev3-agent\`, \`harness-mcp-servers\`, \`appearance\`; load \`ask-dev3\` for the rest. An unknown name stays text.
 - It is drawn as you write it: put what matters most first.
 
 Tags: \`div span p br hr section header footer h2 h3 h4 strong b em i u s small sub sup abbr code kbd pre blockquote a ul ol li dl dt dd table caption thead tbody tfoot tr th td progress details summary media\`

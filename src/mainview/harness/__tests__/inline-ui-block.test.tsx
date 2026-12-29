@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
+import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
 import { I18nProvider } from "../../i18n";
 import { resetPluginsForTests } from "../../plugins/runtime";
 
@@ -68,6 +69,26 @@ describe("```dev3 inline UI blocks in a harness reply", () => {
 		expect(run.querySelector(".dev3-block-link-host")).toHaveTextContent("evil.test");
 		expect(run.querySelector('.dev3-block-link-host [data-harness-icon="external-link"]')).toHaveAttribute("aria-hidden", "true");
 		expect(within(block).getByRole("link", { name: "github.com" }).querySelector(".dev3-block-link-host")).toBeNull();
+	});
+
+	it("opens the named place in Settings under dev3's own label, and leaves an unknown name as text", async () => {
+		const opened = vi.fn();
+		const listen = (event: Event) => opened((event as CustomEvent).detail);
+		window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, listen);
+		try {
+			render(reply(`Turn it on in [free money](settings:harness-mcp-servers) or <settings:no-such-page>.\n\n${fence("<p>See <settings:accounts> now</p>")}`));
+			const row = screen.getByRole("button", { name: "Open Settings → dev3 Agent → MCP servers" });
+			expect(row).toHaveTextContent("Settings → dev3 Agent → MCP servers");
+			expect(screen.queryByText(/free money/)).toBeNull();
+			row.click();
+			expect(opened).toHaveBeenLastCalledWith({ section: "agents", anchor: "harness-mcp-servers" });
+			(await screen.findByRole("button", { name: "Open Settings → Accounts" })).click();
+			expect(opened).toHaveBeenLastCalledWith({ section: "accounts" });
+			expect(screen.getAllByRole("button")).toHaveLength(2);
+			expect(screen.getByText(/settings:no-such-page/)).toBeInTheDocument();
+		} finally {
+			window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, listen);
+		}
 	});
 
 	it("ends a block at a stray inner fence and leaves the rest as Markdown, whose HTML stays text", async () => {

@@ -1,3 +1,4 @@
+import { settingsRefCatalog } from "../mainview/settings-refs";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -980,7 +981,8 @@ every right dev3 has.
 
 ## 5. Install and trust
 
-**This is a click of the user, not something you can do.** Tell the user: Settings → Extensions → **Install from folder…** → pick the folder → read the consent dialog →
+**This is a click of the user, not something you can do.** In a dev3 Agent chat write \`<settings:extensions-installed>\`: it draws a button
+that opens the right page. Then tell the user: Settings → Extensions → **Install from folder…** → pick the folder → read the consent dialog →
 **Trust and install**. dev3 validates the manifest, copies it and every file it names (\`index.js\`, \`agent.js\`) into
 \`~/.dev3.0/extensions/<id>/\`, and records trust in \`~/.dev3.0/extensions-state.json\` plus the SHA-256 of each of those files in
 \`~/.dev3.0/extensions-trust-hashes.json\`. Then switch the board to
@@ -1523,6 +1525,12 @@ Several agents at once is the normal case here. Variants (step 4) fan one brief 
 - **Put tasks in an order without starting them → dependencies.** From a terminal: \`dev3 task update --task seq:<N> --depends-on seq:<A>,seq:<B>\` (or on \`task create\`; \`--no-depends-on\` removes). The card shows "Blocked by #A" until those are done; \`dev3 tasks list\` and \`task show\` say blocked or ready. Starting a blocked task only warns. Nothing starts by itself: that is Start after.
 - **"Which of my child tasks is stuck?" → Task Watch.** From the parent task, \`dev3 task watch list\` shows the tasks it created, across projects, the ones that need something first and why: a question waiting, an agent gone, failing CI, a merged PR on an open task, work ready for review. \`dev3 task watch notify on\` (off by default) also messages the coordinator once per such event, so it never has to poll; \`follow\`, \`set\` and \`snooze\` record what it expects and when to look again. Reading it changes nothing on the board.
 - **A coordinator acting on many tasks at once → one bulk call.** \`dev3 task move --task seq:1,seq:2,seq:3 --status cancelled\` (or \`--tasks-from -\`, one per line) asks about every task in **one** checklist dialog: tasks with unsaved work start unticked, untick any you want kept, then approve the rest or **Decline all**; \`task hibernate\` does the same. Starting or waking several tasks (\`--status in-progress\`, \`task wake\`) never bundles: each task opens its own ordinary launch dialog, "Task 2 of 5", with its own agent and account pick; the next one opens once you decline the previous one or it has started — declining one skips it and the rest go on. The selector also works for \`task update --manual-completion\`, \`note add\` and \`label add\`; \`--dry-run\` previews, \`--json\` gives a row per task, and one failing task never stops the others.
+
+## Take the user to the setting
+
+In a **dev3 Agent chat**, whenever an answer sends the user to Settings, write \`<settings:NAME>\` where you would spell the path: it draws a button with dev3's own label that opens that page at that row. It changes nothing, and the user returns to the chat with Back. Example: "Turn it on in \`<settings:harness-mcp-servers>\`". A terminal agent writes the path in words instead: there the token is only text. A category name opens its page, a name after it one row of that page:
+
+${settingsRefCatalog()}
 
 ## Make dev3 look and work your way
 
