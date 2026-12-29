@@ -1,1 +1,0 @@
-Rebuilt the window behind the QR icon for the closed beta of the P2P mesh: "My machines" links a person's own dev3 machines directly, "Browser" is the web access as before. `dev3 mesh` does the same in a terminal. Without the beta the window is unchanged and nothing of the mesh runs.
