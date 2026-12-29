@@ -16,7 +16,7 @@ When no agent pane is left, only the main entry and the pane that just exited ar
 
 It changes nothing when the pane listing is empty or fails: a silent tmux must not detach live agents. An entry with no pane id yet is mid-launch and is left alone.
 
-A resume no longer starts an extra agent with nothing to resume (no conversation id, or a CLI that cannot resume), with or without `--allow-agent-latest`; it drops the entry and raises a badge, as a reopen does. Such an extra no longer refuses the whole `dev3 agent resume`, so both that flag and the start-over refusal concern the main agent only. A restart the user asks for stops live agents, so it still refuses; the keep-alive watchdog does not.
+A resume no longer starts an extra agent with no saved conversation id, whatever its CLI, with or without `--allow-agent-latest`; it drops the entry and raises a badge, as a reopen does. Such an extra no longer refuses the whole `dev3 agent resume`, so that flag concerns the main agent only. An extra with a saved id whose CLI cannot resume still refuses it. A restart the user asks for stops live agents, so it refuses in both cases; the keep-alive watchdog does not.
 
 ## Risks
 

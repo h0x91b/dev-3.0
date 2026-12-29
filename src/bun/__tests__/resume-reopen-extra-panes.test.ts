@@ -210,7 +210,7 @@ describe("reopen restores the extra agents", () => {
 
 it("Resume starts no extra without a conversation id, so two panes never open one conversation", async () => {
 	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
-	const cannotResume: PaneSessionEntry = { main: false, agentCmd: "my-cli", agentId: null, configId: null, sessionId: "s-custom" };
+	const cannotResume: PaneSessionEntry = { main: false, agentCmd: "my-cli", agentId: null, configId: null, sessionId: null };
 	const panes = [claudeMain, agyExtra, { ...agyExtra, sessionId: null }, { ...codexExtra, sessionId: null }, cannotResume];
 	saved = panes;
 	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());

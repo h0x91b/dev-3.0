@@ -192,7 +192,7 @@ export interface ResumeTaskOptions {
 	refuseLive?: boolean;
 	/** Refuse when the main pane has no conversation id and would fall back to the harness's own latest. Extras without one are never started. */
 	requireSessionIds?: boolean;
-	/** Refuse when the main pane runs a harness that cannot resume and would start over from the description. Such extras are never started. */
+	/** Refuse when a saved agent runs a harness that cannot resume and would start over from the description. An extra with no saved id is never started on tmux, so it does not count. */
 	refuseFresh?: boolean;
 	/** Resume every Claude pane on this account instead of its saved one; null is the system login. */
 	accountId?: string | null;
@@ -926,6 +926,8 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 		log.warn("Main agent never started — relaunching fresh instead of resuming", { taskId: task.id.slice(0, 8), sessionId: task.launchFailure?.sessionId });
 		targets[0] = { sessionId: null, mode: "fresh-session" };
 	}
+	// Extras never started on tmux: the latest conversation may be another pane's, and a CLI that cannot resume has none saved.
+	const withoutConversation = taskTerminalBackendIdentity(task) !== "tmux" ? [] : targets.flatMap((target, i) => (i > 0 && (target.mode === "agent-latest" || (target.mode === "fresh" && !panes[i].sessionId)) ? [i] : []));
 	const accountOverride = opts.accountId;
 	// Re-picking the account a pane already runs on is not a switch.
 	const switchesAccount = (pane: PaneSessionEntry, i: number) =>
@@ -959,10 +961,10 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	)) {
 		throw new ResumeUnavailableError("session-id-unknown", "Cannot restart: every agent needs its own saved, resumable conversation. Nothing was stopped.", reports);
 	}
-	if (opts.refuseFresh && targets[0].mode === "fresh") {
+	if (opts.refuseFresh && targets.some((target, i) => target.mode === "fresh" && !withoutConversation.includes(i))) {
 		throw new ResumeUnavailableError(
 			"harness-cannot-resume",
-			"The main agent runs an agent CLI dev3 cannot resume, so it would start over from the task description. Use Resume Session or Start Fresh in the app if that is what you want.",
+			"A saved agent runs on an agent CLI dev3 cannot resume, so it would start over from the task description. Use Resume Session or Start Fresh in the app if that is what you want.",
 			reports,
 		);
 	}
@@ -1028,8 +1030,6 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	reports[0].status = "resumed";
 	if (mainFreshSessionId) reports[0].sessionId = mainFreshSessionId;
 	const backend = taskTerminalBackendIdentity(task);
-	// An extra with nothing to resume would open the latest conversation, which another pane may have open, or start over.
-	const withoutConversation = backend === "tmux" ? targets.flatMap((target, i) => (i > 0 && (target.mode === "agent-latest" || target.mode === "fresh") ? [i] : [])) : [];
 	for (const i of withoutConversation) {
 		log.warn("Extra agent not resumed: it has no conversation to resume", { taskId: task.id.slice(0, 8), paneIndex: i });
 		reports[i].detail = "It has no conversation to resume, so it was not started and is no longer saved.";

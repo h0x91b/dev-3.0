@@ -231,7 +231,7 @@ function formatDeadline(seconds: number): string {
 
 function describePane(pane: ResumePaneReport): string {
 	const who = `${pane.agentId ?? "default agent"}${pane.configId ? ` / ${pane.configId}` : ""}`;
-	const conversation = pane.mode === "fresh" ? (pane.index > 0 ? "cannot resume" : "cannot resume — would start over")
+	const conversation = pane.mode === "fresh" ? (pane.index > 0 && !pane.storedSessionId ? "cannot resume" : "cannot resume — would start over")
 		: pane.sessionId ? `conversation ${pane.sessionId} (${pane.mode})`
 		: pane.mode === "fresh-session" ? "new conversation — none of its own survives (fresh-session)"
 		: pane.index > 0 ? "no known conversation"

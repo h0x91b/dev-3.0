@@ -11,8 +11,8 @@ import type { AgentFamily } from "./types";
  *   another pane, so it reopens on a new id of its own rather than duplicating one (#1950).
  *   Also the main pane whose first launch never created a conversation: it starts on a new id
  *   with the original task prompt, since there is nothing to resume.
- * - `fresh`: the harness cannot resume at all, so the main pane starts over from the task
- *   description; an extra pane in this mode is not started (tmux).
+ * - `fresh`: the harness cannot resume at all, so the pane starts over from the task
+ *   description; an extra with no saved conversation id is not started (tmux).
  */
 export type ResumePaneMode = "exact" | "substituted" | "unverified" | "agent-latest" | "fresh-session" | "fresh";
 
@@ -30,7 +30,7 @@ export interface ResumePaneReport {
 	sessionId: string | null;
 	mode: ResumePaneMode;
 	/** `skipped`/`failed` panes stay saved and can be resumed later, except an extra with no
-	 *  conversation to resume: it is dropped. */
+	 *  saved conversation id: it is dropped. */
 	status: "resumed" | "skipped" | "failed";
 	paneId: string | null;
 	detail?: string;

@@ -1,6 +1,6 @@
 # `dev3 agent resume` reuses the Resume Session path, with CLI-only guards
 
-> Superseded in part on 2026-12-29 by `decisions/2026/12/29/closed-agent-panes-stay-closed.md`: an extra pane without a conversation id, or on a CLI that cannot resume, is dropped, not resumed, and `requireSessionIds` and `refuseFresh` judge the main pane only.
+> Superseded in part on 2026-12-29 by `decisions/2026/12/29/closed-agent-panes-stay-closed.md`: an extra pane without a saved conversation id is dropped, whatever its CLI, not resumed, and `requireSessionIds` judges the main pane only. `refuseFresh` still refuses for an extra with a saved id whose CLI cannot resume.
 
 ## Context
 
