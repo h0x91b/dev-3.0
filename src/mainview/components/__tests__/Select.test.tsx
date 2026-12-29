@@ -229,3 +229,16 @@ describe("Select — preferPrefixMatch", () => {
 		expect(onChange).toHaveBeenCalledWith("prod");
 	});
 });
+
+it("keeps Enter on the same row when the options change under an open list", async () => {
+	const user = userEvent.setup();
+	const onChange = vi.fn();
+	const list = (values: string[]) => <Select id="moving" value="c" options={values.map((value) => ({ value, label: value }))} onChange={onChange} />;
+	const { rerender } = render(list(["a", "b", "c"]));
+	await user.click(trigger());
+	rerender(list(["c", "d", "e"]));
+	await user.keyboard("{ArrowDown}");
+	rerender(list(["b", "c", "x", "d"]));
+	await user.keyboard("{Enter}");
+	expect(onChange).toHaveBeenCalledWith("d");
+});

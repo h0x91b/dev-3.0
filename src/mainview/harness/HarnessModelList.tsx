@@ -79,7 +79,8 @@ function HarnessModelList({ entries, currentKey, accountDefault, asks, marksApiK
 	const typedIsNew = typed !== null && !listed.some((row) => row.refs.includes(text));
 	const rows: Row[] = [...filtered, ...(typedIsNew ? [{ key: `typed:${text}`, label: text, refs: [text], checked: false, asks: false, pick: () => onTyped?.(typed) }] : [])];
 
-	const choose = (row: Row) => (row.checked && !row.asks ? onCancel() : row.pick());
+	// The checked default is in force already; a checked model may still have to move to an account that has it.
+	const choose = (row: Row) => (row.checked && !row.key ? onCancel() : row.pick());
 
 	// Enter commits what was typed: the exact row, then the typed provider/id, then the first match.
 	// An empty filter keeps the model, so opening the menu and pressing Enter changes nothing.

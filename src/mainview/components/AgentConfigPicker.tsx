@@ -17,8 +17,8 @@ import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, type Dev3Sta
 import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { useAutoPreviews } from "../harness/auto-previews";
 import { effortLabelKey } from "../harness/effort-labels";
-import { autoModel, autoOffered, launchPick, usableRoutes } from "../harness/launch-routes";
-import { modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, onlyOnApiKey, regionEntries, sameScope } from "../harness/model-routes";
+import { autoModel, autoOffered, launchPick } from "../harness/launch-routes";
+import { acrossRegions, modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, onlyOnApiKey, regionEntries, sameScope, usableRoutes } from "../harness/model-routes";
 import { launchModelOf, useDev3Launch } from "../harness/use-dev3-launch";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
@@ -355,6 +355,13 @@ function AgentConfigPicker({
 	/** Picked there, and more than one account can run it. */
 	const closeAsk = useCallback(() => setAsking(null), []);
 	const [asking, setAsking] = useState<{ entry: ModelEntry; presetId: string } | null>(null);
+	/** As the accounts stand now: one that answers late joins the question, one that is gone leaves it. */
+	const askedEntry = useMemo((): ModelEntry | null => {
+		if (!asking) return null;
+		const entry = launch.entries.find((candidate) => candidate.key === asking.entry.key);
+		// With nobody left, or all being read again, it stays the same question without an answer.
+		return entry ? acrossRegions(launch.entries, entry) : { ...asking.entry, routes: [] };
+	}, [asking, launch.entries]);
 	const modelRegions = isDev3 ? regionEntries(picksAccount ? launch.ownEntries : launch.entries, launch.entry) : [];
 	// dev3 favorites are listed under any agent, and name an account by its id.
 	const favoriteAccounts = useHarnessAccounts(favMenuOpen && favorites.some((favorite) => favorite.agentId === DEV3_AGENT_ID && !!favorite.account));
@@ -709,7 +716,7 @@ function AgentConfigPicker({
 		const entry = model && launch.entries.find((candidate) => candidate.key === modelKey(model));
 		if (picksAccount && entry && nextId && (browsingAll || (!launch.scope && !isAutoAccountId(accountId)))) {
 			const presetId = parseLiveModelConfigId(nextId)?.presetId ?? nextId;
-			const routes = usableRoutes(entry);
+			const routes = usableRoutes(acrossRegions(launch.entries, entry));
 			if (routes.length === 1 && launch.settled) answerWith(routes[0], presetId);
 			else setAsking({ entry, presetId });
 		} else if (model && nextId && !picksAccount) applyDev3Model(parseLiveModelConfigId(nextId)?.presetId ?? nextId, model, agentId);
@@ -869,7 +876,7 @@ function AgentConfigPicker({
 							setBrowsingAll(true);
 							openModels();
 						}}
-						asking={asking?.entry ?? null}
+						asking={askedEntry}
 						onAnswer={answerWith}
 						onAskClosed={closeAsk}
 					/>

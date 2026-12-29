@@ -1,7 +1,7 @@
 import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
 import type { HarnessComposerAccount, HarnessModelRef } from "../../shared/harness-conversation";
 import type { HarnessAutoPreview } from "../../shared/harness-usage";
-import { directRoute, type ModelEntry, type ModelRoute } from "./model-routes";
+import { directRoute, type ModelEntry, type ModelRoute, usableRoutes } from "./model-routes";
 import type { AccountModelList } from "./model-lists";
 
 /** A launch that can reach the model: the account to store (undefined keeps the stored one) and the model as that account keys it. */
@@ -19,7 +19,7 @@ export interface LaunchAccount {
 
 const refOf = ({ option }: ModelRoute): HarnessModelRef => ({ provider: option.provider, id: option.id });
 const isUsable = (route: ModelRoute) => !route.option.unlisted;
-export const subscriptionRoutes = (entry: ModelEntry): ModelRoute[] => entry.routes.filter((route) => route.billing === "subscription" && isUsable(route));
+export const subscriptionRoutes = (entry: ModelEntry): ModelRoute[] => usableRoutes(entry).filter((route) => route.billing === "subscription");
 
 /** The key Auto balances the model under: one provider at a time, the one most subscriptions serve it with. Null when none does. */
 export function autoModel(entry: ModelEntry): HarnessModelRef | null {
@@ -37,9 +37,6 @@ export function autoEntries(entries: readonly ModelEntry[]): ModelEntry[] {
 		return route ? [{ ...entry, option: route.option }] : [];
 	});
 }
-
-/** The accounts that can run `entry`. */
-export const usableRoutes = (entry: ModelEntry): ModelRoute[] => entry.routes.filter(isUsable);
 
 /** Auto is worth offering once it has two subscriptions to choose between. */
 export function autoOffered(entry: ModelEntry): boolean {

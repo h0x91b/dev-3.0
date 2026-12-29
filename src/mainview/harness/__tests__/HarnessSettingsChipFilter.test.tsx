@@ -50,7 +50,7 @@ it("asks which account under All accounts only when several can run the pick, an
 	await user.click(screen.getByRole("option", { name: /eu\.anthropic/ }));
 	expect(screen.getByTestId("harness-route-step")).toBeTruthy();
 	expect(screen.getAllByRole("radio")).toHaveLength(2);
-	refresh(list("Replacement", "global"));
+	refresh(list("Replacement"));
 	expect(screen.getAllByRole("radio")).toHaveLength(1);
 	expect(saved).toEqual([]);
 });
@@ -97,4 +97,23 @@ it("connects a provider to the account whose models are listed, not to the chat'
 	await user.click(screen.getByRole("button", { name: /Other/ }));
 	await user.click(screen.getByTestId("harness-connect-provider"));
 	expect(openSignIn).toHaveBeenCalledWith(expect.objectContaining({ id: "Other" }));
+});
+
+it("asks under All accounts when another account has the Bedrock model in another region only", async () => {
+	const { user, filter, saved, refresh } = await open();
+	refresh(list("Other", "us"));
+	await filter();
+	await user.click(screen.getByRole("button", { name: /All accounts/ }));
+	await user.click(screen.getByRole("option"));
+	expect(screen.getByTestId("harness-route-step")).toBeTruthy();
+	await user.click(screen.getAllByRole("radio")[1]);
+	expect(saved).toEqual(["Other\namazon-bedrock/us.anthropic.claude-opus-5"]);
+});
+
+it("moves to the only account that has the chat's model when its own list lacks it", async () => {
+	const { user, filter, saved } = await open({ ...list("Paris", "eu"), models: [{ provider, id: "eu.anthropic.claude-haiku-5", name: "Claude Haiku 5" }] }, model("global"));
+	await filter();
+	await user.click(screen.getByRole("button", { name: /All accounts/ }));
+	await user.click(screen.getByRole("option", { selected: true }));
+	expect(saved).toEqual(["Other\namazon-bedrock/global.anthropic.claude-opus-5"]);
 });

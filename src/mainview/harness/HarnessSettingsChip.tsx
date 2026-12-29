@@ -19,7 +19,7 @@ import HarnessModelList from "./HarnessModelList";
 import { useHarnessSignIn } from "./use-harness-sign-in";
 import { ACCOUNT_SLOT, HarnessRouteList, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "./HarnessRoutes";
 import type { AccountModelList } from "./model-lists";
-import { accountChoices, accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, modelsForSignIn, type ModelScope, type ModelEntry, type ModelRoute, onePerRegionModel, quickEntries, regionEntries, sameScope, scopeOf, supersededKeys, unroutedAccounts } from "./model-routes";
+import { accountChoices, acrossRegions, accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, modelsForSignIn, type ModelScope, type ModelEntry, type ModelRoute, onePerRegionModel, quickEntries, regionEntries, sameScope, scopeOf, supersededKeys, unroutedAccounts } from "./model-routes";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { CoordinatorAutonomyMenu, CoordinatorAutonomyRow, useCoordinatorAutonomy } from "./CoordinatorAutonomy";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
@@ -215,10 +215,11 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const anyChecked = shortlist.some((entry) => entry.key === currentEntry?.key);
 
 	/** Under one account the pick is final. Across all of them only a model that a single one can run is. */
-	const finalRoute = (entry: ModelEntry): ModelRoute | null =>
-		scope
-			? (entry.routes.find((route) => route.account.id === scope.accountId) ?? null)
-			: entry.routes.length === 1 && !lists.some((list) => list.account.signedIn && list.status === "loading") ? entry.routes[0] : null;
+	const finalRoute = (entry: ModelEntry): ModelRoute | null => {
+		if (scope) return entry.routes.find((route) => route.account.id === scope.accountId) ?? null;
+		const { routes } = acrossRegions(entries, entry);
+		return routes.length === 1 && !lists.some((list) => list.account.signedIn && list.status === "loading") ? routes[0] : null;
+	};
 	const asks = (entry: ModelEntry) => finalRoute(entry) === null;
 	/** True when it was saved at once; else the account view opened and nothing is saved yet. */
 	const choose = (entry: ModelEntry, from: PendingPick["from"], route = finalRoute(entry)): boolean => {
@@ -297,7 +298,9 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	};
 	// As the lists stand now; a typed model no list holds keeps the one route it was typed for.
 	const stepRegion = pendingPick && bedrockModelRegion(pendingPick.entry.option);
-	const stepEntry = pendingPick && (entries.find((entry) => entry.key === pendingPick.entry.key) ?? null);
+	const listedStep = pendingPick && (entries.find((entry) => entry.key === pendingPick.entry.key) ?? null);
+	const stepEntry = listedStep && pendingPick?.from === "model" ? acrossRegions(entries, listedStep) : listedStep;
+	const spansRegions = !!stepEntry && stepEntry !== listedStep;
 	const typedRoute = pendingPick?.entry.routes.length === 1 && pendingPick.entry.typed ? pendingPick.entry.routes : [];
 	const stepRoutes = inOrder(stepEntry?.routes ?? typedRoute);
 	const lead = models?.find((model) => model.isDefault);
@@ -404,7 +407,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 					drillIn(
 						backFromRoute,
 						<div data-testid="harness-route-step">
-							<div className="popover-title !whitespace-normal" id={`${panelId}-route`}>{t("harness.routeChoose", { model: stepRegion?.geo ? `${withoutRegionName(pendingPick.entry.label)} · ${bedrockGeoLabel(stepRegion.geo)}` : pendingPick.entry.label })}</div>
+							<div className="popover-title !whitespace-normal" id={`${panelId}-route`}>{t("harness.routeChoose", { model: spansRegions ? stepEntry.label : stepRegion?.geo ? `${withoutRegionName(pendingPick.entry.label)} · ${bedrockGeoLabel(stepRegion.geo)}` : pendingPick.entry.label })}</div>
 							{stepRoutes.length > 0 ? (
 								<HarnessRouteList
 									routes={stepRoutes}
@@ -456,7 +459,10 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 							accountDefault={accountDefault}
 							asks={asks}
 							marksApiKey={!scope}
-							onPick={(entry) => choose(entry, "model") && backToMain("model")}
+							onPick={(entry) => {
+								const inForceNow = showsCurrent && !!choice?.model && entry.key === currentEntry?.key && finalRoute(entry)?.account.id === own?.account.id;
+								if (inForceNow || choose(entry, "model")) backToMain("model");
+							}}
 							onTyped={showsCurrent && own && choice ? (model) => chooseTyped(lonelyEntry(own.account, { ...model, name: `${model.provider}/${model.id}` })) && backToMain("model") : undefined}
 							query={query}
 							onQuery={setQuery}

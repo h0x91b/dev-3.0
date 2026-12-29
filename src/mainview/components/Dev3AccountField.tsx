@@ -10,8 +10,8 @@ import { HarnessAccountIdentity, HarnessAccountLimits } from "../harness/Harness
 import HarnessAccountName from "../harness/HarnessAccountName";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ACCOUNT_SLOT, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "../harness/HarnessRoutes";
-import { autoOffered, type LaunchProblem, usableRoutes } from "../harness/launch-routes";
-import { accountChoices, accountOrdinal, type ModelEntry, type ModelRoute, type ModelScope, sameScope, unroutedAccounts } from "../harness/model-routes";
+import { autoOffered, type LaunchProblem } from "../harness/launch-routes";
+import { accountChoices, accountOrdinal, type ModelEntry, type ModelRoute, type ModelScope, sameScope, unroutedAccounts, servesModels, usableRoutes } from "../harness/model-routes";
 import { type Dev3Launch, dev3LaunchProblem } from "../harness/use-dev3-launch";
 import { useAgentRateLimitsReport } from "../hooks/useAgentRateLimitsReport";
 import { useDialogPanelPosition } from "../utils/useDialogPanelPosition";
@@ -260,7 +260,7 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 	const offersAuto = !asked && (auto || launch.entries.some(autoOffered));
 	// An account whose models are not known is named below instead; the launch's own always has its row.
 	const known = (accountId: string) => accountId === scope?.accountId || lists.some((list) => list.account.id === accountId && list.status === "ready");
-	const choices = asked ? [] : accountChoices(accounts).filter(({ account }) => known(account.id));
+	const choices = asked ? [] : accountChoices(accounts).filter(({ account, scope: own }) => known(account.id) && ((account.signIns?.length ?? 0) < 2 || sameScope(own, scope) || servesModels(lists, own)));
 	const routes = asked ? usableRoutes(asked).sort((a, b) => Number(b.billing === "subscription") - Number(a.billing === "subscription")) : [];
 	const checkedAt = choices.findIndex((choice) => sameScope(choice.scope, scope));
 	const focusAt = auto || checkedAt < 0 ? 0 : checkedAt + (offersAuto ? 1 : 0);
@@ -316,6 +316,7 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 					})}
 					{choices.length > 1 && <AccountRow testId="dev3-account-row-all" checked={false} focusable={false} identity={<span className="font-medium text-fg-2">{t("harness.allAccounts")}</span>} onPick={onBrowseAll} />}
 				</div>
+				{asked && routes.length === 0 && <p className="px-1.5 py-1 text-xs text-fg-2">{t("harness.routesNone")}</p>}
 				{!asked && accounts.filter((account) => !account.signedIn).map((account) => (
 					<button key={account.id} type="button" onClick={() => onSignIn(account)} data-testid="dev3-account-sign-in" className={`${ACCOUNT_CARD_CLASS} mt-1 flex w-full items-center gap-2 py-1.5 text-start text-xs transition-colors hover:bg-overlay-hover focus-visible:bg-overlay-hover max-sm:min-h-[44px]`}>
 						<span className="min-w-0 flex-1"><HarnessAccountIdentity account={account} signIns={[]} ordinal={accountOrdinal(accounts, account)} /></span>

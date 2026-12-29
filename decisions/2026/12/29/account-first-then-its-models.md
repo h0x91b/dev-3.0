@@ -10,13 +10,14 @@ The picker was model first because people had to guess which account had a model
 
 - **Account, then model**, in the launch window and in the chat. The current account is already selected and its models are listed, so changing only the model takes no extra step.
 - **One row per sign-in**, not per account: each pays its own way, so a model picked under a row never changes who pays.
-- **All accounts** answers the guessing problem: one more entry in the account list, with every model. The pick is final when one account can run it; dev3 asks when several can, or while a list is still loading. In the launch window it opens the Model list and is never stored: closing the list changes nothing.
+- **All accounts** answers the guessing problem: one more entry in the account list, with every model. The pick is final when one account can run it; dev3 asks when several can, a Bedrock model in another region included, or while a list is still loading. The question follows the accounts as they answer or go. In the launch window it opens the Model list and is never stored: closing the list changes nothing.
 - **Auto** stays an entry of the launch window's account list. It lists the models a subscription can run.
-- A newly picked account in the launch window keeps the model if it has it (a Bedrock account under its own name for it), else takes the account's default, and its Model list opens on that model at once, the same for every account pick: a changed model is seen, and closing the list keeps it. With no default the user picks. In the chat nothing is saved until a model is picked.
+- A newly picked account in the launch window keeps the model if it has it (a Bedrock account under its own name for it), else takes the account's default, and its Model list opens on that model at once, the same for every account pick: a changed model is seen, and closing the list keeps it. With no default the user picks; an account of several sign-ins starts on the picked one's leading model instead, as its own default could pay with another. In the chat nothing is saved until a model is picked.
 - Accounts that lack a model are not listed with a reason any more: under one account the question does not come up. **Connect a provider…** stays, under the models of the account it adds to, in both pickers.
 
 ## Risks
 
+- A sign-in of several whose models could not be read has no row until they are: without a model of its own, picking it could only start on another sign-in.
 - A saved favorite or default can still name a model its account no longer has. The launch window then says so and blocks Launch, as before.
 - Under All accounts a model that only an API key serves is taken at once. Its row carries the account list's **API** tag, so who pays is known before the click.
 - A listed model of a provider dev3 knows no sign-in for appears under every sign-in of its account.

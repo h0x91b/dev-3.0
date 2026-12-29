@@ -65,14 +65,15 @@ export function scopeOf(account: HarnessComposerAccount, provider: string | unde
 
 /** What a model becomes under a newly picked account: itself, its Bedrock name there, else the model the account starts on. Null leaves the pick to the user. */
 export function modelUnder(lists: readonly AccountModelList[], scope: ModelScope, model: HarnessModelRef | null): HarnessModelOption | null {
-	const listed = modelEntries(modelsForSignIn(lists, scope), null).map(({ option }) => option);
-	const same = model && (listed.find((option) => modelKey(option) === modelKey(model)) ?? bedrockTwin(model, listed));
+	// As its own account, so a list that could not be confirmed still counts.
+	const listed = modelEntries(modelsForSignIn(lists, scope), { accountId: scope.accountId, model: null }).map(({ option }) => option);
+	const same = model && (listed.find((option) => modelKey(option) === modelKey(model)) ?? bedrockTwin({ id: bedrockModelRegion(model)?.base ?? model.id }, listed));
 	if (same) return same;
 	const lead = listed.find((option) => option.isDefault);
 	if (lead) return lead;
-	// The account's default belongs to another of its sign-ins: start on this one's leading model.
-	const elsewhere = lists.find(({ account }) => account.id === scope.accountId)?.models?.some((option) => option.isDefault);
-	return elsewhere ? (dev3ModelOrder(listed.map((option) => ({ ...option, selector: modelKey(option), option })), null)[0]?.option ?? null) : null;
+	// Without a model the account would pay with whichever sign-in its default or its first is on: start on this one's leading model.
+	const several = (lists.find(({ account }) => account.id === scope.accountId)?.account.signIns?.length ?? 0) > 1;
+	return several ? (dev3ModelOrder(listed.map((option) => ({ ...option, selector: modelKey(option), option })), null)[0]?.option ?? null) : null;
 }
 
 /** The model's identity across accounts. */
@@ -86,7 +87,16 @@ function billingOf(provider: string, signIn: HarnessSignIn | null): string {
 }
 
 /** Only an API key can run it: a list across accounts says so before the pick. */
-export const onlyOnApiKey = (entry: ModelEntry): boolean => entry.routes.length > 0 && entry.routes.every(({ billing }) => billing.startsWith("api:"));
+export function onlyOnApiKey(entry: ModelEntry): boolean {
+	const routes = usableRoutes(entry);
+	return routes.length > 0 && routes.every(({ billing }) => billing.startsWith("api:"));
+}
+
+/** The ways to run `entry` that its account still lists. */
+export const usableRoutes = (entry: ModelEntry): ModelRoute[] => entry.routes.filter(({ option }) => !option.unlisted);
+
+/** Whether an account's list gives this sign-in anything to run: a row without a model could only start on another sign-in. */
+export const servesModels = (lists: readonly AccountModelList[], scope: ModelScope): boolean => modelEntries(modelsForSignIn(lists, scope), { accountId: scope.accountId, model: null }).length > 0;
 
 export function routeOf(account: HarnessComposerAccount, option: HarnessModelOption): ModelRoute {
 	const signIn = account.signIns?.find((entry) => entry.provider === option.provider) ?? null;
@@ -129,8 +139,13 @@ function withTwinHints(entries: readonly ModelEntry[]): ModelEntry[] {
 
 type ModelRegion = { geo: string | null; entry: ModelEntry };
 
+/** Every row of a list asks for these, on each render. */
+const regionsOf = new WeakMap<readonly ModelEntry[], Map<string, ModelRegion[]>>();
+
 /** The Bedrock entries by the model they are, each in region order, `global` first. */
 function regionsByModel(entries: readonly ModelEntry[]): Map<string, ModelRegion[]> {
+	const known = regionsOf.get(entries);
+	if (known) return known;
 	const models = new Map<string, ModelRegion[]>();
 	for (const entry of entries) {
 		const region = bedrockModelRegion(entry.option);
@@ -140,6 +155,7 @@ function regionsByModel(entries: readonly ModelEntry[]): Map<string, ModelRegion
 		else models.set(region.base, [{ geo: region.geo, entry }]);
 	}
 	for (const same of models.values()) same.sort((a, b) => bedrockGeoRank(a.geo) - bedrockGeoRank(b.geo));
+	regionsOf.set(entries, models);
 	return models;
 }
 
@@ -148,6 +164,16 @@ export function regionEntries(entries: readonly ModelEntry[], entry: ModelEntry 
 	const base = entry && bedrockModelRegion(entry.option)?.base;
 	const same = (base && regionsByModel(entries).get(base)) || [];
 	return same.length > 1 ? same : [];
+}
+
+/** A Bedrock row stands for its model in every region: with it come the accounts that list the model for another region only. */
+export function acrossRegions(entries: readonly ModelEntry[], entry: ModelEntry): ModelEntry {
+	const routes = [...entry.routes];
+	for (const region of regionEntries(entries, entry)) {
+		const accounts = new Set(routes.map(({ account }) => account.id));
+		routes.push(...region.entry.routes.filter(({ account }) => !accounts.has(account.id)));
+	}
+	return routes.length > entry.routes.length ? { ...entry, label: withoutRegionName(entry.label), routes } : entry;
 }
 
 /** The other regions one account lists this Bedrock model for. The bare id is left out: AWS refuses current models by it. */

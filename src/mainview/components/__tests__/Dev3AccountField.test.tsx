@@ -129,6 +129,42 @@ describe("Dev3AccountField", () => {
 		expect(variant).toMatchObject({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
 	});
 
+	it("keeps its question in step with the accounts: a late one joins, a removed one leaves", async () => {
+		const user = userEvent.setup();
+		const key = { id: "key", label: "Key", createdAt: 5, signIns: [signIn("openai", "api_key")] };
+		serveAccounts([claude, key, codex], "claude");
+		let answer = (_: unknown[]) => {};
+		rpc.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => accountId === "codex" ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve(accountId === "key" ? [GPT] : [OPUS]));
+		render(<Launch start={start({ accountId: "claude" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(3));
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
+		await user.click(await screen.findByRole("option", { name: /GPT-6\.2/ }));
+		expect(await screen.findAllByTestId("dev3-account-row")).toHaveLength(1);
+		await act(async () => answer(models.codex));
+		expect(screen.getAllByTestId("dev3-account-row")).toHaveLength(2);
+		serveAccounts([claude, codex], "claude");
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => models[accountId]);
+		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
+		await waitFor(() => expect(screen.getAllByTestId("dev3-account-row")).toHaveLength(1));
+		await user.click(screen.getByTestId("dev3-account-row"));
+		expect(variant).toMatchObject({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
+	});
+
+	it("asks which account when each has the Bedrock model in another region", async () => {
+		const user = userEvent.setup();
+		const aws = (id: string, createdAt: number) => ({ id, label: id, createdAt, signIns: [signIn("amazon-bedrock", "api_key")] });
+		serveAccounts([codex, aws("one", 5), aws("two", 6)], "codex");
+		const opusIn = (geo: string) => [{ ...OPUS, provider: "amazon-bedrock", id: `${geo}.anthropic.claude-opus-5-6` }];
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => accountId === "one" ? opusIn("us") : accountId === "two" ? opusIn("eu") : models.codex);
+		render(<Launch start={start({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(3));
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
+		await user.click(await screen.findByRole("option", { name: /Opus/ }));
+		expect(variant.accountId).toBe("codex");
+		await user.click((await screen.findAllByTestId("dev3-account-row"))[1]);
+		expect(variant).toMatchObject({ accountId: "two", configId: "dev3-ask-changes|model=amazon-bedrock/eu.anthropic.claude-opus-5-6" });
+	});
+
 	describe("a clicked favorite", () => {
 		const GPT_CODEX = { ...GPT, provider: "openai-codex" };
 		const key = { id: "key", label: "Key", createdAt: 5, signIns: [signIn("openai", "api_key")] };

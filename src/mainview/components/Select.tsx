@@ -488,11 +488,24 @@ function Select({
 		openList();
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per signal
 	}, [openSignal]);
-	// Opened from another control, the value may still be on its way: Enter must take the new one, never the row that was there.
+	const highlighted = useRef<string | undefined>(undefined);
 	useEffect(() => {
-		if (open && !trimmed) setActiveIndex(selectedIndex);
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- only when the value moves under an open list
-	}, [value]);
+		highlighted.current = rowOptions[activeIndex]?.value;
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- the row the user is on, not what slid under its index
+	}, [activeIndex, open, query]);
+	// Value and options may still be on their way when the list opens: Enter must take the row that was highlighted, never its neighbour.
+	const rowKeys = rowOptions.map((o) => o.value).join("\n");
+	const seenValue = useRef(value);
+	useEffect(() => {
+		const moved = seenValue.current !== value;
+		seenValue.current = value;
+		if (!open || trimmed) return;
+		const kept = moved ? -1 : rowOptions.findIndex((o) => o.value === highlighted.current);
+		const next = kept >= 0 ? kept : selectedIndex;
+		setActiveIndex(next);
+		highlighted.current = rowOptions[next]?.value;
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- only when the value or the rows change under an open list
+	}, [value, rowKeys]);
 	const wasOpen = useRef(false);
 	useEffect(() => {
 		if (wasOpen.current && !open) onClose?.();
