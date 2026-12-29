@@ -91,9 +91,9 @@ function chat() {
 			top += by;
 			hook.result.current.onScroll();
 		}),
-		/** A row this high stands above the view; the browser keeps the position within the content. */
-		rowAbove: (height: number) => {
-			view = { top: height, height: VIEW - height };
+		/** The view takes another place on the screen; the browser keeps the position within the content. */
+		resize: (viewTop: number, height: number) => {
+			view = { top: viewTop, height };
 			top = Math.min(top, scroller.scrollHeight - view.height);
 			act(() => {
 				// The browser tells the position it kept before the new size.
@@ -257,11 +257,21 @@ describe("useTranscriptScroll", () => {
 
 	it("keeps the selected line on the screen when a row above the chat goes while the view is at its end", () => {
 		const view = chat();
-		view.rowAbove(36);
+		view.resize(36, VIEW - 36);
 		view.select("m138");
 		const line = view.line("m138");
-		view.rowAbove(0);
+		view.resize(0, VIEW);
 		expect(view.line("m138")).toBe(line);
+	});
+
+	it("follows again when the view grows and the browser puts it at the end", () => {
+		const view = chat();
+		view.resize(0, VIEW - 150);
+		view.wheel(-100);
+		view.flick(-100);
+		expect(view.following()).toBe(false);
+		view.resize(0, VIEW);
+		expect(view.following()).toBe(true);
 	});
 
 	it("stays in place when the selected row is replaced without an event, and follows again from the end", () => {
