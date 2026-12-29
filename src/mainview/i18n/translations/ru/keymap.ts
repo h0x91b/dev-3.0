@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_NAME, OWN_AGENT_WHAT } from "../../../../shared/own-agent-name";
 
 const keymap = {
 	"keymap.title": "Горячие клавиши",
@@ -53,7 +53,7 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Переключить иммерсивный fullscreen терминала (только в терминале задачи)",
 	"keymap.shortcut.artifactSearch": "Поиск в открытом HTML-артефакте",
 	"keymap.shortcut.filePreviewSearch": "Поиск в открытом предпросмотре файла",
-	"keymap.shortcut.harnessChatSearch": `Поиск по всему открытому чату ${OWN_AGENT_NAME}`,
+	"keymap.shortcut.harnessChatSearch": `Поиск по всему открытому чату ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru})`,
 	"keymap.shortcut.harnessPreviousOwnMessage": `К вашему предыдущему сообщению в чате ${OWN_AGENT_NAME}`,
 	"keymap.shortcut.harnessNextOwnMessage": `К вашему следующему сообщению в чате ${OWN_AGENT_NAME}`,
 	"keymap.shortcut.harnessEditLast": `Изменить последнее сообщение или вернуть последнее из очереди (чат ${OWN_AGENT_NAME}, пустое поле)`,

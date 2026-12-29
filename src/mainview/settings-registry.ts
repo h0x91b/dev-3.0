@@ -1,5 +1,6 @@
 import type { TranslationKey } from "./i18n";
 import { DEV3_AGENT, DEV3_AGENT_ID } from "../shared/dev3-agent";
+import { withFormerAgentNames } from "../shared/own-agent-name";
 import { ownHarnessOn } from "../shared/own-harness";
 import type { GlobalSettings } from "../shared/types";
 
@@ -1394,10 +1395,8 @@ export function filterSettingsEntries(
 	const normalized = query.trim().toLocaleLowerCase();
 	if (!normalized) return entries;
 	return entries.filter((entry) => {
-		const haystack = [entry.titleKey, entry.descriptionKey, ...(entry.searchKeys ?? [])]
-			.map((key) => localizedText(key))
-			.join(" ")
-			.toLocaleLowerCase();
+		const text = [entry.titleKey, entry.descriptionKey, ...(entry.searchKeys ?? [])].map((key) => localizedText(key)).join(" ");
+		const haystack = withFormerAgentNames(text).toLocaleLowerCase();
 		return haystack.includes(normalized);
 	});
 }

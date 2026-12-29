@@ -44,7 +44,7 @@ import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { createLogger } from "../logger";
-import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
 const log = createLogger("harness");
 
@@ -215,7 +215,7 @@ function cancelledTurn(runId: string, piVersion: string): HarnessTurnResult {
 export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<HarnessTurnResult> {
 	// Off means nothing on disk either, whoever handed us a worker.
 	if (!isOwnHarnessEnabled()) {
-		throw new HarnessUnavailableError("disabled", `${OWN_AGENT_NAME} is off (Settings → Advanced Experience)`);
+		throw new HarnessUnavailableError("disabled", `${OWN_AGENT_OFF} (Settings → Advanced Experience)`);
 	}
 	const dir = harnessTaskDataDir(turn.dev3Home, turn.project, turn.task.id);
 	mkdirSync(dir, { recursive: true });

@@ -2,7 +2,7 @@ import { AUTO_ACCOUNT_ID, isAutoAccountId } from "./agent-accounts";
 import type { CodingAgent, LaunchVariant, Task, UserTerminal } from "./types";
 import type { TerminalBackendIdentity } from "./terminal-backend-identity";
 import type { HarnessModelRef } from "./harness-conversation";
-import { OWN_AGENT_NAME } from "./own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME, OWN_AGENT_OFF } from "./own-agent-name";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
  * The id is never written to `agents.json`: an older build would run it in a terminal. It resolves nowhere, so an
@@ -131,11 +131,11 @@ export function withoutDev3Agent<T extends { id: string }>(agents: readonly T[])
 	return agents.filter((agent) => agent.id !== DEV3_AGENT_ID);
 }
 
-export const DEV3_LAUNCH_OFF_ERROR = `${DEV3_AGENT.name} is off. Turn it on in Settings → Advanced Experience → ${DEV3_AGENT.name} (beta), or pick another agent.`;
+export const DEV3_LAUNCH_OFF_ERROR = `${OWN_AGENT_OFF}. Turn it on in Settings → Advanced Experience, or pick another agent.`;
 
 /** An extra pane or a Bug Hunter runs a terminal agent, which dev3 never is. */
 export function assertTerminalAgent(agentId: string | null | undefined): void {
-	if (agentId === DEV3_AGENT_ID) throw new Error(`${DEV3_AGENT.name} runs as a task of its own, never in a terminal pane. Pick another agent.`);
+	if (agentId === DEV3_AGENT_ID) throw new Error(`${OWN_AGENT_FULL_NAME.en}, runs as a task of its own, never in a terminal pane. Pick another agent.`);
 }
 
 /**

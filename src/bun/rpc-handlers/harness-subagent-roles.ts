@@ -26,7 +26,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import { DEV3_HOME } from "../paths";
 import { harnessTask, roleAccounts, roleModels, roleWorker, saveChatRoles } from "./harness-conversation";
 import { getPushMessage } from "./shared";
-import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
 type ChatIds = { projectId: string; taskId: string };
 
@@ -87,7 +87,7 @@ export function routedChat(ids: ChatIds, asked: (asks: SetupAsk[]) => void = () 
 }
 
 function assertEnabled(): void {
-	if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off`);
+	if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_OFF}`);
 }
 
 function chatIds(params: Partial<ChatIds>): ChatIds | null {

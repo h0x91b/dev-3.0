@@ -8,7 +8,7 @@ import { inlineImagesIn } from "../../bun/harness/stored-images";
 import { CHAT_IMAGE_RETENTION_DAYS, chatImagesRemoveAt } from "../../shared/chat-image-retention";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { formatBytes, readProjects, readTasks, type RawTask, type WorktreeScanDeps } from "./doctor-worktrees";
-import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -96,7 +96,7 @@ const amount = ({ files, bytes }: Amount) => (files === 0 ? "none" : `${files} $
 
 export function renderChatImages(report: ChatImageReport): string {
 	const lines = [
-		`Images in ${OWN_AGENT_NAME} chats of finished tasks: ${amount(report.closed)}. They go ${CHAT_IMAGE_RETENTION_DAYS} days after the task closed; the text stays.`,
+		`Images of finished tasks in chats with ${OWN_AGENT_FULL_NAME.en}: ${amount(report.closed)}. They go ${CHAT_IMAGE_RETENTION_DAYS} days after the task closed; the text stays.`,
 		`  Due now: ${amount(report.due)}. Due within ${CHAT_IMAGE_RETENTION_DAYS} days: ${amount(report.soon)}. Removed so far: ${amount(report.removed)}.`,
 	];
 	if (!report.enabled) lines.push("  The daily cleanup is off in Settings, so nothing is removed.");

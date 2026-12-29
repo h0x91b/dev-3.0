@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_NAME, OWN_AGENT_WHAT } from "../../../../shared/own-agent-name";
 
 const userProfile = {
 	"contextPanel.part.profile": "Ваш профиль",
@@ -46,7 +46,7 @@ const userProfile = {
 	"userProfile.guess.removeOf": "Убрать «{name}» из профиля",
 	"userProfile.guess.removed": "Темы «{name}» больше нет в профиле, агенты её не добавят.",
 	"userProfile.topics": "Темы",
-	"userProfile.topicsDesc": `Пока тем меньше пяти, агенты оценивают вас почти по любому сообщению. Каждое изменение видно под ответом в чате ${OWN_AGENT_NAME} или в уведомлении. Уровень, который вы задали сами, остаётся, пока вы его не измените.`,
+	"userProfile.topicsDesc": `Пока тем меньше пяти, агенты оценивают вас почти по любому сообщению. Каждое изменение видно под ответом в чате ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) или в уведомлении. Уровень, который вы задали сами, остаётся, пока вы его не измените.`,
 	"userProfile.empty": "Пока пусто. Агенты добавят темы по ходу разговоров, или добавьте тему сами.",
 	"userProfile.topicName": "Название темы",
 	"userProfile.topicPlaceholder": "Например, базы данных",

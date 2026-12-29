@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
 
 const userProfile = {
 	"contextPanel.part.profile": "Tu perfil",
@@ -45,7 +45,7 @@ const userProfile = {
 	"userProfile.guess.removeOf": "Quitar {name} de tu perfil",
 	"userProfile.guess.removed": "{name} ya no está en tu perfil y los agentes no lo volverán a añadir.",
 	"userProfile.topics": "Temas",
-	"userProfile.topicsDesc": `Mientras haya menos de cinco, los agentes te valoran con casi cualquier mensaje. Cada cambio se ve bajo la respuesta en un chat de ${OWN_AGENT_NAME} o en una notificación. Un nivel que defines tú se mantiene hasta que lo cambies.`,
+	"userProfile.topicsDesc": `Mientras haya menos de cinco, los agentes te valoran con casi cualquier mensaje. Cada cambio se ve bajo la respuesta en un chat de ${OWN_AGENT_FULL_NAME.es}, o en una notificación. Un nivel que defines tú se mantiene hasta que lo cambies.`,
 	"userProfile.empty": "Aún no hay nada. Los agentes añaden temas mientras hablas con ellos, o añade uno tú.",
 	"userProfile.topicName": "Nombre del tema",
 	"userProfile.topicPlaceholder": "Por ejemplo, bases de datos",

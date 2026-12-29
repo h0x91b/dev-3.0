@@ -78,7 +78,7 @@ import { deliveryOf, trackDelivery } from "../harness-deliveries";
 import { wakeIfHibernated } from "./tmux-pty/task-state";
 import { isScratchPlaceholderDescription } from "../board-operations/task-metadata";
 import { firstWords } from "../first-words";
-import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
 export function harnessTaskTakesMessages(task: Task): boolean {
@@ -734,7 +734,7 @@ export const harnessConversationHandlers = {
 		return (await import("../coordinator-dev3-readiness")).readCoordinatorDev3Block(params.configId, params.accountId);
 	},
 	async previewHarnessAutoAccount(params: HarnessAutoRequest): Promise<HarnessAutoPreview> {
-		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off (Settings → Advanced Experience)`);
+		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_OFF} (Settings → Advanced Experience)`);
 		return previewHarnessAutoAccount(params);
 	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
@@ -973,7 +973,7 @@ export const harnessConversationHandlers = {
 		return dataUrl ? { dataUrl, version: imageVersion(Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64")) } : { dataUrl };
 	},
 	async keepHarnessMedia(params: { projectId: string; taskId: string; items: ChatMediaRequest[] }) {
-		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_NAME} is off`);
+		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_OFF}`);
 		await harnessTask(params);
 		return keepReplyMedia(params, params.items, { filed: tellTask, read: (image) => readChatImage(params, image) });
 	},

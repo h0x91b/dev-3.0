@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_LINE, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
 
 const settings = {
 	// GlobalSettings
@@ -38,10 +38,10 @@ const settings = {
 	"settings.categoryTerminal": "Terminal",
 	"settings.categoryTerminalDesc": "Terminal shortcuts and scroll behavior.",
 	"settings.categoryAgents": "Agents",
-	"settings.categoryAgentsDesc": `Choose who does the work: ${OWN_AGENT_NAME} or a terminal agent.`,
+	"settings.categoryAgentsDesc": `Choose who does the work: ${OWN_AGENT_FULL_NAME.en}, or a terminal agent.`,
 	"settings.allAgents": "All agents",
 	"settings.agentsBuiltIn": "Built into dev3",
-	"settings.dev3AgentRowDesc": "Works in a chat. Runs on its own accounts, nothing to install.",
+	"settings.dev3AgentRowDesc": `${OWN_AGENT_LINE.en}. Works in a chat, on its own accounts, with nothing to install.`,
 	"settings.dev3AgentRowOpen": "Settings",
 	"settings.dev3AgentAccounts_one": "{count} account",
 	"settings.dev3AgentAccounts_other": "{count} accounts",
@@ -385,7 +385,7 @@ const settings = {
 	"settings.returnToBoardOnActiveTaskClick": "Return to the board when clicking the open task",
 	"settings.returnToBoardOnActiveTaskClickDesc": "Turn this off to stay in the task and keep typing when you click it again in Active Tasks.",
 	"settings.artifactPopup": "Open artifacts in a popup",
-	"settings.artifactPopupDesc": `Off: an HTML artifact opens in a side panel beside the task's terminal. On: it opens as a centred popup over the task. Try the popup if the panel makes the app freeze — it is an alternative presentation, not a fix for that freeze. In ${OWN_AGENT_NAME} tasks artifacts open in a popup whatever this switch says; the side panel button in the artifact's header changes that for all of them.`,
+	"settings.artifactPopupDesc": `Off: an HTML artifact opens in a side panel beside the task's terminal. On: it opens as a centred popup over the task. Try the popup if the panel makes the app freeze — it is an alternative presentation, not a fix for that freeze. In tasks of ${OWN_AGENT_FULL_NAME.en}, artifacts open in a popup whatever this switch says; the side panel button in the artifact's header changes that for all of them.`,
 	"settings.artifactPopupAutoEnabled": "Artifacts now open in a popup. The last session stopped responding while an artifact was open, so dev3 switched modes — open artifact settings to switch back.",
 	"settings.artifactTemplate": "dev3 artifacts",
 	"settings.artifactTemplateDesc": "HTML reports that agents publish inside dev3. Choose what agents build them from, or turn them off. Applies to agents launched or resumed after the change; a project can override it.",
@@ -470,7 +470,7 @@ const settings = {
 	"settings.preventSleepDesc": "Keep your system awake while dev-3.0 is open (forced on while remote access is active). Also toggleable from the header.",
 	"settings.preventSleepNotAvailable": "No sleep inhibitor found (caffeinate on macOS, systemd-inhibit on Linux).",
 	"settings.autoCleanupTaskHistory": "Clean up old task files",
-	"settings.autoCleanupTaskHistoryDesc": `Once a day, delete diffs, logs and leftover worktrees of tasks finished more than 14 days ago — 60 days on an unmerged branch, which itself is kept. Images and videos of 15 MB or more go after 60 days, stored artifact ZIPs after 30. Pictures in ${OWN_AGENT_NAME} chats go 30 days after their task is closed; the text stays. Open tasks are never touched.`,
+	"settings.autoCleanupTaskHistoryDesc": `Once a day, delete diffs, logs and leftover worktrees of tasks finished more than 14 days ago — 60 days on an unmerged branch, which itself is kept. Images and videos of 15 MB or more go after 60 days, stored artifact ZIPs after 30. Pictures in chats with ${OWN_AGENT_FULL_NAME.en}, go 30 days after their task is closed; the text stays. Open tasks are never touched.`,
 	"settings.logRetention": "Message and notification history",
 	"settings.logRetentionDesc": "How long dev3 keeps the agent message log and the notification log. Older days are deleted.",
 	"settings.logRetentionOption_one": "{count} day",
@@ -488,14 +488,14 @@ const settings = {
 	"settings.logRetentionSaveFailed": "Could not confirm the retention change. Check the value shown.",
 	"settings.logRetentionChangedElsewhere": "Retention changed elsewhere. Choose again.",
 	"settings.rateLimitTracking": "Agent rate-limit tracking",
-	"settings.rateLimitTrackingDesc": `Show live Claude/Codex rate-limit usage in the header, and a Claude subscription's limits in ${OWN_AGENT_NAME} chats. Claude data is captured by routing the session statusLine through dev3; your own statusLine keeps working, dev3 only appends its usage segment.`,
+	"settings.rateLimitTrackingDesc": `Show live Claude/Codex rate-limit usage in the header, and a Claude subscription's limits in chats with ${OWN_AGENT_FULL_NAME.en}. Claude data is captured by routing the session statusLine through dev3; your own statusLine keeps working, dev3 only appends its usage segment.`,
 	"settings.statusLineShowAccount": "Show account in statusline",
 	"settings.statusLineShowAccountDesc": "Start dev3's statusline segment with the Claude account the session runs on, e.g. work · 7d 30%. Uses the account's label, or its email when it has none. Needs rate-limit tracking.",
 	"settings.statusLineHideUsage": "Hide dev3's segment in statusline",
 	"settings.statusLineHideUsageDesc": "Show only your own Claude statusline, without the limits and account dev3 adds after it. Usage in the header keeps updating. Applies to newly launched agents. Needs rate-limit tracking.",
 	"settings.harnessResponseStyle": "Response style",
 	"settings.harnessResponseStyleDesc": `How ${OWN_AGENT_NAME} formats its replies: how often it uses cards, stats and checklists instead of plain text. Applies from its next reply; terminal agents are not affected.`,
-	"settings.dev3AgentSectionDesc": "The agent built into dev3. These settings apply to its chats whichever agent is your default.",
+	"settings.dev3AgentSectionDesc": `${OWN_AGENT_LINE.en}. These settings apply to its chats whichever agent is your default.`,
 	"settings.harnessResponseStyleMinimal": "Minimal",
 	"settings.harnessResponseStyleMinimalDesc": "Mostly text. Visual blocks only when they clearly help.",
 	"settings.harnessResponseStyleBalanced": "Balanced",
@@ -768,7 +768,7 @@ const settings = {
 	"projectSettings.autoAccountsApiNote": "API profiles are never used by Auto.",
 	"projectSettings.autoAccountsExcludedEverywhere": "Off in Settings → Accounts",
 	"projectSettings.artifactTemplate": "dev3 artifacts",
-	"projectSettings.artifactTemplateDesc": `How this project's agents make HTML reports. Applies to agents launched or resumed after the change. ${OWN_AGENT_NAME} chats follow it from the next message.`,
+	"projectSettings.artifactTemplateDesc": `How this project's agents make HTML reports. Applies to agents launched or resumed after the change. Chats with ${OWN_AGENT_FULL_NAME.en}, follow it from the next message.`,
 	"projectSettings.artifactTemplateInherit": "Global default ({value})",
 	"projectSettings.groupGitWorkflow": "Git workflow",
 	"projectSettings.groupGitWorkflowDesc": "Choose whether each task gets its own worktree or works in the project folder.",
@@ -876,7 +876,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Agent accounts",
 	"settings.agentAccountsDesc": "Keep multiple logins per agent CLI and hot-swap the active one without re-login.",
-	"settings.agentAccountsDescWithHarness": `Sign-ins for ${OWN_AGENT_NAME}, and multiple logins per agent CLI that you hot-swap without re-login.`,
+	"settings.agentAccountsDescWithHarness": `Sign-ins for ${OWN_AGENT_FULL_NAME.en}, and multiple logins per agent CLI that you hot-swap without re-login.`,
 	"settings.accountsDefaultLogin": "Default login ({dir})",
 	"settings.accountsProjectLogin": "Project login ({dir})",
 	"settings.accountsNotSignedIn": "Not signed in",
@@ -1040,9 +1040,9 @@ const settings = {
 		"Watch what your agents write to each other: real tasks and messages from the last 24 hours, with older retained history available. Open with ⇧⌘M, then pick a presentation inside — Experiment 2, a flat graph of task cards, or Experiment 1, a 3D orbit.",
 	"settings.agentTrafficCaveat":
 		"While this is off the feature leaves no trace — no header control, no shortcut, no menu item, no palette command. Messages are still recorded on disk either way, so turning it on later shows the history you already have. Unread state is per browser, so reading on the desktop leaves a phone badge lit.",
-	"settings.ownHarness": `${OWN_AGENT_NAME} (beta)`,
+	"settings.ownHarness": `${OWN_AGENT_FULL_NAME.en} (beta)`,
 	"settings.ownHarnessDesc":
-		`${OWN_AGENT_NAME} is the agent built into dev3: a task runs it as a chat instead of a terminal. On by default. It adds ${OWN_AGENT_NAME} to the agent choices, a ${OWN_AGENT_NAME} section to Settings → Agents and ${OWN_AGENT_NAME} accounts to Settings → Accounts, where you sign in.`,
+		`A task runs it as a chat instead of a terminal. On by default. It adds ${OWN_AGENT_NAME} to the agent choices, its own page to Settings → Agents and its accounts to Settings → Accounts, where you sign in.`,
 	"settings.ownHarnessCaveat":
 		`While this is off, ${OWN_AGENT_NAME} tasks stay on disk but are hidden everywhere: the board, search, the dev3 CLI and notifications. Turn it back on to see them again.`,
 	"settings.ownHarnessHiddenCount_one": `{count} ${OWN_AGENT_NAME} task is kept on disk and hidden.`,
@@ -1347,7 +1347,7 @@ const settings = {
 	"boardCopy.failed.unsupportedCopy": "Board copy for {name} not written: a newer dev3 made it.",
 	"boardCopy.failed.other": "Board copy for {name} not written. dev3 tries again in 30 seconds.",
 	// Settings → Extensions (board-view extensions)
-	"extensions.mcpMoved": `${OWN_AGENT_NAME}'s MCP servers are on its own page in Agents.`,
+	"extensions.mcpMoved": `The MCP servers of ${OWN_AGENT_FULL_NAME.en}, are on its own page in Agents.`,
 	"extensions.mcpOpen": "Open MCP servers",
 	"settings.categoryExtensions": "Extensions",
 	"settings.categoryExtensionsDesc": "Built-in board views, and extensions that add views, palette commands, conversation renderers and agent tools.",
@@ -1457,8 +1457,8 @@ const settings = {
 	"extensions.consent.views": "Adds board views: {views}",
 	"extensions.consent.commands_one": "Adds {count} command to the command palette",
 	"extensions.consent.commands_other": "Adds {count} commands to the command palette",
-	"extensions.consent.harness": `Reads ${OWN_AGENT_NAME} chats and draws parts of them: replies, tool calls, side panels`,
-	"extensions.consent.agent": `Adds an agent part that runs inside every ${OWN_AGENT_NAME} turn, except turns on someone else's code`,
+	"extensions.consent.harness": `Reads chats with ${OWN_AGENT_FULL_NAME.en}, and draws parts of them: replies, tool calls, side panels`,
+	"extensions.consent.agent": `Adds an agent part that runs inside every turn of ${OWN_AGENT_FULL_NAME.en}, except turns on someone else's code`,
 	"extensions.consent.agentTitle": "Its agent part will also:",
 	"extensions.consent.agentOnlyTitle": "Its agent part will:",
 	"extensions.consent.agentRuns": "Run inside dev3's own process, with no sandbox",

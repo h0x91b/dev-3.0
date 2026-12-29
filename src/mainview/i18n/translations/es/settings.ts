@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_LINE, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
 
 const settings = {
 	// GlobalSettings
@@ -38,10 +38,10 @@ const settings = {
 	"settings.categoryTerminal": "Terminal",
 	"settings.categoryTerminalDesc": "Atajos y desplazamiento del terminal.",
 	"settings.categoryAgents": "Agentes",
-	"settings.categoryAgentsDesc": `Elige quién hace el trabajo: ${OWN_AGENT_NAME} o un agente de terminal.`,
+	"settings.categoryAgentsDesc": `Elige quién hace el trabajo: ${OWN_AGENT_FULL_NAME.es}, o un agente de terminal.`,
 	"settings.allAgents": "Todos los agentes",
 	"settings.agentsBuiltIn": "Integrado en dev3",
-	"settings.dev3AgentRowDesc": "Trabaja en un chat. Usa sus propias cuentas y no hay nada que instalar.",
+	"settings.dev3AgentRowDesc": `${OWN_AGENT_LINE.es}. Trabaja en un chat, usa sus propias cuentas y no hay nada que instalar.`,
 	"settings.dev3AgentRowOpen": "Ajustes",
 	"settings.dev3AgentAccounts_one": "{count} cuenta",
 	"settings.dev3AgentAccounts_other": "{count} cuentas",
@@ -385,7 +385,7 @@ const settings = {
 	"settings.returnToBoardOnActiveTaskClick": "Volver al tablero al hacer clic en la tarea abierta",
 	"settings.returnToBoardOnActiveTaskClickDesc": "Desactiva esta opción para seguir escribiendo en la tarea si vuelves a hacer clic en ella en «Tareas activas».",
 	"settings.artifactPopup": "Abrir artefactos en una ventana emergente",
-	"settings.artifactPopupDesc": `Desactivado: un artefacto HTML se abre en un panel lateral junto al terminal de la tarea. Activado: se abre como una ventana emergente centrada sobre la tarea. Prueba la ventana emergente si el panel congela la app: es una presentación alternativa, no una solución a ese congelamiento. En las tareas de ${OWN_AGENT_NAME} los artefactos se abren siempre como ventana emergente; el botón de panel lateral en el encabezado del artefacto lo cambia para todas ellas.`,
+	"settings.artifactPopupDesc": `Desactivado: un artefacto HTML se abre en un panel lateral junto al terminal de la tarea. Activado: se abre como una ventana emergente centrada sobre la tarea. Prueba la ventana emergente si el panel congela la app: es una presentación alternativa, no una solución a ese congelamiento. En las tareas de ${OWN_AGENT_FULL_NAME.es}, los artefactos se abren siempre como ventana emergente; el botón de panel lateral en el encabezado del artefacto lo cambia para todas ellas.`,
 	"settings.artifactPopupAutoEnabled": "Los artefactos ahora se abren en una ventana emergente. La sesión anterior dejó de responder con un artefacto abierto, así que dev3 cambió de modo: abre los ajustes de artefactos para volver atrás.",
 	"settings.artifactTemplate": "Artefactos de dev3",
 	"settings.artifactTemplateDesc": "Informes HTML que los agentes publican dentro de dev3. Elige a partir de qué los crean los agentes, o desactívalos. Se aplica a los agentes iniciados o reanudados después del cambio; un proyecto puede sobrescribirlo.",
@@ -470,7 +470,7 @@ const settings = {
 	"settings.preventSleepDesc": "Mantiene el sistema despierto mientras dev-3.0 está abierto (forzado cuando el acceso remoto está activo). También se alterna desde la cabecera.",
 	"settings.preventSleepNotAvailable": "No se encontró herramienta para inhibir suspensión (caffeinate en macOS, systemd-inhibit en Linux).",
 	"settings.autoCleanupTaskHistory": "Limpiar archivos antiguos de tareas",
-	"settings.autoCleanupTaskHistoryDesc": `Una vez al día, borra diffs, logs y worktrees sobrantes de tareas terminadas hace más de 14 días; en una rama sin fusionar, a los 60 días, y la rama se conserva. Imágenes y vídeos de 15 MB o más se borran a los 60 días; los ZIP de artefactos guardados, a los 30. Las imágenes de los chats de ${OWN_AGENT_NAME} se borran 30 días después de cerrar su tarea; el texto se conserva. Nunca toca tareas abiertas.`,
+	"settings.autoCleanupTaskHistoryDesc": `Una vez al día, borra diffs, logs y worktrees sobrantes de tareas terminadas hace más de 14 días; en una rama sin fusionar, a los 60 días, y la rama se conserva. Imágenes y vídeos de 15 MB o más se borran a los 60 días; los ZIP de artefactos guardados, a los 30. Las imágenes de los chats de ${OWN_AGENT_FULL_NAME.es}, se borran 30 días después de cerrar su tarea; el texto se conserva. Nunca toca tareas abiertas.`,
 	"settings.logRetention": "Historial de mensajes y notificaciones",
 	"settings.logRetentionDesc": "Cuánto tiempo conserva dev3 el registro de mensajes de los agentes y el de notificaciones. Los días más antiguos se eliminan.",
 	"settings.logRetentionOption_one": "{count} día",
@@ -488,14 +488,14 @@ const settings = {
 	"settings.logRetentionSaveFailed": "No se pudo confirmar el cambio del periodo de conservación. Revisa el valor mostrado.",
 	"settings.logRetentionChangedElsewhere": "El periodo de conservación cambió en otro lugar. Elige de nuevo.",
 	"settings.rateLimitTracking": "Seguimiento de límites de agentes",
-	"settings.rateLimitTrackingDesc": `Muestra en la cabecera el uso en vivo de los límites de Claude/Codex, y en los chats de ${OWN_AGENT_NAME} los de una suscripción de Claude. Los datos de Claude se capturan enrutando el statusLine de la sesión a través de dev3; tu propio statusLine sigue funcionando, dev3 solo añade su segmento.`,
+	"settings.rateLimitTrackingDesc": `Muestra en la cabecera el uso en vivo de los límites de Claude/Codex, y en los chats de ${OWN_AGENT_FULL_NAME.es}, los de una suscripción de Claude. Los datos de Claude se capturan enrutando el statusLine de la sesión a través de dev3; tu propio statusLine sigue funcionando, dev3 solo añade su segmento.`,
 	"settings.statusLineShowAccount": "Mostrar la cuenta en el statusline",
 	"settings.statusLineShowAccountDesc": "Empieza el segmento de dev3 en el statusline con la cuenta de Claude de la sesión, p. ej. work · 7d 30%. Usa la etiqueta de la cuenta, o su email si no tiene. Requiere el seguimiento de límites.",
 	"settings.statusLineHideUsage": "Ocultar el segmento de dev3 en el statusline",
 	"settings.statusLineHideUsageDesc": "Muestra solo tu propio statusline de Claude, sin los límites ni la cuenta que dev3 añade después. El uso en la cabecera se sigue actualizando. Se aplica a los agentes que inicies a partir de ahora. Requiere el seguimiento de límites.",
 	"settings.harnessResponseStyle": "Estilo de respuesta",
 	"settings.harnessResponseStyleDesc": `Cómo da formato a sus respuestas ${OWN_AGENT_NAME}: con qué frecuencia usa tarjetas, métricas y listas de verificación en lugar de texto. Se aplica desde su próxima respuesta; no afecta a los agentes de terminal.`,
-	"settings.dev3AgentSectionDesc": "El agente integrado en dev3. Estos ajustes se aplican a sus chats sea cual sea tu agente predeterminado.",
+	"settings.dev3AgentSectionDesc": `${OWN_AGENT_LINE.es}. Estos ajustes se aplican a sus chats sea cual sea tu agente predeterminado.`,
 	"settings.harnessResponseStyleMinimal": "Mínimo",
 	"settings.harnessResponseStyleMinimalDesc": "Sobre todo texto. Bloques visuales solo cuando ayudan claramente.",
 	"settings.harnessResponseStyleBalanced": "Equilibrado",
@@ -777,7 +777,7 @@ const settings = {
 	"projectSettings.autoAccountsApiNote": "El modo automático nunca usa perfiles de API.",
 	"projectSettings.autoAccountsExcludedEverywhere": "Desactivado en Ajustes → Cuentas",
 	"projectSettings.artifactTemplate": "Artefactos de dev3",
-	"projectSettings.artifactTemplateDesc": `Cómo crean los agentes de este proyecto los informes HTML. Se aplica a los agentes iniciados o reanudados después del cambio. Los chats de ${OWN_AGENT_NAME} lo siguen desde el próximo mensaje.`,
+	"projectSettings.artifactTemplateDesc": `Cómo crean los agentes de este proyecto los informes HTML. Se aplica a los agentes iniciados o reanudados después del cambio. Los chats de ${OWN_AGENT_FULL_NAME.es}, lo siguen desde el próximo mensaje.`,
 	"projectSettings.artifactTemplateInherit": "Valor global ({value})",
 	"projectSettings.groupGitWorkflow": "Flujo de git",
 	"projectSettings.groupGitWorkflowDesc": "Elige si cada tarea tiene su propio worktree o trabaja en la carpeta del proyecto.",
@@ -886,7 +886,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Cuentas de agentes",
 	"settings.agentAccountsDesc": "Guarda varios inicios de sesión por agente y cambia el activo sin volver a iniciar sesión.",
-	"settings.agentAccountsDescWithHarness": `Inicios de sesión de ${OWN_AGENT_NAME} y varios inicios de sesión por agente, que cambias sin volver a iniciar sesión.`,
+	"settings.agentAccountsDescWithHarness": `Inicios de sesión de ${OWN_AGENT_FULL_NAME.es}, y varios inicios de sesión por agente, que cambias sin volver a iniciar sesión.`,
 	"settings.accountsDefaultLogin": "Sesión predeterminada ({dir})",
 	"settings.accountsProjectLogin": "Sesión del proyecto ({dir})",
 	"settings.accountsNotSignedIn": "Sin sesión iniciada",
@@ -1050,9 +1050,9 @@ const settings = {
 		"Mira lo que tus agentes se escriben entre sí: tareas y mensajes reales de las últimas 24 horas, con acceso al historial anterior conservado. Se abre con ⇧⌘M y dentro eliges la presentación: Experimento 2, un grafo plano de tarjetas, o Experimento 1, una órbita 3D.",
 	"settings.agentTrafficCaveat":
 		"Mientras está desactivado la función no deja rastro: ni control en la cabecera, ni atajo, ni entrada de menú, ni comando de la paleta. Los mensajes se guardan en disco de todos modos, así que al activarla verás el historial que ya tienes. El estado de lectura es por navegador, así que leer en el escritorio deja el distintivo encendido en el móvil.",
-	"settings.ownHarness": `${OWN_AGENT_NAME} (beta)`,
+	"settings.ownHarness": `${OWN_AGENT_FULL_NAME.es} (beta)`,
 	"settings.ownHarnessDesc":
-		`${OWN_AGENT_NAME} es el agente integrado en dev3: una tarea lo ejecuta como un chat en lugar de un terminal. Activado por defecto. ${OWN_AGENT_NAME} aparece entre los agentes, Ajustes → Agentes muestra la sección ${OWN_AGENT_NAME} y Ajustes → Cuentas muestra las cuentas de ${OWN_AGENT_NAME}, donde inicias sesión.`,
+		`Una tarea lo ejecuta como un chat en lugar de un terminal. Activado por defecto. ${OWN_AGENT_NAME} aparece entre los agentes, su página está en Ajustes → Agentes y sus cuentas, donde inicias sesión, en Ajustes → Cuentas.`,
 	"settings.ownHarnessCaveat":
 		`Mientras está desactivado, las tareas de ${OWN_AGENT_NAME} siguen en disco pero se ocultan en todas partes: el tablero, la búsqueda, la CLI de dev3 y las notificaciones. Vuelve a activarlo para verlas.`,
 	"settings.ownHarnessHiddenCount_one": `{count} tarea de ${OWN_AGENT_NAME} se guarda en disco y está oculta.`,
@@ -1358,7 +1358,7 @@ const settings = {
 	"boardCopy.failed.unsupportedCopy": "Copia del tablero de {name} no escrita: la creó un dev3 más reciente.",
 	"boardCopy.failed.other": "Copia del tablero de {name} no escrita. dev3 lo reintenta en 30 segundos.",
 	// Settings → Extensions (board-view extensions)
-	"extensions.mcpMoved": `Los servidores MCP de ${OWN_AGENT_NAME} están en su propia página, en Agentes.`,
+	"extensions.mcpMoved": `Los servidores MCP de ${OWN_AGENT_FULL_NAME.es}, están en su propia página, en Agentes.`,
 	"extensions.mcpOpen": "Abrir servidores MCP",
 	"settings.categoryExtensions": "Extensiones",
 	"settings.categoryExtensionsDesc": "Vistas del tablero integradas, y extensiones que añaden vistas, comandos a la paleta, renderizadores de conversaciones y herramientas para agentes.",
@@ -1468,8 +1468,8 @@ const settings = {
 	"extensions.consent.views": "Añade vistas del tablero: {views}",
 	"extensions.consent.commands_one": "Añade {count} comando a la paleta de comandos",
 	"extensions.consent.commands_other": "Añade {count} comandos a la paleta de comandos",
-	"extensions.consent.harness": `Lee los chats de ${OWN_AGENT_NAME} y dibuja partes de ellos: respuestas, llamadas a herramientas, paneles laterales`,
-	"extensions.consent.agent": `Añade una parte de agente que se ejecuta en cada turno de ${OWN_AGENT_NAME}, salvo en los turnos sobre código ajeno`,
+	"extensions.consent.harness": `Lee los chats de ${OWN_AGENT_FULL_NAME.es}, y dibuja partes de ellos: respuestas, llamadas a herramientas, paneles laterales`,
+	"extensions.consent.agent": `Añade una parte de agente que se ejecuta en cada turno de ${OWN_AGENT_FULL_NAME.es}, salvo en los turnos sobre código ajeno`,
 	"extensions.consent.agentTitle": "Su parte de agente también podrá:",
 	"extensions.consent.agentOnlyTitle": "Su parte de agente podrá:",
 	"extensions.consent.agentRuns": "Ejecutarse dentro del propio proceso de dev3, sin sandbox",

@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_NAME, OWN_AGENT_WHAT } from "../../../../shared/own-agent-name";
 
 const common = {
 	"secret.title": "Запустить один раз с секретом",
@@ -110,7 +110,7 @@ const common = {
 	"agentLaunch.initialPrompt": "Начальные инструкции",
 	"agentLaunch.spawnHandoff": "Новый агент также получит последний разговор этой задачи.",
 	"agentLaunch.spawnWindow": "Откроется в отдельной вкладке: {name}",
-	"agentLaunch.spawnJoinsDev3": `Откроется во вкладке терминала рядом с ${OWN_AGENT_NAME}, который останется основным.`,
+	"agentLaunch.spawnJoinsDev3": `Откроется во вкладке терминала рядом с ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}), который останется основным.`,
 	"agentLaunch.title": "Агент хочет запустить эту задачу",
 	"agentLaunch.titleJob": "Начать это дело?",
 	"agentLaunch.jobHint": "Здесь можно выбрать модель и то, насколько долго она думает.",
@@ -244,10 +244,10 @@ const common = {
 	// Quit dialog
 	"quit.title": "Выйти, пока агенты работают?",
 	"quit.titleStarts": "Выйти, пока задача запускается?",
-	"quit.chats_one": `Работает {count} чат ${OWN_AGENT_NAME}. Он продолжит, когда вы снова откроете dev3.`,
-	"quit.chats_few": `Работают {count} чата ${OWN_AGENT_NAME}. Они продолжат, когда вы снова откроете dev3.`,
-	"quit.chats_many": `Работают {count} чатов ${OWN_AGENT_NAME}. Они продолжат, когда вы снова откроете dev3.`,
-	"quit.chats_other": `Работают {count} чата ${OWN_AGENT_NAME}. Они продолжат, когда вы снова откроете dev3.`,
+	"quit.chats_one": `Работает {count} чат ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}). Он продолжит, когда вы снова откроете dev3.`,
+	"quit.chats_few": `Работают {count} чата ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}). Они продолжат, когда вы снова откроете dev3.`,
+	"quit.chats_many": `Работают {count} чатов ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}). Они продолжат, когда вы снова откроете dev3.`,
+	"quit.chats_other": `Работают {count} чата ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}). Они продолжат, когда вы снова откроете dev3.`,
 	"quit.subagents_one": "{count} субагент",
 	"quit.subagents_few": "{count} субагента",
 	"quit.subagents_many": "{count} субагентов",

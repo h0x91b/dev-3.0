@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
 
 const keymap = {
 	"keymap.title": "Atajos de teclado",
@@ -53,7 +53,7 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Alternar pantalla inmersiva del terminal (solo en terminal de tarea)",
 	"keymap.shortcut.artifactSearch": "Buscar en el artefacto HTML abierto",
 	"keymap.shortcut.filePreviewSearch": "Buscar en la vista previa del archivo",
-	"keymap.shortcut.harnessChatSearch": `Buscar en todo el chat de ${OWN_AGENT_NAME} abierto`,
+	"keymap.shortcut.harnessChatSearch": `Buscar en todo el chat abierto de ${OWN_AGENT_FULL_NAME.es}`,
 	"keymap.shortcut.harnessPreviousOwnMessage": `Ir a tu mensaje anterior en un chat de ${OWN_AGENT_NAME}`,
 	"keymap.shortcut.harnessNextOwnMessage": `Ir a tu mensaje siguiente en un chat de ${OWN_AGENT_NAME}`,
 	"keymap.shortcut.harnessEditLast": `Editar tu último mensaje, o recuperar el último que pusiste en cola (chat de ${OWN_AGENT_NAME}, cuadro de mensaje vacío)`,

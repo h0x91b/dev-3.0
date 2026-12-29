@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_LINE } from "../../../../shared/own-agent-name";
 
 const kanban = {
 	"autoHibernateSuggestion.inactive_one": "Inactive for {count} minute",
@@ -479,7 +479,8 @@ const kanban = {
 	"launch.accountForLaunchTitle": "Account for this launch",
 	"launch.accountForLaunchSubtitle": "Applies to this launch only — your default account stays unchanged.",
 	"launch.accountForLaunchHint": "Usage figures come from each account's own limits, refreshed when the agent last reported.",
-	"launch.dev3NeedsAccount": `Sign in to use ${OWN_AGENT_NAME}, with a subscription or an API key.`,
+	"launch.ownAgentLine": OWN_AGENT_LINE.en,
+	"launch.dev3NeedsAccount": `Sign in to use ${OWN_AGENT_FULL_NAME.en}. A subscription or an API key will do.`,
 	"launch.dev3SignIn": "Sign in",
 	"launch.dev3AccountForLaunchSubtitle": "This variant keeps the account for its whole life. Another account means another variant.",
 	"launch.dev3AccountDefaultSubtitle": "Preselected for new launches; each one can still use another account. Auto compares usage again at every launch.",
@@ -600,7 +601,7 @@ const kanban = {
 
 	// SpawnAgentModal
 	"spawnAgent.title": "Add agent to this task",
-	"spawnAgent.joinsDev3": `It opens in a terminal tab beside ${OWN_AGENT_NAME}, which stays primary. The tab closes once everything running in it has exited, including any shell left behind, and the task stays open.`,
+	"spawnAgent.joinsDev3": `It opens in a terminal tab beside ${OWN_AGENT_FULL_NAME.en}, which stays primary. The tab closes once everything running in it has exited, including any shell left behind, and the task stays open.`,
 	"spawnAgent.spawn": "Add agent",
 	"spawnAgent.spawning": "Adding…",
 	"spawnAgent.failed": "Unable to add the agent. {error}",

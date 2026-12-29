@@ -96,7 +96,7 @@ vi.mock("../../rpc", () => ({
 }));
 
 import { api } from "../../rpc";
-import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
+import { OWN_AGENT_NAME, OWN_AGENT_WHAT } from "../../../shared/own-agent-name";
 const mockedApi = vi.mocked(api, true);
 
 const baseTask: Task = {
@@ -288,7 +288,7 @@ describe("SpawnAgentModal", () => {
 
 		it("sends neither choice for dev3 Agent when the boxes are not ticked", async () => {
 			const user = await openDev3Handoff();
-			await pickHarness(user, OWN_AGENT_NAME);
+			await pickHarness(user, `${OWN_AGENT_NAME} ${OWN_AGENT_WHAT.en}`);
 			const sent = await submitChat(user);
 			expect(sent).not.toHaveProperty("asMain");
 			expect(sent).not.toHaveProperty("closeSource");

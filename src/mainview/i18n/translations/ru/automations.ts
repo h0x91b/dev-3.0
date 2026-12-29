@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME, OWN_AGENT_WHAT } from "../../../../shared/own-agent-name";
 
 const automations = {
 	"automations.tabLabel": "Автоматизации",
@@ -67,7 +67,7 @@ const automations = {
 	"automations.agentTerminalDefault": "Терминальный агент по умолчанию",
 	"automations.agentPick": "Выбрать для этой автоматизации",
 	"automations.agentNow": "Запуски идут на {agent}.",
-	"automations.agentTerminalNote": `Сохранена до того, как автоматизации научились работать на ${OWN_AGENT_NAME}, поэтому остаётся на терминальном агенте. Выберите «Агент по умолчанию», чтобы следовать вашей настройке.`,
+	"automations.agentTerminalNote": `Сохранена до того, как автоматизации научились работать на ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}), поэтому остаётся на терминальном агенте. Выберите «Агент по умолчанию», чтобы следовать вашей настройке.`,
 	"automations.apiKeyAllow": "Разрешить запускам тратить деньги с API-ключа этого аккаунта",
 	"automations.apiKeyHint": "Каждый запуск оплатит API-ключ, и никто за этим не следит. Пока вы не разрешите, запусков не будет.",
 	"automations.blockedNow": "Сейчас запуск не начнётся: {reason}",
@@ -77,7 +77,7 @@ const automations = {
 	"automations.runBlocked": "не начат",
 	"automations.runWaitsApproval": "Просит разрешения.",
 	"automations.runWaitsPayment": "Платить будет API-ключ. Разрешите это в чате или войдите снова.",
-	"automations.blockDev3Off": `${OWN_AGENT_NAME} выключен.`,
+	"automations.blockDev3Off": `${OWN_AGENT_FULL_NAME.ru}, выключен.`,
 	"automations.blockNoAccount": "ни в один аккаунт dev3 не выполнен вход.",
 	"automations.blockAccountRemoved": "аккаунт, на котором она работала, удалён. Откройте автоматизацию и сохраните её, чтобы использовать другой.",
 	"automations.blockSignedOut": "из её аккаунта dev3 выполнен выход.",

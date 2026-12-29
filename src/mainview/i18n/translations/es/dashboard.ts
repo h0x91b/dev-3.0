@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
 
 const dashboard = {
 	// Dashboard
@@ -13,8 +13,8 @@ const dashboard = {
 	"dashboard.firstRun.sandboxHint": "dev-3.0 crea su propio repositorio desechable — tu trabajo no se toca.",
 	"dashboard.firstRun.sandboxFailed": "No se pudo crear el repositorio de pruebas. ({error})",
 	"dashboard.firstRun.connectAgentAction": "Conecta un agente primero",
-	"dashboard.firstRun.noAgentInstalled": `No se encontró ninguna CLI de agente en esta máquina. Inicia sesión en ${OWN_AGENT_NAME}, el agente integrado en dev-3.0, o instala una CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode o GitHub Copilot.`,
-	"dashboard.firstRun.noAgentSignedIn": `Hay una CLI de agente instalada pero sin sesión iniciada. Ejecútala una vez en la terminal e inicia sesión, o inicia sesión en ${OWN_AGENT_NAME}, el agente integrado en dev-3.0.`,
+	"dashboard.firstRun.noAgentInstalled": `No se encontró ninguna CLI de agente en esta máquina. Inicia sesión en ${OWN_AGENT_FULL_NAME.es}, o instala una CLI: Claude Code, Codex, Gemini, Cursor Agent, OpenCode o GitHub Copilot.`,
+	"dashboard.firstRun.noAgentSignedIn": `Hay una CLI de agente instalada pero sin sesión iniciada. Ejecútala una vez en la terminal e inicia sesión, o inicia sesión en ${OWN_AGENT_FULL_NAME.es}.`,
 	// The first start: three steps instead of an empty dashboard.
 	"firstStart.title": "Dale un trabajo a tu IA",
 	"firstStart.body": "Trabaja con los archivos de una carpeta de tu ordenador. El resultado vuelve aquí.",
@@ -530,7 +530,7 @@ const dashboard = {
 	"usage.app": "La aplicación en sí",
 	"usage.appWithEngine": `La aplicación y el motor de ${OWN_AGENT_NAME}`,
 	"usage.engine": `Motor de ${OWN_AGENT_NAME}`,
-	"usage.engineHint": `Ejecuta los chats de ${OWN_AGENT_NAME} dentro de la aplicación. Lo que usan sus comandos figura en las tareas.`,
+	"usage.engineHint": `Ejecuta los chats de ${OWN_AGENT_FULL_NAME.es}, dentro de la aplicación. Lo que usan sus comandos figura en las tareas.`,
 	"usage.moreTasks_one": "{count} tarea más",
 	"usage.moreTasks_other": "{count} tareas más",
 	"usage.unknown": "Iniciado desde dev-3.0, tarea desconocida",

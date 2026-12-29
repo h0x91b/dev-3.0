@@ -31,19 +31,19 @@ this page and the website all read from it.
 | Find in the focused terminal | ⌘F | Ctrl+Shift+F |
 | Find in an HTML artifact | ⌘F | Ctrl+F |
 | Find in an open file preview | ⌘F | Ctrl+F |
-| Search the whole dev3 Agent chat you are in (also `/find` in its message box) | ⌘F | Ctrl+F |
-| Go to your previous / next message (in a dev3 Agent chat, its message box included) | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
+| Search the whole open chat with Bobr, dev3's built-in agent (also `/find` in its message box) | ⌘F | Ctrl+F |
+| Go to your previous / next message (in a Bobr chat, its message box included) | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
 | Send a review comment to the agent (in the comment box) | ⌘Enter | Ctrl+Enter |
-| Recall an older message of yours as an editable copy (dev3 Agent message box, caret on the first line) | ↑ | ↑ |
-| Step back toward your draft through recalled messages (dev3 Agent message box, caret on the last line) | ↓ | ↓ |
-| Edit your last message, or take back the last one you queued (in an empty dev3 Agent message box) | ⌥⇧↑ | Alt+Shift+↑ |
-| Stash the draft and clear the box; in an empty box, bring the newest stashed draft back (dev3 Agent message box) | ⌃S | Ctrl+S |
-| Stop dev3 Agent's running turn; with a steer waiting, interrupt the current step and send it now (focus in its conversation) | Esc | Esc |
-| Steer the working dev3 Agent: it reads your message after its current step | ↵ | Enter |
-| Send your message, or queue it for after the run while dev3 Agent works (dev3 Agent message box with a draft) | ⇥ | Tab |
-| Move a queued message up / down (focused row of the dev3 Agent "Up next" tray) | ⌥↑ / ⌥↓ | Alt+↑ / Alt+↓ |
-| Steer or send a queued message now (focused row of the dev3 Agent "Up next" tray) | ⌘↵ | Ctrl+Enter |
-| Preview a queued message's images and pasted text (focused row of the dev3 Agent "Up next" tray) | Space | Space |
+| Recall an older message of yours as an editable copy (Bobr message box, caret on the first line) | ↑ | ↑ |
+| Step back toward your draft through recalled messages (Bobr message box, caret on the last line) | ↓ | ↓ |
+| Edit your last message, or take back the last one you queued (in an empty Bobr message box) | ⌥⇧↑ | Alt+Shift+↑ |
+| Stash the draft and clear the box; in an empty box, bring the newest stashed draft back (Bobr message box) | ⌃S | Ctrl+S |
+| Stop Bobr's running turn; with a steer waiting, interrupt the current step and send it now (focus in its conversation) | Esc | Esc |
+| Steer Bobr while it works: it reads your message after its current step | ↵ | Enter |
+| Send your message, or queue it for after the run while Bobr works (Bobr message box with a draft) | ⇥ | Tab |
+| Move a queued message up / down (focused row of the Bobr "Up next" tray) | ⌥↑ / ⌥↓ | Alt+↑ / Alt+↓ |
+| Steer or send a queued message now (focused row of the Bobr "Up next" tray) | ⌘↵ | Ctrl+Enter |
+| Preview a queued message's images and pasted text (focused row of the Bobr "Up next" tray) | Space | Space |
 | Media viewer, video: previous / next frame (hold to keep stepping) | , / . | , / . |
 | Media viewer, video: go to the start / end | Home / End | Home / End |
 | Media viewer, video: back / forward 15 seconds | J / L | J / L |

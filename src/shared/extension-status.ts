@@ -1,6 +1,6 @@
 import { HARNESS_SLOT_KINDS, extensionItemId, extensionViewId, type ExtensionManifest, type ExtensionTrustReason, type ExtensionsOverview, type InstalledExtension } from "./extensions";
 import type { ExtensionFailureEvent } from "./extension-failures";
-import { OWN_AGENT_NAME } from "./own-agent-name";
+import { OWN_AGENT_FULL_NAME } from "./own-agent-name";
 
 /**
  * What `dev3 extension status` and `dev3 extension dev` report: the extension on disk joined with what
@@ -119,7 +119,7 @@ export function describeExtensionState(entry: ExtensionStatusEntry): string {
 		case "not-loaded":
 			return entry.staleWindow ? "a window still runs an older version of it; reload the window" : "no window has loaded it yet";
 		case "agent-only":
-			return `agent part only; ${OWN_AGENT_NAME} turns load it, no window does`;
+			return `agent part only; turns of ${OWN_AGENT_FULL_NAME.en}, load it, no window does`;
 		case "failed":
 			return `${entry.failure!.kind} failure${entry.failure!.itemId ? ` in ${entry.failure!.itemId}` : ""}: ${entry.failure!.message}`;
 		case "untrusted":

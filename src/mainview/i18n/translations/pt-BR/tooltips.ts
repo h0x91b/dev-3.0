@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME } from "../../../../shared/own-agent-name";
 
 // Rich tooltip details (`ttip.*`) — the second, explanatory tier of the
 // Tooltip primitive. The first line (content) says WHAT the control is; these
@@ -68,9 +68,9 @@ export const tooltips = {
 	"ttip.infoPanel.changesSummaryBranch": "À frente / atrás conta commits em relação a {branch}. A árvore de trabalho está limpa, então isto abre o diff da branch commitada.",
 	"ttip.infoPanel.showDiff": "As alterações commitadas deste arquivo na branch, comparadas com a branch base.",
 	"ttip.infoPanel.spawnAgent":
-		`Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em um painel. Escolha ${OWN_AGENT_NAME} para abrir um chat em outra aba.`,
+		`Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em um painel. Escolha o ${OWN_AGENT_FULL_NAME["pt-BR"]}, para abrir um chat em outra aba.`,
 	"ttip.infoPanel.spawnAgentDev3":
-		`Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em uma aba de terminal ao lado do ${OWN_AGENT_NAME}, que continua sendo o principal.`,
+		`Os agentes compartilham a árvore de trabalho. Agentes de terminal abrem em uma aba de terminal ao lado do ${OWN_AGENT_FULL_NAME["pt-BR"]}, que continua sendo o principal.`,
 	"ttip.infoPanel.bugHunters":
 		"Inicia vários agentes somente leitura que vasculham este worktree em busca de bugs, em paralelo, e relatam o que acharem. Eles não podem modificar arquivos.",
 	"ttip.infoPanel.worktreeConfig": "Substituições por tarefa de como este worktree é configurado.",

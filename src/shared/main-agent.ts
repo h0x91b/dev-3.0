@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "./own-agent-name";
+import { OWN_AGENT_FULL_NAME } from "./own-agent-name";
 
 /** What choosing a task's main agent did: the pane now owns the role, or why it may not. */
 export type MainAgentOutcome =
@@ -10,4 +10,4 @@ export const MAIN_AGENT_NATIVE_REFUSAL =
 	"Choosing the main agent needs a tmux task terminal: the native terminal backend keeps its main agent in its first pane.";
 
 export const DEV3_STAYS_PRIMARY_REFUSAL =
-	`${OWN_AGENT_NAME} stays this task's primary agent: a terminal agent that joined it cannot take over. Hand the work to it with \`dev3 message\` instead.`;
+	`${OWN_AGENT_FULL_NAME.en}, stays this task's primary agent: a terminal agent that joined it cannot take over. Hand the work to it with \`dev3 message\` instead.`;

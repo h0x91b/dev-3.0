@@ -10,7 +10,7 @@ import type { ParsedArgs } from "../args";
 import { ID_PREFIX_MIN_LENGTH } from "../../shared/types";
 import { expandShortId, expandShortProjectId, readProjectDirect, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
-import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 
 /**
  * `--json` output is a public contract like `task show --json`: additive changes
@@ -309,7 +309,7 @@ async function memory(args: ParsedArgs, socketPath: string): Promise<void> {
 	out(`Headroom:  ${gb(snapshot.headroom)} of ${gb(snapshot.total)} (used ${gb(snapshot.used)}, cached ${gb(snapshot.cached)})`);
 	out(`Swap:      ${gb(snapshot.swapUsed)} of ${gb(snapshot.swapTotal)}${snapshot.swapping ? ", swapping now" : ""}`);
 	out(`dev3 app:  ${gb(snapshot.appRss)}`);
-	if (snapshot.engineRss !== null) out(`Engine:    ~${gb(snapshot.engineRss)} (${OWN_AGENT_NAME})`);
+	if (snapshot.engineRss !== null) out(`Engine:    ~${gb(snapshot.engineRss)} (${OWN_AGENT_FULL_NAME.en})`);
 	out(`Tasks:     ${snapshot.activeTaskCount} live, ~${gb(snapshot.tasksRssApprox)} (upper bound)`);
 	if (snapshot.unknownRss > 0) out(`No task:   ${gb(snapshot.unknownRss)} started from dev3, task unknown (${snapshot.unknownNames.join(", ")})`);
 	if (snapshot.topTasks.length > 0) {

@@ -32,7 +32,7 @@ import {
 	replyReminderParams,
 } from "../../shared/reply-reminder";
 import { exitOnSenderError, readSenderFlag } from "./sender";
-import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 
 const USAGE =
 	'Usage: dev3 message --subject "<what it is about>" "text" [--in <dur> | --at <hh:mm[Z|±hh:mm]>] [--task <id>] [--variant <i>] [--agent <handle>] [--remind-me-in <dur|never> [--remind-me-text "<private note>"]] [--resolve <reminder-id>] [--json]\n' +
@@ -301,7 +301,7 @@ export async function handleMessage(
 				return;
 			}
 			process.stdout.write(
-				`Message queued for task ${shortId}: it starts a turn of its ${OWN_AGENT_NAME} at once if that is idle; ` +
+				`Message queued for task ${shortId}: it starts a turn of its agent (${OWN_AGENT_FULL_NAME.en}) at once if that is idle; ` +
 					`while it works, the message steers the running turn at its next step. If the agent is waiting ` +
 					`for the user's answer to its question, it still gets the message, which never answers that question: ` +
 					`only the user does. Do not send it again.\n${reminderLine}`,

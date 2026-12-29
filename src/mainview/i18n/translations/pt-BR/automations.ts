@@ -1,4 +1,4 @@
-import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+import { OWN_AGENT_FULL_NAME } from "../../../../shared/own-agent-name";
 
 const automations = {
 	"automations.tabLabel": "Automações",
@@ -63,7 +63,7 @@ const automations = {
 	"automations.agentTerminalDefault": "Agente de terminal padrão",
 	"automations.agentPick": "Escolher para esta automação",
 	"automations.agentNow": "Roda em {agent}.",
-	"automations.agentTerminalNote": `Foi salva antes de as automações poderem usar o ${OWN_AGENT_NAME}, então mantém o agente de terminal. Escolha “Agente padrão” para seguir a sua configuração.`,
+	"automations.agentTerminalNote": `Foi salva antes de as automações poderem usar o ${OWN_AGENT_FULL_NAME["pt-BR"]}, então mantém o agente de terminal. Escolha “Agente padrão” para seguir a sua configuração.`,
 	"automations.apiKeyAllow": "Permitir que as execuções gastem a chave de API desta conta",
 	"automations.apiKeyHint": "Uma chave de API pagaria cada execução, sem ninguém acompanhando. Nenhuma começa até você permitir.",
 	"automations.blockedNow": "Agora ela não começaria: {reason}",
@@ -73,7 +73,7 @@ const automations = {
 	"automations.runBlocked": "não iniciada",
 	"automations.runWaitsApproval": "Pede permissão.",
 	"automations.runWaitsPayment": "Uma chave de API pagaria. Permita no chat ou entre de novo.",
-	"automations.blockDev3Off": `o ${OWN_AGENT_NAME} está desativado.`,
+	"automations.blockDev3Off": `o ${OWN_AGENT_FULL_NAME["pt-BR"]}, está desativado.`,
 	"automations.blockNoAccount": "nenhuma conta do dev3 está conectada.",
 	"automations.blockAccountRemoved": "a conta em que ela rodava foi removida. Edite a automação e salve para usar outra.",
 	"automations.blockSignedOut": "a conta do dev3 dela está desconectada.",
