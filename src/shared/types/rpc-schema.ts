@@ -24,7 +24,7 @@ import type { MainAgentOutcome } from "../main-agent";
 import type { DeepLinkNav } from "../deep-link";
 import type { TaskPrRefPreview, TaskPrRefResolution } from "../task-refs";
 import type { GitHubRefPreview } from "../github-refs";
-import type { ReviewComment, ReviewReplyAuthor } from "../review";
+import type { ReviewComment, ReviewReplyAuthor, SentReviewComment } from "../review";
 import type { LiveChange } from "../live-artifact";
 import type { TelemetryProfile } from "../telemetry-profile";
 import type { AttentionEvent } from "../attention-report";
@@ -2411,7 +2411,7 @@ export type AppRPCSchema = {
 				response: Task;
 			};
 			markReviewCommentsSent: {
-				params: { taskId: string; projectId: string; commentIds: string[] };
+				params: { taskId: string; projectId: string; sent: SentReviewComment[] };
 				response: Task;
 			};
 			resolveReviewComment: {

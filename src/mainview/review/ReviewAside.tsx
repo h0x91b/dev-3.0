@@ -86,7 +86,7 @@ export function ReviewAside({
 					<button
 						type="button"
 						data-testid={`${testId}-send-all`}
-						disabled={send.batchSending || sendAllHeldLabel !== null}
+						disabled={send.batchSending || unsent.every((comment) => send.sendingCommentIds[comment.id]) || sendAllHeldLabel !== null}
 						onClick={() => send.sendAll(unsent)}
 						className="ml-auto inline-flex h-7 items-center gap-1.5 secondary-lift rounded-md border border-edge bg-base px-2 text-micro font-semibold text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
 					>

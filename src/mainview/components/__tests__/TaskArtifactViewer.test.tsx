@@ -374,6 +374,6 @@ describe("TaskArtifactViewer comment mode", () => {
 		expect(text).toContain('<artifact title="Artifact v" version="9" selector=".kpi" heading="Overview">');
 		expect(text).not.toContain("Legend unreadable");
 		expect(text).toContain("dev3 review resolve <id>");
-		await waitFor(() => expect(reviewApi().markReviewCommentsSent).toHaveBeenCalledWith({ taskId: "task-7", projectId: "proj-1", commentIds: ["a1"] }));
+		await waitFor(() => expect(reviewApi().markReviewCommentsSent).toHaveBeenCalledWith({ taskId: "task-7", projectId: "proj-1", sent: [{ id: "a1", body: expect.any(String) }] }));
 	});
 });

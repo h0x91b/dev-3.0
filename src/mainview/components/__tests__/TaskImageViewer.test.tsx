@@ -416,7 +416,7 @@ describe("TaskImageViewer video review", () => {
 		expect(text).toContain('<video src="/wt/shared-media/v.mp4" name="demo.mp4" time="0:12.500" seconds="12.5"/>');
 		expect(text).toContain('<video src="/wt/shared-media/v.mp4" name="demo.mp4" time="1:30.000" seconds="90"/>');
 		expect(text).not.toContain("Done");
-		await waitFor(() => expect(reviewApi().markReviewCommentsSent).toHaveBeenCalledWith(expect.objectContaining({ commentIds: ["m1", "m2"] })));
+		await waitFor(() => expect(reviewApi().markReviewCommentsSent).toHaveBeenCalledWith(expect.objectContaining({ sent: [{ id: "m1", body: "Early" }, { id: "m2", body: "Late" }] })));
 	});
 
 	describe("numbered markers on a paused frame", () => {

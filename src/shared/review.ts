@@ -900,9 +900,13 @@ export function deleteReviewComment(comments: ReviewComment[] | undefined, id: s
 	return (comments ?? []).filter((comment) => comment.id !== id);
 }
 
-export function markReviewCommentsSent(comments: ReviewComment[] | undefined, ids: Iterable<string>, at = new Date().toISOString()): ReviewComment[] {
-	const set = new Set(ids);
-	return (comments ?? []).map((comment) => (set.has(comment.id) ? { ...comment, sentAt: at } : comment));
+/** A comment as it went to the agent. */
+export type SentReviewComment = Pick<ReviewComment, "id" | "body">;
+
+/** A comment edited during its send stays unsent: the agent got the old text. */
+export function markReviewCommentsSent(comments: ReviewComment[] | undefined, sent: readonly SentReviewComment[], at = new Date().toISOString()): ReviewComment[] {
+	const bodies = new Map(sent.map(({ id, body }) => [id, body]));
+	return (comments ?? []).map((comment) => (bodies.get(comment.id) === comment.body ? { ...comment, sentAt: at } : comment));
 }
 
 export function replyToReviewComment(
