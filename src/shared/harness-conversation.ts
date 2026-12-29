@@ -1,3 +1,4 @@
+import type { ChatExtensionFault } from "./extension-faults";
 import type { DecisionKind } from "./coordinator-autonomy";
 import type { TaskPriority } from "./types/task-priority";
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
@@ -977,13 +978,6 @@ export interface HarnessComposerState {
 	accounts?: HarnessComposerAccount[];
 }
 
-/** An installed extension whose agent part failed to load, and pi's error, raw: the view words it. */
-export interface FailedAgentExtension {
-	id: string;
-	name: string;
-	error: string;
-}
-
 /** One row of the queue a harness task's next turn takes: the composer's "Up next" tray. */
 export interface HarnessQueueItem {
 	id: string;
@@ -1136,8 +1130,8 @@ export interface HarnessConversation {
 	commands?: HarnessCommands;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
-	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
-	extensionFailure: (FailedAgentExtension & { runId: string }) | null;
+	/** Installed extensions that had a fault here, one each: paused ones, and those the chat still runs with. Absent from an older host. */
+	extensionFaults?: ChatExtensionFault[];
 	/** The newest turn ended before its prompt reached the model; null while a turn runs. */
 	unsentTurn: { runId: string; outcome: string; error?: string } | null;
 	composer: HarnessComposerState;
@@ -1199,7 +1193,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it.
 		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
 		 */
-		| { kind: "turn-ended"; outcome: string; error?: string; failure?: HarnessProviderFailure; extension?: { id: string; name: string }; notRun?: true; /** dev3 goes on with it by itself later. */ retrying?: true }
+		| { kind: "extension-faults"; faults: ChatExtensionFault[] }
+		| { kind: "turn-ended"; outcome: string; error?: string; failure?: HarnessProviderFailure; notRun?: true; /** dev3 goes on with it by itself later. */ retrying?: true }
 		/** The wait before dev3 tries again was called off: read the conversation again. */
 		| { kind: "retry-wait" }
 		/**

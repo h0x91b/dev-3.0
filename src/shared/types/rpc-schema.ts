@@ -1097,6 +1097,16 @@ export type AppRPCSchema = {
 				params: { projectId: string; taskId: string; change: HarnessContextChange };
 				response: HarnessContextChoicesState;
 			};
+			/** Dismiss on an extension's fault: the notice goes, a paused extension stays paused. */
+			hideHarnessExtensionFault: {
+				params: { projectId: string; taskId: string; extensionId: string };
+				response: void;
+			};
+			/** Try again on an extension's fault: it starts clean in this chat, from the next message on. */
+			clearHarnessExtensionFaults: {
+				params: { projectId: string; taskId: string; extensionId: string };
+				response: void;
+			};
 			/** The consent for one chat: the server loads there from its next message on. Desktop only. */
 			loadHarnessMcpServer: {
 				params: { projectId: string; taskId: string; server: HarnessMcpPick };

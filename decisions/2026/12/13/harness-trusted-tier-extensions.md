@@ -62,7 +62,7 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
   catches an author who forgot to bundle a dependency; it does not stop one who means to load more: a computed
   `import()`, `new Function`, `createRequire` from `node:module`, `node:vm`, `node:worker_threads` and child processes
   all reach code outside the consented file, by design of "every builtin is allowed".
-- **Fail closed.** An agent extension that fails to load fails the turn before the model is asked, naming it, with a
+- **Fail closed** (superseded by `2026/12/29/a-broken-extension-is-paused.md`: the part is left out and the turn runs). An agent extension that fails to load fails the turn before the model is asked, naming it, with a
   "Disable" action; since enablement is global, Disable is global too. The host maps pi's
   `<inline:dev3-extension:<id>>: <error>` to the extension (`failedAgentExtension`), pushes pi's error raw with its id
   and name on `turn-ended` (the view words it, localized), and records the same in the turn's `run-end`

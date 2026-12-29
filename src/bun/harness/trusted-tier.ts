@@ -2,9 +2,8 @@
  * The harness trusted tier on the host: which agent parts of installed extensions a turn loads
  * (`decisions/2026/12/13/harness-trusted-tier-extensions.md`).
  */
-import type { FailedAgentExtension } from "../../shared/harness-conversation";
 import type { ActiveAgentExtension } from "../extensions";
-import { trustedExtensionLabel } from "./trusted-extensions";
+import type { TrustedExtensionRef } from "./trusted-extensions";
 
 export interface TurnAgentExtensions {
 	extensions: readonly ActiveAgentExtension[];
@@ -13,6 +12,8 @@ export interface TurnAgentExtensions {
 }
 
 export const NO_AGENT_EXTENSIONS: TurnAgentExtensions = { extensions: [], set: "" };
+
+const setOf = (extensions: readonly ActiveAgentExtension[]): string => extensions.map((ext) => `${ext.id}@${ext.agentSha256}`).join(",");
 
 /**
  * The one place on the host a turn's agent extensions are chosen. A turn on someone else's code (a PR review, a
@@ -25,24 +26,19 @@ export async function turnAgentExtensions(
 	// The worker drops them on a foreign turn too (`verifyTrustedExtensions`): the last hop before pi.
 	if (task.foreignCode) return NO_AGENT_EXTENSIONS;
 	const extensions = [...(await active({ foreignCode: false }))].sort((a, b) => a.id.localeCompare(b.id));
-	return { extensions, set: extensions.map((ext) => `${ext.id}@${ext.agentSha256}`).join(",") };
+	return { extensions, set: setOf(extensions) };
 }
 
-/** The agent extension a turn's load errors (`<inline:dev3-extension:<id>>: <error>`, as pi reports them) name first. */
-export function failedAgentExtension(
-	loadErrors: readonly string[] | undefined,
-	extensions: readonly { id: string; name: string }[],
-): FailedAgentExtension | null {
-	for (const line of loadErrors ?? []) {
-		for (const ext of extensions) {
-			const label = `${trustedExtensionLabel(ext.id)}: `;
-			if (line.startsWith(label)) return { id: ext.id, name: ext.name, error: line.slice(label.length) };
-		}
-	}
-	return null;
+/** Without what is paused in this chat: only the very code that failed, so an edited extension gets its chance at once. */
+export function withoutPaused(all: TurnAgentExtensions, faults: ReadonlyMap<string, { sha256: string; last: { paused: boolean } }>): TurnAgentExtensions {
+	const extensions = all.extensions.filter((ext) => !(faults.get(ext.id)?.last.paused && faults.get(ext.id)?.sha256 === ext.agentSha256));
+	return extensions.length === all.extensions.length ? all : { extensions, set: setOf(extensions) };
 }
 
-/** The board's attention line for it, in the host's English like every other reason; the view words its own. */
-export function agentExtensionFailure(failed: FailedAgentExtension): string {
-	return `The extension "${failed.name}" failed to load its agent part: ${failed.error}`;
+/** The extensions as a turn's request names them. */
+export function trustedRefs(all: TurnAgentExtensions, faults: ReadonlyMap<string, { sha256: string; count: number }> = new Map()): TrustedExtensionRef[] {
+	return all.extensions.map((ext) => {
+		const known = faults.get(ext.id);
+		return { id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256, ...(known?.sha256 === ext.agentSha256 && known.count > 0 ? { faults: known.count } : {}) };
+	});
 }

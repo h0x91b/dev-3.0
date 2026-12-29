@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ActiveAgentExtension } from "../../extensions";
-import { turnAgentExtensions } from "../trusted-tier";
+import { turnAgentExtensions, withoutPaused } from "../trusted-tier";
 import { agentImportRefusal, type ScanImports, verifiedPartFactory, verifyTrustedExtensions } from "../trusted-extensions";
 
 const ext = (id: string, path = `/store/${id}/aa.js`): ActiveAgentExtension => ({ id, name: `Ext ${id}`, path, agentSha256: `${id}-hash` });
@@ -20,6 +20,13 @@ describe("turnAgentExtensions: the host's one choice of a turn's agent extension
 	});
 });
 
+it("leaves out only the very code that is paused in the chat", () => {
+	const all = { extensions: [ext("a"), ext("b")], set: "a@a-hash,b@b-hash" };
+	const paused = (sha256: string) => new Map([["a", { sha256, last: { paused: true } }]]);
+	expect(withoutPaused(all, paused("a-hash"))).toEqual({ extensions: [ext("b")], set: "b@b-hash" });
+	expect(withoutPaused(all, paused("an older a"))).toBe(all);
+});
+
 describe("verifyTrustedExtensions: the worker's last check (review 2593 W2b, W3)", () => {
 	const dir = mkdtempSync(join(tmpdir(), "dev3-trusted-"));
 	const write = (name: string, code: string) => {
@@ -30,16 +37,16 @@ describe("verifyTrustedExtensions: the worker's last check (review 2593 W2b, W3)
 
 	it("loads nothing on a foreign-code turn, whatever the host sent", () => {
 		const ref = write("ok.js", "export default function () {}");
-		expect(verifyTrustedExtensions([ref], true, scan)).toEqual({ parts: [], errors: [] });
-		expect(verifyTrustedExtensions([ref], false, scan)).toEqual({ parts: [{ id: "ok.js", path: ref.path, source: "export default function () {}" }], errors: [] });
+		expect(verifyTrustedExtensions([ref], true, scan)).toEqual({ parts: [], refused: [] });
+		expect(verifyTrustedExtensions([ref], false, scan)).toEqual({ parts: [{ id: "ok.js", path: ref.path, source: "export default function () {}" }], refused: [] });
 	});
 
 	it("refuses a file that is not the consented bytes, or is gone", () => {
 		const ref = write("swapped.js", "export default function () {}");
 		writeFileSync(ref.path, "export default function () { process.exit(1); }");
-		expect(verifyTrustedExtensions([ref, { id: "gone", name: "Gone", path: join(dir, "gone.js"), sha256: "x" }], false, scan).errors).toEqual([
-			"<inline:dev3-extension:swapped.js>: is not the code that was consented to",
-			"<inline:dev3-extension:gone>: cannot be read",
+		expect(verifyTrustedExtensions([ref, { id: "gone", name: "Gone", path: join(dir, "gone.js"), sha256: "x" }], false, scan).refused).toEqual([
+			{ id: "swapped.js", why: "is not the code that was consented to" },
+			{ id: "gone", why: "cannot be read" },
 		]);
 	});
 

@@ -3,6 +3,7 @@
  * worker (`src/bun/workers/harness-worker.ts`). Plain data only: they cross `postMessage`.
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
+import type { GuardLimits } from "./extension-guard";
 import type { LaterRules } from "./rules-on-time";
 import type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 import type { TrustedExtensionRef } from "./trusted-extensions";
@@ -113,6 +114,10 @@ export interface HarnessTurnRequest {
 	contextChoices?: HarnessContextChoices;
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
+	/** Faults of theirs since the last turn began, for the agent to know. */
+	extensionNotes?: string[];
+	/** Tests only: shorter waits. */
+	extensionLimits?: Partial<GuardLimits>;
 	/** The MCP servers the user approved, resolved on the host; the worker drops them on a foreign, compact or subagent turn. */
 	mcpServers?: HarnessMcpLaunch[];
 	/** Every secret `mcpServers` carries: redacted from the errors the turn reports. */
@@ -299,6 +304,8 @@ export const WORKER_SILENT = "dev3_worker_silent";
 export const WORKER_ANSWERS = "dev3_worker_answers";
 /** A call left old meter lines out of its request, and its stamp, in the file by now, says how much they held. */
 export const METER_CUT = "dev3_meter_cut";
+/** An installed extension's agent part had a fault and the turn goes on without it (`extension-guard.ts`): `fault` says which. */
+export const EXTENSION_FAULT = "dev3_extension_fault";
 
 /**
  * A recall's answer: `cancelled` once pi can no longer take that steer (it left pi's queue, or never reached it), `taken`

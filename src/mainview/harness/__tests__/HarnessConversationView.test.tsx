@@ -40,6 +40,8 @@ const request = vi.hoisted(() => ({
 	readFilePreview: vi.fn(),
 	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
 	setExtensionEnabled: vi.fn(async (_params: { id: string; enabled: boolean }) => undefined),
+	hideHarnessExtensionFault: vi.fn(async (_params: unknown) => {}),
+	clearHarnessExtensionFaults: vi.fn(async (_params: unknown) => {}),
 	listExtensions: vi.fn(),
 	listHarnessSkills: vi.fn(),
 	compactHarnessConversation: vi.fn(),
@@ -97,7 +99,6 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		queue: { items: [], together: true, held: false, waitsFor: null },
 		questions: { open: [], settled: [] },
 		approval: null,
-		extensionFailure: null,
 		unsentTurn: null,
 		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
@@ -1238,42 +1239,31 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 	});
 });
 
-describe("a turn an agent extension failed (H5b-2)", () => {
-	const failed = {
-		runId: "run-1",
-		kind: "turn-ended",
-		outcome: "error",
-		error: "boom",
-		extension: { id: "probe", name: "Agent probe" },
-	} as const;
-
-	beforeEach(() => {
-		// The turn-end line sits under the transcript, which an empty conversation does not show.
-		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }] }));
-	});
-
-	it("offers to disable it everywhere, and says what happened once it is off", async () => {
+describe("extensions that had a fault", () => {
+	it("share one line, newest first; an action goes to the one shown, and the next one takes its place", async () => {
+		const fault = (id: string, minute: number) => ({ id, name: `Ext ${id}`, kind: "load", why: `boom ${id}`, paused: true, at: `2026-12-29T10:0${minute}:00.000Z` }) as const;
+		const [a, b, c] = [fault("a", 1), fault("b", 2), fault("c", 3)];
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }], extensionFaults: [a, b, c] }));
 		renderView();
-		await waitFor(() => expect(input()).toBeInTheDocument());
-		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
-		push(failed);
-		// The host sends pi's error raw; the sentence is the view's own, in the user's language (review 2594 W4).
-		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
-		fireEvent.click(screen.getByRole("button", { name: "Disable Agent probe" }));
-		await waitFor(() => expect(request.setExtensionEnabled).toHaveBeenCalledWith({ id: "probe", enabled: false }));
-		expect(await screen.findByTestId("harness-extension-disabled")).toHaveTextContent("Agent probe is off for every dev3 task. Send again to run without it.");
-		expect(screen.queryByTestId("harness-disable-extension")).toBeNull();
-	});
-
-	it("keeps the action and says why when disabling fails", async () => {
-		request.setExtensionEnabled.mockRejectedValueOnce(new Error("no"));
-		renderView();
-		await waitFor(() => expect(input()).toBeInTheDocument());
-		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
-		push(failed);
-		fireEvent.click(await screen.findByRole("button", { name: "Disable Agent probe" }));
-		await waitFor(() => expect(toastError).toHaveBeenCalledWith("Could not disable Agent probe: no"));
-		expect(screen.getByRole("button", { name: "Disable Agent probe" })).not.toBeDisabled();
+		const line = () => screen.getByTestId("harness-extension-fault");
+		expect(await screen.findByTestId("harness-extension-fault")).toHaveTextContent("Ext c");
+		fireEvent.click(screen.getByTestId("harness-extension-fault-show"));
+		expect(screen.getByTestId("harness-extension-fault-text")).toHaveTextContent("boom c");
+		fireEvent.keyDown(input(), { key: "Escape" });
+		expect(screen.queryByTestId("harness-extension-fault-text")).toBeNull();
+		fireEvent.keyDown(line(), { key: "ArrowDown" });
+		expect(line()).toHaveTextContent("Ext b");
+		fireEvent.click(screen.getByTestId("harness-extension-dismiss"));
+		await waitFor(() => expect(request.hideHarnessExtensionFault).toHaveBeenCalledExactlyOnceWith({ ...ids, extensionId: "b" }));
+		expect(request.clearHarnessExtensionFaults).not.toHaveBeenCalled();
+		push({ runId: "", kind: "extension-faults", faults: [a, c] });
+		await waitFor(() => expect(line()).toHaveTextContent("Ext a"));
+		fireEvent.click(screen.getByTestId("harness-extension-clear"));
+		await waitFor(() => expect(request.clearHarnessExtensionFaults).toHaveBeenCalledExactlyOnceWith({ ...ids, extensionId: "a" }));
+		push({ runId: "", kind: "extension-faults", faults: [c] });
+		await waitFor(() => expect(line()).toHaveTextContent("Ext c"));
+		fireEvent.click(screen.getByTestId("harness-extension-off"));
+		await waitFor(() => expect(request.setExtensionEnabled).toHaveBeenCalledWith({ id: "c", enabled: false }));
 	});
 });
 

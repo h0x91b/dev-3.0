@@ -120,7 +120,6 @@ export async function devConversation(file: string | null): Promise<HarnessConve
 		queue: { items: [], together: true, held: false, waitsFor: null },
 		questions: { open: [], settled: [] },
 		approval: null,
-		extensionFailure: null,
 		unsentTurn: null,
 		composer: { account: null, choice: null },
 	};
