@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type TouchEvent, type WheelEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type PointerEvent, type TouchEvent, type WheelEvent } from "react";
 import { captureReadingPlace, PAGE_EDGE_ATTR, type ReadingPlace, readingShift } from "./reading-anchor";
 import { type ChatExtent, perMessageNow, restingRoom, roomBelow, roomFor, roomMustGo } from "./runway";
 
@@ -95,8 +95,9 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	const resting = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const touching = useRef(false);
 	const frozen = useRef(false);
-	/** The reader's last scroll input, and until when a pointer on the scroller itself (its scrollbar) speaks for a scroll. */
-	const input = useRef({ up: false, at: 0, pressedUntil: 0 });
+	/** The reader's last scroll input, how long a pointer on the scroller (its scrollbar) speaks for a scroll, and
+	 * `seeking`: the keyboard focus went above the view, and the browser's scroll to it is still to be heard. */
+	const input = useRef({ up: false, at: 0, pressedUntil: 0, seeking: false });
 	/** The view was scrolled under the pointer now down on the scroller. */
 	const dragged = useRef(false);
 	const writtenAt = useRef(0);
@@ -132,6 +133,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	/** Input from before must not speak for what moves the view from here on. */
 	const forgetInput = useCallback(() => {
 		input.current.at = 0;
+		input.current.seeking = false;
 		endPress();
 	}, [endPress]);
 	const leave = useCallback(() => {
@@ -223,7 +225,8 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 			place.current = captureReadingPlace(el, stream);
 			if (moved) el.dispatchEvent(new CustomEvent(ROWS_MOVED_EVENT, { detail: committing }));
 		}
-		settledTop.current = el.scrollTop;
+		// The reader has just moved up: their scroll event has yet to tell that move.
+		if (yielding.current === null) settledTop.current = el.scrollTop;
 		noteEnd(el, shifted);
 	}, [noteEnd, selectedText, setAbove, setBelow, settled, wantedAbove]);
 
@@ -305,11 +308,13 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		const el = scrollRef.current;
 		if (!el) return;
 		const moved = el.scrollTop - settledTop.current;
-		const { up, at, pressedUntil } = input.current;
+		const { up, at, pressedUntil, seeking } = input.current;
 		const fresh = Date.now() - at < INPUT_MS;
 		const pressed = Date.now() < pressedUntil;
 		if (pressedUntil === Infinity && moved !== 0) dragged.current = true;
 		if ((pressed && moved !== 0) || (fresh && !up && moved > 0)) jumped.current = false;
+		// The browser's scroll to the keyboard focus: the reader went there.
+		if (fresh && seeking && moved < 0) leave();
 		// Asked before the early return: settle may have recorded the position before this event.
 		if (moved >= 0 && ((fresh && !up) || (pressed && moved > 0))) arrive();
 		if (moved === 0) return;
@@ -337,7 +342,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		// Measuring every block in view on every event is what made WebKit drop frames: a line a little out of view holds as well.
 		if (!place.current || Math.abs(el.scrollTop - place.current.scrollTop) > el.clientHeight / 3) settle();
 		if (roomMustGo(above.current, reach.current.hasOlder, el.scrollTop, el.clientHeight)) rebase();
-	}, [arrive, follow, markNear, settle, onMove, stirred, rebase]);
+	}, [arrive, follow, leave, markNear, settle, onMove, stirred, rebase]);
 
 	/** The reader is pulling the view up: their scroll lands before anything follows the bottom again. */
 	const yieldToReader = useCallback(() => {
@@ -345,17 +350,19 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		if (yielding.current !== null) clearTimeout(yielding.current);
 		yielding.current = setTimeout(() => {
 			yielding.current = null;
+			// A focus that brought no scroll by now brings none: it must not speak for a later move.
+			if (input.current.seeking) forgetInput();
 			if (late.current) follow(true);
 			if (following.current) settle();
 		}, YIELD_MS);
-	}, [follow, settle]);
+	}, [follow, forgetInput, settle]);
 	useEffect(() => () => {
 		if (yielding.current !== null) clearTimeout(yielding.current);
 		yielding.current = null;
 	}, []);
 	/** The reader's own input. On the way down no scroll event comes if they are at the stop already. */
 	const steer = useCallback((up: boolean, target: EventTarget | null) => {
-		input.current = { up, at: Date.now(), pressedUntil: 0 };
+		input.current = { up, at: Date.now(), pressedUntil: 0, seeking: false };
 		// An end from before the reader turned back is no longer on their way.
 		if (up) pastEnds.current = [];
 		// Down over a discussion card may only read the card: the chat's own scroll event tells if it moved.
@@ -402,6 +409,18 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		input.current.pressedUntil = event.target === scrollRef.current ? Infinity : 0;
 		dragged.current = false;
 	}, []);
+
+	/** Keyboard focus on a control above the view: the browser's scroll to it, if one comes, is the reader going there. */
+	const onFocus = useCallback((event: FocusEvent) => {
+		const el = scrollRef.current;
+		const target = event.target as Element;
+		if (!el || !target.matches(":focus-visible")) return;
+		// Chromium scrolls before this event and WebKit after: both give its top in the view as last settled.
+		if (target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - settledTop.current >= -END_PX) return;
+		// New text must not write the end over that scroll before its event.
+		yieldToReader();
+		input.current = { ...input.current, up: true, at: Date.now(), seeking: true };
+	}, [yieldToReader]);
 
 	/** Something keeps the view where it is from now on: the line stays, and a followed bottom is owed back. */
 	const stay = useCallback(() => {
@@ -578,5 +597,5 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		settle();
 	}, [follow, forgetInput, markNear, settle]);
 
-	return { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, jumpToLatest, rest, hold, release, keepHolds, isFollowing, centre, landOn, room };
+	return { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, onFocus, jumpToLatest, rest, hold, release, keepHolds, isFollowing, centre, landOn, room };
 }

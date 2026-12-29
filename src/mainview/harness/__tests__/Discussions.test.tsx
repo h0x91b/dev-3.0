@@ -178,6 +178,42 @@ describe("discussing text of a reply", () => {
 		await act(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 		expect(composer).toHaveFocus();
 	});
+
+	it("keeps the view held as a new discussion becomes its saved thread, and follows again once it is folded", async () => {
+		const user = userEvent.setup();
+		await show();
+		const scroller = screen.getByTestId("harness-transcript");
+		let height = 1_000;
+		let top = 0;
+		Object.defineProperties(scroller, {
+			clientHeight: { get: () => 400 },
+			scrollHeight: { get: () => height },
+			scrollTop: { get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, height - 400)); } },
+		});
+		const settle = () => act(() => {
+			for (const run of [...resized]) run();
+		});
+		settle();
+		expect(top).toBe(600);
+		let create = () => {};
+		request.discussHarnessReply.mockImplementationOnce(() => new Promise((done) => (create = () => done({ discussionId: "d-1" }))));
+		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss here" }));
+		await user.type(await screen.findByTestId("harness-discussion-field"), "Why 30?{Enter}");
+		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalled());
+		const { messageId } = request.discussHarnessReply.mock.calls[0][0] as { messageId: string };
+		push({ kind: "discussions", discussions: [thread({ messages: [{ id: messageId, at, from: "user", text: "Why 30?" }] })] });
+		await act(async () => create());
+		await act(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+		expect(screen.queryByTestId("harness-discussion-new")).toBeNull();
+		act(() => window.getSelection()!.removeAllRanges());
+		height = 1_500;
+		push({ runId: "run-2", kind: "turn-started", prompt: "Go on", at: "2026-12-22T11:00:00.000Z" });
+		push({ runId: "run-2", kind: "assistant-delta", delta: "It goes on." });
+		settle();
+		expect(top).toBe(600);
+		await user.click(screen.getByTestId("harness-discussion-fold"));
+		expect(top).toBe(1_100);
+	});
 });
 
 describe("discussing a reply while its turn still runs", () => {

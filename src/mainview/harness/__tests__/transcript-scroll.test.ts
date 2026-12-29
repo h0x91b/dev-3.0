@@ -85,6 +85,16 @@ function chat() {
 			top += by;
 			hook.result.current.onScroll();
 		}),
+		/** The browser moved the view; its scroll event has yet to come. */
+		move: (by: number) => {
+			top += by;
+		},
+		focus: (id: string) => {
+			const target = row(id);
+			// happy-dom takes `:focus-visible` for `:focus`, and these rows take no focus.
+			vi.spyOn(target, "matches").mockReturnValue(true);
+			act(() => hook.result.current.onFocus({ target } as never));
+		},
 		page: (from: number) => {
 			draw(from, 140);
 			hook.rerender({ from, to: 140, newer: 0, live: 0 });
@@ -353,6 +363,40 @@ describe("useTranscriptScroll", () => {
 		view.grow(141);
 		view.keepHolds(() => false);
 		expect(view.left()).toBe(0);
+	});
+
+	it.each(["Chromium", "WebKit"])("stays on the control keyboard focus went to above the view, in %s's order", (order) => {
+		const view = chat();
+		// The browser brings the row to the view's top.
+		const scroll = () => view.move(-2_600);
+		if (order === "Chromium") scroll();
+		view.focus("m110");
+		if (order === "WebKit") scroll();
+		view.grow(141);
+		view.flick(0);
+		act(() => void vi.advanceTimersByTime(200));
+		expect(view.line("m110")).toBe(0);
+		expect(view.following()).toBe(false);
+	});
+
+	it("keeps following when the focus lands above the view without a scroll", () => {
+		const view = chat();
+		view.focus("m110");
+		view.grow(141);
+		act(() => void vi.advanceTimersByTime(200));
+		expect(view.left()).toBe(0);
+		expect(view.following()).toBe(true);
+	});
+
+	it("keeps a step up whose scroll event comes after new rows were settled", () => {
+		const view = chat();
+		view.wheel(-100);
+		view.move(-100);
+		view.grow(141);
+		view.flick(0);
+		act(() => void vi.advanceTimersByTime(200));
+		expect(view.left()).toBe(200);
+		expect(view.following()).toBe(false);
 	});
 
 	it("tops the room up only when it runs low or is far off, and takes it away at the chat's start", () => {

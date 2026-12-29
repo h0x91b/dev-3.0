@@ -1168,7 +1168,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		onPageMove(direction);
 	}, [onPageMove]);
 	const extent = { held: paging.window?.messages.length ?? 0, hasOlder, hasNewer, older: paging.window?.older ?? null, newer: paging.window?.newer ?? 0 };
-	const { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, jumpToLatest, rest, hold, release, keepHolds, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
+	const { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, onFocus, jumpToLatest, rest, hold, release, keepHolds, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
 	const shownSteps = useMemo(() => new Set<string>(), [taskId]);
 	// `stuck` renews it: a run that waited while the reader was in the history rolls once they are back at the end.
 	const storyPlace = useMemo<StoryPlace>(() => ({ following: isFollowing, shown: shownSteps }), [isFollowing, shownSteps, stuck]);
@@ -1864,7 +1864,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				{announcement}
 			</p>
 			<div className="harness-chat-view relative min-h-0 flex-1">
-				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onPointerDown={onPointerDown} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onPointerDown={onPointerDown} onFocus={onFocus} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
 					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
