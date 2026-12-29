@@ -79,6 +79,7 @@ vi.mock("../../tmux", () => ({
 }));
 
 vi.mock("../../rpc-handlers/tmux-pty", () => ({
+	forgetClosedAgentPanes: vi.fn(async () => undefined),
 	cleanupTaskTmuxState: vi.fn(),
 	killDevServerSession: vi.fn(async () => undefined),
 	launchColumnAgent: vi.fn(async () => undefined),
@@ -109,6 +110,7 @@ import * as data from "../../data";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
 import { stopOpenCodeServers } from "../../opencode-server";
+import { forgetClosedAgentPanes } from "../../rpc-handlers/tmux-pty";
 import { stopHarnessTaskTurn, wakeHarnessTask } from "../../rpc-handlers/harness-conversation";
 import { tmux } from "../../tmux";
 import { executeLifecycleEffect } from "../executor";
@@ -297,6 +299,7 @@ describe("native teardown ordering", () => {
 			}, nativeTask());
 
 			expect(run.error, terminalStatus).toBeNull();
+			expect(forgetClosedAgentPanes, terminalStatus).toHaveBeenCalledWith(TASK_ID);
 			expect(run.order, terminalStatus).toEqual(["askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "diffStats", "removeWorktree"]);
 		}
 	});

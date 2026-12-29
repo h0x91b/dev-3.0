@@ -1062,12 +1062,17 @@ function paneIdOfSessionKey(key: string): string {
  * Returns an array of pane IDs (e.g. ["%0", "%5"]), or empty on failure / session gone.
  */
 export async function listPaneIds(taskId: string, socket: string = DEFAULT_TMUX_SOCKET): Promise<string[]> {
+	return (await readPaneIds(taskId, socket)) ?? [];
+}
+
+/** Like {@link listPaneIds}, but null when tmux gave no answer: that says nothing about which panes are closed. */
+export async function readPaneIds(taskId: string, socket: string = DEFAULT_TMUX_SOCKET): Promise<string[] | null> {
 	const tmuxSessionName = computeTmuxSessionName(taskId, "task");
 	try {
 		const rows = await tmux.listPanes(PANE_ID_FORMAT, { target: tmuxSessionName, scope: "session", socket });
 		return rows.map((row) => row.paneId).filter(Boolean);
 	} catch {
-		return [];
+		return null;
 	}
 }
 

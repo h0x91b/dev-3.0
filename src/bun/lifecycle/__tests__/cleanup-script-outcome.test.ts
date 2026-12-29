@@ -34,6 +34,7 @@ vi.mock("../../rpc-handlers/settings-config", () => ({
 	resolveOperationalProjectConfig: vi.fn(async () => ({ cleanupScript: "docker compose down", env: {} })),
 }));
 vi.mock("../../rpc-handlers/tmux-pty", () => ({
+	forgetClosedAgentPanes: vi.fn(async () => undefined),
 	cleanupTaskTmuxState: vi.fn(),
 	killDevServerSession: vi.fn(async () => undefined),
 	launchColumnAgent: vi.fn(async () => undefined),

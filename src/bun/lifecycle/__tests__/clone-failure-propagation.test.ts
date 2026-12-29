@@ -62,6 +62,7 @@ vi.mock("../../tmux", () => ({
 	tmux: { killSession: vi.fn(), spawnAttachedSession: vi.fn() },
 }));
 vi.mock("../../rpc-handlers/tmux-pty", () => ({
+	forgetClosedAgentPanes: vi.fn(async () => undefined),
 	cleanupTaskTmuxState: vi.fn(),
 	killDevServerSession: vi.fn(),
 	launchColumnAgent: vi.fn(),

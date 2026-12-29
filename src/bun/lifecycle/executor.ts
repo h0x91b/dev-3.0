@@ -79,6 +79,7 @@ import {
 } from "../tmux";
 import {
 	cleanupTaskTmuxState,
+	forgetClosedAgentPanes,
 	killDevServerSession,
 	launchColumnAgent,
 	launchTaskPty,
@@ -1528,6 +1529,8 @@ export async function executeLifecycleEffect(
 			return {};
 		}
 		case "gracefulAgentExit":
+			// While tmux still tells a closed agent pane from an open one: a wake or reopen starts what stays saved.
+			await forgetClosedAgentPanes(ctx.sourceTask.id);
 			// Buys the agent its own exit hooks before the kill below; bounded, and it
 			// catches its own failures — a timeout, an unreadable process table or a
 			// refused send is logged as an outcome and teardown proceeds regardless.

@@ -6,7 +6,7 @@ import { rootProjectFor } from "../../ops-worktree";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
 import * as data from "../../data";
 import { isDev3Variant, newUserTerminal, terminalIsNative } from "../../../shared/dev3-agent";
-import { withSoleAgentAsMain } from "../../../shared/main-pane-entry";
+import { mainPaneEntry as findMainPaneEntry, withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
 import * as agents from "../../agents";
@@ -1443,8 +1443,9 @@ export async function routePaneExited(sessionTaskId: string | null, paneId: stri
 	await Promise.all([...taskIds].map((id) => handlePaneExited(id, paneId)));
 }
 
-/** A pane was killed from inside tmux (no pane-exited fires): re-cut the task's main window. */
+/** A pane was killed from inside tmux (no pane-exited fires): forget its agent and re-cut the task's main window. */
 export async function routePaneKilled(taskId: string): Promise<void> {
+	await forgetClosedAgentPanes(taskId);
 	const { task } = await findTaskAcrossProjects(taskId);
 	if (task && !task.hibernated) await reapplyMainHalfLayout(task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
 }
@@ -1490,14 +1491,25 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 	}
 }
 
-async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: string): Promise<void> {
-	forgetPaneExitState(taskId, exitedPaneId);
+/**
+ * Drops saved agents whose pane is closed, for the closes that name no pane: `tmux kill-pane` and `kill-window`,
+ * or a kill while the app was down. Otherwise every later resume starts them again. Changes nothing unless tmux
+ * lists live panes, and never throws. Why: decisions/2026/12/29/closed-agent-panes-stay-closed.md
+ */
+export async function forgetClosedAgentPanes(taskId: string): Promise<void> {
+	await reconcileSessionAfterPaneExit(taskId, null);
+}
+
+/** `exitedPaneId` null: no pane is named, so only entries whose recorded pane is gone are judged. */
+async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: string | null): Promise<void> {
+	if (exitedPaneId) forgetPaneExitState(taskId, exitedPaneId);
 	try {
 		const { task: found, project } = await findTaskAcrossProjects(taskId);
 		if (!found || !project) return;
 		const seen = found.sessionState?.panes ?? [];
 		// A native pane is owned by its launch-script sidecar, not sessionState: only its server needs stopping.
 		if (taskTerminalBackendIdentity(found) === "native") {
+			if (!exitedPaneId) return;
 			const owner = (await listNativeTaskAgents(found, { includeDead: true })).find((pane) => pane.paneId === exitedPaneId);
 			if (owner?.sessionId) {
 				try { await stopOpenCodeServer(taskId, owner.sessionId); }
@@ -1505,18 +1517,20 @@ async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: strin
 			}
 			return;
 		}
-		const exitedSessionId = seen.find((pane) => pane.paneId === exitedPaneId)?.sessionId;
-		if (exitedSessionId) {
-			try { await stopOpenCodeServer(taskId, exitedSessionId); }
-			catch (error) { log.warn("Could not stop OpenCode after its tmux pane exited", { taskId: taskId.slice(0, 8), error: String(error) }); }
-		}
 		if (!seen.length) return;
 
 		// tmux is asked before the write lock is taken: a slow server must not stall every task write.
 		const socket = found.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
-		const livePaneIds = new Set(await pty.listPaneIds(taskId, socket));
+		const livePaneIds = new Set(exitedPaneId ? await pty.listPaneIds(taskId, socket) : await pty.readPaneIds(taskId, socket));
+		if (!exitedPaneId && !livePaneIds.size) return;
+		for (const pane of seen) {
+			const closed = exitedPaneId ? pane.paneId === exitedPaneId : !!pane.paneId && !livePaneIds.has(pane.paneId);
+			if (!closed || !pane.sessionId) continue;
+			try { await stopOpenCodeServer(taskId, pane.sessionId); }
+			catch (error) { log.warn("Could not stop OpenCode after its tmux pane exited", { taskId: taskId.slice(0, 8), error: String(error) }); }
+		}
 		// Only an entry without a pane can adopt one, so only then are the windows worth asking for.
-		const mayAdopt = livePaneIds.size > 0 && seen.some(p => !p.paneId && !p.parked);
+		const mayAdopt = !!exitedPaneId && livePaneIds.size > 0 && seen.some(p => !p.paneId && !p.parked);
 		const taskWindowPanes = new Set(mayAdopt ? await inTaskWindows([...livePaneIds], seen, taskId, socket) : []);
 		const seenPaneIds = new Set(seen.flatMap(p => (p.paneId ? [p.paneId] : [])));
 
@@ -1533,7 +1547,8 @@ async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: strin
 			// Step 2: try to assign paneId to null entries via 1:1 matching
 			const matchedIds = new Set(surviving.filter(p => p.paneId).map(p => p.paneId!));
 			const unmatchedLive = [...livePaneIds].filter(id => !matchedIds.has(id));
-			const nullEntries = surviving.filter(p => !p.paneId && !p.parked);
+			// With no pane named, an entry still waiting for its pane is mid-launch: left alone.
+			const nullEntries = exitedPaneId ? surviving.filter(p => !p.paneId && !p.parked) : [];
 			// Adopt only among panes of the task's own windows: a shell in a user's extra tab must not block it.
 			const unmatchedInTaskWindows = nullEntries.length === 1 ? unmatchedLive.filter(id => taskWindowPanes.has(id)) : [];
 
@@ -1554,7 +1569,9 @@ async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: strin
 			// The last agent pane is gone: keep its conversation id by parking instead of dropping.
 			if (!dev3 && !surviving.some(p => !p.parked && !p.hunter && !p.columnAgent)) {
 				const kept = new Set(surviving);
-				surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter || p.columnAgent ? [] : [{ ...p, paneId: null, parked: true }]);
+				// Several closed panes found at once: only the main one was the task's agent.
+				const lastAgent = exitedPaneId ? undefined : findMainPaneEntry(panes);
+				surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter || p.columnAgent || (lastAgent && p !== lastAgent) ? [] : [{ ...p, paneId: null, parked: true }]);
 			}
 
 			// Its session outlives the last agent only through a shell someone left there: that is the user's terminal now.

@@ -196,6 +196,7 @@ vi.mock("../pty-server", () => ({
 	isNativeSessionSettling: vi.fn(() => false),
 	tmuxSessionExists: vi.fn(() => true),
 	listPaneIds: vi.fn(() => Promise.resolve(["%5"])),
+	readPaneIds: vi.fn(() => Promise.resolve(["%5"])),
 	listPaneWindows: vi.fn(() => Promise.resolve([])),
 	installPaneHooks: vi.fn(() => Promise.resolve()),
 	refreshStalePaneHooks: vi.fn(() => Promise.resolve()),
@@ -576,6 +577,7 @@ await import("../rpc-handlers/tmux-pty/setup-restore-gate");
 const {
 	handlePaneExited,
 	routePaneExited,
+	routePaneKilled,
 	tmuxAction,
 	tmuxKillPane,
 } = await import("../rpc-handlers/tmux-pty");
@@ -5980,6 +5982,27 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		const panes = (await data.getTask(project, task.id)).sessionState!.panes;
 		expect(panes).toEqual([{ ...extra, main: true }]);
 		expect(mainPaneEntry(panes)?.paneId).toBe("%2");
+	});
+
+	it("forgets only the agents closed by tmux kill-pane, and nobody when tmux gives no answer", async () => {
+		const main = { ...stalePane, paneId: "%1", main: true };
+		const open = { ...stalePane, paneId: "%2", sessionId: "open-reviewer", main: false };
+		const closed = { ...stalePane, paneId: "%3", sessionId: "closed-reviewer", main: false };
+		const { project, task } = arrange([main, open, closed]);
+		const saved = async () => (await data.getTask(project, task.id)).sessionState?.panes;
+
+		vi.mocked(pty.readPaneIds).mockResolvedValue(null);
+		await routePaneKilled(task.id);
+		expect(await saved()).toEqual([main, open, closed]);
+
+		vi.mocked(pty.readPaneIds).mockResolvedValue(["%1", "%2"]);
+		await routePaneKilled(task.id);
+		expect(await saved()).toEqual([main, open]);
+
+		// Only a user's shell is left: the main agent's conversation stays resumable, the reviewer's does not come back.
+		vi.mocked(pty.readPaneIds).mockResolvedValue(["%9"]);
+		await routePaneKilled(task.id);
+		expect(await saved()).toEqual([{ ...main, paneId: null, parked: true }]);
 	});
 
 	it("parks the main rather than hand the task to a bug hunter or the AI Review agent", async () => {

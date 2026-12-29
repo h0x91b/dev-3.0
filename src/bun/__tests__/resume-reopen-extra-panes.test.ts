@@ -207,6 +207,21 @@ describe("reopen restores the extra agents", () => {
 	});
 });
 
+it("Resume starts no extra without a conversation id, so two panes never open one conversation", async () => {
+	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
+	const panes = [claudeMain, agyExtra, { ...agyExtra, sessionId: null }];
+	saved = panes;
+	vi.mocked(chooseTaskCodexConversations).mockResolvedValue(new Map());
+	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
+
+	const outcome = await resumeTaskSession("t1", { requireSessionIds: true });
+
+	expect(launchedSessionIds()).toEqual([S3]);
+	expect(savedPanes().map((pane) => pane.sessionId)).toEqual([S1, S3]);
+	expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { status: "resumed" }, { status: "skipped" }] } });
+	expect(pushCliAttention).toHaveBeenCalledTimes(1);
+});
+
 describe("reopened extras that can never be resumed are dropped, the others stay saved", () => {
 	const lostAgyId = () => vi.mocked(resolveResumableSessionIds).mockImplementation(((_wt: string, panes: Array<{ sessionId: string | null }>) =>
 		panes.map((p, i) => ({ sessionId: i === 2 ? null : p.sessionId, substituted: false, startFresh: false, verified: i !== 2 }))) as never);
@@ -234,7 +249,7 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 		await reopenExtras([claudeMain, agyExtra, legacyExtra]);
 		expect(savedPanes().slice(1)).toMatchObject([{ agentId: "builtin-agy", paneId: null, parked: true }, { agentId: null, paneId: null, parked: true }]);
 		expect(splitExtraAgentPane).not.toHaveBeenCalled();
-		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Reopen restored 0 of 2 extra agents: the agent list could not be read. Resume Session brings back the saved ones.");
+		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Restored 0 of 2 extra agents: the agent list could not be read. Resume Session brings back the saved ones.");
 	});
 });
 

@@ -1,8 +1,11 @@
 import { mock } from "bun:test";
+import { join } from "node:path";
 import type { PaneSessionEntry } from "../../shared/types";
-import { cleanupTestIsolation, configureTestIsolation } from "../../../test-isolation";
+import { assertDev3HomeIsSandboxed, cleanupTestIsolation, configureTestIsolation } from "../../../test-isolation";
 
 const testRoot = configureTestIsolation("pane-e2e");
+process.env.DEV3_HOME = join(process.env.HOME!, ".dev3.0");
+assertDev3HomeIsSandboxed(testRoot);
 // Every tmux call of this run, incl. `-L dev3` and the attached python client, must hit a private server.
 process.env.TMUX_TMPDIR = process.env.DEV3_TEST_SOCKET_ROOT;
 process.once("exit", () => cleanupTestIsolation(testRoot));

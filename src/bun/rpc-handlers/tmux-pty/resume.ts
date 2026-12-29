@@ -190,7 +190,7 @@ export interface ResumeTaskOptions {
 	restart?: "always" | "if-exited";
 	/** Report a live terminal instead of tearing it down to relaunch. One left with idle shells only counts as dead and is replaced. */
 	refuseLive?: boolean;
-	/** Refuse when any pane has no conversation id and would fall back to the harness's own latest. */
+	/** Refuse when the main pane has no conversation id and would fall back to the harness's own latest. Extras without one are never started. */
 	requireSessionIds?: boolean;
 	/** Refuse when any pane runs a harness that cannot resume and would start over from the description. */
 	refuseFresh?: boolean;
@@ -742,7 +742,7 @@ async function notifyFewerExtras(project: Project, task: Task, found: { total: n
 		...(parked > 0 ? [stuck ?? "some could not be started"] : []),
 	];
 	// The native backend restores only the main pane, so Resume Session cannot bring the rest back there.
-	const reason = `Reopen restored ${restored} of ${total} extra agents: ${causes.join("; ")}.${parked > 0 && taskTerminalBackendIdentity(task) === "tmux" ? " Resume Session brings back the saved ones." : ""}`;
+	const reason = `Restored ${restored} of ${total} extra agents: ${causes.join("; ")}.${parked > 0 && taskTerminalBackendIdentity(task) === "tmux" ? " Resume Session brings back the saved ones." : ""}`;
 	try {
 		// Loaded on demand: ../shared pulls in the desktop shell, which breaks suites that import this module.
 		const { pushCliAttention } = await import("../shared");
@@ -960,10 +960,10 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 			reports,
 		);
 	}
-	if (opts.requireSessionIds && targets.some((target) => target.mode === "agent-latest")) {
+	if (opts.requireSessionIds && targets[0].mode === "agent-latest") {
 		throw new ResumeUnavailableError(
 			"session-id-unknown",
-			"No conversation id is known for every saved pane, so the harness would pick its own latest and may start a new conversation.",
+			"No conversation id is known for the main agent, so the harness would pick its own latest and may start a new conversation.",
 			reports,
 		);
 	}
@@ -1022,7 +1022,15 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	reports[0].status = "resumed";
 	if (mainFreshSessionId) reports[0].sessionId = mainFreshSessionId;
 	const backend = taskTerminalBackendIdentity(task);
-	await restoreExtraPanes({ project, resolvedProject, task, worktreePath: task.worktreePath, panes, targets, codexHomes, reports, accountOverride, switchesAccount });
+	// An extra without a conversation id would open the latest one, which another pane may already have open.
+	const unknown = backend === "tmux" ? targets.flatMap((target, i) => (i > 0 && target.mode === "agent-latest" ? [i] : [])) : [];
+	for (const i of unknown) {
+		log.warn("Extra agent not resumed: its conversation id is not known", { taskId: task.id.slice(0, 8), paneIndex: i });
+		reports[i].detail = "Its conversation id is not known, so it was not started and is no longer saved.";
+	}
+	if (unknown.length) await dropExtraPanes(project, task, panes, unknown);
+	const restored = await restoreExtraPanes({ project, resolvedProject, task, worktreePath: task.worktreePath, panes, targets, codexHomes, reports, accountOverride, switchesAccount, skip: new Set(unknown) });
+	if (unknown.length) await notifyFewerExtras(project, task, { total: panes.length - 1, restored, dropped: unknown.length, stuck: null });
 
 	await markTerminalAttached(project, task);
 	await clearAgentExited(project, task);
