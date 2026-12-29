@@ -516,7 +516,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 								data-own-size=""
 								data-testid="topic-field"
 							/>}
-							{/* Over the field, whose end padding keeps the words clear of it; on touch the button is in px, and so are both. */}
+							{/* Over the field, whose end padding keeps the words clear of it. On touch the button is a fixed 36 px, so the padding and the offsets have a px floor. */}
 							<span className={hasWordsField ? "absolute bottom-[max(0.25rem,4px)] end-[max(0.25rem,4px)]" : "ms-auto"}>
 								<button
 									type="button"
