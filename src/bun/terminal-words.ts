@@ -8,6 +8,7 @@ import { isUserOrigin } from "../shared/agent-message-log";
 import { carriesDev3Message, submissionMatchesTypedText, terminalPromptPreview } from "../shared/agent-terminal-prompt";
 import { isCodexInjectedUserText } from "../shared/conversation-parsers/codex";
 import { messagesToTask } from "./agent-message-log";
+import { isInteractiveCodexSession } from "./codex-resume-home";
 import { transcriptInSessions } from "./conversation-parse";
 import { transcriptFilesForWorktree } from "./conversation-search";
 import * as data from "./data";
@@ -21,7 +22,10 @@ const SAME_PROMPT_MS = 120_000;
 /** A leading tag with underscores or attributes too, such as Codex's menu pick; a paste is left to the pieces. */
 const TAGGED_RE = /^<(?!pasted_content\b)[a-z][\w-]*[\s>]/iu;
 
-/** One typed message; `pieces`: its parts around pasted blocks. */
+/** Codex's frame for the answer to its own question: a menu answer under the agent's title, as `codex-hook.ts` reads it. */
+const QUESTION_ANSWER_RE = /^> [^\n]*\n\n/u;
+
+/** One typed message; `pieces`: its parts around pasted blocks and quoted lines. */
 export type TypedInTerminal = { id: string; at: string; pieces: string[] };
 
 /** A record of a transcript that says the human wrote it. */
@@ -60,7 +64,8 @@ function claudeMessages(transcript: string): HumanMessage[] {
 	for (const line of transcript.split("\n")) {
 		if (!line.includes('"human"')) continue;
 		const record = parsed(line);
-		if (!record || record.isSidechain) continue;
+		// Only an interactive session has a person at it: `claude -p` runs carry another entrypoint.
+		if (!record || record.isSidechain || record.entrypoint !== "cli") continue;
 		let content: unknown;
 		if (record.type === "user" && isHuman(record.origin) && !record.isMeta && !record.isCompactSummary) content = (record.message as Json | undefined)?.content;
 		else {
@@ -75,31 +80,28 @@ function claudeMessages(transcript: string): HumanMessage[] {
 
 function codexMessages(transcript: string): HumanMessage[] {
 	const found: HumanMessage[] = [];
-	let started = false;
-	for (const line of transcript.split("\n")) {
-		if (!line.includes('"user"') && !line.includes('"session_meta"')) continue;
+	const lines = transcript.split("\n");
+	const header = parsed(lines[0] ?? "");
+	// In an exec or subagent session the "user" is a script or an agent.
+	if (header?.type !== "session_meta" || !header.payload || !isInteractiveCodexSession(header.payload as Json)) return found;
+	for (const line of lines) {
+		if (!line.includes('"user"')) continue;
 		const record = parsed(line);
 		const payload = record?.payload as Json | undefined;
 		if (!record || !payload) continue;
-		if (record.type === "session_meta" && !started) {
-			started = true;
-			const source = payload.source;
-			// A subagent's session: its "user" is the agent that started it.
-			if (source && typeof source === "object" && "subagent" in source) return [];
-		}
 		if (record.type !== "response_item" || payload.type !== "message" || payload.role !== "user") continue;
 		const metadata = (payload.internal_chat_message_metadata_passthrough as Json | undefined)?.content_item_metadata;
 		if (Array.isArray(metadata) && !metadata.every((item: Json | null) => (item?.provenance as Json | undefined)?.type === "user")) continue;
 		const text = textOf(payload.content);
-		if (text !== null && !isCodexInjectedUserText(text)) found.push({ at: Date.parse(String(record.timestamp)), text });
+		if (text !== null && !isCodexInjectedUserText(text) && !QUESTION_ANSWER_RE.test(text)) found.push({ at: Date.parse(String(record.timestamp)), text });
 	}
 	return found;
 }
 
-/** The text outside pasted blocks, each part alone; an unclosed block drops everything after it. */
+/** The text outside pasted blocks and `>` quoted lines, each part alone; an unclosed block drops everything after it. */
 function typedPieces(text: string): string[] {
 	const pieces: string[] = [];
-	for (const part of text.split(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\b[^>]*>/u)) {
+	for (const part of text.split(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\b[^>]*>|^>.*$/mu)) {
 		const open = part.search(/<pasted_content\b/u);
 		const typed = (open < 0 ? part : part.slice(0, open)).trim();
 		if (typed) pieces.push(typed);
@@ -136,7 +138,9 @@ export async function typedInTerminal(about: { projectId: string; seq: number },
 		read = true;
 		for (const message of (kind === "claude" ? claudeMessages : codexMessages)(transcript)) {
 			const { text } = message;
-			if (TAGGED_RE.test(text.trim()) || carriesDev3Message(text) || sentByOthers.some((row) => submissionMatchesTypedText(text, row.body))) continue;
+			// Logged later than the message: not its source. Earlier counts however old, as a held one is logged first.
+			const relayed = sentByOthers.some((row) => Date.parse(row.at) <= message.at + SAME_PROMPT_MS && submissionMatchesTypedText(text, row.body));
+			if (relayed || TAGGED_RE.test(text.trim()) || carriesDev3Message(text)) continue;
 			said.push(message);
 		}
 	}

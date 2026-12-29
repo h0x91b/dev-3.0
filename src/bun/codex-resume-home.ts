@@ -94,7 +94,7 @@ async function interactiveHeaderIn(file: string, cwdNeedle: string, cwd: string)
 		if (!probe.subarray(0, probed).includes(cwdNeedle)) return null;
 		const payload = await sessionPayload(handle);
 		// `cli` is the TUI a person talks to; exec runs, IDE threads and subagents are not.
-		if (payload?.cwd !== cwd || !isInteractive(payload)) return null;
+		if (payload?.cwd !== cwd || !isInteractiveCodexSession(payload)) return null;
 		if (typeof payload.id !== "string" || !SESSION_ID.test(payload.id)) return null;
 		return { id: payload.id, startMs: Date.parse(String(payload.timestamp)) };
 	} catch {
@@ -115,7 +115,8 @@ async function sessionPayload(handle: Awaited<ReturnType<typeof open>>): Promise
 	return header?.type === "session_meta" ? header.payload ?? null : null;
 }
 
-function isInteractive(payload: SessionPayload): boolean {
+/** A `session_meta` payload of a user's own interactive conversation. */
+export function isInteractiveCodexSession(payload: SessionPayload): boolean {
 	return payload.source === "cli" && payload.thread_source !== "subagent";
 }
 
@@ -204,7 +205,7 @@ export async function isInteractiveCodexConversation(sessionId: string, addition
 	try {
 		handle = await open(located.file, "r");
 		const payload = await sessionPayload(handle);
-		return !!payload && payload.id === sessionId && isInteractive(payload);
+		return !!payload && payload.id === sessionId && isInteractiveCodexSession(payload);
 	} catch {
 		return false;
 	} finally {

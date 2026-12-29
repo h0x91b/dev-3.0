@@ -32,7 +32,9 @@ function row(seconds: number, body: string, origin?: "user") {
 	appendAgentMessageLog(project as Project, { at: at(seconds), fromTaskId: null, fromSeq: null, toTaskId: task.id, toSeq: 7, toProjectId: project.id, kind: "immediate", ...(origin ? { origin } : {}), body, bodyKind: "text", status: "delivered" }, new Date(at(seconds)));
 }
 
-const claude = (seconds: number, content: string) => ({ type: "user", origin: { kind: "human" }, timestamp: at(seconds), message: { role: "user", content } });
+const claude = (seconds: number, content: string) => ({ type: "user", entrypoint: "cli", origin: { kind: "human" }, timestamp: at(seconds), message: { role: "user", content } });
+const codex = (seconds: number, text: string) => ({ type: "response_item", timestamp: at(seconds), payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+const session = (source: "cli" | "exec") => ({ type: "session_meta", payload: { cwd: task.worktreePath, source } });
 
 function write(dir: string, name: string, records: object[]) {
 	mkdirSync(dir, { recursive: true });
@@ -40,7 +42,7 @@ function write(dir: string, name: string, records: object[]) {
 }
 
 describe("typedInTerminal", () => {
-	it("takes only what the log says the user typed and a transcript of that task holds, pasted text aside", async () => {
+	it("takes only what the log says the user typed and a transcript of that task holds, pasted and quoted text aside", async () => {
 		board.tasks = [task];
 		const typed = "ship it after the rebase";
 		const inCodex = "keep the old flag for now";
@@ -56,14 +58,15 @@ describe("typedInTerminal", () => {
 		const unrecorded = `${opening}hold it`;
 		const long = "about the migration and its rollback plan ".repeat(7);
 		const [yes, no] = [`${long}merge it`, `${long}do not merge`];
+		const answered = "> Which flag stays?\n\nthe new one, drop the other";
+		const quoting = "> drop the legacy endpoint today\nno, keep that one for a week";
+		const scripted = "run the whole suite and publish it";
 		write(`${home}/.claude/projects/${claudeEncodePath(task.worktreePath)}`, "11111111-1111-4111-8111-111111111111", [
-			claude(-900, early), claude(-630, old), claude(-500, typed), claude(-500, typed), claude(-80, yes), claude(-70, no), claude(-400, agents), claude(-300, miswritten), claude(-200, pasted), claude(-150, picked),
+			claude(-900, early), claude(-630, old), claude(-500, typed), claude(-500, typed), claude(-80, yes), claude(-70, no), claude(-400, agents), claude(-300, miswritten), claude(-200, pasted), claude(-150, picked), claude(-120, quoting),
 		]);
 		write(`${home}/.claude/projects/${claudeEncodePath(worktree("t2"))}`, "22222222-2222-4222-8222-222222222222", [claude(-100, elsewhere)]);
-		write(`${home}/.codex/sessions/2026/01/01`, "rollout-33333333-3333-4333-8333-333333333333", [
-			{ type: "session_meta", payload: { cwd: task.worktreePath } },
-			{ type: "response_item", timestamp: at(-450), payload: { type: "message", role: "user", content: [{ type: "input_text", text: inCodex }] } },
-		]);
+		write(`${home}/.codex/sessions/2026/01/01`, "rollout-33333333-3333-4333-8333-333333333333", [session("cli"), codex(-450, inCodex), codex(-350, answered)]);
+		write(`${home}/.codex/sessions/2026/01/01`, "rollout-44444444-4444-4444-8444-444444444444", [session("exec"), codex(-250, scripted)]);
 		row(-900, early, "user");
 		row(-590, terminalPromptPreview(unrecorded), "user");
 		row(-500, typed, "user");
@@ -74,10 +77,15 @@ describe("typedInTerminal", () => {
 		row(-200, pasted, "user");
 		row(-150, picked, "user");
 		row(-100, elsewhere, "user");
+		row(-350, terminalPromptPreview(answered), "user");
+		row(-250, scripted, "user");
+		row(-120, terminalPromptPreview(quoting), "user");
+		// A later dev3 message repeating their words is not where those words came from.
+		row(-100, typed.slice(0, 20));
 
 		const reply = await typedInTerminal({ projectId: project.id, seq: 7 }, since, home);
 
-		expect("messages" in reply && reply.messages.map((message) => message.pieces)).toEqual([[typed], [inCodex], ["take the second one"]]);
+		expect("messages" in reply && reply.messages.map((message) => message.pieces)).toEqual([[typed], [inCodex], ["take the second one"], ["no, keep that one for a week"]]);
 	});
 
 	it("refuses a number that two tasks share", async () => {
