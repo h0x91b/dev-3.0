@@ -865,12 +865,12 @@ export const harnessConversationHandlers = {
 			return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 		}));
 	},
-	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[]; sendId?: string; draft?: UnsentSend }) {
+	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string; earlier?: true; picks?: HarnessQuestionPick[]; sendId?: string; draft?: UnsentSend }) {
 		return trackDelivery(params, async () => {
 			const { project, task } = await harnessTask(params);
 			assertAwake(task);
 			const text = typeof params.text === "string" ? { text: params.text } : null;
-			const choice = Array.isArray(params.picks) ? { picks: params.picks } : Number.isInteger(params.option) ? { option: params.option as number, ...text } : text;
+			const choice = params.earlier === true ? { earlier: true as const, ...text } : Array.isArray(params.picks) ? { picks: params.picks } : Number.isInteger(params.option) ? { option: params.option as number, ...text } : text;
 			if (typeof params.questionId !== "string" || !choice) throw new Error("An answer names the question and an option, its text or a pick for each item");
 			conversations.reopen(task.id);
 			const answer = await conversations.answer(project, task, params.questionId, choice);

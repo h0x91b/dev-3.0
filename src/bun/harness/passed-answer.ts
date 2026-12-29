@@ -3,7 +3,7 @@
  * coordinator's topic, so a condition typed there goes along, or the answer waits until the coordinator names it.
  * decisions/2026/12/27/a-childs-question-goes-to-its-coordinator.md
  */
-import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
+import type { HarnessEarlierAnswer, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { sourceOfQuestion } from "./coordinated-questions";
 import { bare, typedInTopics, wordsIn, writtenInChat } from "./discussions";
 import type { LedgerRecord } from "./ledger";
@@ -67,9 +67,35 @@ export function clearedAnswer(records: readonly LedgerRecord[], copy: HarnessSet
 		if (!found) return null;
 		(found.at > copy.at ? after : before).push(found.words);
 	}
-	const answer = withConditions(copy.answer ?? "", before);
-	// The later word comes first: an earlier yes is no permission once they said no.
+	return inOrder(copy.answer ?? "", before, after);
+}
+
+/** The later word comes first: an earlier yes is no permission once they said no. */
+function inOrder(given: string, before: readonly string[], after: readonly string[]): string {
+	const answer = withConditions(given, before);
 	return after.length ? `The user wrote this AFTER the answer below. Where the two differ, this is what counts, and the answer permits nothing:\n${quoted(after)}\n\nTheir earlier answer:\n${answer}` : answer;
+}
+
+/** A held answer as the task's own card shows it: with every word typed in its topic, since nobody said what those are about. */
+export function earlierAnswer(records: readonly LedgerRecord[], copy: HarnessSettledQuestion, question: string): HarnessEarlierAnswer {
+	const typed = typedInTopics(records, askedAt(records, copy.id)).filter(({ topicId }) => topicId === copy.topicId);
+	const before = typed.filter(({ at }) => at <= copy.at).map(({ text }) => text);
+	const after = typed.filter(({ at }) => at > copy.at).map(({ text }) => text);
+	const { askedAs: asked } = askedAs(records, copy.id, question);
+	return { answer: copy.answer ?? "", ...(asked ? { asked } : {}), ...(before.length ? { before } : {}), ...(after.length ? { after } : {}) };
+}
+
+/** That answer once the user sent it on from the task's card, with what they typed there meanwhile. */
+export function confirmedAnswer({ answer, asked, before = [], after = [] }: HarnessEarlierAnswer, own: string): string {
+	return [inOrder(answer, before, after), asked ? `It was asked as: "${asked}"` : "", own ? `Sending this answer on, the user added:\n${quoted([own])}` : ""].filter(Boolean).join("\n\n");
+}
+
+/** Since when the coordinator could hand a held answer over; null while it asks the user in that topic what they meant. */
+export function owedSince(records: readonly LedgerRecord[], { at, topicId }: HarnessSettledQuestion): string | null {
+	const { open, settled } = questionState(records);
+	const about = (question: { id: string; topicId?: string }) => question.topicId === topicId && !sourceOfQuestion(records, question.id);
+	if (open.some((question) => about(question) && (question.at ?? "") >= at)) return null;
+	return settled.filter(about).reduce((latest, question) => (question.at > latest ? question.at : latest), at);
 }
 
 /** The held answers still to be handed over, by the coordinator's own question. */

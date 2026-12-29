@@ -1619,7 +1619,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			label: plainRefs(visibleApprovalText(question.question)),
 			...(question.about ? { task: question.about.seq } : {}),
 			priority: question.priority ?? DEFAULT_PRIORITY,
-			tall: !!question.items || !!question.pictures || !!question.waits || !!question.context || !!question.consequences,
+			tall: !!question.items || !!question.pictures || !!question.waits || !!question.context || !!question.consequences || !!question.passed?.earlier,
 			card: (
 				<QuestionCard key={question.id} question={question} onAnswer={answerQuestion} onDismiss={dismissQuestion} running={running !== null} projectId={projectId} taskId={taskId} docked />
 			),

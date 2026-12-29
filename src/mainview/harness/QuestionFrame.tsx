@@ -7,10 +7,10 @@ import { useLocale, useT } from "../i18n";
 import { CHAT_SEARCH_ATTR } from "./chat-search-highlight";
 import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
 import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, questionDecision } from "./DecisionDock";
-import type { HarnessAnswerChoice, useQuestionActions } from "./question-answer";
+import { type HarnessAnswerChoice, type useQuestionActions, useTypedWords } from "./question-answer";
 import { clockMinute } from "./StreamRow";
 import PriorityBadge from "../components/PriorityBadge";
-import { QuestionHolder } from "./QuestionHolder";
+import { EarlierAnswer, QuestionHolder } from "./QuestionHolder";
 import { QuestionWaits } from "./QuestionWaits";
 import { TOUCH_TARGET } from "./touch-target";
 
@@ -90,7 +90,8 @@ export function AnswerField({ value, onChange, onKeyDown, label, describedBy, pl
 export function QuestionFrame({ id, question, projectId, taskId, docked = false, hint, actions, state, children }: Pick<QuestionCardProps, "question" | "projectId" | "taskId" | "docked"> & { id: string; hint: string | null; actions: ReactNode; state: ReturnType<typeof useQuestionActions>; children?: ReactNode }) {
 	const t = useT();
 	const headingId = questionHeadingId(id);
-	const { sending, error, dismiss } = state;
+	const { sending, error, dismiss, send } = state;
+	const typed = useTypedWords(taskId, question);
 	const failure = error && (
 		<p role="alert" className="mt-2 text-xs text-danger">
 			{error}
@@ -118,10 +119,16 @@ export function QuestionFrame({ id, question, projectId, taskId, docked = false,
 			</p>
 			<QuestionWaits question={question} className="mt-1" />
 			<QuestionHolder question={question} />
+			<EarlierAnswer question={question} />
 			{children}
 			{/* Docked, a failure shows above the pinned answers, so nothing sits under them. */}
 			{docked && failure}
 			<div role="group" aria-labelledby={headingId} className={`flex flex-wrap gap-2 ${docked ? DOCKED_ACTIONS : "mt-2.5"}`}>
+				{question.passed?.earlier && (
+					<button type="button" disabled={sending} onClick={() => void send({ earlier: true, ...(typed ? { text: typed } : {}) })} className={`primary ${ANSWER_CONTROL}`} data-testid="harness-question-send-earlier">
+						{t("harness.questionEarlierSend")}
+					</button>
+				)}
 				{actions}
 				{dismiss && (
 					<button type="button" disabled={sending} title={t("harness.questionDismissHint")} onClick={() => void dismiss()} className={`ghost ms-auto ${ANSWER_CONTROL}`} data-testid="harness-question-dismiss">

@@ -217,8 +217,8 @@ describe("a child's question goes to its coordinator", () => {
 			// Said wherever the coordinator reads the answer: in the call that waits for it, or in the message that brings it.
 			if (blocking) expect(await asking).toMatchObject({ status: "answered", heldFor: id });
 			else await vi.waitFor(() => expect(told.boss.join("\n")).toContain(`has NOT got this answer to its question ${id}`));
-			// Held for as long as it takes: no time that passes lets the bare answer out.
-			clock.advance(600 * MINUTE);
+			// Held while the coordinator has its time; after that the user is asked again, below.
+			clock.advance(10 * MINUTE);
 			// Nor does another dev3 that looks at it anew.
 			service().resumeHeldQuestions(project, child);
 			await new Promise((resolve) => setTimeout(resolve, 20));
@@ -261,6 +261,37 @@ describe("a child's question goes to its coordinator", () => {
 		await vi.waitFor(() => expect(now(told.child)).toContain(picks));
 		expect(now(told.child)).toContain("“Only on staging”");
 		expect(now(told.child)).toContain('asked as: "Banner?"');
+	});
+
+	it("comes back to the user with their earlier answer when the coordinator never hands it over, and one press sends it on", async () => {
+		const conversations = await working();
+		const id = await held(conversations);
+		await now(turns.boss).ask({ action: "ask", toolCallId: "b1", question: "Merge the banner?", options: ["Yes", "No"], wait: false, context: "The banner task asks.", task: 24, taskQuestionId: id });
+		const [{ topicId, id: copy }] = await open(conversations, boss);
+		const dir = harnessTaskDataDir(dev3Home, project, boss.id);
+		const typed = (text: string) => appendLedger(dir, { type: "discussion-message", at: new Date(clock.clock.now()).toISOString(), id: topicId!, text, notice: crypto.randomUUID() });
+		typed("Only on staging");
+		appendLedger(dir, { type: "topic-post", at: new Date(clock.clock.now()).toISOString(), id: topicId!, runId: "r", toolCallId: "b3", text: "Staging is ready" });
+		await conversations.answer(project, boss, copy, { option: 0 });
+		now(turns.boss).end();
+		clock.advance(MINUTE);
+		typed("Not before Friday");
+		const checked = async (minutes: number) => {
+			for (let minute = 0; minute < minutes; minute++) {
+				clock.advance(MINUTE);
+				await new Promise((resolve) => setTimeout(resolve, 5));
+			}
+		};
+		await checked(5);
+		expect(askedCards()).toEqual([]);
+		await checked(15);
+		expect(askedCards()).toHaveLength(1);
+		expect(await open(conversations, child)).toMatchObject([{ id, passed: { why: "late", earlier: { answer: "Yes", asked: "Merge the banner?", before: ["Only on staging"], after: ["Not before Friday"] } } }]);
+		// Nothing reached the task by itself, and the coordinator owes nothing any more.
+		expect(told.child.join("\n")).not.toContain("Yes");
+		expect(turnQuestions(readLedger(dir), {}).note?.held).toBeUndefined();
+		await conversations.answer(project, child, id, { earlier: true, text: "Go" });
+		await vi.waitFor(() => expect(now(told.child)).toMatch(/“Not before Friday”[^]*Yes[^]*“Only on staging”[^]*asked as: "Merge the banner\?"[^]*“Go”/));
 	});
 
 	it("goes to the user at once when it is reserved, urgent, about pictures, or they lead the task themselves", async () => {
