@@ -37,7 +37,7 @@ export function AbortToolButton({ projectId, taskId, target, summary, returnFocu
 	useEffect(() => {
 		if (gone) return;
 		return () => {
-			if (focused.current) returnFocusTo?.current?.focus();
+			if (focused.current) returnFocusTo?.current?.focus({ preventScroll: true });
 		};
 	}, [gone, returnFocusTo]);
 	if (gone) return null;

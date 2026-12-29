@@ -383,9 +383,21 @@ describe("useTranscriptScroll", () => {
 		const view = chat();
 		view.focus("m110");
 		view.grow(141);
-		act(() => void vi.advanceTimersByTime(200));
+		act(() => void vi.advanceTimersToNextFrame());
 		expect(view.left()).toBe(0);
 		expect(view.following()).toBe(true);
+	});
+
+	it("follows again when the keyboard focus comes back down to the end", () => {
+		const view = chat();
+		view.focus("m110");
+		view.move(-2_600);
+		view.flick(0);
+		view.focus("m139");
+		view.move(2_600);
+		view.flick(0);
+		view.grow(141);
+		expect(view.left()).toBe(0);
 	});
 
 	it("keeps a step up whose scroll event comes after new rows were settled", () => {

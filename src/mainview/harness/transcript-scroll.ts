@@ -6,6 +6,8 @@ import { type ChatExtent, perMessageNow, restingRoom, roomBelow, roomFor, roomMu
 const STICK_PX = 48;
 /** The end itself, give or take a fractional position. Short of it nothing but new text moves the view the rest of the way. */
 const END_PX = 2;
+/** A focused control this far past an edge of the view is out of it. */
+const EDGE_PX = 1;
 /** What is left to scroll. */
 const toEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight;
 /** How long an upward wheel or drag keeps the bottom from pulling back: each streamed piece would undo its first pixels. */
@@ -95,9 +97,10 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	const resting = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const touching = useRef(false);
 	const frozen = useRef(false);
-	/** The reader's last scroll input, how long a pointer on the scroller (its scrollbar) speaks for a scroll, and
-	 * `seeking`: the keyboard focus went above the view, and the browser's scroll to it is still to be heard. */
-	const input = useRef({ up: false, at: 0, pressedUntil: 0, seeking: false });
+	/** The reader's last scroll input, and until when a pointer on the scroller itself (its scrollbar) speaks for a scroll. */
+	const input = useRef({ up: false, at: 0, pressedUntil: 0 });
+	/** The keyboard focus went out of view, and the browser's scroll to it may still be to come. */
+	const seeking = useRef(false);
 	/** The view was scrolled under the pointer now down on the scroller. */
 	const dragged = useRef(false);
 	const writtenAt = useRef(0);
@@ -133,15 +136,21 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	/** Input from before must not speak for what moves the view from here on. */
 	const forgetInput = useCallback(() => {
 		input.current.at = 0;
-		input.current.seeking = false;
+		seeking.current = false;
 		endPress();
 	}, [endPress]);
+	/** Ends the reader's last pull: a move of dev3's own, or a jump, is recorded as it is written. */
+	const stopYielding = useCallback(() => {
+		if (yielding.current !== null) clearTimeout(yielding.current);
+		yielding.current = null;
+	}, []);
 	const leave = useCallback(() => {
 		jumped.current = true;
+		stopYielding();
 		forgetInput();
 		held.current.resume = false;
 		follow(false);
-	}, [follow, forgetInput]);
+	}, [follow, forgetInput, stopYielding]);
 	const markNear = useCallback((el: HTMLElement) => setNear(!jumped.current && end.current && !following.current && toEnd(el) <= STICK_PX), [setNear]);
 
 	const edge = (side: "older" | "newer") => scrollRef.current?.querySelector<HTMLElement>(`:scope > [${PAGE_EDGE_ATTR}="${side}"]`) ?? null;
@@ -197,7 +206,9 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 			}, SELECTION_EVENT_MS);
 		}
 		let shifted = rescaled;
-		if (following.current && yielding.current === null) {
+		// While the view is the reader's, the end is not written over them and their scroll event has yet to tell the move.
+		const theirs = yielding.current !== null || seeking.current;
+		if (following.current && !theirs) {
 			// Nobody moves the view here, so what is above the newest message may be put right at once.
 			const room = wantedAbove(above.current);
 			if (room !== above.current) {
@@ -225,8 +236,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 			place.current = captureReadingPlace(el, stream);
 			if (moved) el.dispatchEvent(new CustomEvent(ROWS_MOVED_EVENT, { detail: committing }));
 		}
-		// The reader has just moved up: their scroll event has yet to tell that move.
-		if (yielding.current === null) settledTop.current = el.scrollTop;
+		if (!theirs) settledTop.current = el.scrollTop;
 		noteEnd(el, shifted);
 	}, [noteEnd, selectedText, setAbove, setBelow, settled, wantedAbove]);
 
@@ -308,24 +318,29 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		const el = scrollRef.current;
 		if (!el) return;
 		const moved = el.scrollTop - settledTop.current;
-		const { up, at, pressedUntil, seeking } = input.current;
+		const { up, at, pressedUntil } = input.current;
 		const fresh = Date.now() - at < INPUT_MS;
 		const pressed = Date.now() < pressedUntil;
 		if (pressedUntil === Infinity && moved !== 0) dragged.current = true;
 		if ((pressed && moved !== 0) || (fresh && !up && moved > 0)) jumped.current = false;
-		// The browser's scroll to the keyboard focus: the reader went there.
-		if (fresh && seeking && moved < 0) leave();
+		// The browser's scroll to the keyboard focus. Up is a jump; content that shrank only clamps the view to its end.
+		const sought = moved !== 0 && seeking.current;
+		if (sought) seeking.current = false;
+		if (sought && moved > 0) jumped.current = false;
+		const soughtUp = sought && moved < 0 && toEnd(el) > END_PX;
+		if (soughtUp) leave();
 		// Asked before the early return: settle may have recorded the position before this event.
-		if (moved >= 0 && ((fresh && !up) || (pressed && moved > 0))) arrive();
+		// A focus moving down arrives nowhere by itself: Tab inside an open card keeps its hold.
+		if (!sought && moved >= 0 && ((fresh && !up) || (pressed && moved > 0))) arrive();
 		if (moved === 0) return;
-		const byReader = moved < 0 && (pressed || (fresh && up) || Date.now() - writtenAt.current > WRITTEN_MS);
+		const byReader = moved < 0 && (soughtUp || pressed || (fresh && up) || Date.now() - writtenAt.current > WRITTEN_MS);
 		// WebKit puts its older position back over a write of the end: nobody went up.
 		if (moved < 0 && !byReader && following.current && toEnd(el) > END_PX) {
 			settle();
 			return;
 		}
 		// Momentum after a touch sends no input of its own: its events keep the last one fresh.
-		if (fresh && (moved < 0) === up) input.current.at = Date.now();
+		if (!soughtUp && fresh && (moved < 0) === up) input.current.at = Date.now();
 		stirred();
 		onMove(moved < 0 ? "up" : "down");
 		if (toEnd(el) <= END_PX) follow(true);
@@ -350,19 +365,15 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		if (yielding.current !== null) clearTimeout(yielding.current);
 		yielding.current = setTimeout(() => {
 			yielding.current = null;
-			// A focus that brought no scroll by now brings none: it must not speak for a later move.
-			if (input.current.seeking) forgetInput();
 			if (late.current) follow(true);
 			if (following.current) settle();
 		}, YIELD_MS);
-	}, [follow, forgetInput, settle]);
-	useEffect(() => () => {
-		if (yielding.current !== null) clearTimeout(yielding.current);
-		yielding.current = null;
-	}, []);
+	}, [follow, settle]);
+	useEffect(() => stopYielding, [stopYielding]);
 	/** The reader's own input. On the way down no scroll event comes if they are at the stop already. */
 	const steer = useCallback((up: boolean, target: EventTarget | null) => {
-		input.current = { up, at: Date.now(), pressedUntil: 0, seeking: false };
+		input.current = { up, at: Date.now(), pressedUntil: 0 };
+		seeking.current = false;
 		// An end from before the reader turned back is no longer on their way.
 		if (up) pastEnds.current = [];
 		// Down over a discussion card may only read the card: the chat's own scroll event tells if it moved.
@@ -408,19 +419,27 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	const onPointerDown = useCallback((event: PointerEvent) => {
 		input.current.pressedUntil = event.target === scrollRef.current ? Infinity : 0;
 		dragged.current = false;
+		seeking.current = false;
 	}, []);
 
-	/** Keyboard focus on a control above the view: the browser's scroll to it, if one comes, is the reader going there. */
+	/** Keyboard focus on a control outside the view: the browser's scroll to it, if one comes, is the reader going there. */
 	const onFocus = useCallback((event: FocusEvent) => {
 		const el = scrollRef.current;
 		const target = event.target as Element;
-		if (!el || !target.matches(":focus-visible")) return;
-		// Chromium scrolls before this event and WebKit after: both give its top in the view as last settled.
-		if (target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - settledTop.current >= -END_PX) return;
-		// New text must not write the end over that scroll before its event.
-		yieldToReader();
-		input.current = { ...input.current, up: true, at: Date.now(), seeking: true };
-	}, [yieldToReader]);
+		// React's focus events bubble from portals too.
+		if (!el || !el.contains(target) || !target.matches(":focus-visible")) return;
+		// Chromium scrolls before this event and WebKit after: both give its place in the view as last settled.
+		const box = target.getBoundingClientRect();
+		const offset = el.scrollTop - settledTop.current - el.getBoundingClientRect().top;
+		if (box.top + offset >= -EDGE_PX && box.bottom + offset <= el.clientHeight + EDGE_PX) return;
+		seeking.current = true;
+		requestAnimationFrame(() => {
+			// The browser has scrolled by now, or it never will (`preventScroll`).
+			if (!seeking.current || el.scrollTop !== settledTop.current) return;
+			seeking.current = false;
+			if (following.current) settle();
+		});
+	}, [settle]);
 
 	/** Something keeps the view where it is from now on: the line stays, and a followed bottom is owed back. */
 	const stay = useCallback(() => {
@@ -543,8 +562,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 	}, [messages, textScale, settle]);
 
 	const jumpToLatest = useCallback(() => {
-		if (yielding.current !== null) clearTimeout(yielding.current);
-		yielding.current = null;
+		stopYielding();
 		landing.current = null;
 		held.current = { selection: false, cards: new Set(), resume: false };
 		jumped.current = false;
@@ -555,7 +573,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		end.current = true;
 		follow(true);
 		settle();
-	}, [follow, forgetInput, selectedText, settle]);
+	}, [follow, forgetInput, selectedText, settle, stopYielding]);
 
 	const isFollowing = useCallback(() => following.current, []);
 	const landOn = useCallback((entryId: string) => {
@@ -586,6 +604,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		const el = scrollRef.current;
 		if (!el) return;
 		// dev3 moved the view here: a wheel just before, inside a card perhaps, must not speak for that scroll.
+		stopYielding();
 		forgetInput();
 		if (toTop) {
 			el.scrollTop = 0;
@@ -595,7 +614,7 @@ export function useTranscriptScroll({ messages, newest, live, tools, ended, text
 		follow(toEnd(el) <= END_PX);
 		markNear(el);
 		settle();
-	}, [follow, forgetInput, markNear, settle]);
+	}, [follow, forgetInput, markNear, settle, stopYielding]);
 
 	return { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, onFocus, jumpToLatest, rest, hold, release, keepHolds, isFollowing, centre, landOn, room };
 }
