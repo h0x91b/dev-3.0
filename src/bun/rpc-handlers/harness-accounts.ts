@@ -40,7 +40,7 @@ function defaultDeps(): SignInDeps {
 		push: (state) => getPushMessage()?.("harnessSignInChanged", state),
 		accountsChanged: (accountId) => {
 			retireHarnessAccountWorker(accountId, "a sign-in was added to its dev3 harness account");
-			forgetUsageReadings(accountId, deps.root);
+			void forgetUsageReadings(accountId, deps.root);
 			// Before the push: the old owner's terminal figures must not show on the new sign-in.
 			relookUpOwners(accountId);
 			pushDev3AgentLimits();
@@ -118,8 +118,8 @@ async function dropAccount(accountId: string): Promise<void> {
 	requireAccount(accountId);
 	await signIns.closeForAccount(accountId);
 	await stopHarnessAccountWorker(accountId, "its dev3 harness account was removed");
+	await forgetUsageReadings(accountId, deps.root);
 	removeHarnessAccount(accountId, deps.root);
-	forgetUsageReadings(accountId, deps.root);
 }
 
 export const harnessAccountsHandlers = {
@@ -170,7 +170,7 @@ export const harnessAccountsHandlers = {
 			// Even a sign-out that rejects may have removed the entry ("still refused", review 2599 DW1): refresh anyway.
 			// A turn worker on the account still holds the signed-out credential in memory.
 			retireHarnessAccountWorker(params.accountId, "a provider was signed out of its dev3 harness account");
-			forgetUsageReadings(params.accountId, deps.root);
+			void forgetUsageReadings(params.accountId, deps.root);
 			pushDev3AgentLimits();
 			changed();
 		}
@@ -217,7 +217,7 @@ export const harnessAccountsHandlers = {
 			}
 			// No runtime runs while dev3 Agent is off, so no other writer holds the file.
 			signOutWithoutRuntime(harnessAccountDir(deps.root, account.id), "amazon-bedrock");
-			forgetUsageReadings(account.id, deps.root);
+			void forgetUsageReadings(account.id, deps.root);
 			changed();
 			return;
 		}

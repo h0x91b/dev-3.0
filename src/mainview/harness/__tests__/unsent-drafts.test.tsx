@@ -69,6 +69,8 @@ async function renderView(taskId = ids.taskId) {
 		</I18nProvider>,
 	);
 	await screen.findByTestId("harness-composer");
+	// The box hears of other windows from its effect on, which may run after it is on screen.
+	await act(async () => {});
 	return view;
 }
 
@@ -77,7 +79,7 @@ const type = (value: string) => fireEvent.change(input(), { target: { value } })
 
 let root = "";
 let disk: UnsentTextStore;
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => vi.waitFor(() => rmSync(root, { recursive: true, force: true })));
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -88,7 +90,11 @@ beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), "unsent-"));
 	disk = new UnsentTextStore(root);
 	request.listUnsentText.mockImplementation(async () => ({ entries: disk.list() }));
-	request.saveUnsentText.mockImplementation(async (params: Parameters<UnsentTextStore["save"]>[0]) => disk.save(params));
+	request.saveUnsentText.mockImplementation(async (params: Parameters<UnsentTextStore["save"]>[0]) => {
+		const saved = disk.save(params);
+		await disk.written(params.key);
+		return saved;
+	});
 	request.putUnsentAttachment.mockImplementation(async ({ key, data }: { key: string; data: string }) => ({ id: disk.putBlob(key, data) }));
 	request.readUnsentAttachment.mockImplementation(async ({ key, id }: { key: string; id: string }) => ({ data: disk.readBlob(key, id) }));
 	request.getHarnessConversation.mockResolvedValue(conversation());
@@ -161,11 +167,29 @@ describe("unsent text on disk", () => {
 		expect(input().value).toBe("half a thought");
 	});
 
+	it("shows another window's text that came while a save here still waited for the disk", async () => {
+		await startUnsentText();
+		await renderView();
+		let land = () => {};
+		request.saveUnsentText.mockImplementationOnce((params: Parameters<UnsentTextStore["save"]>[0]) => {
+			const answer = disk.save(params);
+			return new Promise((done) => (land = () => done(answer)));
+		});
+		type("half a thought");
+		await saved();
+		const value = { text: "half a thought, finished on the phone" };
+		const { rev } = disk.save({ key: "t1/draft", base: disk.list()[0].rev, value, idleMs: 0, by: "other" }) as { rev: number };
+		act(() => void window.dispatchEvent(new CustomEvent("rpc:unsentTextChanged", { detail: { key: "t1/draft", rev, value, by: "other" } })));
+		await act(async () => land());
+		await waitFor(() => expect(input().value).toBe(value.text));
+	});
+
 	it("words typed after another window's text took the box during a send are not cut as sent", async () => {
 		await startUnsentText();
 		await renderView();
 		type("First");
 		await waitFor(() => expect(JSON.stringify(disk.list())).toContain("First"));
+		await waitFor(() => expect(request.saveUnsentText.mock.settledResults[0]?.type).toBe("fulfilled"));
 		let answer = () => {};
 		request.sendHarnessMessage.mockImplementation((params: { draft: Parameters<UnsentTextStore["take"]>[0] }) => new Promise((done) => (answer = () => {
 			disk.take(params.draft);

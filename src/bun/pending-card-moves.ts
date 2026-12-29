@@ -1,6 +1,6 @@
 /**
- * Card moves asked for by terminal agents' hooks that have not landed yet. Nothing stores them, so a quit or a restart
- * of dev3 waits for them, at most {@link CARD_MOVE_WAIT_MS}. Only a crash can lose one.
+ * Card moves asked for by terminal agents' hooks that have not landed yet, and saves of unsent text. Nothing else holds
+ * them, so a quit or a restart of dev3 waits for them, at most {@link CARD_MOVE_WAIT_MS}. Only a crash can lose one.
  */
 import { CARD_MOVE_WAIT_MS } from "../shared/card-move-wait";
 

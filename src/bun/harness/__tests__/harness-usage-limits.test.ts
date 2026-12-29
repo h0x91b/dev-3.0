@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseUsageWindows, spentUntil, usageWindowsFromHeaders } from "../../../shared/harness-usage";
 import { USAGE_LIMITS_EVENT } from "../protocol";
 import { UsageMeter } from "../usage-meter";
-import { _resetUsageReadings, harnessAccountRefusedUntil, readUsageReadings, usageSink } from "../usage-readings";
+import { _resetUsageReadings, _usageReadingsWritten, flushUsageReadingsNow, forgetUsageReadings, harnessAccountRefusedUntil, readUsageReadings, usageSink } from "../usage-readings";
 
 const HOUR = 3_600_000;
 
@@ -52,16 +52,38 @@ describe("the readings kept per account", () => {
 		_resetUsageReadings();
 		deps.changed.mockClear();
 	});
-	afterEach(() => rmSync(root, { recursive: true, force: true }));
+	afterEach(() => vi.waitFor(() => rmSync(root, { recursive: true, force: true })));
 
-	it("keeps each provider's numbers apart, Claude's where the usage panel reads them", () => {
+	it("keeps each provider's numbers apart, Claude's where the usage panel reads them", async () => {
 		signIn({ anthropic: { type: "oauth", access: "t" }, "openai-codex": { type: "oauth", access: "t" } });
 		const sink = usageSink("a", { ...deps, root });
 		sink(event());
 		sink(event({ provider: "openai-codex", windows: [{ id: "primary", usedPercent: 7, resetsAt: null, windowMinutes: 300 }] }));
+		await _usageReadingsWritten();
 		const stored = JSON.parse(readFileSync(join(root, "a", "dev3-limits.json"), "utf8"));
 		expect(stored).toEqual({ capturedAt: expect.any(Number), windows: event().windows, others: { "openai-codex": { capturedAt: expect.any(Number), windows: [{ id: "primary", usedPercent: 7, resetsAt: null, windowMinutes: 300 }] } } });
 		expect(Object.keys(readUsageReadings("a", root)).sort()).toEqual(["anthropic", "openai-codex"]);
+	});
+
+	const file = () => join(root, "a", "dev3-limits.json");
+
+	it("a quit leaves the last number in the file, also while an older one is on its way there", async () => {
+		const sink = usageSink("a", { ...deps, root });
+		sink(event());
+		const last = [{ ...event().windows[0], usedPercent: 60 }];
+		sink(event({ windows: last }));
+		flushUsageReadingsNow();
+		expect(JSON.parse(readFileSync(file(), "utf8")).windows).toEqual(last);
+		await _usageReadingsWritten();
+		expect(JSON.parse(readFileSync(file(), "utf8")).windows).toEqual(last);
+	});
+
+	it("a sign-in that changes during a write leaves nothing of the former one", async () => {
+		usageSink("a", { ...deps, root })(event());
+		const written = forgetUsageReadings("a", root);
+		expect(readUsageReadings("a", root)).toEqual({});
+		await written;
+		expect(existsSync(file())).toBe(false);
 	});
 
 	it("keeps nothing for an API key, a provider not signed in, or an unknown account", () => {
