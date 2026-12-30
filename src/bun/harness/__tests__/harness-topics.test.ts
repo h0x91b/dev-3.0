@@ -229,6 +229,20 @@ describe("whose turn a topic is", () => {
 		expect({ turn: thread.turn, ...(thread.turn === "none" || "turnAt" in expected ? { turnAt: thread.turnAt } : {}) }).toEqual(expected);
 	});
 
+	it("goes back to finished when a question asked after its answered one is dismissed", () => {
+		const finished = [news("agent"), asked("q-1", 2, "d-1"), answered(), start("r2", 4, [], { inbox: ["n"] }), end("r2")];
+		const again = [asked("q-2", 60, "d-1"), post("d-1", 61, "user"), { ...dismissed, id: "q-2", at: at(62), notice: "n2" } as LedgerRecord];
+		const stands = (records: LedgerRecord[]) => shownDiscussions(records, idle, true).discussions.map(({ turn, turnAt }) => ({ turn, turnAt }));
+		expect(stands([...finished, ...again])).toEqual(stands(finished));
+	});
+
+	it("keeps since when a topic waits when one with a dismissed question is merged into it", () => {
+		const waiting = [openedByAgent("d-2", 1, { text: "News", next: "agent" }), post("d-2", 3, "user")];
+		const joined = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), ...waiting, merged("d-1", "d-2", 4), { ...dismissed, at: at(5) } as LedgerRecord];
+		const stands = (records: LedgerRecord[]) => shownDiscussions(records, idle, true).discussions.map(({ id, turn, turnAt }) => ({ id, turn, turnAt }));
+		expect(stands(joined)).toEqual(stands(waiting));
+	});
+
 	it("stays open for the user's words when an edit takes away the question that had reopened it", () => {
 		const records = [openedByAgent("d-1", 1), resolved("d-1", 2), resolved("d-1", 3, { resolved: false, forQuestion: "q-1" }), asked("q-1", 4, "d-1")];
 		const edited = start("r2", 6, [], { droppedQuestions: ["q-1"] });

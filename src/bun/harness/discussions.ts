@@ -62,6 +62,8 @@ interface AgentMessage extends HarnessDiscussionMessage {
 	next?: TopicTurn;
 	/** Filed after newer things happened in the thread: it moves the topic nowhere. */
 	late?: true;
+	/** The questions open in the thread when the agent wrote it about them, setting no turn. */
+	under?: string[];
 }
 
 export interface DiscussionThread extends Omit<HarnessDiscussion, "messages" | "action"> {
@@ -288,6 +290,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		// About an open question, which puts the turn on the user already: it sets none of its own.
 		if (message.from === "agent" && (!next || next === "user") && thread.asked?.questions.length) {
 			if (thread.latest?.byUser && !thread.latest.next) thread.latest = { ...thread.latest, next: "agent" };
+			(message as AgentMessage).under = thread.asked.questions;
 			return;
 		}
 		thread.latest = latestOf(message);
@@ -696,6 +699,12 @@ function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadConte
 	return thread.resolvedAt && !thread.resolvedBy && side.at === thread.resolvedAt ? side : { turn: "agent" };
 }
 
+/** The agent wrote it about questions that all ended unanswered: it went with them. */
+function moot(message: DiscussionThread["messages"][number], settled: readonly HarnessSettledQuestion[] = []): boolean {
+	const { under } = message as AgentMessage;
+	return !!under?.every((id) => settled.some((question) => question.id === id && question.outcome !== "answered"));
+}
+
 /** By the thread's messages and questions: the first match wins. */
 function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadContext>): Side {
 	// Only the user can end a linked request: nothing written here does.
@@ -708,7 +717,7 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 	const latest = (list: readonly HarnessSettledQuestion[]) => list.reduce<HarnessSettledQuestion | undefined>((found, question) => (!found || question.at >= found.at ? question : found), undefined);
 	const settled = latest(decided);
 	const { messages, resolvedAt } = thread;
-	const last = [...messages].reverse().find((message) => !(message as AgentMessage).late);
+	const last = [...messages].reverse().find((message) => !(message as AgentMessage).late && !moot(message, ended));
 	if (resolvedAt && !(last && last.at > resolvedAt) && !(settled && settled.at > resolvedAt) && !open.length) return { turn: "none", at: resolvedAt };
 	let index = messages.length - 1;
 	while (index >= 0 && messages[index].from !== "user") index--;
@@ -776,15 +785,9 @@ function heldSince(thread: DiscussionThread, context: ReturnType<typeof threadCo
 		...(context.settled.get(thread.id) ?? []).filter(({ outcome }) => outcome === "answered").map((question) => ({ asked: asked(question.id), settled: question })),
 	];
 	const waits = (at: string) => questions.some(({ asked, settled }) => asked <= at && (!settled || settled.at > at));
-	// What the agent asked or told the user under a question that ended unanswered went with it.
-	const unanswered = (context.settled.get(thread.id) ?? []).filter(({ outcome }) => outcome !== "answered");
-	const moot = (message: DiscussionThread["messages"][number]) => {
-		const { next } = message as AgentMessage;
-		return message.from === "agent" && (!next || next === "user") && unanswered.some(({ id, at }) => asked(id) <= message.at && message.at < at);
-	};
 	const events: { at: string; side: TopicTurn }[] = [
 		...(thread.action ? [{ at: thread.action.since, side: "user" as const }] : []),
-		...thread.messages.filter((message) => !moot(message)).map((message) => {
+		...thread.messages.filter((message) => !moot(message, context.settled.get(thread.id))).map((message) => {
 			const next = (message as AgentMessage).next;
 			return { at: message.at, side: message.from === "user" || (next === "agent" && turn === "agent") ? ("agent" as const) : waits(message.at) ? ("user" as const) : (next ?? "none") };
 		}),
