@@ -284,7 +284,7 @@ export function restartNotice(handle: string, details: SubagentDetails): string 
 	return [
 		`${restartOpening(handle, details.run)} ("${details.label}", role ${subagentRoleName(details)}), which ended as ${details.outcome}${why && details.stopCause !== "user-aborted" ? `: ${why}` : ""}.`,
 		`${touched} Do not just run it again. First check the current state: the files, the other subagents' results, and what you did since.`,
-		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.own ? `"${details.own.name}"` : details.role} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user first if its account still cannot, or if an API key would pay that they agreed to for that one start only, or that this chat no longer runs on.`,
+		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.own ? `"${details.own.name}"` : details.role} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user first if its account still cannot, or if they agreed to pay for that one start only.`,
 	].join("\n\n");
 }
 
@@ -295,7 +295,7 @@ export function subagentSessionOf({ provider, id }: { provider: string; id: stri
 
 /** Where a child stands that no account may run by itself, wherever its parent reads of it. */
 const CHOOSING = "waiting for an account, not started";
-const WAITING_RULES = "It is not at work, and dev3 never moves it to an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If the user must choose a model for it, it cannot start before: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. For any other wait: it may end by itself once an account it may use can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
+const WAITING_RULES = "It is not at work, and dev3 never uses an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If the user must choose a model for it, it cannot start before: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. For any other wait: it may end by itself once an account it may use can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
 
 /** What tells a parent that its child waits for the user. `minutes`: how long it has, the second time. */
 export function subagentWaitsNotice(handle: string, label: string, { why, minutes }: { why?: string; minutes?: number }): string {

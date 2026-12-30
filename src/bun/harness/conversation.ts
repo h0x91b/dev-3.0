@@ -90,7 +90,6 @@ import { type LiveQuestion, type SubagentChat, type SubagentCommands, SubagentDe
 import { namedSubagent } from "./subagent-kind-launch";
 import { readSubagentKinds } from "./subagent-kind-store";
 import { carriedNotices, readSubagentAnswer, type SubagentNotice, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState, toldNotices } from "./subagent-state";
-import type { SubagentSpawn } from "./subagent-routing";
 import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, type SubagentMessage, subagentNotice, subagentSpend, subagentWaitsNotice } from "./subagents";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandChat, CommandDesk, type CommandDeskDeps } from "./command-desk";
@@ -2577,24 +2576,23 @@ export class HarnessConversations {
 		const routes = this.subagentRoutes(project, task, entry.extensions.set);
 		if (!routes) return { ok: false, error: "not started: dev3 has no accounts to run it on" };
 		const chat = this.subagentChat(project, task);
-		const session = call.session && { ...call.session, accountId };
-		if (call.params.to !== undefined) return this.onSubagentMessage(chat, task, entry, request, call, session, call.params, routes);
+		if (call.params.to !== undefined) return this.onSubagentMessage(chat, task, entry, request, call, call.params, routes);
 		const { role: name, model, effort, images, restartOf } = call.params;
 		const what = namedSubagent(name, { list: readSubagentKinds, projectId: project.id, before: restartOf ? this.subagents.startedKind(chat, restartOf) : null });
 		if (!what.ok) return what;
 		const { role, kind } = what;
 		if (kind && images?.length && role !== "vision") return { ok: false, error: `not started: "${kind.name}" takes no chat images` };
-		const named = await routes.named({ role, ...(kind ? { own: kind } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(session ? { session } : {}) });
+		const named = await routes.named({ role, ...(kind ? { own: kind } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(call.session ? { session: { ...call.session, accountId } } : {}) });
 		if (!named.ok) return named;
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
 		return this.subagents.answered(chat, this.subagents.launch(chat, request, { ...call, accountId, params: { ...call.params, role } }, routes, named.asked, kind));
 	}
 
 	/** The turn's word to a subagent it has: into the run it is in, or as one more run of one that ended. */
-	private async onSubagentMessage(chat: SubagentChat, task: ConversationTask, entry: TaskTurn, request: HarnessTurnRequest, call: HarnessSubagentCall, session: SubagentSpawn["session"], message: SubagentMessage, routes: SubagentRoutes): Promise<HarnessSubagentReply> {
+	private async onSubagentMessage(chat: SubagentChat, task: ConversationTask, entry: TaskTurn, request: HarnessTurnRequest, call: HarnessSubagentCall, message: SubagentMessage, routes: SubagentRoutes): Promise<HarnessSubagentReply> {
 		if (message.stop) return this.subagents.stopFor(chat, message);
 		const refused = ({ error }: { error: string }) => ({ ok: false as const, error: `not sent: ${error}` });
-		const told = this.subagents.tell(chat, call.toolCallId, message, session);
+		const told = this.subagents.tell(chat, call.toolCallId, message);
 		if (told) return told;
 		const before = this.subagents.finished(chat, message.to);
 		if ("error" in before) return refused(before);
@@ -2602,10 +2600,10 @@ export class HarnessConversations {
 		if (!works.ok) return refused({ error: `${message.to} cannot go on: ${works.error}. Start a new subagent, or tell the user` });
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return refused({ error: "the turn is ending" });
 		// Another message of the same step may have set it to work meanwhile, and it may even have ended again.
-		const now = this.subagents.tell(chat, call.toolCallId, message, session);
+		const now = this.subagents.tell(chat, call.toolCallId, message);
 		if (now) return now;
 		const finished = this.subagents.finished(chat, message.to);
-		return "error" in finished ? refused(finished) : this.subagents.answered(chat, this.subagents.goOn(chat, request, { ...call, session }, message, finished, routes));
+		return "error" in finished ? refused(finished) : this.subagents.answered(chat, this.subagents.goOn(chat, request, call, message, finished, routes));
 	}
 
 	private subagentRoutes(project: StorageProject & { id: string }, task: ConversationTask, extensionSet: string): SubagentRoutes | null {

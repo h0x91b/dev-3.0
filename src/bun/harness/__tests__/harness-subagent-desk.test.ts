@@ -594,23 +594,6 @@ describe("a parent writes to its subagent, or stops it", () => {
 		expect(host.turns[1].request).toMatchObject({ sessionId: host.turns[0].request.sessionId, prompt: expect.stringMatching(/two[^]*three/), subagent: { continues: true } });
 	});
 
-	it("tells who pays for its next run what the turn that wrote to it runs on, also for a late message", async () => {
-		const host = setup();
-		const seen: unknown[] = [];
-		const routes = fixedRoutes(async () => host.worker, { prepare: async ({ goesOn, session }) => (seen.push([!!goesOn, session?.accountId]), { ok: true, route: FIXED_ROUTE, images: [] }) });
-		const on = (accountId: string) => ({ accountId, model: FIXED_ROUTE.model, thinkingLevel: null, payment: "api" as const });
-		host.launch("a");
-		await host.tick();
-		host.turns[0].finish({ sessionFile: store(host.turns[0].request.sessionId) });
-		await host.tick();
-		host.desk.goOn(host.chat(), parent({ runId: "run-2" }), { toolCallId: "call_3", session: on("one") }, { to: HANDLE, task: "b" }, host.desk.finished(host.chat(), HANDLE) as FinishedSubagent, routes);
-		await host.tick();
-		host.desk.tell(host.chat(), "call_4", { to: HANDLE, task: "late" }, on("two"));
-		host.turns[1].finish({});
-		await host.tick();
-		expect(seen).toEqual([[true, "one"], [true, "two"]]);
-	});
-
 	it("adds a message to a child that has not begun, through a restart too", async () => {
 		const before = setup();
 		before.leases.sealed = true;

@@ -62,6 +62,7 @@ export function SubagentRoleList({ ids, chatModel }: { ids: ChatIds; chatModel?:
 	);
 	const { shared, chat } = settings;
 	const several = ids ? [] : settings.providers;
+	const chatKeys = ids ? [] : settings.chatKeys;
 	return (
 		<div className="flex min-w-0 flex-col gap-5">
 			<ul className="divide-y divide-edge rounded-xl border border-edge">
@@ -97,7 +98,7 @@ export function SubagentRoleList({ ids, chatModel }: { ids: ChatIds; chatModel?:
 			</ul>
 			<p className="-mt-3 text-sm text-fg-2 text-pretty" data-testid="subagent-session-note">{t("subagentRoles.sessionHint")}</p>
 			{!ids && <OwnSubagents launch={launch} settings={settings} />}
-			{several.length > 0 && (
+			{several.length + chatKeys.length > 0 && (
 				<section aria-labelledby={`${id}-accounts`} data-testid="subagent-accounts">
 					<h4 id={`${id}-accounts`} className="text-sm font-semibold text-fg">{t("subagentRoles.accountsTitle")}</h4>
 					<p className="mb-2 mt-0.5 text-sm text-fg-3 text-pretty">{t("subagentRoles.accountsDesc")}</p>
@@ -124,6 +125,20 @@ export function SubagentRoleList({ ids, chatModel }: { ids: ChatIds; chatModel?:
 									/>
 								</div>
 								{problem(`account-${provider}`)}
+							</li>
+						))}
+						{chatKeys.map(({ provider, accountId, label }) => (
+							<li key={`${provider}-${accountId}`} className={ROW} data-testid={`subagent-chat-key-${accountId}`}>
+								<div className={LINE}>
+									<div className="min-w-0 flex-1 basis-56">
+										<p className="text-sm font-semibold text-fg">{harnessProviderName(provider)}</p>
+										<p id={`${id}-chat-key-${accountId}`} className="text-xs text-fg-2 text-pretty">
+											<HarnessAccountsContext.Provider value={accounts}>{withAccount(t("subagentRoles.chatKey", { account: ACCOUNT_SLOT }), <StoredAccountName accountId={accountId} stored={label} provider={provider} />)}</HarnessAccountsContext.Provider>
+										</p>
+									</div>
+									<button type="button" className={ROLE_BUTTON} aria-describedby={`${id}-chat-key-${accountId}`} onClick={() => void save(`chat-key-${accountId}`, () => api.request.forgetHarnessChatKey({ provider, accountId }))}>{t("subagentRoles.chatKeyForget")}</button>
+								</div>
+								{problem(`chat-key-${accountId}`)}
 							</li>
 						))}
 					</ul>
