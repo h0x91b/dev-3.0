@@ -1198,6 +1198,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	// Escape acts on this chat's turn when focus is in it, or rests on the page after a click in it.
 	const escapeStops = useRef(false);
 	const clickedInside = useRef(false);
+	const clickedTranscript = useRef(false);
 	// Out of sight, the page and its keys belong to the terminal.
 	if (shown === false) clickedInside.current = false;
 	// Not on the scroller: after a click on plain chat text the focus is on the page. The view's other parts scroll themselves.
@@ -1205,8 +1206,8 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		const onKey = (e: globalThis.KeyboardEvent) => {
 			if (!isKeyInChat(e, viewRef.current, clickedInside.current)) return;
 			const target = e.target as Node;
-			if (viewRef.current?.contains(target) ? !scrollRef.current?.contains(target) : document.querySelector('[aria-modal="true"]')) return;
-			onScrollKey(e);
+			const own = viewRef.current?.contains(target) ? scrollRef.current?.contains(target) : clickedTranscript.current && !document.querySelector('[aria-modal="true"]');
+			if (own) onScrollKey(e);
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
@@ -1214,6 +1215,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	useEffect(() => {
 		const onPointer = (e: globalThis.PointerEvent) => {
 			clickedInside.current = !!viewRef.current?.contains(e.target as Node | null);
+			clickedTranscript.current = !!scrollRef.current?.contains(e.target as Node | null);
 		};
 		const onKey = (e: globalThis.KeyboardEvent) => {
 			const view = viewRef.current;
