@@ -1079,6 +1079,8 @@ const common = {
 	"taskDock.moveLeft": "Mover todo el panel a la izquierda",
 	"taskDock.moveRight": "Mover todo el panel a la derecha",
 	"taskDock.menu": "Menú del panel lateral",
+	"taskDock.tabEarlier": "Mover antes",
+	"taskDock.tabLater": "Mover después",
 	"taskDock.tabToLeft": "Mover a la izquierda del chat",
 	"taskDock.tabToRight": "Mover a la derecha del chat",
 	"taskDock.tabHide": "Ocultar en todas las tareas",

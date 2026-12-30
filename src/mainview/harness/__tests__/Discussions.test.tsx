@@ -461,6 +461,12 @@ describe("a coordinator's chat", () => {
 		expect(unreadAnswerTopics("t1")).toEqual(["d-2"]);
 	});
 
+	it("counts the waiting topics while the Topics tab is hidden, and keeps the question above the composer", async () => {
+		await show({ questions }, { topicsHidden: true });
+		expect(await screen.findByTestId("topics-waiting")).toBeTruthy();
+		expect(screen.getByTestId("harness-question")).toBeTruthy();
+	});
+
 	it("asks above the composer and in Topics when set to both, and one answer closes both", async () => {
 		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
 		await show({ questions }, { topics: true });

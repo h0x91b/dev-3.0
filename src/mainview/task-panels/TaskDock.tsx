@@ -3,8 +3,8 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "reac
 import type { Task } from "../../shared/types";
 import type { SlotEntry } from "../plugins/slot-registry";
 import { isTabShown, orderDockTabs, otherSide, SIDES, taskPanelSide, useTaskDockSide, type TaskDockSide } from "./dock-layout";
-import { dockedPanelIds, getTaskDockSeatsVersion, isTaskDockDrawerOpen, isTaskDockHidden, setTaskDockDrawerOpen, setTaskDockSeat, subscribeTaskDocks, useTaskDock, type TaskDockBodies } from "./dock-store";
-import { DEV3_DRAWER_BELOW, DEV3_DRAWER_BELOW_FREE, dockPairRoom, fitDockPair, fitDockWidth, maxDockWidth, MIN_WIDTH, setTaskDockWidths, SPLIT_MIN_WIDTH, useTaskDockWidth } from "./dock-widths";
+import { dockedPanelIds, frontOf, getTaskDockSeatsVersion, isDockSideAway, isTaskDockDrawerOpen, setTaskDockDrawerOpen, setTaskDockSeat, subscribeTaskDocks, useTaskDock, type TaskDockBodies } from "./dock-store";
+import { DEV3_DRAWER_BELOW, DEV3_DRAWER_BELOW_FREE, dockPairRoom, fitDockPair, fitDockWidth, inheritedDockWidth, maxDockWidth, MIN_WIDTH, setTaskDockWidths, SPLIT_MIN_WIDTH, useTaskDockWidth } from "./dock-widths";
 import { DockColumn } from "./DockColumn";
 import { restorableTabs } from "./dock-menu";
 import { DockRail } from "./DockTabs";
@@ -56,19 +56,23 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const planned = merged
 		? [{ key: "main", side: sides.length === 1 ? sides[0] : defaultSide, tabs: [...tabsOn("left"), ...tabsOn("right")] }]
 		: [{ key: "main", side: defaultSide, tabs: tabsOn(defaultSide) }, { key: "other", side: otherSide(defaultSide), tabs: tabsOn(otherSide(defaultSide)) }];
-	const hidden = (side: TaskDockSide) => isTaskDockHidden(taskId, side);
+	const hidden = (side: TaskDockSide) => isDockSideAway(taskId, side);
 	const away = (side: TaskDockSide) => (drawer ? !isTaskDockDrawerOpen(taskId) : merged ? sides.every(hidden) : hidden(side));
 	const columns = planned
 		.filter((column) => column.tabs.length > 0)
 		.map((column) => ({
 			...column,
-			front: dock.recent.find((id) => column.tabs.some((tab) => tab.def.id === id)) ?? null,
+			front: frontOf(taskId, (id) => column.tabs.some((tab) => tab.def.id === id)) ?? null,
 			shown: !covered && canDock && !away(column.side),
 		}));
 
 	// The auto width is the front tab's, in a dev3 task only; every width is fitted here and never rewritten.
-	const widthOf = (side: TaskDockSide, panelId: string | null) =>
-		fitDockWidth(chosen[side] ?? (dev3 ? entries.find((entry) => entry.def.id === panelId)?.def.autoWidth ?? null : null), paneTotal, dev3);
+	// A width from before widths were per task stands where the one dock stood; 0 is the standard by choice.
+	const widthOf = (side: TaskDockSide, panelId: string | null) => {
+		const own = chosen[side] ?? (side === defaultSide ? inheritedDockWidth(dev3) : null);
+		const auto = dev3 ? entries.find((entry) => entry.def.id === panelId)?.def.autoWidth : undefined;
+		return fitDockWidth(own || auto || null, paneTotal, dev3);
+	};
 	const open = columns.filter((column) => column.shown);
 	const wanted = open.map((column) => widthOf(column.side, column.front));
 	const widths = open.length === 2 ? fitDockPair(wanted[0], wanted[1], dockPairRoom(free)) : wanted;
@@ -93,12 +97,12 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 
 	if (covered || !canDock) return null;
 
-	const scope = { taskId, task, entries, canCross: splitFits, canMoveSide: !(merged && sides.length === 2) };
+	const scope = { taskId, task, entries, canCross: splitFits };
 	const restorable = restorableTabs(taskId, task, entries);
 	if (columns.length === 0) {
 		// Every tab is hidden: one rail stays, to bring one back.
 		if (restorable.length === 0) return null;
-		const rail = { ...scope, row: [], front: null, side: defaultSide, canCross: false, canMoveSide: false };
+		const rail = { ...scope, row: [], front: null, side: defaultSide, canCross: false };
 		return <DockRail dev3={dev3} taskId={taskId} side={defaultSide} merged hasOtherSide={false} drawer={drawer} panels={[]} menu={rail} />;
 	}
 	const offersTabs = restorable.length > 0 || entries.some((entry) => !dock.open.includes(entry.def.id) && panelOpenable(entry.def, task, taskId));

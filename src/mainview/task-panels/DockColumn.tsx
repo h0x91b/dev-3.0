@@ -65,7 +65,7 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, s
 		if (target.side !== taskPanelSide(tabId)) moveTaskTabAcross(taskId, tabId, target.side, row.map((tab) => tab.def.id));
 		if (target.kind === "reorder") reorderTab(arrangeableIds(entries), tabId, target.targetId, target.after);
 	}
-	const { drag, strip: dragProps } = useDockDrag(columnRef, { canCross: scope.canCross, canMoveSide: scope.canMoveSide, merged, onDrop: drop });
+	const { drag, strip: dragProps } = useDockDrag(columnRef, { canCross: scope.canCross, merged, onDrop: drop });
 
 	const clampWidth = useCallback((next: number) => {
 		const total = columnRef.current?.parentElement?.clientWidth || window.innerWidth;

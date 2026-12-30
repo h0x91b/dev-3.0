@@ -4,7 +4,9 @@ import type { Dev3RunView } from "../../../shared/dev3-task-runs";
 import { I18nProvider } from "../../i18n";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, getTaskDock, openTaskPanel, setTaskDockSeat } from "../dock-store";
+import { CONTEXT_PANEL_ID } from "../context-panel";
+import { setTaskPanelSide } from "../dock-layout";
+import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, getTaskDock, isTaskDockAway, openTaskPanel, setTaskDockSeat, toggleTaskDockHiddenFor } from "../dock-store";
 import { OUTPUT_PANEL_ID, showTaskRunOutput } from "../output-panel";
 import { SESSION_PANEL_ID } from "../session-panel";
 import { hideServerLog, refreshTaskRuns } from "../task-runs";
@@ -105,6 +107,35 @@ describe("output panel", () => {
 		expect(await see(web("4", failed))).toBe(OUTPUT_PANEL_ID);
 		act(() => activateTaskPanel("t1", SESSION_PANEL_ID));
 		expect(await see(web("4", failed))).toBe(SESSION_PANEL_ID);
+	});
+
+	it("keeps a hidden log off screen when it is alone on its side, until a server fails", async () => {
+		act(() => {
+			setTaskPanelSide(SESSION_PANEL_ID, "left");
+			openTaskPanel("t1", SESSION_PANEL_ID);
+		});
+		render(<Screen />);
+		const see = async (overrides: Partial<Dev3RunView> = {}) => {
+			vi.mocked(api.request.listDev3Runs).mockResolvedValue([run({ kind: "dev-server", name: "web", running: true, ...overrides })]);
+			await act(() => refreshTaskRuns("t1", "p1"));
+		};
+		await see();
+		expect(isTaskDockAway("t1", "right")).toBe(false);
+
+		act(() => hideServerLog("t1"));
+		expect(isTaskDockAway("t1", "right")).toBe(true);
+		act(() => toggleTaskDockHiddenFor("t1"));
+		act(() => toggleTaskDockHiddenFor("t1"));
+		expect([isTaskDockAway("t1", "left"), isTaskDockAway("t1", "right")]).toEqual([false, true]);
+		// Never drawn: only the dock's state matters here.
+		act(() => {
+			openTaskPanel("t1", CONTEXT_PANEL_ID);
+			closeTaskPanel("t1", CONTEXT_PANEL_ID);
+		});
+		expect(isTaskDockAway("t1", "right")).toBe(true);
+
+		await see({ running: false, exitCode: 1 });
+		expect(isTaskDockAway("t1", "right")).toBe(false);
 	});
 
 	it.each([

@@ -1194,6 +1194,8 @@ const common = {
 	"taskDock.moveLeft": "Перенести всю панель влево",
 	"taskDock.moveRight": "Перенести всю панель вправо",
 	"taskDock.menu": "Меню боковой панели",
+	"taskDock.tabEarlier": "Сдвинуть ближе к началу",
+	"taskDock.tabLater": "Сдвинуть ближе к концу",
 	"taskDock.tabToLeft": "Перенести влево от чата",
 	"taskDock.tabToRight": "Перенести вправо от чата",
 	"taskDock.tabHide": "Скрыть во всех задачах",

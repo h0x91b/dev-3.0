@@ -1077,6 +1077,8 @@ const common = {
 	"taskDock.moveLeft": "Mover o painel inteiro para a esquerda",
 	"taskDock.moveRight": "Mover o painel inteiro para a direita",
 	"taskDock.menu": "Menu do painel lateral",
+	"taskDock.tabEarlier": "Mover para antes",
+	"taskDock.tabLater": "Mover para depois",
 	"taskDock.tabToLeft": "Mover para a esquerda do chat",
 	"taskDock.tabToRight": "Mover para a direita do chat",
 	"taskDock.tabHide": "Ocultar em todas as tarefas",

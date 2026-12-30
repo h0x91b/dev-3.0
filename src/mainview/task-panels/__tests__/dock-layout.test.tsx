@@ -5,7 +5,7 @@ import { getAppRoot } from "../../plugins/root";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { hideTab, setTaskPanelSide, taskPanelSide } from "../dock-layout";
-import { activateTaskPanel, getTaskDock, isTaskDockHidden, moveTaskDockPanel, openTaskPanel, setTaskDockHidden } from "../dock-store";
+import { activateTaskPanel, getTaskDock, isTaskDockHidden, moveTaskDockPanel, openTaskPanel, resetTaskDocksForTests, setTaskDockHidden } from "../dock-store";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
 
@@ -119,21 +119,45 @@ describe("dock layout", () => {
 
 		rerender(<Screen taskId="t1" paneWidth={1600} />);
 		expect(screen.getAllByTestId("task-dock")).toHaveLength(2);
+
+		rerender(<Screen taskId="t1" paneWidth={1000} />);
+		fireEvent.contextMenu(screen.getByTestId("task-dock-strip"));
+		pick("Move whole panel to the left");
+		rerender(<Screen taskId="t1" paneWidth={1600} />);
+		expect(screen.getAllByTestId("task-dock")).toHaveLength(1);
+		expect(NAMES.map((name) => taskPanelSide(`ext:${name}`))).toEqual(["left", "left", "left"]);
 	});
 
-	it("dock layout keeps a resized width to its own task", () => {
+	it("dock layout starts a task at the width saved for every task, until it has its own or asks for the standard", () => {
+		localStorage.setItem("dev3-conversation-dock-width", "420");
+		// Widths are read at start.
+		resetTaskDocksForTests();
 		act(() => {
 			openAll("t1");
 			openAll("t2");
 		});
 		const { rerender } = render(<Screen taskId="t1" dev3 paneWidth={1600} />);
+		expect(screen.getByTestId("task-dock").style.width).toBe("420px");
 		fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowLeft" });
-		expect(screen.getByTestId("task-dock").style.width).toBe("424px");
+		expect(screen.getByTestId("task-dock").style.width).toBe("444px");
 
 		rerender(<Screen taskId="t2" dev3 paneWidth={1600} />);
-		expect(screen.getByTestId("task-dock").style.width).toBe("400px");
+		expect(screen.getByTestId("task-dock").style.width).toBe("420px");
 		rerender(<Screen taskId="t1" dev3 paneWidth={1600} />);
-		expect(screen.getByTestId("task-dock").style.width).toBe("424px");
+		expect(screen.getByTestId("task-dock").style.width).toBe("444px");
+		fireEvent.doubleClick(screen.getByRole("separator"));
+		expect(screen.getByTestId("task-dock").style.width).toBe("400px");
+	});
+
+	it("dock layout saves the order after Move earlier from the menu button", () => {
+		act(() => openAll("t1"));
+		render(<Screen taskId="t1" />);
+		fireEvent.click(tab("b"));
+		fireEvent.click(screen.getByTestId("task-dock-menu"));
+		pick("Move earlier");
+		expect(tabNames()).toEqual(["b", "a", "c"]);
+		const { order } = JSON.parse(localStorage.getItem("dev3-task-dock-layout")!) as { order: string[] };
+		expect(order.filter((id) => id.startsWith("ext:"))).toEqual(["ext:b", "ext:a", "ext:c"]);
 	});
 
 	it("dock layout shows a hidden tab a link opened in that task only", () => {

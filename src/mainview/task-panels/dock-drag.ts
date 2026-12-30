@@ -34,8 +34,6 @@ export interface DockDragState {
 export interface DockDragOptions {
 	/** Both sides of the chat fit, so one tab can cross it. */
 	canCross: boolean;
-	/** The whole panel can be dragged: it is not one panel holding the tabs of both sides. */
-	canMoveSide: boolean;
 	/** One panel holds the tabs of both sides: a tab reorders only among those of its own. */
 	merged: boolean;
 	onDrop: (tabId: string | null, target: DockDragTarget) => void;
@@ -92,7 +90,7 @@ export function useDockDrag(columnRef: React.RefObject<HTMLElement | null>, opti
 		if (origin.closest("[data-dock-nodrag]")) return;
 		const tabId = origin.closest("[data-dock-tab]")?.getAttribute("data-dock-tab") ?? null;
 		// `presentation` wraps a tab.
-		if (tabId === null && (origin.closest('[role="presentation"]') || !latest.current.canMoveSide)) return;
+		if (tabId === null && origin.closest('[role="presentation"]')) return;
 		const strip = event.currentTarget;
 		const { pointerId, clientX: startX, clientY: startY } = event;
 		let release: (() => void) | null = null;

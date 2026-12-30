@@ -159,10 +159,29 @@ export function samePanel(taskId: string, panelId: string): (id: string) => bool
 	return (id) => isTabShown(taskId, id) && (merged || taskPanelSide(id) === side);
 }
 
+type PutAwayCheck = (taskId: string, panelId: string) => boolean;
+let putAway: PutAwayCheck = () => false;
+
+/** Registers who says a panel was put away by its own Hide button. */
+export function setPutAwayCheck(check: PutAwayCheck): void {
+	putAway = check;
+}
+
+/** What the registered check answers has changed. */
+export function putAwayChanged(): void {
+	seatsChanged();
+}
+
+/** The tab a panel shows of those `has` passes: the newest one not put away, else the newest. */
+export function frontOf(taskId: string, has: (id: string) => boolean): string | undefined {
+	const ids = getTaskDock(taskId).recent.filter(has);
+	return ids.find((id) => !putAway(taskId, id)) ?? ids[0];
+}
+
 /** The tab is the one its panel shows, among the ids `available` passes (the registered ones). */
 export function isFrontTab(taskId: string, panelId: string, available: (id: string) => boolean = () => true): boolean {
 	const shares = samePanel(taskId, panelId);
-	return getTaskDock(taskId).recent.find((id) => available(id) && shares(id)) === panelId;
+	return frontOf(taskId, (id) => available(id) && shares(id)) === panelId;
 }
 
 /** The user's last pick among the tabs `shares` passes. */
@@ -243,7 +262,7 @@ export function openTaskPanelBehind(taskId: string, panelId: string): void {
 
 /**
  * Takes a panel out of the front: it goes behind the others of its panel, so the tab it covered
- * comes back. With no other tab there, its side is put away in this task instead.
+ * comes back. With no other tab there, a drawer closes; the caller then puts the panel away.
  */
 export function sendTaskPanelBack(taskId: string, panelId: string): void {
 	const dock = getTaskDock(taskId);
@@ -252,7 +271,8 @@ export function sendTaskPanelBack(taskId: string, panelId: string): void {
 	const recent = [...without(dock.recent, panelId), panelId];
 	const next = recent.find(shares);
 	if (!next || next === panelId) {
-		setTaskDockShown(taskId, false, { side: taskPanelSide(panelId) });
+		if (isTaskDockDrawer(taskId)) setTaskDockDrawerOpen(taskId, false);
+		else if (focusIsInDock()) pendingFocus = { target: "show", side: taskPanelSide(panelId) };
 		return;
 	}
 	if (lastPick(taskId, shares) === panelId) remember(taskId, next);
@@ -316,15 +336,16 @@ export function hideTaskTab(taskId: string, panelId: string, row: readonly strin
 	passFront(taskId, row, panelId);
 	hideTab(panelId);
 	const others = row.filter((id) => id !== panelId);
-	const next = getTaskDock(taskId).recent.find((id) => others.includes(id));
-	if (next) {
+	const next = frontOf(taskId, (id) => others.includes(id));
+	// A put-away tab left alone takes its side off screen, except in a drawer.
+	if (next && (isTaskDockDrawer(taskId) || !putAway(taskId, next))) {
 		requestTaskDockTabFocus(taskId, next);
 		return;
 	}
 	const sides = dockSidesInUse(taskId);
 	// A drawer left open with nothing in it would show the next agent's panel over the chat.
 	if (sides.length === 0) setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
-	pendingFocus = sides.some((side) => !isTaskDockHidden(taskId, side)) ? { target: "tab", taskId } : { target: "show" };
+	pendingFocus = sides.some((side) => !isDockSideAway(taskId, side)) ? { target: "tab", taskId } : { target: "show" };
 }
 
 /** Brings a hidden tab back in every task, at its old side and place, and in front in this one. */
@@ -514,23 +535,42 @@ function dockSidesInUse(taskId: string): TaskDockSide[] {
 	return SIDES.filter((side) => ids.some((id) => taskPanelSide(id) === side));
 }
 
+/** A side off screen outside a drawer: hidden by the user, or holding only put-away tabs. */
+export function isDockSideAway(taskId: string, side: TaskDockSide): boolean {
+	if (isTaskDockHidden(taskId, side)) return true;
+	const ids = dockedPanelIds(getTaskDock(taskId)).filter((id) => isTabShown(taskId, id) && taskPanelSide(id) === side);
+	return ids.length > 0 && ids.every((id) => putAway(taskId, id));
+}
+
 /**
- * The side's panel is out of sight by the user's choice: hidden, or a drawer left closed.
- * A merged panel is hidden only when every side that has tabs is.
+ * The side's panel is out of sight by the user's choice: away, or a drawer left closed.
+ * A merged panel is away only when every side that has tabs is.
  */
 export function isTaskDockAway(taskId: string, side: TaskDockSide): boolean {
 	const seat = seats.get(taskId);
 	if (!seat?.dockable) return false;
 	if (seat.drawer) return !openDrawers.has(taskId);
-	if (!seat.merged) return isTaskDockHidden(taskId, side);
+	if (!seat.merged) return isDockSideAway(taskId, side);
 	const sides = dockSidesInUse(taskId);
-	return sides.length > 0 && sides.every((each) => isTaskDockHidden(taskId, each));
+	return sides.length > 0 && sides.every((each) => isDockSideAway(taskId, each));
 }
 
 /** Hide, Show and ⌘\ on one task: a drawer opens or closes, any other dock flips the Hide choice. */
 export function setTaskDockShown(taskId: string, shown: boolean, options: { side?: TaskDockSide; moveFocus?: boolean } = {}): void {
 	if (isTaskDockDrawer(taskId)) setTaskDockDrawerOpen(taskId, shown, options);
 	else setTaskDockHidden(taskId, !shown, options);
+	if (shown) bringBackPutAway(taskId, options);
+}
+
+/** Asked to show a place that holds only put-away tabs: the newest of them comes back. */
+function bringBackPutAway(taskId: string, { side, moveFocus }: { side?: TaskDockSide; moveFocus?: boolean }): void {
+	const ids = dockedPanelIds(getTaskDock(taskId)).filter((id) => isTabShown(taskId, id) && (!side || taskPanelSide(id) === side));
+	if (!ids.every((id) => putAway(taskId, id))) return;
+	const front = frontOf(taskId, (id) => ids.includes(id));
+	if (!front) return;
+	const focus = moveFocus ?? !!focusedRegion(side);
+	activateTaskPanel(taskId, front);
+	if (focus) requestTaskDockTabFocus(taskId, front);
 }
 
 /** Chat panels follow their conversation. Task-level controls target the dock currently on screen. */
@@ -544,7 +584,7 @@ export function useChatSelected(taskId: string): boolean {
 }
 
 /**
- * ⌘\ and its palette command: hides the sides that have tabs while any shows, else shows both. A no-op
+ * ⌘\ and its palette command: hides the sides that have tabs while any is on screen, else shows them. A no-op
  * unless the task shows a dock, so the choice never flips unseen.
  */
 export function toggleTaskDockHiddenFor(owner: string | null): void {
@@ -552,8 +592,10 @@ export function toggleTaskDockHiddenFor(owner: string | null): void {
 	if (!taskId || !taskCanDock(taskId)) return;
 	const sides = dockSidesInUse(taskId);
 	if (sides.length === 0) return;
-	if (isTaskDockDrawer(taskId)) setTaskDockDrawerOpen(taskId, !openDrawers.has(taskId));
-	else if (sides.every((side) => isTaskDockHidden(taskId, side))) setTaskDockHidden(taskId, false);
+	const drawer = isTaskDockDrawer(taskId);
+	const shown = drawer ? openDrawers.has(taskId) : !sides.every((side) => isDockSideAway(taskId, side));
+	if (!shown) setTaskDockShown(taskId, true);
+	else if (drawer) setTaskDockDrawerOpen(taskId, false);
 	else setTaskDockHidden(taskId, true, { side: sides.length === 1 ? sides[0] : undefined });
 }
 

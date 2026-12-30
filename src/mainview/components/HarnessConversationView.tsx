@@ -141,6 +141,8 @@ interface HarnessConversationViewProps {
 	shown?: boolean;
 	/** A coordinator's chat: its questions and threads live in the Topics tab too. */
 	topics?: boolean;
+	/** The user hid the Topics tab: questions stay above the composer, and a chip counts the waiting topics. */
+	topicsHidden?: boolean;
 }
 
 /** Chats this window last saw migrating: the host clears the mark once the summary settles, and a failure still says what it was. */
@@ -1028,7 +1030,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	);
 }
 
-function TaskConversation({ projectId, taskId, completion, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topics = false, task }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, completion, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topics = false, topicsHidden = false, task }: HarnessConversationViewProps) {
 	const t = useT();
 	const restartWait = useRestartWait();
 	// The first message on screen's page, set by the window below: what is read again starts there.
@@ -1630,7 +1632,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		})),
 	];
 	const heldQuestions = docksQuestions ? openQuestions.filter((question) => question.coordinator) : [];
-	const topicsWait = topics && !readOnly && !docksQuestions ? waitingTopics : 0;
+	const topicsWait = !readOnly && (topicsHidden || (topics && !docksQuestions)) ? waitingTopics : 0;
 	const aside: DockedAside | null = !readOnly && (awayTab.count > 0 || awayTab.opened)
 		? {
 			key: AWAY_TAB,

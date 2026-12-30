@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { Dev3RunKind, Dev3RunView } from "../../shared/dev3-task-runs";
 import { api } from "../rpc";
-import { bringTaskPanelForward, getTaskDock, isFrontTab, onTaskPanelPick, openTaskPanelBehind, samePanel, sendTaskPanelBack, taskCanDock } from "./dock-store";
+import { bringTaskPanelForward, getTaskDock, isFrontTab, onTaskPanelPick, openTaskPanelBehind, putAwayChanged, samePanel, sendTaskPanelBack, setPutAwayCheck, taskCanDock } from "./dock-store";
 
 export const OUTPUT_PANEL_ID = "builtin:output";
 
@@ -61,12 +61,14 @@ function recall(taskId: string): Remembered {
 
 function remember(taskId: string, next: Remembered): void {
 	const all = readAll();
+	const viewChanged = (all[taskId]?.view ?? "shown") !== next.view;
 	delete all[taskId];
 	all[taskId] = next;
 	for (const stale of Object.keys(all).slice(0, -MAX_REMEMBERED)) delete all[stale];
 	try {
 		localStorage.setItem(VIEW_KEY, JSON.stringify(all));
 	} catch { /* storage full or blocked: the choice only lasts until the next read */ }
+	if (viewChanged) putAwayChanged();
 }
 
 export const sameRun = (a: RunRef | null | undefined, b: RunRef | null | undefined) => !!a && !!b && a.kind === b.kind && a.name === b.name;
@@ -114,7 +116,8 @@ function followServers(taskId: string, runs: readonly Dev3RunView[]): void {
 	const news = failed[failed.length - 1] ?? (before === "hidden" ? undefined : started[started.length - 1]);
 	let view = news ? "shown" : before;
 	const dock = getTaskDock(taskId);
-	const inFront = isFrontTab(taskId, OUTPUT_PANEL_ID);
+	// Alone on its side a put-away log still counts as the front tab, but nobody is reading it.
+	const inFront = before !== "hidden" && isFrontTab(taskId, OUTPUT_PANEL_ID);
 	if (live.length > 0 && view === "shown" && (news || !dock.open.includes(OUTPUT_PANEL_ID))) {
 		const selected = selectedByTask.get(taskId);
 		// A log being read is never swapped for another one; that of a server that ended is done with.
@@ -161,9 +164,12 @@ export function useTaskRunsWatch(taskId: string, projectId: string, on: boolean)
 
 /** The Hide button: the tab that was in front before comes back, or the side goes away, and this task remembers it. */
 export function hideServerLog(taskId: string): void {
-	remember(taskId, { ...recall(taskId), view: "hidden" });
+	// Still in front here, so its neighbour gets the place and the focus.
 	sendTaskPanelBack(taskId, OUTPUT_PANEL_ID);
+	remember(taskId, { ...recall(taskId), view: "hidden" });
 }
+
+setPutAwayCheck((taskId, panelId) => panelId === OUTPUT_PANEL_ID && recall(taskId).view === "hidden");
 
 onTaskPanelPick((taskId, panelId) => {
 	const now = recall(taskId);

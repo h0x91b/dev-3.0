@@ -159,6 +159,7 @@ function TaskWorkspacePane({
 	const coordinator = coordinatorTopics(task, conversationKey);
 	const topicsTabShown = useTabShown(conversationKey, TOPICS_PANEL_ID);
 	const topics = coordinator && topicsTabShown && !isNarrow && !immersive;
+	const topicsHidden = coordinator && !topicsTabShown && !isNarrow && !immersive;
 	useEffect(() => {
 		if (!harness) return;
 		// Its tab is in front until the user picks another one here.
@@ -262,6 +263,7 @@ function TaskWorkspacePane({
 									shown={!joined.selected}
 									completion={joined.selected ? null : chatCompletion}
 									topics={topics}
+									topicsHidden={topicsHidden}
 								/>
 							</TerminalCompanion>
 						)}
@@ -336,6 +338,7 @@ function TaskWorkspacePane({
 										completion={chatCompletion}
 										handoffSource={handoffSourceName(task, agents)}
 										topics={topics}
+										topicsHidden={topicsHidden}
 									/>
 								)}
 							</div>

@@ -43,6 +43,8 @@ interface OpenMenu {
 	/** The arrangeable tab the menu is for, `null` for the strip itself. */
 	panelId: string | null;
 	returnFocus: HTMLElement | null;
+	/** Opened by the "…" button, which shows it is open. */
+	byButton?: boolean;
 }
 
 export function DockTabs({ dev3, scope, merged, hasOtherSide, tabPanelId, dragProps, draggedId }: {
@@ -66,6 +68,14 @@ export function DockTabs({ dev3, scope, merged, hasOtherSide, tabPanelId, dragPr
 		const panelId = target.closest("[data-dock-tab]")?.getAttribute("data-dock-tab") ?? null;
 		if (dockMenuEntries(t, scope, panelId).length > 0) setMenu({ at, panelId, returnFocus });
 	});
+	const buttonRef = useRef<HTMLButtonElement>(null);
+	const frontId = tabs.some((tab) => tab.def.id === active && tab.def.arrangeable) ? active : null;
+	const offered = dockMenuEntries(t, scope, frontId).length > 0;
+	function openFromButton() {
+		const rect = buttonRef.current?.getBoundingClientRect();
+		// The menu's `min-w-[10rem]` in px: its right edge meets the button's.
+		setMenu({ at: { top: (rect?.bottom ?? 0) + 4, left: (rect?.right ?? 0) - 160 }, panelId: frontId, returnFocus: buttonRef.current, byButton: true });
+	}
 	// The "More" menu is portaled, but React still bubbles its events here: only the strip's own DOM counts.
 	const own = <E extends React.SyntheticEvent>(handler: (event: E) => void) => (event: E) => {
 		if (event.currentTarget.contains(event.target as Node)) handler(event);
@@ -147,7 +157,29 @@ export function DockTabs({ dev3, scope, merged, hasOtherSide, tabPanelId, dragPr
 						);
 					})}
 				</div>
-				{more.length > 0 && <MoreTabs dev3={dev3} taskId={taskId} tabs={more} />}
+				{more.length > 0 && <MoreTabs taskId={taskId} tabs={more} />}
+				{offered && (
+					<button
+						ref={buttonRef}
+						type="button"
+						onClick={() => (menu?.byButton ? setMenu(null) : openFromButton())}
+						onKeyDown={(event) => {
+							if (event.key !== "ArrowDown" || menu?.byButton) return;
+							event.preventDefault();
+							openFromButton();
+						}}
+						aria-label={t("taskDock.menu")}
+						title={t("taskDock.menu")}
+						aria-haspopup="menu"
+						aria-expanded={!!menu?.byButton}
+						data-testid="task-dock-menu"
+						data-dock-nodrag=""
+						// A variant, so it wins over the resting ink.
+						className={`${PANEL_TOGGLE_BUTTON} ${STRIP_BUTTON_GAP} aria-expanded:text-accent`}
+					>
+						<OverflowDotsIcon className="h-3.5 w-3.5" />
+					</button>
+				)}
 				<HideDockButton dev3={dev3} taskId={taskId} side={side} merged={merged} hasOtherSide={hasOtherSide} />
 			</div>
 			{menu && (
@@ -260,6 +292,9 @@ function useToggleKeys(): string {
 /** The Active Tasks sidebar's own toggle (`sidebar-hide`), mirrored: same 20 px box and ink, a 28 px hit area. */
 const PANEL_TOGGLE_BUTTON = "task-anim relative inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-fg-muted transition-[color,background-color,scale] duration-150 ease-out after:absolute after:-inset-1 after:content-[''] hover:bg-fg/5 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.96]";
 
+/** With the strip's `gap-0.5`, 28 px from centre to centre, so two hit areas never overlap. */
+const STRIP_BUTTON_GAP = "ml-1.5";
+
 function withKeys(label: string, keys: string): string {
 	return keys ? `${label} (${keys})` : label;
 }
@@ -271,7 +306,7 @@ function HideDockButton({ dev3, taskId, side, merged, hasOtherSide }: { dev3: bo
 	// ⌘\ hides both sides, so a button for one side does not name it.
 	const label = t(hasOtherSide ? "taskDock.hideSide" : "taskDock.hide");
 	return (
-		<button type="button" onClick={() => setTaskDockShown(taskId, false, { side: merged ? undefined : side, moveFocus: true })} aria-label={label} title={hasOtherSide ? label : withKeys(label, keys)} data-testid="task-dock-hide" data-dock-nodrag="" className={PANEL_TOGGLE_BUTTON}>
+		<button type="button" onClick={() => setTaskDockShown(taskId, false, { side: merged ? undefined : side, moveFocus: true })} aria-label={label} title={hasOtherSide ? label : withKeys(label, keys)} data-testid="task-dock-hide" data-dock-nodrag="" className={`${PANEL_TOGGLE_BUTTON} ${STRIP_BUTTON_GAP}`}>
 			{dev3 ? <HarnessIcon name={left ? "panel-left-close" : "panel-right-close"} className="size-3.5" /> : <PanelRightIcon open className={`h-3.5 w-3.5 ${left ? "-scale-x-100" : ""}`} />}
 		</button>
 	);
@@ -363,7 +398,7 @@ export function DockRail({ dev3, taskId, side, merged, hasOtherSide, drawer, pan
 	);
 }
 
-function MoreTabs({ dev3, taskId, tabs }: { dev3: boolean; taskId: string; tabs: readonly SlotEntry<TaskPanelDef>[] }) {
+function MoreTabs({ taskId, tabs }: { taskId: string; tabs: readonly SlotEntry<TaskPanelDef>[] }) {
 	const t = useT();
 	const [at, setAt] = useState<{ top: number; left: number } | null>(null);
 	const triggerRef = useRef<HTMLButtonElement>(null);
@@ -400,7 +435,7 @@ function MoreTabs({ dev3, taskId, tabs }: { dev3: boolean; taskId: string; tabs:
 					at ? "text-fg bg-elevated border-edge-active" : "text-fg-2 border-edge bg-raised/60 hover:text-fg hover:bg-elevated hover:border-edge-active"
 				}`}
 			>
-				{dev3 ? <HarnessIcon name="chevrons-right" className="size-4" /> : <OverflowDotsIcon className="h-4 w-4" />}
+				<HarnessIcon name="chevrons-right" className="size-4" />
 			</button>
 			{at && (
 				<ControlMenu

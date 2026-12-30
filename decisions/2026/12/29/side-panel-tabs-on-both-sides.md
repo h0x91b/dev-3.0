@@ -10,16 +10,15 @@ On a dock of 900 px or more, Session always took a 380 px column of its own, als
 - **A panel opts in with `arrangeable` in its registry entry** (Session, Context, Topics). Artifact, Output, item and extension tabs follow the dock's usual side, `dev3-task-dock-side`, which is also the side of a tab nobody moved.
 - **One front tab per side.** The dock state keeps the order in which panels came to the front; the front tab of a side is the newest one on it.
 - **The dock on the usual side is one component wherever it stands.** Moving the whole dock changes CSS `order` only, so an artifact's iframe does not reload.
-- **Both sides need about 1300 px.** Below that one dock shows all tabs, the left ones first, and the saved sides stay.
-- **Only Hide is visible in the tab row, 37 px high.** The rest is in the menu on right-click, Shift+F10 and long press. With every tab hidden, a rail stays and a plain click opens the menu.
-- **A hidden tab opened by a link shows in that task only**, until a reload or the next Hide. While Topics is hidden, a coordinator's questions are above the composer, as on a narrow screen.
+- **Both sides need about 1300 px.** Below that one dock shows all tabs, the left ones first, and the saved sides stay. Moving that whole dock is an explicit choice for every tab, so all of them stand on the new side once the window is wide again.
+- **The tab row is 37 px high and shows two buttons, `…` and Hide.** `…` opens the menu for the front tab; right-click, Shift+F10 and long press open it for the tab under them. It moves a tab earlier, later or across the chat, hides it, opens Output, brings a hidden tab back and moves the whole dock. With every tab hidden, a rail stays and a plain click opens the menu.
+- **A hidden tab opened by a link shows in that task only**, until a reload or the next Hide. While Topics is hidden, a coordinator's questions are above the composer, and a chip there counts the topics that wait and opens the tab: a topic that waits with plain text has no question card.
+- **A log put away with Hide stays away by itself.** Output never comes to the front of a side while its saved view is `hidden`, and a side with nothing else counts as hidden. A failed server or the user opening the log ends it.
+- **The width saved before this change is where a task starts** (`dev3-conversation-dock-width`, or `dev3-artifact-panel-width` for a terminal task), on the usual side only, until the task has its own. The old keys are read, never written. A double-click on the handle stores `0`, the standard width by choice.
 - **No automatic column for Session**, for anyone.
 
 ## Risks
 
-- The order inside a row changes only by drag, so not from the keyboard or by touch. The user wanted no menu entry that repeats the drag.
-- Nothing in the tab row says that the menu exists.
-- Old saved widths are not read: every task starts at the standard width once.
 - An older dev3 version does not understand a Hide of one side and shows that dock.
 
 ## Alternatives considered
@@ -27,4 +26,6 @@ On a dock of 900 px or more, Session always took a 380 px column of its own, als
 - **Hide for Session alone:** does not put two tabs side by side, and every next tab would need its own switch.
 - **`+` and Move buttons kept in the row:** the row changed its height and carried controls that are rarely used.
 - **A layout per task:** the user would have to hide the same tab in each new task.
-- **Old width as the default for every task:** one task's choice would again decide for all others.
+- **A row with Hide alone:** nothing said that the menu exists, and the order inside a row could not be changed from the keyboard or by touch.
+- **Every task starts at the standard width once:** people would lose a width they chose, and set it again in each task.
+- **The old width on both sides:** two wide docks would squeeze the chat to its minimum at once.

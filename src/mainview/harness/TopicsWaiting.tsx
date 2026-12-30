@@ -12,7 +12,7 @@ export function useTopicsWaiting(taskId: string): number {
 	return shown ? 0 : count;
 }
 
-/** The bar's chip for questions that show in Topics alone: it opens that tab. */
+/** The bar's chip for topics that wait out of sight: it opens the Topics tab, a hidden one in this task only. */
 export function TopicsWaiting({ taskId, count }: { taskId: string; count: number }) {
 	const t = useT();
 	return (

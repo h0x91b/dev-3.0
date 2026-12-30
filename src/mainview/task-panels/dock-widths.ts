@@ -54,6 +54,7 @@ const MAX_TASKS = 200;
 
 const listeners = new Set<() => void>();
 let widths = readAll();
+let inherited = readInherited();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === "object" && !Array.isArray(value);
@@ -75,12 +76,30 @@ function readAll(fallback: Record<string, TaskWidths> = {}): Record<string, Task
 	}
 }
 
-function getTaskDockWidth(taskId: string, side: TaskDockSide): number | null {
-	const width = widths[harnessOwnerTaskId(taskId)]?.[side];
-	return typeof width === "number" && Number.isFinite(width) && width > 0 ? width : null;
+/** A width saved when one value served every task. Read only: older versions still use the keys. */
+function readOldWidth(key: string): number | null {
+	try {
+		const width = Number(localStorage.getItem(key));
+		return Number.isFinite(width) && width >= MIN_WIDTH ? width : null;
+	} catch {
+		return null;
+	}
 }
 
-/** Only a resize by the user calls this; `null` gives a side its standard width back. */
+function readInherited() {
+	return { dev3: readOldWidth("dev3-conversation-dock-width"), terminal: readOldWidth("dev3-artifact-panel-width") };
+}
+
+export function inheritedDockWidth(dev3: boolean): number | null {
+	return dev3 ? inherited.dev3 : inherited.terminal;
+}
+
+function getTaskDockWidth(taskId: string, side: TaskDockSide): number | null {
+	const width = widths[harnessOwnerTaskId(taskId)]?.[side];
+	return typeof width === "number" && Number.isFinite(width) && width >= 0 ? width : null;
+}
+
+/** Only a resize by the user calls this; `null` stores 0: the standard width by choice, not an inherited one. */
 export function setTaskDockWidths(taskId: string, chosen: Partial<Record<TaskDockSide, number | null>>): void {
 	const owner = harnessOwnerTaskId(taskId);
 	// Re-read, so this write keeps another window's choices for other tasks.
@@ -88,8 +107,7 @@ export function setTaskDockWidths(taskId: string, chosen: Partial<Record<TaskDoc
 	const next: TaskWidths = { ...all[owner] };
 	for (const side of SIDES) {
 		const width = chosen[side];
-		if (width === null) delete next[side];
-		else if (width !== undefined) next[side] = Math.round(width);
+		if (width !== undefined) next[side] = width === null ? 0 : Math.round(width);
 	}
 	delete all[owner];
 	if (Object.keys(next).length > 0) all[owner] = next;
@@ -114,4 +132,5 @@ export function useTaskDockWidth(taskId: string, side: TaskDockSide): number | n
 
 export function resetTaskDockWidthsForTests(): void {
 	widths = readAll();
+	inherited = readInherited();
 }
