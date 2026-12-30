@@ -65,7 +65,7 @@ Full format: `change-logs/README.md`. What agents get wrong most:
 - The date is the day you write it, and nobody moves it, reviewers included: releases are computed from git between `v*` tags (`scripts/release-window.ts`).
 - `feature-` entries start with `Short: <≤6 words, no trailing period>` and a blank line; add one to a user-visible `fix-`.
 - Optional two-digit rank after the type (`feature-00-foo`; `00` is most prominent, omitted means 50) decides who wins the update popover's `MAX_POPOVER_FEATURES` slots. Rank honestly with the tips rubric and give internal features a high number. Ranking other types is pointless.
-- Credits are the last lines: `Suggested by @username (h0x91b/dev-3.0#N)` for an external issue, `Contributed by @<login> (h0x91b/dev-3.0#<PR>)` only when the PR author is not `h0x91b` (CI enforces it).
+- Credits are the last lines: `Suggested by @username (h0x91b/dev-3.0#N)` for an external issue, `Contributed by @<login> (h0x91b/dev-3.0#<PR>)` only when the PR author is not `h0x91b` (CI enforces it). Take the login from the issue itself (`gh issue view N --json author`), never from memory.
 
 ## Decision records
 
