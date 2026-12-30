@@ -10,7 +10,7 @@ import { getPushMessage } from "./rpc-handlers";
 import { nativeTaskPanesAlive } from "./native-task-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { DEFAULT_TMUX_SOCKET, taskSessionName, tmux } from "./tmux";
-import { type MainAgentLiveness, type ProcessTable, processTable, taskMainAgentLiveness } from "./scheduled-message-author";
+import { type AgentLiveness, type ProcessTable, processTable, taskMainAgentLiveness } from "./scheduled-message-author";
 
 const log = createLogger("agent-exit-probe");
 
@@ -41,7 +41,7 @@ export function isAgentExitCandidate(task: Task): boolean {
  * flag alone — a guess never marks. A task that is no longer a candidate loses a
  * stale flag whatever the probe said.
  */
-export function agentExitDecision(task: Task, liveness: MainAgentLiveness | null): AgentExitDecision {
+export function agentExitDecision(task: Task, liveness: AgentLiveness | null): AgentExitDecision {
 	const flagged = !!task.agentExitedAt;
 	if (!isAgentExitCandidate(task)) return flagged ? "clear" : "keep";
 	if (liveness === "exited") return flagged ? "keep" : "mark";
@@ -90,7 +90,7 @@ async function terminalGone(task: Task): Promise<boolean> {
 	}
 }
 
-async function observed(project: Project, task: Task, liveness: MainAgentLiveness | null): Promise<ObservedAgent> {
+async function observed(project: Project, task: Task, liveness: AgentLiveness | null): Promise<ObservedAgent> {
 	const base = {
 		agent: { taskId: task.id, projectId: project.id, seqLabel: taskSeqLabel(task) },
 		coordinator: isCoordinatorTask(task),
@@ -156,7 +156,7 @@ async function tickProject(project: Project, sharedTable: () => Promise<ProcessT
 }
 
 /** Exported for unit tests — the locked write; it re-decides on the fresh task and its main pane. */
-export async function applyDecision(project: Project, task: Task, liveness: MainAgentLiveness | null): Promise<void> {
+export async function applyDecision(project: Project, task: Task, liveness: AgentLiveness | null): Promise<void> {
 	let wrote: AgentExitDecision = "keep";
 	const { task: updated } = await data.updateTaskWith(project, task.id, (current) => {
 		wrote = agentExitDecision(current, liveness);

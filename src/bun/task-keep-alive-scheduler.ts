@@ -167,7 +167,9 @@ export async function evaluateTask(project: Project, task: Task, now: number): P
 		if (err instanceof ResumeUnavailableError) {
 			// Nothing safe to reopen (no saved session, Codex transcript ambiguity).
 			// Retrying will not change that — stop and surface it.
-			const reason = "Conversation can't be resumed";
+			const reason = err.reason === "session-id-unknown"
+				? "Another agent is still running and could not be started again"
+				: "Conversation can't be resumed";
 			await patchKeepAlive(project, task, { status: "gave-up", lastVerdict: "unresumable", gaveUpReason: reason });
 			notifyGaveUp(project, task, reason);
 			return;

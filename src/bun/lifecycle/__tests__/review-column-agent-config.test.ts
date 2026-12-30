@@ -24,6 +24,7 @@ vi.mock("../../spawn", () => ({ spawn: vi.fn() }));
 vi.mock("../../temp-paths", () => ({ dev3TaskTempPath: vi.fn(() => "/tmp/dev3/task"), dev3TempPath: vi.fn((name: string) => `/tmp/${name}`) }));
 vi.mock("../../tmux", () => ({ DEFAULT_TMUX_SOCKET: "dev3", activeTmuxConfigPath: vi.fn(), cleanupSessionName: vi.fn(), tmux: {} }));
 vi.mock("../../rpc-handlers/tmux-pty", () => ({
+	forgetClosedAgentPanes: vi.fn(async () => undefined),
 	cleanupTaskTmuxState: vi.fn(),
 	killDevServerSession: vi.fn(),
 	launchColumnAgent: vi.fn(async () => undefined),

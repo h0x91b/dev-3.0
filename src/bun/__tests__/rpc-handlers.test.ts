@@ -314,6 +314,7 @@ vi.mock("../agents", () => ({
 	resolveCommandForAgent: vi.fn(() => ({ command: "claude", extraEnv: {} })),
 	resolveCommandForProject: vi.fn(() => ({ command: "claude", extraEnv: {} })),
 	getAllAgents: mockedGetAllAgents,
+	getAllAgentsWithStoreState: vi.fn(async () => ({ agents: await mockedGetAllAgents(), storeUnreadable: false })),
 	findConfig: vi.fn(() => undefined),
 	saveAllAgents: vi.fn(),
 }));
@@ -522,7 +523,7 @@ import * as github from "../github";
 import { mergeOfferHeld, runPrWatches } from "../pr-watch-runner";
 import * as pty from "../pty-server";
 import { getUserShell } from "../shell-env";
-import { tmux } from "../tmux";
+import { taskSessionName, tmux } from "../tmux";
 import * as agents from "../agents";
 import * as launchAvailability from "../agent-launch-availability";
 import * as accountRouter from "../account-router";
@@ -575,6 +576,7 @@ await import("../rpc-handlers/tmux-pty/setup-restore-gate");
 const {
 	handlePaneExited,
 	routePaneExited,
+	routePaneKilled,
 	tmuxAction,
 	tmuxKillPane,
 } = await import("../rpc-handlers/tmux-pty");
@@ -5981,6 +5983,59 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		expect(mainPaneEntry(panes)?.paneId).toBe("%2");
 	});
 
+	it("forgets only the agents closed by tmux kill-pane, and nobody when tmux gives no answer", async () => {
+		const main = { ...stalePane, paneId: "%1", main: true };
+		const open = { ...stalePane, paneId: "%2", sessionId: "open-reviewer", main: false };
+		const closed = { ...stalePane, paneId: "%3", sessionId: "closed-reviewer", main: false };
+		const { project, task } = arrange([main, open, closed]);
+		const saved = async () => (await data.getTask(project, task.id)).sessionState?.panes;
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		// What the whole tmux server lists, asked when a recorded pane left the task's session.
+		const serverPanes = vi.spyOn(tmux, "listPanes").mockResolvedValue([]);
+		try {
+			vi.mocked(pty.listPaneIds).mockResolvedValue([]);
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([main, open, closed]);
+
+			// A pane the user moved to another tmux session is not closed.
+			serverPanes.mockResolvedValueOnce([{ paneId: "%3" }] as never);
+			vi.mocked(pty.listPaneIds).mockResolvedValue(["%1", "%2"]);
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([main, open, closed]);
+
+			vi.mocked(pty.listPaneIds).mockResolvedValue(["%1", "%2"]);
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([main, open]);
+
+			// Only a user's shell is left: the main agent's conversation stays resumable, the reviewer's does not come back.
+			vi.mocked(pty.listPaneIds).mockResolvedValue(["%9"]);
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([{ ...main, paneId: null, parked: true }]);
+
+			// An extra still waiting for its pane is no agent left: the main is parked, that entry stays.
+			const launching = { ...closed, paneId: null, sessionId: "launching" };
+			await data.updateTask(project, task.id, { sessionState: { panes: [main, closed, launching] } });
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([{ ...main, paneId: null, parked: true }, launching]);
+
+			// Two reviewers closed at once and no main entry: both are kept, so Resume still has something.
+			await data.updateTask(project, task.id, { sessionState: { panes: [open, closed] } });
+			await routePaneKilled(taskSessionName(task.id));
+			expect(await saved()).toEqual([{ ...open, paneId: null, parked: true }, { ...closed, paneId: null, parked: true }]);
+		} finally {
+			serverPanes.mockRestore();
+		}
+	});
+
+	it("parks only the main when it exits beside a shell, not a reviewer closed earlier", async () => {
+		const main = { ...stalePane, paneId: "%1", main: true };
+		const closed = { ...stalePane, paneId: "%3", sessionId: "closed-reviewer", main: false };
+		const { project, task } = arrange([main, closed]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%9"]);
+		await handlePaneExited(task.id, "%1");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...main, paneId: null, parked: true }]);
+	});
+
 	it("parks the main rather than hand the task to a bug hunter or the AI Review agent", async () => {
 		const main = { ...stalePane, paneId: "%1", main: true };
 		const hunter = { ...stalePane, paneId: "%2", sessionId: "hunter", main: false, hunter: true };
@@ -6173,6 +6228,7 @@ describe("the last agent's conversation survives its pane exit", () => {
 describe("wakeTaskShell parks the saved panes", () => {
 	useAutoClock();
 	beforeEach(() => vi.clearAllMocks());
+	afterEach(() => (readdirSync as any).mockImplementation(() => []));
 	const saved = [
 		{ agentCmd: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "s-main", paneId: "%9001" },
 		{ agentCmd: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "s-extra", paneId: "%9002" },
@@ -6190,7 +6246,13 @@ describe("wakeTaskShell parks the saved panes", () => {
 
 	it("opens a shell with no agent, writes no trust, and keeps both conversations through a split's exit", async () => {
 		const { project, task } = arrange();
+		const listed = vi.spyOn(tmux, "listPanes");
+		// An agent moved to another tmux session still runs: the shell must not make the task forget its pane.
+		listed.mockResolvedValueOnce([{ paneId: "%9002", panePid: 900, dead: false, sessionName: "mine", startCommand: `bash "${dev3TaskTempPath(task.id, "spawn-1.sh")}"` }] as never);
+		await expect(handlers.wakeTaskShell({ taskId: task.id })).rejects.toThrow(/another tmux session/);
+		listed.mockResolvedValueOnce([]);
 		await handlers.wakeTaskShell({ taskId: task.id });
+		listed.mockRestore();
 		expect(agents.resolveCommandForAgent).not.toHaveBeenCalled();
 		expect(agents.ensureClaudeTrust).not.toHaveBeenCalled();
 		const parked = (await data.getTask(project, task.id)).sessionState?.panes;
@@ -6203,6 +6265,10 @@ describe("wakeTaskShell parks the saved panes", () => {
 		await handlePaneExited(task.id, "%0");
 		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual(parked);
 
+		// Both transcripts are on disk: a parked extra starts only on its own conversation.
+		const store = `${process.env.HOME}/.claude/projects/${claudeEncodePath(task.worktreePath!)}`;
+		(readdirSync as any).mockImplementation((dir: string) => (String(dir) === store ? ["s-main.jsonl", "s-extra.jsonl"] : []));
+		vi.mocked(splitExtraAgentPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%6" });
 		await handlers.resumeTask({ taskId: task.id });
 		const resumed = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
 		expect(resumed).toHaveLength(2);
@@ -6619,6 +6685,44 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 		}));
 		expect(result.status).toBe("in-progress");
 		expect(result.customColumnId).toBe("col-aaa");
+	});
+});
+
+describe("reopening a completed task whose agent pane was moved to another tmux session", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockSpawn.mockReturnValue({ stderr: new Response(""), stdout: new Response(""), exited: Promise.resolve(0) });
+		vi.mocked(git.createWorktree).mockReset().mockResolvedValue({ worktreePath: "/tmp/new-wt", branchName: "dev3/resumed" } as any);
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first" } as any);
+	});
+
+	it("is refused, changing nothing, until that pane is closed", async () => {
+		const project = makeProject();
+		const extra = { agentCmd: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "s-extra", paneId: "%7", main: false };
+		const task = makeTask({ status: "completed", worktreePath: null, branchName: null, sessionState: { panes: [{ ...extra, sessionId: "s-main", paneId: "%6", main: true }, extra] } });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		mockTaskWrites(task);
+		const listed = vi.spyOn(tmux, "listPanes").mockResolvedValue([{ paneId: "%7", panePid: 700, dead: false, sessionName: "mine", startCommand: `bash "${dev3TaskTempPath(task.id, "spawn-1.sh")}"` }] as never);
+		const killed = vi.spyOn(tmux, "killPane");
+		try {
+			await expect(handlers.moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress" })).rejects.toThrow(/another tmux session/);
+			expect(data.updateTask).not.toHaveBeenCalled();
+			expect(git.createWorktree).not.toHaveBeenCalled();
+			expect(pty.createSession).not.toHaveBeenCalled();
+			expect(killed).not.toHaveBeenCalled();
+			// The agent-request dialog saves its picks before the move: refused before that too.
+			await expect(launchTaskWithAgentChoice({ taskId: task.id, projectId: project.id, targetStatus: "in-progress", choice: { variants: [{ agentId: "agent-1", configId: "cfg-1" }], priority: "P0" } })).rejects.toThrow(/another tmux session/);
+			expect(data.setTaskPriority).not.toHaveBeenCalled();
+			expect(await data.getTask(project, task.id)).toEqual(task);
+
+			// The user closed that pane: the same reopen goes through.
+			listed.mockResolvedValue([]);
+			await expect(handlers.moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress" })).resolves.toMatchObject({ status: "in-progress" });
+			expect(git.createWorktree).toHaveBeenCalledTimes(1);
+		} finally {
+			listed.mockRestore();
+			killed.mockRestore();
+		}
 	});
 });
 

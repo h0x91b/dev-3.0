@@ -57,6 +57,7 @@ vi.mock("../../tmux", () => ({
 }));
 
 vi.mock("../../rpc-handlers/tmux-pty", () => ({
+	forgetClosedAgentPanes: vi.fn(async () => undefined),
 	cleanupTaskTmuxState: vi.fn(),
 	killDevServerSession: vi.fn(async () => undefined),
 	launchColumnAgent: vi.fn(async () => undefined),

@@ -37,6 +37,7 @@ import { PlayIcon } from "./TaskIcons";
 import { isTouchPrimary, modifierLabel } from "../utils/platform";
 import { setTaskPriority } from "../utils/setTaskPriority";
 import { forgetUnsentEdit, hasUnsentEdit, openUnsentEdit, type UnsentEdit, useUnsentEdit } from "../unsent-edits";
+import { startErrorMessage } from "../utils/preparationFailureMessage";
 
 interface TaskDetailModalProps {
 	task: Task;
@@ -283,7 +284,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 			trackEvent("task_moved", { from_status: task.status, to_status: "custom", agent_name: agentTelemetryId(task.agentId) });
 			onClose();
 		} catch (err) {
-			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
+			toast.error(t("task.failedMove", { error: startErrorMessage(err, t) }), { taskId: task.id });
 		}
 		setMovingStatus(false);
 	}

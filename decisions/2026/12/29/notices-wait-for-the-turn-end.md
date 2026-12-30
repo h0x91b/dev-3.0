@@ -13,7 +13,7 @@ Before this a PR notice for a terminal lived only in the memory of `agent-messag
 - **Due scheduled messages and reminders** stay in the task's queue while a terminal agent's turn runs, so the card still shows and cancels them.
 - **dev3 Agent:** the inbox is on disk already. An `afterTurn` message is filed there and skipped by `steerWaiting`; the drain after the turn takes it with what the user queued with Tab.
 - **What is still watched** is said once, in the last PR notice, and read from the task right before sending (`waited-pr-statuses.ts`). Written per notice it went stale: in a live run Codex reported two PRs as news that were only being watched.
-- **Busy or not** (`agent-turn-running.ts`): the Codex rollout and Claude's session registry first, then the hooks. Codex sends no Stop when an API error ends a turn, and the hook map dies with the app. No evidence means idle, and a turn with no sign of life counts for 30 minutes at most.
+- **Busy or not** (`agent-turn-running.ts`): the Codex rollout and Claude's session registry first, then the hooks. Codex sends no Stop when an API error ends a turn, and the hook map dies with the app. No evidence means idle, and a turn with no sign of life counts for 30 minutes at most. A waiting notice asks about the pane it goes to now, not its subscriber's old one, and a parked agent's entry never answers for another pane.
 - **Claude with dev3's mod** starts a turn on the first message, so `deliverClaudeNotice` joins what arrives within five seconds.
 - The user's Enter does not release a hold that has only such notices: they would join the turn it starts.
 

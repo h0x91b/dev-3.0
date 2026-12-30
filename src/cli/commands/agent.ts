@@ -233,9 +233,13 @@ function formatDeadline(seconds: number): string {
 
 function describePane(pane: ResumePaneReport): string {
 	const who = `${pane.agentId ?? "default agent"}${pane.configId ? ` / ${pane.configId}` : ""}`;
-	const conversation = pane.mode === "fresh" ? "cannot resume — would start over"
+	// An extra left out of the resume opened nothing; its detail says why.
+	const leftOut = pane.index > 0 && pane.status === "skipped" && !!pane.detail && !!pane.storedSessionId;
+	const conversation = leftOut ? `conversation ${pane.storedSessionId}`
+		: pane.mode === "fresh" ? (pane.index > 0 && !pane.storedSessionId ? "cannot resume" : "cannot resume — would start over")
 		: pane.sessionId ? `conversation ${pane.sessionId} (${pane.mode})`
-		: pane.mode === "fresh-session" ? "new conversation — none of its own survives (fresh-session)"
+		: pane.mode === "fresh-session" && (pane.index === 0 || pane.storedSessionId) ? "new conversation — none of its own survives (fresh-session)"
+		: pane.index > 0 ? "no known conversation"
 		: "harness's own latest conversation";
 	const where = pane.status === "resumed" ? `pane ${pane.paneId ?? "(id not captured yet)"}` : pane.detail ? `${pane.status}: ${pane.detail}` : "not resumed";
 	return `  #${pane.index}${pane.index === 0 ? " main " : " extra"}  ${who}  ${conversation}  ${where}\n`;
@@ -303,7 +307,7 @@ export function reportResumeOutcome(result: CliResumeOutcome, json: boolean): vo
 		case "unavailable": {
 			const panes = (result.panes ?? []).map((pane) => describePane(pane).trim());
 			const hint = result.reason === "session-id-unknown"
-				? [...panes, "Pass --allow-agent-latest to resume each harness's own latest conversation anyway."].join("\n")
+				? [...panes, "Pass --allow-agent-latest to let the main agent resume its harness's own latest conversation anyway. Extra agents without a known conversation are not started."].join("\n")
 				: panes.length ? panes.join("\n") : undefined;
 			return exitError(`Cannot resume task ${formatTaskRef(result.seq)}: ${result.message}`, hint, CLI_EXIT_CODE_RESUME_UNAVAILABLE);
 		}

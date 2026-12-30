@@ -3302,17 +3302,12 @@ function App() {
 	}, []);
 
 	// Notify user when background worktree/PTY preparation fails (e.g. empty repo,
-	// missing base branch). The task is reverted to todo on the backend; surface
+	// missing base branch). The task is back in todo, or a refused reopen in its finished column; surface
 	// the real error so the user isn't left with a misleading "[session ended]".
 	useEffect(() => {
 		function onTaskPreparationFailed(e: Event) {
-			const { taskId, projectId, taskTitle, error } = (e as CustomEvent).detail as {
-				taskId: string;
-				projectId: string;
-				taskTitle: string;
-				error: string;
-			};
-			toast.error(t("kanban.taskPreparationFailed", { taskTitle, error: preparationFailureMessage(error, t) }), { background: true, taskId, projectId });
+			const { taskId, projectId, taskTitle, error, reopenRefused } = (e as CustomEvent).detail as AppRPCSchema["bun"]["messages"]["taskPreparationFailed"];
+			toast.error(t(reopenRefused ? "kanban.taskReopenRefused" : "kanban.taskPreparationFailed", { taskTitle, error: preparationFailureMessage(error, t) }), { background: true, taskId, projectId });
 		}
 		window.addEventListener("rpc:taskPreparationFailed", onTaskPreparationFailed);
 		return () => window.removeEventListener("rpc:taskPreparationFailed", onTaskPreparationFailed);
