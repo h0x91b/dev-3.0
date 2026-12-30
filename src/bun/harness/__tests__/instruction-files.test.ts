@@ -58,45 +58,20 @@ describe("readUserGlobalInstructions", () => {
 describe("harnessContextFiles", () => {
 	const file = (path: string) => ({ path, content: `content of ${path}` });
 
-	it("bounds UTF-8 instructions without losing the file or splitting a character", () => {
-		const path = join(root, "AGENTS.md");
-		const limit = 64 * 1024;
-		const exact = "x".repeat(limit);
-		const policy = { cwd: root, home, foreignCode: false };
-		expect(harnessContextFiles([{ path, content: exact }], policy)[0].content).toBe(exact);
-		const oversized = "keep\n" + "🙂".repeat(limit / 4) + "TAIL";
-		write(join(home, ".agents", "AGENTS.md"), oversized);
-		const global = readUserGlobalInstructions(home);
-		const [project] = harnessContextFiles([{ path, content: oversized }], policy);
-		expect(global.ok && global.content).toBe(project.content);
-		expect(Buffer.byteLength(project.content)).toBeLessThanOrEqual(limit);
-		expect(project.content).toMatch(/^keep\n🙂+\n\[.+\]$/u);
-	});
-
-	it("tells a new chat to read the rest of the user's still binding instructions", () => {
-		const path = write(join(home, ".agents", "AGENTS.md"), `${"a".repeat(74_000)}\n## Never merge`);
-		const file = readUserGlobalInstructions(home);
-		if (!file.ok) throw new Error(file.reason);
-		const prompt = renderUserGlobalInstructions([file]);
-		expect(prompt).toContain(`path="${path}"`);
-		expect(prompt).toMatch(/remain in force.*read the rest.*opening tag/i);
+	it("delivers approval rules at the end of long user and project instructions without another read", () => {
+		const content = `${"Setup notes.\n".repeat(6000)}## Never merge\nWait for approval.`;
+		write(join(home, ".agents", "AGENTS.md"), content);
+		const user = readUserGlobalInstructions(home);
+		if (!user.ok) throw new Error(user.reason);
+		const files = ["AGENTS.md", "nested/AGENTS.override.md"].map((name) => ({ path: join(root, name), content }));
+		const project = harnessContextFiles(files, { cwd: root, home, foreignCode: false });
+		expect(renderUserGlobalInstructions([user])?.includes(content)).toBe(true);
+		expect(project.map((file) => file.content === content)).toEqual([true, true]);
 	});
 
 	it("does not revoke project rules when an upgraded chat switches to checkout-relative paths", () => {
 		const section = (path: string) => `<project_instructions path="/account/AGENTS.md">\n${"a".repeat(4000)}\n</project_instructions>\n\n<project_instructions path="${path}">\n## Never merge\nWait for approval.\n</project_instructions>`;
 		expect(sectionChanges("project_context", section(join(root, "AGENTS.md")), section("AGENTS.md"))).toBeNull();
-	});
-
-	it("does not revoke a rule pushed past the excerpt by an earlier addition", () => {
-		const path = join(root, "AGENTS.md");
-		const section = (added: string) => {
-			const content = `## Setup\n${"a".repeat(63_000)}\n## Notes\n${added}\n## Never merge\nWait for approval.`;
-			const [file] = harnessContextFiles([{ path, content }], { cwd: root, home, foreignCode: false });
-			return `<project_instructions path="AGENTS.md">\n${file.content}\n</project_instructions>`;
-		};
-		const before = section("");
-		const after = section("b".repeat(5_000));
-		expect(sectionChanges("project_context", before, after)).toBeNull();
 	});
 
 	it("drops only the checkout's own files for foreign code", () => {

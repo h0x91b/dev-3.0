@@ -1,5 +1,7 @@
 # Share the stable start of the agent prompt across checkouts
 
+Partly superseded on 2026-12-30 by `decisions/2026/12/30/keep-agent-instructions-whole.md`: accepted instruction files reach the prompt in full, not as excerpts.
+
 ## Context
 
 The install path and the checkout path in every project instruction header came before content that could be identical across worktrees. Each unnecessary tool round or worker also has to process its own context. A stable prefix alone cannot guarantee a cache hit.
