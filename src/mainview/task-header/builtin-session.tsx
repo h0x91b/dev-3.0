@@ -162,12 +162,20 @@ function NewTerminalItem() {
 function SpawnAgentItem() {
 	const t = useT();
 	const { task } = useTaskHeaderScope();
-	const { layout, session } = useTaskHeaderInternals();
+	const { layout, session, closeSheet } = useTaskHeaderInternals();
 	const onBar = useOnDesktopBar();
 	const onSheet = useOnSheet();
 	if (onSheet) {
 		return (
-			<button type="button" data-testid="task-actions-spawn-agent" onClick={session.openSpawnAgent} className={SHEET_ROW_CLASS}>
+			<button
+				type="button"
+				data-testid="task-actions-spawn-agent"
+				onClick={() => {
+					closeSheet();
+					session.openSpawnAgent();
+				}}
+				className={SHEET_ROW_CLASS}
+			>
 				<AddAgentIcon className="h-5 w-5 shrink-0 text-success" />
 				<span className="flex-1 text-sm font-medium">{t("tmux.spawnExtraAgent")}</span>
 				<ChevronRightIcon />
