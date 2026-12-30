@@ -217,15 +217,16 @@ describe("whose turn a topic is", () => {
 		["7 an open action outlasts a dismissed question", [...open, action("d-1", 2), dismissed], idle, user],
 		["7 an open action outlasts an answered question", [...open, action("d-1", 2), answered()], idle, user],
 		["7 a dismissed question leaves the topic in progress", [news("agent"), asked("q-1", 2, "d-1"), dismissed], idle, agent],
-		["7 what the agent asked of the user during a dismissed question goes with it", [news("agent"), asked("q-1", 2, "d-1"), post("d-1", 3, "user"), { ...dismissed, at: at(4) } as LedgerRecord], idle, agent],
-		["7 reopened only for a question, dismissed: closed as before", [news("agent"), resolved("d-1", 2), resolved("d-1", 3, { resolved: false, forQuestion: true }), asked("q-1", 4, "d-1"), { ...dismissed, at: at(5) } as LedgerRecord], idle, none(2)],
+		["7 what the agent asked of the user during a dismissed question goes with it", [news("agent"), asked("q-1", 2, "d-1"), post("d-1", 3, "user"), { ...dismissed, at: at(4) } as LedgerRecord], idle, { ...agent, turnAt: at(1) }],
+		["7 the agent's reply under a dismissed question still owes the user's words", [news("agent"), wrote("d-1", 2, "And?"), asked("q-1", 3, "d-1"), { type: "discussion-replied", at: at(4), id: "d-1", runId: "r1", toolCallId: "t", text: "Which one?", answers: ["n-2"], next: "user" } as LedgerRecord, { ...dismissed, at: at(5) } as LedgerRecord], idle, agent],
+		["7 reopened only for a question, dismissed: closed as before", [news("agent"), resolved("d-1", 2), resolved("d-1", 3, { resolved: false, forQuestion: "q-1" }), asked("q-1", 4, "d-1"), { ...dismissed, at: at(5) } as LedgerRecord], idle, none(2)],
 		["8 the agent goes on", [news("agent")], idle, agent],
 		["8 the agent needs the user", [news("user")], idle, user],
 		["8 the agent only told", [news()], idle, none(1)],
 		["8 the newest next in the ledger, though its words are older", [...hi, post("d-1", 3, "user"), quote("d-1", 4, "w-1", "Hi", { next: "none" }), end("r1")], idle, none(3)],
 	])("says whose turn it is: %s", (_row, records, live, expected) => {
 		const [thread] = shownDiscussions(records, live, true).discussions;
-		expect({ turn: thread.turn, ...(thread.turn === "none" ? { turnAt: thread.turnAt } : {}) }).toEqual(expected);
+		expect({ turn: thread.turn, ...(thread.turn === "none" || "turnAt" in expected ? { turnAt: thread.turnAt } : {}) }).toEqual(expected);
 	});
 
 	it("brings an action back only after the user's own close, and dev3 closes only the request it saw end", () => {

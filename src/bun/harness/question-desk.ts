@@ -74,7 +74,7 @@ export class QuestionDesk {
 	 * The question is stored before the reply, so the id the agent gets is always one the user can answer. `topic`, in a
 	 * coordinator's chat: the topic and task the call names, the topic the stored question goes into, `joined` when it took one itself, `refusal` when it cannot tell which.
 	 */
-	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = [], topic?: { id?: string; task?: number; projectId: string; open: () => string; joined?: string; refusal?: string }, route: { coordinator?: Omit<QuestionHolder, "asked">; from?: QuestionSource } = {}): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
+	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = [], topic?: { id?: string; task?: number; projectId: string; open: (questionId: string) => string; joined?: string; refusal?: string }, route: { coordinator?: Omit<QuestionHolder, "asked">; from?: QuestionSource } = {}): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
 		const records = readLedger(chat.dir);
 		const { open } = questionState(records);
 		// The same words about another task, or in another named topic, are another question.
@@ -95,7 +95,7 @@ export class QuestionDesk {
 		const stored = storePictures(chat.dir, id, pictures);
 		const deadline = call.wait ? new Date(this.deps.clock.now() + ASK_USER_WAIT_MS).toISOString() : undefined;
 		// Only for a question that is really asked: a repeated or refused one opens no topic.
-		const about = topic ? { topicId: topic.open(), ...(call.context ? { context: call.context } : {}), ...(call.consequences ? { consequences: call.consequences } : {}), ...(call.recommended !== undefined ? { recommended: call.recommended } : {}) } : {};
+		const about = topic ? { topicId: topic.open(id), ...(call.context ? { context: call.context } : {}), ...(call.consequences ? { consequences: call.consequences } : {}), ...(call.recommended !== undefined ? { recommended: call.recommended } : {}) } : {};
 		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}), ...(call.priority ? { priority: call.priority } : {}), ...(call.waits ? { waits: call.waits } : {}), ...(!topic && call.recommended !== undefined ? { recommended: call.recommended } : {}), ...route, ...about });
 		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id, ...(route.coordinator ? { coordinator: route.coordinator.seq } : {}), ...(topic?.joined ? { joined: topic.joined } : {}) }), asked: call.question, id };
 		const reply = new Promise<HarnessAskReply>((resolve) => this.waits.set(keyOf(chat.key, id), { runId, resolve }));

@@ -3019,10 +3019,10 @@ export class HarnessConversations {
 			const joined = found.length === 1 ? found[0].thread : undefined;
 			const named = chosen ?? joined;
 			const refusal = found.length > 1 ? severalTopics(found) : undefined;
-			const open = () => {
+			const open = (questionId: string) => {
 				const at = new Date().toISOString();
 				if (named) {
-					if (named.resolvedAt) appendLedger(chat.dir, { type: "discussion-resolved", at, id: named.id, resolved: false, forQuestion: true });
+					if (named.resolvedAt) appendLedger(chat.dir, { type: "discussion-resolved", at, id: named.id, resolved: false, forQuestion: questionId });
 					if (call.task && !named.taskSeq) appendLedger(chat.dir, { type: "topic-named", at, id: named.id, taskSeq: call.task });
 					return named.id;
 				}

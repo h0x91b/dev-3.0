@@ -70,15 +70,15 @@ export interface DiscussionThread extends Omit<HarnessDiscussion, "messages" | "
 	/** Where a topic began, for the chat to scroll to: the user's words, or the agent's call. The older one once merged. */
 	origin?: { at: string; chat: string } | { at: string; toolCallId: string };
 	/** Its newest message in the ledger, which a quote's time may not show: whose turn it says it is, and when recorded. */
-	latest?: { order: number; at: string; next?: TopicTurn };
+	latest?: { order: number; at: string; next?: TopicTurn; byUser?: true };
 	/** What only the user can do, while it is open. `since`: when the topic began to wait on it. */
 	action?: { order: number; since: string; reason: string; where: string; todo: string; event?: LedgerTopicEvent };
 	/** The last action that ended: nothing but the finished card reads it. */
 	ended?: DiscussionThread["action"];
 	/** What the user's own Resolve ended: Undo brings it back. */
 	undoable?: DiscussionThread["action"];
-	/** How the topic stood before the questions now open in it: given back when they end unanswered. */
-	before?: { order: number; at: string; latest?: DiscussionThread["latest"]; questions: string[]; closed?: { at: string; by?: DiscussionThread["resolvedBy"]; undoable?: DiscussionThread["action"] } };
+	/** The questions open in it, and the close a reopening for one undid: back when they end unanswered. */
+	asked?: { questions: string[]; closed?: { at: string; by?: DiscussionThread["resolvedBy"]; undoable?: DiscussionThread["action"] } };
 	messages: (HarnessDiscussionMessage | UserMessage | ChatMessage)[];
 }
 
@@ -193,7 +193,7 @@ interface ThreadState {
 	dropped: Set<string>;
 	/** The calls that opened a topic. */
 	opening: Set<string>;
-	/** Counts only what sets `latest`, `action` or `before`: a cached ledger holds its records at other places than the file. */
+	/** Counts only what sets `latest` or `action`: a cached ledger holds its records at other places than the file. */
 	order: number;
 }
 
@@ -222,28 +222,28 @@ function endAction(thread: DiscussionThread): void {
 	delete thread.action;
 }
 
-/** Question `id` of `thread` ended. An answer decides; else, once none is open, what was there before them holds. */
+/** Question `id` of `thread` ended. An answer moves the topic on; the last one ended unanswered gives the close back. */
 function questionEnded(thread: DiscussionThread, id: string, end: { type: string; at: string }): void {
-	const before = thread.before as NonNullable<DiscussionThread["before"]>;
-	const questions = before.questions.filter((each) => each !== id);
-	if (end.type === "question-closed" && questions.length) {
-		thread.before = { ...before, questions };
-		return;
-	}
-	delete thread.before;
-	if (end.type === "question-answered") return;
-	const { latest, action, messages } = thread;
-	const said = !!latest && latest.order > before.order;
-	// The user's words, a new action, or the agent saying it goes on or is done: the topic moved on by itself.
-	if (messages.some((message) => message.from === "user" && message.at >= before.at) || (action && action.order > before.order) || (said && (latest.next === "agent" || latest.next === "none"))) return;
-	if (before.latest) thread.latest = before.latest;
-	else delete thread.latest;
-	const { closed } = before;
-	if (!closed) return;
-	// After something the agent said meanwhile, or that would read as a reopening.
-	thread.resolvedAt = said ? end.at : closed.at;
-	if (closed.by) thread.resolvedBy = closed.by;
-	if (closed.undoable) thread.undoable = closed.undoable;
+	const { questions, closed } = thread.asked as NonNullable<DiscussionThread["asked"]>;
+	const open = questions.filter((each) => each !== id);
+	const kept = end.type === "question-closed" ? closed : undefined;
+	if (open.length) thread.asked = { questions: open, ...(kept ? { closed: kept } : {}) };
+	else delete thread.asked;
+	if (open.length || !kept) return;
+	// After something said meanwhile, or that would read as a reopening.
+	thread.resolvedAt = thread.messages.some((message) => message.at > kept.at) ? end.at : kept.at;
+	if (kept.by) thread.resolvedBy = kept.by;
+	if (kept.undoable) thread.undoable = kept.undoable;
+}
+
+/** The close `thread` stands under now, as `asked.closed` keeps one. */
+function closeOf({ resolvedAt: at, resolvedBy: by, undoable }: DiscussionThread) {
+	return at ? { at, ...(by ? { by } : {}), ...(undoable ? { undoable } : {}) } : undefined;
+}
+
+/** The topic moved on: a close undone for a question is not to come back. */
+function forgetClose(thread: DiscussionThread): void {
+	if (thread.asked?.closed) thread.asked = { questions: thread.asked.questions };
 }
 
 /** `records` after `base`, which stays as it is: a thread or a chat message of it is copied before it changes. */
@@ -278,11 +278,20 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 	/** When the record being folded was written. */
 	let recorded = "";
 	const stamp = () => ({ order: order++, at: recorded });
-	const standing = ({ before, latest }: DiscussionThread) => before ?? { ...stamp(), ...(latest ? { latest } : {}), questions: [] };
 	/** A message with no `next` of its own, the user's above all, clears the one before. */
 	const latestOf = (message: DiscussionThread["messages"][number]) => {
 		const { next } = message as AgentMessage | ChatMessage;
-		return { ...stamp(), ...(next ? { next } : {}) };
+		return { ...stamp(), ...(next ? { next } : {}), ...(message.from === "user" ? { byUser: true as const } : {}) };
+	};
+	const turnTo = (thread: DiscussionThread, message: DiscussionThread["messages"][number]) => {
+		const { next } = message as AgentMessage | ChatMessage;
+		// About an open question, which puts the turn on the user already: it sets none of its own.
+		if (message.from === "agent" && (!next || next === "user") && thread.asked?.questions.length) {
+			if (thread.latest?.byUser && !thread.latest.next) thread.latest = { ...thread.latest, next: "agent" };
+			return;
+		}
+		thread.latest = latestOf(message);
+		forgetClose(thread);
 	};
 	const say = (id: string, message: DiscussionThread["messages"][number]) => {
 		const found = threads.get(resolve(id));
@@ -292,9 +301,9 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		const later = fromChat(message) && message.source ? thread.messages.findIndex((each) => each.at > message.at || (each.at === message.at && each.from === "agent")) : -1;
 		thread.messages.splice(later < 0 ? thread.messages.length : later, 0, message);
 		if ((message as AgentMessage).late) return;
-		thread.latest = latestOf(message);
+		turnTo(thread, message);
 		// "none" settles the matter. The host refuses it while a linked request is still there.
-		if (thread.latest.next === "none") {
+		if ((message as AgentMessage).next === "none") {
 			endAction(thread);
 			delete thread.undoable;
 		}
@@ -363,6 +372,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			const since = event && thread.action && sameEvent(event, thread.action.event) ? thread.action.since : record.at;
 			thread.action = { order: order++, since, reason, where, todo, ...(event ? { event } : {}) };
 			thread.latest = { ...stamp(), next: "user" };
+			forgetClose(thread);
 		} else if (record.type === "topic-named") {
 			const id = resolve(record.id);
 			if (!threads.has(id)) continue;
@@ -378,13 +388,17 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			// Nothing unread may become read: the mark stays behind the oldest message either side had not seen.
 			const unseen = [source, target].flatMap(({ messages, readTo = "" }) => messages.flatMap((message) => (message.from === "agent" && !message.quiet && message.at > readTo ? [message.at] : []))).sort()[0];
 			const seen = (source.readTo ?? "") > (target.readTo ?? "") ? source.readTo : target.readTo;
+			// A close undone for a question outlives the merge only when neither side was really open.
+			const [one, two] = [source, target].map((side) => side.asked?.closed ?? closeOf(side));
+			const closed = (source.asked?.closed || target.asked?.closed) && one && two ? (one.at > two.at ? one : two) : undefined;
 			// What was still going on stays in sight, not among the done.
 			if (!source.resolvedAt) {
 				delete target.resolvedAt;
 				delete target.resolvedBy;
 			}
-			delete source.before;
-			delete target.before;
+			const questions = [...(target.asked?.questions ?? []), ...(source.asked?.questions ?? [])];
+			if (questions.length) target.asked = { questions, ...(closed ? { closed } : {}) };
+			else delete target.asked;
 			// A reply copied into both is one message.
 			const kept = new Set(target.messages.map((message) => message.id));
 			target.messages = [...target.messages, ...source.messages.filter((message) => !kept.has(message.id))].sort(byTime);
@@ -410,13 +424,12 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			const id = record.topicId && !dropped.has(record.id) ? resolve(record.topicId) : undefined;
 			if (!id || !threads.has(id)) continue;
 			const thread = writable(id);
-			const before = standing(thread);
-			thread.before = { ...before, questions: [...before.questions, record.id] };
+			thread.asked = { ...thread.asked, questions: [...(thread.asked?.questions ?? []), record.id] };
 		} else if (record.type === "question-answered" || record.type === "question-closed") {
 			// The first record that settles a question wins.
 			if (decided.has(record.id)) continue;
 			decided.add(record.id);
-			for (const [id, { before }] of threads) if (before?.questions.includes(record.id)) questionEnded(writable(id), record.id, record);
+			for (const [id, { asked }] of threads) if (asked?.questions.includes(record.id)) questionEnded(writable(id), record.id, record);
 			const quoted = record.type === "question-answered" ? record.quotedFrom : undefined;
 			if (!quoted) continue;
 			const holds = (message: HarnessDiscussionMessage): message is UserMessage => own(message) && message.id === quoted;
@@ -437,7 +450,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				for (const message of thread.messages) if (own(message) && record.answers.includes(message.id)) message.answered = true;
 				const reply = { id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage;
 				thread.messages.push(reply);
-				thread.latest = latestOf(reply);
+				turnTo(thread, reply);
 				if (record.next === "none") {
 					// A reply does not end a linked request.
 					if (!thread.action?.event) endAction(thread);
@@ -448,11 +461,13 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			} else if (record.type === "discussion-resolved") {
 				// dev3's close ends only the request it saw end: a newer one, or a second process saying it again, changes nothing.
 				if (record.by === "dev3" && !(record.event && sameEvent(record.event, found.action?.event))) continue;
+				// An edit took the question away: the reopening for it goes with it.
+				if (record.forQuestion && dropped.has(record.forQuestion)) continue;
 				const thread = writable(found.id);
-				const { resolvedAt, resolvedBy, undoable } = thread;
 				// A reopening only for a question keeps the close; any other one or a new close forgets it.
-				if (record.forQuestion && resolvedAt) thread.before = { ...standing(thread), closed: { at: resolvedAt, ...(resolvedBy ? { by: resolvedBy } : {}), ...(undoable ? { undoable } : {}) } };
-				else if (thread.before?.closed) thread.before = { ...thread.before, closed: undefined };
+				const close = record.forQuestion ? closeOf(thread) : undefined;
+				if (close) thread.asked = { questions: thread.asked?.questions ?? [], closed: close };
+				else forgetClose(thread);
 				delete thread.resolvedBy;
 				if (record.resolved) {
 					const open = thread.action;
@@ -753,9 +768,15 @@ function heldSince(thread: DiscussionThread, context: ReturnType<typeof threadCo
 		...(context.settled.get(thread.id) ?? []).filter(({ outcome }) => outcome === "answered").map((question) => ({ asked: asked(question.id), settled: question })),
 	];
 	const waits = (at: string) => questions.some(({ asked, settled }) => asked <= at && (!settled || settled.at > at));
+	// What the agent asked or told the user under a question that ended unanswered went with it.
+	const unanswered = (context.settled.get(thread.id) ?? []).filter(({ outcome }) => outcome !== "answered");
+	const moot = (message: DiscussionThread["messages"][number]) => {
+		const { next } = message as AgentMessage;
+		return message.from === "agent" && (!next || next === "user") && unanswered.some(({ id, at }) => asked(id) <= message.at && message.at < at);
+	};
 	const events: { at: string; side: TopicTurn }[] = [
 		...(thread.action ? [{ at: thread.action.since, side: "user" as const }] : []),
-		...thread.messages.map((message) => {
+		...thread.messages.filter((message) => !moot(message)).map((message) => {
 			const next = (message as AgentMessage).next;
 			return { at: message.at, side: message.from === "user" || (next === "agent" && turn === "agent") ? ("agent" as const) : waits(message.at) ? ("user" as const) : (next ?? "none") };
 		}),
@@ -799,7 +820,7 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
 		const { reason, where, todo } = shown;
 		return { action: { reason, where, todo, ...(action?.event ? { linked: true as const } : {}), ...(over ? { over: true as const } : {}) } };
 	};
-	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, action, ended, undoable: _undoable, before: _before, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
+	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, action, ended, undoable: _undoable, asked: _asked, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
 		...thread,
 		...actionFields(thread.id, action, ended),
 		...turnFields(thread.id),

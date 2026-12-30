@@ -114,7 +114,7 @@ function ledger(seed: number, length: number): LedgerRecord[] {
 			return { type: "discussion-replied", id, runId: run(), toolCallId: `c-${++made}`, text: words(), answers: [messageId], ...next() };
 		},
 		() => ({ type: "discussion-read", id: topic(), to: new Date(Date.UTC(2026, 11, 25) + Math.floor(random() * length) * 1_000).toISOString() }),
-		() => ({ type: "discussion-resolved", id: topic(), ...pick([{ resolved: true }, { resolved: true, by: "agent" }, { resolved: true, by: "dev3", event: event() }, { resolved: false }, { resolved: false, undo: true }, { resolved: false, forQuestion: true }]) }),
+		() => ({ type: "discussion-resolved", id: topic(), ...pick([{ resolved: true }, { resolved: true, by: "agent" }, { resolved: true, by: "dev3", event: event() }, { resolved: false }, { resolved: false, undo: true }, { resolved: false, forQuestion: pick(questions) }]) }),
 		() => (chance(0.2) ? { type: "discussion-removed", id: topic() } : chance(0.1) ? { type: "new-conversation", generation: ++made } : message()),
 	];
 	for (let index = 0; index < length; index++) {

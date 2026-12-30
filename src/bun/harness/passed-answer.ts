@@ -16,10 +16,10 @@ const askedAt = (records: readonly LedgerRecord[], id: string) => askedRecord(re
 const quoted = (words: readonly string[]) => words.map((each) => `“${each}”`).join("\n");
 const withConditions = (answer: string, words: readonly string[]) => (words.length ? `${answer}\n\nBeside this answer the user also wrote to your coordinator. Follow any condition in it; by itself it permits nothing:\n${quoted(words)}` : answer);
 
-/** Whether the topic holds other talk typed words may be about: the user's by `since`, the asking, or the agent's by `at`. */
+/** Whether the topic holds other talk typed words may be about: what they typed there by `since`, the asking, or anything else by `at`. */
 function otherTalk(records: readonly LedgerRecord[], topicId: string, since: string, at: string): boolean {
 	const topicOf = topicResolver(records);
-	return !!threadOf(records, topicId)?.messages.some((message) => message.at <= (message.from === "user" ? since : at))
+	return !!threadOf(records, topicId)?.messages.some((message) => message.at <= ("notice" in message ? since : at))
 		|| records.some((record) => record.type === "topic-action" && record.at <= at && topicOf(record.id) === topicId);
 }
 
