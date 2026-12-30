@@ -331,11 +331,12 @@ dev3 remote
 For the desktop app, run `dev3 gui` instead.
 
 **Windows** — download
-[`stable-win-x64-dev-3.0.zip`](https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip)
-(the release page shows its size), extract it, run `bin\launcher.exe`. Windows support is brand new and may still be
+[`dev3-setup.exe`](https://github.com/h0x91b/dev-3.0/releases/latest/download/dev3-setup.exe) and run it. Later you find
+dev3 in Start. Prefer no installation? Take the
+[zip](https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip). Windows support is brand new and may still be
 rough, and the build is unsigned at this time, so the first launch needs two clicks past a
 SmartScreen warning.
-Details: **[Install guide](docs/install.md#windows--zip-download)**.
+Details: **[Install guide](docs/install.md#windows)**.
 
 Then: add a project (point it at a git repo), press **⌘N**, describe a task, pick an agent, hit
 Run. That is the whole onboarding.
