@@ -375,6 +375,8 @@ const terminal = {
 	"terminal.linkSheetCopyPath": "Copiar ruta",
 	"terminal.linkSheetLinkCopied": "Enlace copiado",
 	"terminal.linkSheetCopyFailed": "No se pudo copiar. Selecciona el texto de arriba y cópialo a mano.",
+	"terminal.copySheetSize": "Caracteres {characters} · Líneas {lines}",
+	"terminal.copySheetClipped": "Vista previa recortada. El botón Copiar incluye todo el texto.",
 	"terminal.copySheetTitle": "Copiar al portapapeles",
 	"terminal.copySheetCopy": "Copiar",
 	"terminal.copySheetCopied": "Copiado al portapapeles",

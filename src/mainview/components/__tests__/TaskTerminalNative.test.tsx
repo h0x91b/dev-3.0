@@ -15,8 +15,8 @@
  */
 
 import type { ComponentProps } from "react";
-import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor, fireEvent, act, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Task, Project } from "../../../shared/types";
 import type { TaskPaneState } from "../../../shared/task-panes";
 import { createSplitTree, serializeSplitTree, splitPane } from "../../../shared/split-tree";
@@ -63,7 +63,7 @@ vi.mock("../../TerminalView", () => ({
 				focus: vi.fn(), blur: vi.fn(), claimWriter: vi.fn(), scrollToBottom,
 			}), 0);
 		}
-		return <div data-testid="terminal-view" data-pty-url={ptyUrl} />;
+		return <div data-terminal data-testid="terminal-view" data-pty-url={ptyUrl} />;
 	},
 }));
 
@@ -195,6 +195,99 @@ describe("TaskTerminal (tmux path)", () => {
 		renderTaskTerminal(TMUX_TASK);
 		await waitFor(() => expect(api.request.getPtyUrl).toHaveBeenCalledWith({ taskId: TASK_ID }));
 		expect(api.request.getPanePtyUrl).not.toHaveBeenCalled();
+	});
+});
+
+describe("TaskTerminal clipboard fallback", () => {
+	let writeText: ReturnType<typeof vi.fn>;
+	let originalClipboard: PropertyDescriptor | undefined;
+	let pageFocus: ReturnType<typeof vi.spyOn>;
+
+	beforeEach(() => {
+		pageFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+		writeText = vi.fn().mockRejectedValue(new Error("NotAllowedError"));
+		originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+		Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+	});
+
+	afterEach(() => {
+		pageFocus.mockRestore();
+		if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+		else Reflect.deleteProperty(navigator, "clipboard");
+	});
+
+	async function receiveCopy(text: string) {
+		await act(async () => {
+			window.dispatchEvent(new CustomEvent("rpc:osc52Clipboard", { detail: { taskId: TASK_ID, text } }));
+		});
+	}
+
+	it("offers one copy for a split task and copies the text shown to the user", async () => {
+		renderTaskTerminal(NATIVE_TASK);
+		const [firstPane] = await screen.findAllByTestId("terminal-view");
+		await waitFor(() => expect(screen.getAllByTestId("terminal-view")).toHaveLength(2));
+		fireEvent.keyDown(firstPane, { key: "Enter" });
+
+		const original = "😀" + "\n".repeat(300) + "second line";
+		await receiveCopy(original);
+		const [sheet] = screen.getAllByRole("dialog");
+		expect(screen.getAllByRole("dialog")).toHaveLength(1);
+		expect(writeText).toHaveBeenCalledTimes(1);
+		expect(within(sheet).getByText("Characters 312 · Lines 301")).toBeVisible();
+		expect(within(sheet).getByText("Preview shortened. Copy includes the full text.")).toBeVisible();
+		expect(within(sheet).queryByText("second line")).not.toBeInTheDocument();
+		await receiveCopy("a later payload");
+
+		writeText.mockResolvedValueOnce(undefined);
+		await act(async () => {
+			fireEvent.click(within(sheet).getByRole("button", { name: "Copy" }));
+		});
+		expect(writeText).toHaveBeenLastCalledWith(original);
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	});
+
+	it("leaves desktop clipboard writes to the app host", async () => {
+		Object.defineProperty(window, "__electrobunWebviewId", { configurable: true, value: 1 });
+		try {
+			renderTaskTerminal(TMUX_TASK);
+			fireEvent.keyDown(await screen.findByTestId("terminal-view"), { key: "Enter" });
+			await receiveCopy("desktop clipboard");
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		} finally {
+			Reflect.deleteProperty(window, "__electrobunWebviewId");
+		}
+	});
+
+	it("keeps hidden task terminals and unattended browsers free of clipboard offers", async () => {
+		const hidden = renderTaskTerminal(TMUX_TASK, false, { background: true });
+		fireEvent.keyDown(await screen.findByTestId("terminal-view"), { key: "Enter" });
+		await receiveCopy("hidden terminal");
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		hidden.unmount();
+
+		renderTaskTerminal(TMUX_TASK);
+		const terminal = await screen.findByTestId("terminal-view");
+		await receiveCopy("copy in another browser");
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+		fireEvent.keyDown(terminal, { key: "Enter" });
+		pageFocus.mockReturnValue(false);
+		await receiveCopy("unfocused browser");
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	});
+
+	it("keeps a dismissed payload closed while still offering a different copy", async () => {
+		renderTaskTerminal(TMUX_TASK);
+		fireEvent.keyDown(await screen.findByTestId("terminal-view"), { key: "Enter" });
+		await receiveCopy("dismissed text");
+		expect(screen.getByRole("dialog")).toBeVisible();
+		fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		await receiveCopy("dismissed text");
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+		await receiveCopy("fresh text");
+		expect(within(screen.getByRole("dialog")).getByText("fresh text")).toBeVisible();
 	});
 });
 

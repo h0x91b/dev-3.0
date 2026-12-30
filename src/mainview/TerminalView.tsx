@@ -76,7 +76,6 @@ import { installFilePathUnderlines, type FilePathUnderlinesHandle } from "./term
 import { installTerminalLinks, type TerminalLinksHandle } from "./terminal-links/host";
 import { installTouchLinkTap, type TouchLink } from "./terminal-touch-links";
 import TerminalLinkSheet from "./components/TerminalLinkSheet";
-import TerminalCopySheet from "./components/TerminalCopySheet";
 import { isRemote } from "./utils/platform";
 import { paneHighlightRect, type PaneRectPct } from "./utils/paneHighlight";
 import TerminalSearchBar, { type TerminalSearchBarHandle } from "./components/TerminalSearchBar";
@@ -255,6 +254,7 @@ export interface TerminalHandle {
 const TERMINAL_COPY_HINT_SEEN_KEY = "dev3-terminal-copy-hint-seen";
 
 interface TerminalViewProps {
+	taskOwnsOsc52Clipboard?: boolean;
 	ptyUrl: string;
 	taskId: string;
 	projectId: string;
@@ -343,7 +343,7 @@ const TMUX_MULTI_CLICK_MS = 350;
  */
 const NATIVE_SCROLLBACK_BYTES = 50_000_000;
 
-function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, native, onSessionLost, onSessionUnknown, touchComposeMode, onScrolledIntoHistory, onFocusDirection, onFitMetrics, maxColumns }: TerminalViewProps) {
+function TerminalView({ taskOwnsOsc52Clipboard = false, ptyUrl, taskId, projectId, onReady, onNativeStatus, native, onSessionLost, onSessionUnknown, touchComposeMode, onScrolledIntoHistory, onFocusDirection, onFitMetrics, maxColumns }: TerminalViewProps) {
 	const t = useT();
 	// Rebuild budget for a dead ghostty renderer (see recoverFromRendererCrash).
 	const [terminalGeneration, setTerminalGeneration] = useState(0);
@@ -365,8 +365,6 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 	// The link a touch user tapped — rendered as the Open / Copy sheet.
 	const [touchLink, setTouchLink] = useState<TouchLink | null>(null);
 	const [refHover, setRefHover] = useState<TerminalRefHover | null>(null);
-	// An OSC 52 payload the browser refused to write, offered for a tap-to-copy.
-	const [refusedCopy, setRefusedCopy] = useState<string | null>(null);
 	// The pane the search resolved to, and its %-rect over the terminal canvas —
 	// drawn as a frame so a multi-pane layout shows WHICH pane is being searched.
 	const [searchPaneId, setSearchPaneId] = useState<string | null>(null);
@@ -800,23 +798,24 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			const text = detail.text;
 			// TEMP DIAGNOSTIC: correlate OSC52 copy payloads with clipboard write results.
 			copyDiagnosticsRef.current?.markOsc52Copy(text.length);
-			logCopyEvent("info", "osc52 clipboard payload received", {
-				len: text.length,
-			});
-			void writeClipboardText(text).then((method) => {
-				logCopyEvent(
-					method === "failed" ? "warn" : "info",
-					"osc52 clipboard write result",
-					{ method, len: text.length },
-				);
-				setRefusedCopy(method === "failed" ? text : null);
-			});
+			if (!taskOwnsOsc52Clipboard) {
+				logCopyEvent("info", "osc52 clipboard payload received", {
+					len: text.length,
+				});
+				void writeClipboardText(text).then((method) => {
+					logCopyEvent(
+						method === "failed" ? "warn" : "info",
+						"osc52 clipboard write result",
+						{ method, len: text.length },
+					);
+				});
+			}
 			if (selectionQuoteRef.current.claim(performance.now())) quoteSelection(text);
 		}
 
 		window.addEventListener("rpc:osc52Clipboard", handleOsc52Clipboard);
 		return () => window.removeEventListener("rpc:osc52Clipboard", handleOsc52Clipboard);
-	}, [taskId, quoteSelection]);
+	}, [taskId, quoteSelection, taskOwnsOsc52Clipboard]);
 
 	useEffect(() => {
 		let disposed = false;
@@ -3027,7 +3026,6 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				/>
 			)}
 			<TerminalLinkSheet link={touchLink} onClose={() => setTouchLink(null)} taskId={taskId} />
-			<TerminalCopySheet text={refusedCopy} onClose={() => setRefusedCopy(null)} taskId={taskId} />
 			<TaskRefFloatingPreview hover={refHover} contextProjectId={projectId} />
 			{searchOpen && (
 				<TerminalSearchBar

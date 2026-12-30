@@ -402,6 +402,8 @@ const terminal = {
 	"terminal.linkSheetCopyPath": "Копировать путь",
 	"terminal.linkSheetLinkCopied": "Ссылка скопирована",
 	"terminal.linkSheetCopyFailed": "Не удалось скопировать. Выделите текст выше и скопируйте вручную.",
+	"terminal.copySheetSize": "Символы: {characters} · Строки: {lines}",
+	"terminal.copySheetClipped": "Предпросмотр сокращён. Кнопка «Копировать» копирует весь текст.",
 	"terminal.copySheetTitle": "Копирование в буфер обмена",
 	"terminal.copySheetCopy": "Копировать",
 	"terminal.copySheetCopied": "Скопировано в буфер обмена",

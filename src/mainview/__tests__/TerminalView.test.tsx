@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import { startAutoClock } from "../../../test-auto-clock";
 import type { ComponentProps } from "react";
-import { render, act, waitFor, screen, fireEvent, within } from "@testing-library/react";
+import { render, act, waitFor } from "@testing-library/react";
 import TerminalView, { type TerminalHandle, TERMINAL_SYNC_GATE_TIMEOUT_MS, _setRefitDebounceForTests, buildCursorMoveSequence, normalizePastedText } from "../TerminalView";
 import { I18nProvider } from "../i18n";
 import { api } from "../rpc";
@@ -623,28 +623,6 @@ describe("TerminalView – OSC 52 clipboard", () => {
 		});
 
 		expect(clipboardWriteTextMock).not.toHaveBeenCalled();
-	});
-
-	it("offers a tap-to-copy sheet when the write is refused", async () => {
-		clipboardWriteTextMock.mockRejectedValueOnce(new Error("NotAllowedError"));
-		await renderAndSetup();
-
-		await act(async () => {
-			window.dispatchEvent(
-				new CustomEvent("rpc:osc52Clipboard", {
-					detail: { taskId: "t1", text: "refused payload", len: 15 },
-				}),
-			);
-		});
-		const sheet = screen.getByTestId("terminal-copy-sheet");
-		expect(sheet).toHaveTextContent("refused payload");
-
-		await act(async () => {
-			fireEvent.click(within(sheet).getByRole("button", { name: "Copy" }));
-		});
-
-		expect(clipboardWriteTextMock).toHaveBeenLastCalledWith("refused payload");
-		expect(screen.queryByTestId("terminal-copy-sheet")).toBeNull();
 	});
 });
 
