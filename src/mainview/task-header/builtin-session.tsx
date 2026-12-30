@@ -96,12 +96,20 @@ function ChevronRightIcon() {
 
 function BugHuntersItem() {
 	const t = useT();
-	const { layout, session } = useTaskHeaderInternals();
+	const { layout, session, closeSheet } = useTaskHeaderInternals();
 	const onBar = useOnDesktopBar();
 	const onSheet = useOnSheet();
 	if (onSheet) {
 		return (
-			<button type="button" data-testid="task-actions-bug-hunters" onClick={session.openBugHunters} className={SHEET_ROW_CLASS}>
+			<button
+				type="button"
+				data-testid="task-actions-bug-hunters"
+				onClick={() => {
+					closeSheet();
+					session.openBugHunters();
+				}}
+				className={SHEET_ROW_CLASS}
+			>
 				<FindBugsIcon className="h-5 w-5 shrink-0 text-danger" />
 				<span className="flex-1 text-sm font-medium">{t("bugHunters.buttonLabel")}</span>
 				<ChevronRightIcon />
