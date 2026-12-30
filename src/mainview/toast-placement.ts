@@ -30,16 +30,18 @@ function overlap(at: Box, obstacle: Obstacle): number {
 }
 
 /**
- * Where a toast raised from inside a popup goes: the lowest free spot, centred first, then
- * right, then left. With no free spot, the one that covers the least, fields counting most.
+ * Where a toast raised from inside a popup goes. `null` is `home`, its usual place at the top
+ * right, whenever it covers nothing there. Otherwise the nearest free spot straight below it,
+ * then the lowest free one, centred, right or left; with none free, the one covering the least.
  * `current` stays put while it is still free, so a toast never wanders under the pointer.
  */
 export function placeToast(
 	size: { width: number; height: number },
 	viewport: { width: number; height: number },
 	obstacles: readonly Obstacle[],
+	home: { left: number; top: number },
 	current?: { left: number; top: number } | null,
-): { left: number; top: number } {
+): { left: number; top: number } | null {
 	const covered = (at: { left: number; top: number }, gap: number) => {
 		const box = { left: at.left - gap, top: at.top - gap, width: size.width + 2 * gap, height: size.height + 2 * gap };
 		return obstacles.reduce((sum, obstacle) => sum + overlap(box, obstacle), 0);
@@ -47,6 +49,10 @@ export function placeToast(
 	const maxLeft = Math.max(0, viewport.width - size.width);
 	const maxTop = Math.max(0, viewport.height - size.height);
 	if (current && current.left <= maxLeft && current.top <= maxTop && covered(current, 0) === 0) return current;
+	if (home.top <= maxTop && covered(home, 0) === 0) return null;
+	for (let top = home.top + STEP_PX; top <= maxTop - GAP_PX; top += STEP_PX) {
+		if (covered({ left: home.left, top }, GAP_PX / 2) === 0) return { left: home.left, top };
+	}
 
 	const lefts = [maxLeft / 2, maxLeft - GAP_PX, GAP_PX].map((left) => Math.round(Math.min(maxLeft, Math.max(0, left))));
 	let best = { left: lefts[0]!, top: Math.max(0, maxTop - GAP_PX) };
@@ -85,6 +91,15 @@ function reachableObstacles(own: HTMLElement): Obstacle[] {
 	return found;
 }
 
+/** The stack's place in the top-right column, also while it is out of that column. */
+function homeSpot(stack: HTMLElement): { left: number; top: number } {
+	const column = stack.parentElement!;
+	const { right, top } = column.getBoundingClientRect();
+	const above = stack.previousElementSibling?.getBoundingClientRect();
+	const gap = Number.parseFloat(getComputedStyle(column).rowGap) || 0;
+	return { left: right - stack.offsetWidth, top: above ? above.bottom + gap : top };
+}
+
 /** Keeps the stack inside `ref` clear of the popup's fields and buttons while `active`. */
 export function useToastPlacement(
 	ref: RefObject<HTMLElement | null>,
@@ -102,6 +117,7 @@ export function useToastPlacement(
 				{ width: stack.offsetWidth, height: stack.offsetHeight },
 				{ width: window.innerWidth, height: window.innerHeight },
 				reachableObstacles(stack),
+				homeSpot(stack),
 				spotRef.current,
 			);
 		}

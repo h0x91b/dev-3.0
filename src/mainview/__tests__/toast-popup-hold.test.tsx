@@ -24,7 +24,7 @@ function Popup({ onClose }: { onClose: () => void }) {
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ""; });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); document.body.innerHTML = ""; });
 
 describe("background toasts under a popup", () => {
 	it("replays what waited in arrival order, with the usual limit, bells and agent deck", async () => {
@@ -73,10 +73,12 @@ describe("background toasts under a popup", () => {
 		await settle();
 		expect(alerts()).toHaveLength(1);
 		expect(alerts()[0]).toHaveTextContent("Could not add the comment");
-		expect(alerts()[0]!.closest('[data-over-popup="true"]')).not.toBeNull();
 	});
 
-	it("keeps a corner toast in the corner while other results move over the popup", async () => {
+	it("keeps a corner toast in the corner while other results move off the popup's controls", async () => {
+		vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, window.innerWidth, window.innerHeight));
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(72);
+		document.elementsFromPoint = () => [];
 		const { rerender } = rtlRender(<Host>{modal}</Host>);
 		act(() => toast.success("Comment sent", { keepsCorner: true }));
 		act(() => toast.success("Second comment sent", { keepsCorner: true }));
