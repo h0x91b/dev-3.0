@@ -1,5 +1,7 @@
 # Coordinators sit in a headerless top tier of the Active Tasks sidebar
 
+> Partly superseded on 2026-12-29 by `decisions/2026/12/29/active-tasks-nest-child-tasks.md`: with "Nest child tasks" on (off by default), a coordinator moves into NEEDS YOU while a task below it needs the user.
+
 ## Context
 
 Live coordinators were lifted inside NEEDS YOU, so a coordinator jumped between tiers whenever its status or custom column changed. The task the user talks to in order to reach all the others was never in a stable place.

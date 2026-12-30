@@ -266,9 +266,9 @@ const help = {
 	"help.sidebar.scope.title": "Qué proyectos entran en la lista",
 	"help.sidebar.scope.body":
 		"Tres iconos, tres tamaños de lista. La carpeta muestra solo las tareas de este proyecto. El anillo muestra todos los proyectos del mismo espacio, y aparece tachado cuando este proyecto no está en ninguno. El globo muestra todas las tareas de la máquina: así encuentras trabajo que dejaste en otro sitio.",
-	"help.sidebar.showHidden.title": "Tareas que ocultaste de esta lista",
-	"help.sidebar.showHidden.body":
-		"Ocultar una tarea saca todo su grupo de variantes de Tareas activas y nada más: sigue trabajando, sigue notificando y permanece en el tablero. Este ojo está junto al embudo de filtros, aparece solo cuando hay algo oculto y devuelve esas filas, atenuadas y marcadas, hasta que lo pulses otra vez. Un punto rojo indica que una de ellas te necesita. El token is:hidden del embudo hace lo mismo desde el filtro, para las tareas que ocultaste. Las tareas hibernadas y las tareas sin agente también quedan fuera y vuelven con este ojo o con el token is:hibernated; al despertar o recuperar una, regresa sola a la lista.",
+	"help.sidebar.view.title": "Cómo se muestra esta lista",
+	"help.sidebar.view.body":
+		"Vista reúne las opciones de esta lista. «Anidar tareas hijas» pone una tarea debajo de la que la creó. La familia se queda en el nivel de su miembro más urgente, así que una hija que te necesita nunca queda enterrada, y la línea con la flecha bajo una tarea madre pliega sus hijas. Si la madre terminó o el filtro la oculta, la hija pasa al ancestro más cercano de la lista. «Mostrar tareas ocultas» devuelve las tareas que ocultaste, las hibernadas y las que no tienen agente, atenuadas y marcadas. Una tarea oculta sigue trabajando, sigue notificando y permanece en el tablero; un punto rojo en Vista indica que una de ellas te necesita. Los tokens is:hidden e is:hibernated del embudo hacen lo mismo desde el filtro.",
 	"help.tips.card.title": "¿Sabías que...?",
 	"help.tips.card.body":
 		"Una pista corta cada vez sobre algo que dev3 hace y que ningún botón en pantalla anuncia: un atajo, un arrastre, un comando de la CLI. Si la cierras no vuelve, y en Ajustes hay un interruptor para quitarlas todas.",

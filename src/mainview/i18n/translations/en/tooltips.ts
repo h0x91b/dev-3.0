@@ -84,6 +84,7 @@ export const tooltips = {
 
 	// Active tasks sidebar
 	"ttip.sidebar.scopeProject": "Show active tasks from this project only.",
+	"ttip.sidebar.view": "Choose how this list is shown.",
 	"ttip.sidebar.scopeGlobal": "Show active tasks from every project — cards get a project badge.",
 	"ttip.sidebar.scopeSpace": "Tasks from every project sharing a space with this one.",
 	"ttip.sidebar.scopeSpaceDisabled": "This project is in no space, so there is nothing wider to show. Add it to one in Project Settings, or with the Spaces… button on its Dashboard row.",

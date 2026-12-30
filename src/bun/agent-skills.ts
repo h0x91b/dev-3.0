@@ -1584,7 +1584,7 @@ ${settingsRefCatalog()}
 | Colours, size, language | Settings → Appearance: Dark, Light, Beige or System theme, zoom, language |
 | Other keys | Settings → Keyboard: click the keys on a row and press the new combo |
 | Fewer or reordered buttons | In a task's header, right-click a button: **Hide**, move it left or right, or send it to **More**; **Show hidden controls** there brings it back. In the app's top bar only Agent traffic, Project Terminal and Remote access can be hidden, by the same right-click, and they come back from its **More** menu. Settings → Appearance → **Simplified Mode** starts with fewer controls everywhere |
-| Less sidebar | **Hide Active Tasks** at its top gives the space to the task; the same icon in the task toolbar brings it back. Right-click a task → **Hide from sidebar** for just that one. Its parts cannot be rearranged |
+| Less sidebar | **Hide Active Tasks** at its top gives the space to the task; the same icon in the task toolbar brings it back. Right-click a task → **Hide from sidebar** for just that one. **View** beside its filter can nest child tasks under their parent and show hidden ones. Its parts cannot be rearranged |
 | A different board | Another board view, **Save current view…** in the view switcher, custom columns, or your own epics, labels and filters |
 | Other agent defaults | Settings → Agents: the default agents and a list of all agents; a row opens that agent's page (a terminal agent's presets and path, or ${OWN_AGENT_NAME}'s **Response style** and the rest) |
 | Its own scripts, env, ports | \`/dev3-project-config\` |
