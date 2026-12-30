@@ -11,6 +11,7 @@ import { isOwnHarnessEnabled } from "./harness-visibility";
 import { DEV3_HOME } from "./paths";
 import { liveStorage } from "./project-storage-live";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
+import { OWN_AGENT_OFF } from "../shared/own-agent-name";
 
 export function chatOf(task: Task, chatId: string): HarnessChat {
 	const chat = task.harnessChats?.find((entry) => entry.id === chatId);
@@ -20,7 +21,7 @@ export function chatOf(task: Task, chatId: string): HarnessChat {
 
 /** A conversation key never goes to the task store, terminal, lifecycle or worker shell as a task id. */
 export function conversationTask(task: Task, chatId: string): Task {
-	if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off");
+	if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_OFF}`);
 	const chat = chatOf(task, chatId);
 	return {
 		...task, id: harnessConversationKey(task.id, chat.id), agentId: DEV3_AGENT_ID,

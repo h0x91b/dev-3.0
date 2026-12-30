@@ -152,7 +152,7 @@ function AccountRow({
 				{!shownName && rename}
 				{account.signIns.length === 0 ? <span className="text-fg-muted text-xs">{t("harnessAccounts.notSignedIn")}</span> : null}
 			</div>
-			<div className="ml-auto flex items-center justify-end gap-1 shrink-0">
+			<div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
 				{isDefault ? <span className="text-success text-xs px-1.5 py-0.5 bg-success/15 rounded">{t("harnessAccounts.default")}</span> : null}
 				<button
 					type="button"
@@ -160,10 +160,10 @@ function AccountRow({
 						event.stopPropagation();
 						onAddSignIn();
 					}}
-					aria-label={t("harnessAccounts.addSignInFor", { label })}
+					aria-label={t("harnessAccounts.connectProviderFor", { label })}
 					className={`text-accent hover:text-accent-emphasis text-xs hover:bg-elevated-hover px-1.5 py-0.5 rounded ${PRESS}`}
 				>
-					{t("harnessAccounts.addSignIn")}
+					{t("harnessAccounts.connectProvider")}
 				</button>
 				<button
 					type="button"

@@ -7,7 +7,7 @@ import { createAgentRequest, getAgentRequestState, setAgentRequestLaunchChoice, 
 import { launchRequesterFields, launchRequesterSummary } from "./cli-session-approval";
 import { listAgentAccounts } from "./agent-accounts";
 import { agentAccountKind, isAutoAccountId, isRoutableAccountKind } from "../shared/agent-accounts";
-import { applyBinaryPathOverride, getAllAgents } from "./agents";
+import { applyBinaryPathOverride, getAllAgents, getRendererAgents } from "./agents";
 import { brokenCustomPath, customExecutableMessage, enforcedCustomBinaryPaths } from "./executable";
 import { getTask } from "./data";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
@@ -17,8 +17,9 @@ import { getPushMessage } from "./rpc-handlers/shared-pure";
 import { settingsConfigHandlers } from "./rpc-handlers/settings-config";
 import { taskTerminalAlive, tmuxPtyHandlers } from "./rpc-handlers/tmux-pty";
 import type { ApprovalReason } from "../shared/approval-reason";
+import { dev3LaunchSuggestion, type SuggestionTarget } from "./dev3-launch-suggestion";
 import { assertCanAddTerminalAgent, DEV3_JOIN_TAKEOVER_REFUSAL } from "./dev3-task-terminal";
-import { DEV3_AGENT_ID, isDev3Variant } from "../shared/dev3-agent";
+import { assertTerminalAgent, DEV3_AGENT_ID, isDev3Variant } from "../shared/dev3-agent";
 
 interface SpawnOptions {
 	project: Project;
@@ -42,7 +43,7 @@ interface SpawnOptions {
 /** IDs only: presets may carry credentials in envVars, and this output lands in agent transcripts. */
 export async function listCliAgents() {
 	const { pxpipeProxyEnabled } = await loadSettings();
-	return (await getAllAgents()).map((agent) => ({
+	return (await getRendererAgents()).map((agent) => ({
 		id: agent.id,
 		name: agent.name,
 		configurations: offeredConfigurations(agent, { pxpipeProxyEnabled }).map(({ id, name, model, effort }) => ({ id, name, model, effort })),
@@ -89,8 +90,9 @@ export async function validateLaunchVariant(choice: LaunchVariant): Promise<Laun
  * held to the same checks as a spawn. Never carries an account: that stays the
  * human's pick in the dialog.
  */
-export async function validateLaunchSuggestion(choice: Pick<LaunchVariant, "agentId" | "configId">): Promise<LaunchVariant> {
+export async function validateLaunchSuggestion(choice: Pick<LaunchVariant, "agentId" | "configId">, target?: SuggestionTarget): Promise<LaunchVariant> {
 	if (!choice.agentId) throw new Error("--config requires --agent (see dev3 agent list).");
+	if (choice.agentId === DEV3_AGENT_ID) return dev3LaunchSuggestion(choice.configId, target);
 	return validateLaunchVariant({ agentId: choice.agentId, configId: choice.configId });
 }
 
@@ -108,6 +110,7 @@ async function assertRunning(task: Task): Promise<void> {
 
 async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 	const { project, task, requester, prompt, handoff, window, handoffFrom, asMain, closeSource } = opts;
+	assertTerminalAgent(opts.choice.agentId);
 	await assertRunning(task);
 	if (isDev3Variant(task) && (handoff || window || handoffFrom || asMain || closeSource)) throw new Error(`${DEV3_JOIN_TAKEOVER_REFUSAL} Drop --handoff, --window, --from, --as-main and --close-source.`);
 	if (window && taskTerminalBackendIdentity(task) === "native") throw new Error("--window needs a tmux task terminal: the native terminal backend has no tabs. Run without --window to split the current tab.");

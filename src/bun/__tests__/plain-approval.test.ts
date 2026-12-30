@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import type { HarnessApproval } from "../../shared/harness-conversation";
-import { approvalDetail } from "../harness/approval-view";
+import { approvalWords } from "../harness/approval-view";
 import { inPlainWords } from "../plain-approval";
 
 const root = mkdtempSync(join(tmpdir(), "dev3-plain-"));
@@ -12,7 +12,7 @@ mkdirSync(folder);
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const ask = (...calls: [name: string, args: Record<string, unknown>][]): HarnessApproval => ({
-	calls: calls.map(([name, args], index) => ({ toolCallId: `c${index}`, name, summary: name, gated: true, argsHash: "h", detail: approvalDetail({ id: `c${index}`, name, arguments: args }) }) as HarnessApproval["calls"][number]),
+	calls: calls.map(([name, args], index) => ({ toolCallId: `c${index}`, name, summary: name, gated: true, argsHash: "h", ...approvalWords({ id: `c${index}`, name, arguments: args }) }) as HarnessApproval["calls"][number]),
 	parkedAt: "2026-12-27T10:00:00Z", expired: null, reviewable: true,
 });
 const files = (approval: HarnessApproval) => inPlainWords(approval, { path: folder, name: "Quotes" }).calls.map(({ file }) => file);

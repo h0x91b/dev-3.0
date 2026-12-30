@@ -1,26 +1,24 @@
 import { useSyncExternalStore } from "react";
 import { useT } from "../i18n";
-import { HARNESS_COLUMN } from "./column";
 import { subscribeDecisionCounts, topicCount } from "./decision-count";
 import { HarnessIcon } from "./HarnessIcon";
 import { openTopicList, subscribeTopics, topicsOnScreen } from "./topic-store";
 import { TOUCH_TARGET } from "./touch-target";
 
-/** One line above a coordinator's composer while topics wait for the user in a Topics tab that is not on screen. */
-export function TopicsWaiting({ taskId }: { taskId: string }) {
-	const t = useT();
+/** How many topics wait for the user while their tab is not on screen; 0 while it is. */
+export function useTopicsWaiting(taskId: string): number {
 	const shown = useSyncExternalStore(subscribeTopics, () => topicsOnScreen(taskId));
 	const count = useSyncExternalStore(subscribeDecisionCounts, () => topicCount(taskId));
-	if (count === 0 || shown) return null;
+	return shown ? 0 : count;
+}
+
+/** The bar's chip for questions that show in Topics alone: it opens that tab. */
+export function TopicsWaiting({ taskId, count }: { taskId: string; count: number }) {
+	const t = useT();
 	return (
-		<div className={`${HARNESS_COLUMN} flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 pt-2`} data-testid="topics-waiting" data-chat-edge="line">
-			<p className="flex min-w-0 flex-1 items-center gap-2 text-sm-plus font-semibold text-warning-strong">
-				<HarnessIcon name="bell" className="size-3.5 shrink-0" />
-				<span>{t.plural("topics.badge", count)}</span>
-			</p>
-			<button type="button" onClick={() => openTopicList(taskId)} className={`min-h-8 rounded-lg px-2.5 text-xs font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${TOUCH_TARGET}`} data-testid="topics-open">
-				{t("topics.openTopics")}
-			</button>
-		</div>
+		<button type="button" onClick={() => openTopicList(taskId)} title={t("topics.openTopics")} data-testid="topics-waiting" className={`${TOUCH_TARGET} flex w-fit shrink-0 items-center gap-1.5 rounded-full border border-warning/60 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning-strong transition-colors hover:bg-warning/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}>
+			<HarnessIcon name="bell" className="size-3.5 shrink-0" />
+			{t.plural("topics.badge", count)}
+		</button>
 	);
 }

@@ -11,7 +11,8 @@ set -euo pipefail
 # Inputs:
 #   ./dist/dev3                      — produced by `bun run build:cli`
 #   ./dist/index.html, ./dist/assets — produced by `bunx vite build`
-#   ./dist/workers                   — produced by `bun run build:cli`
+#   ./dist/workers, ./dist/harness   — produced by `bun run build:cli`
+#   ./dist/bifrost                   — staged by `bun run build:cli` after `bun scripts/fetch-bifrost.ts`
 #
 # Output: ./artifacts-<os>-<arch>/dev3-cli-<os>-<arch>.tar.gz
 #
@@ -21,8 +22,11 @@ set -euo pipefail
 #   ./dist/assets/...     ← UI assets
 #   ./dist/sw.js, ...     ← Vite public assets (Web Push, manifest, icons)
 #   ./dist/workers/...    ← worker-thread bundles (daily cleanup, handoff, clonefile)
+#   ./dist/harness/...    ← dev3 Agent's engine: the pi SDK, its workers and wasm
+#   ./bifrost/...         ← model proxy of the model catalog, with its license notice
 #   ./artifact-template/  ← canonical dev3 HTML artifact starter
 #   ./tmux/tmux           ← bundled self-contained tmux (macOS only)
+#   ./mesh/...            ← P2P mesh sidecar (not in stable builds for now)
 #   ./tmux/licenses/...   ← third-party license notices for the bundled tmux
 
 OS="${1:?Usage: $0 <os> <arch> (os: macos|linux, arch: arm64|x64)}"
@@ -54,6 +58,15 @@ if [ ! -f ./dist/workers/worktree-cleanup-worker.js ]; then
   exit 1
 fi
 
+# build:cli leaves these two empty, with a green build, when pi or the pinned proxy is absent.
+# Keep in step with `copy` in electrobun.config.ts: what the desktop bundle gets, this one needs too.
+for runtime in ./dist/harness/pi-sdk.js ./dist/harness/quickjs.wasm ./dist/bifrost/bifrost-http; do
+  if [ ! -s "$runtime" ]; then
+    echo "::error::$runtime missing: dev3 Agent or the model catalog would not work in this build. Run \`bun scripts/fetch-bifrost.ts\` and \`bun run build:cli\` first"
+    exit 1
+  fi
+done
+
 mkdir -p "$OUT_DIR" "$STAGE_DIR/dist"
 
 cp ./dist/dev3 "$STAGE_DIR/dev3"
@@ -75,6 +88,9 @@ for asset in ./src/mainview/public/*; do
 done
 shopt -u nullglob
 cp -r ./dist/workers "$STAGE_DIR/dist/workers"
+cp -r ./dist/harness "$STAGE_DIR/dist/harness"
+cp -r ./dist/bifrost "$STAGE_DIR/bifrost"
+chmod 0755 "$STAGE_DIR/bifrost/bifrost-http"
 cp -r ./src/assets/artifact-template "$STAGE_DIR/artifact-template"
 
 # macOS tarballs MUST carry the bundled tmux (decisions/2026/07/16/bundle-tmux-macos.md) — brew-less and
@@ -88,6 +104,11 @@ if [ "$OS" = "macos" ]; then
   fi
   cp -r ./dist/tmux "$STAGE_DIR/tmux"
   chmod 0755 "$STAGE_DIR/tmux/tmux"
+fi
+
+# The P2P mesh sidecar, in the builds that have one (scripts/build-mesh-sidecar.ts).
+if [ -f ./dist/mesh/mesh.bundle ]; then
+  cp -r ./dist/mesh "$STAGE_DIR/mesh"
 fi
 
 # Pack contents (no leading ./dev3-cli/ wrapper — extracts straight into CWD).

@@ -3,6 +3,7 @@
   "name": "Focus list",
   "version": "1.1.0",
   "publisher": "dev3 examples",
+  "description": "A short list of the tasks that wait for you, as a board view.",
   "engines": { "dev3": "^1.2.0" },
   "contributes": {
     "boardViews": [{ "id": "focus", "label": "Focus list" }],

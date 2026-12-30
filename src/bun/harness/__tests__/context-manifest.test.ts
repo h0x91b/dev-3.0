@@ -18,7 +18,7 @@ const base: ContextManifestInput = {
 	activeTools: ["read", "mcp__github__search"],
 	mcpServers: ["github", "quiet-server"],
 	subagentRoles: ["worker", "scout"],
-	extensions: [{ name: "My extension", path: "/ext/index.ts" }],
+	extensions: [{ id: "mine", name: "My extension", path: "/ext/index.ts" }],
 	messages: [{ part: "response-style", text: "s".repeat(200) }],
 };
 

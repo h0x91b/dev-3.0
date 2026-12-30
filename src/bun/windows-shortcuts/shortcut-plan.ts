@@ -4,11 +4,10 @@
  * PowerShell side lives in `powershell-surface.ts`, same split as
  * `windows-icons/`.
  *
- * Why the app does this at all: only electrobun's Setup extractor ever writes a
- * `.lnk`, and the Setup is not published. A user who unpacked the zip therefore
- * has no way to start dev3 after a reboot, and the updater — which installs into
- * the same managed directory the extractor uses — has never created or refreshed
- * a shortcut either. See the decision record `windows-app-owns-its-shortcuts`.
+ * Why the app does this at all: a user who unpacked the zip has no other way to
+ * start dev3 after a reboot, and the updater moves such an app elsewhere. See
+ * `decisions/2026/08/14/windows-app-owns-its-shortcuts.md`; the names and the
+ * installer's part are in `decisions/2026/12/29/windows-one-file-installer.md`.
  */
 
 export type ShortcutSlot = "desktop" | "startMenu";
@@ -19,6 +18,8 @@ export interface ShortcutSite {
 	path: string;
 	/** Target of the existing `.lnk`, or `null` when there is no file there. */
 	existingTarget: string | null;
+	/** The `.lnk` dev3 wrote in the same folder under its former name. */
+	former: { path: string; target: string | null };
 }
 
 /** What we wrote last time, persisted between runs. */
@@ -29,7 +30,8 @@ export interface ShortcutRecord {
 
 export type ShortcutState = Partial<Record<ShortcutSlot, ShortcutRecord>>;
 
-export type ShortcutActionKind = "create" | "repair" | "skip";
+/** `rename`: write `path`, then delete the former shortcut. `adopt`: only record what is there. */
+export type ShortcutActionKind = "create" | "repair" | "rename" | "adopt" | "skip";
 
 export interface ShortcutAction {
 	slot: ShortcutSlot;
@@ -78,15 +80,30 @@ function isOurs(target: string, identifier: string, record: ShortcutRecord | und
 export function planShortcuts(input: ShortcutPlanInput): ShortcutAction[] {
 	return input.sites.map((site): ShortcutAction => {
 		const record = input.state[site.slot];
+		const opensUs = (target: string) => samePath(target, input.launcherPath) || isOurs(target, input.identifier, record);
+
+		if (site.former.target !== null && opensUs(site.former.target)) {
+			if (site.existingTarget === null || opensUs(site.existingTarget)) {
+				return { slot: site.slot, path: site.path, kind: "rename", reason: `replaces ${site.former.path}` };
+			}
+			// The new name belongs to somebody else, so ours keeps the former one, and keeps working.
+			if (samePath(site.former.target, input.launcherPath)) {
+				return { slot: site.slot, path: site.former.path, kind: "skip", reason: `an unrelated shortcut holds ${site.path}` };
+			}
+			return { slot: site.slot, path: site.former.path, kind: "repair", reason: `shortcut pointed at ${site.former.target}` };
+		}
 
 		if (site.existingTarget === null) {
-			if (record && samePath(record.path, site.path)) {
-				return { slot: site.slot, path: site.path, kind: "skip", reason: "we created this shortcut and the user removed it" };
+			if (record && (samePath(record.path, site.path) || samePath(record.path, site.former.path))) {
+				return { slot: site.slot, path: site.path, kind: "skip", reason: "we created this shortcut and the user removed or changed it" };
 			}
 			return { slot: site.slot, path: site.path, kind: "create", reason: "no shortcut exists yet" };
 		}
 
 		if (samePath(site.existingTarget, input.launcherPath)) {
+			const known = record && samePath(record.path, site.path) && samePath(record.target, input.launcherPath);
+			// The installer wrote it. Without a record its removal would look like a first start.
+			if (!known) return { slot: site.slot, path: site.path, kind: "adopt", reason: "shortcut already points at this app" };
 			return { slot: site.slot, path: site.path, kind: "skip", reason: "shortcut already points at this app" };
 		}
 
@@ -96,28 +113,4 @@ export function planShortcuts(input: ShortcutPlanInput): ShortcutAction[] {
 
 		return { slot: site.slot, path: site.path, kind: "skip", reason: `an unrelated shortcut points at ${site.existingTarget}` };
 	});
-}
-
-const FORBIDDEN_NAME_CHARS = new Set(["<", ">", ":", '"', "/", SEPARATOR, "|", "?", "*"]);
-
-/**
- * Mirrors electrobun's `windowsShortcutFileName` byte for byte, including its
- * quirk that only the literal channel `production` drops the suffix — our
- * channels are `stable` / `canary` / `dev`, so a stable build is
- * `dev-3.0 (stable).lnk`. Diverging would leave two icons for one app on a box
- * where the Setup extractor also ran.
- */
-export function shortcutFileName(appName: string, channel: string): string {
-	const display = channel === "production" ? appName : `${appName} (${channelLabel(channel)})`;
-	const sanitized = [...display]
-		.map((char) => (FORBIDDEN_NAME_CHARS.has(char) || char.charCodeAt(0) < 32 ? "_" : char))
-		.join("")
-		.replace(/[ .]+$/, "");
-	return `${sanitized.length > 0 ? sanitized : "Electrobun App"}.lnk`;
-}
-
-function channelLabel(channel: string): string {
-	if (channel === "canary") return "Canary";
-	if (channel === "dev") return "Development";
-	return channel;
 }

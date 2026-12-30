@@ -24,7 +24,8 @@ import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { worktreeIdentity } from "../../continuation";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, USAGE_LIMITS_EVENT } from "../../protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, EXTENSION_FAULT, USAGE_LIMITS_EVENT } from "../../protocol";
+import type { ExtensionFault } from "../../extension-guard";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { type SubagentChat, SubagentDesk, type SubagentDeskDeps } from "../../subagent-desk";
@@ -45,7 +46,7 @@ import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
 import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
 import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../../auto-account";
-import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
+import { _usageReadingsWritten, forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
 import { RestartGate } from "../../../restart-gate";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
 import { type HarnessSignInState, paymentNow } from "../../../../shared/harness-accounts";
@@ -138,6 +139,8 @@ interface TurnObservation {
 	/** From runTurn to the first event of each type, on the host's clock. */
 	firstEventAtMs: Record<string, number>;
 	toolResults: string[];
+	/** The installed extensions' faults, as the host hears of them. */
+	faults: string[];
 	/** How the turn's subagents ended, and what the host pushed of them. */
 	children: SubagentDetails[];
 	childEvents: HarnessConversationEvent[];
@@ -202,6 +205,7 @@ async function observe(
 	const events: Record<string, number> = {};
 	const firstEventAtMs: Record<string, number> = {};
 	const toolResults: string[] = [];
+	const faults: string[] = [];
 	const children = childHost(worker, req);
 	const manifests: unknown[] = [];
 	const beforeManifest: string[] = [];
@@ -212,6 +216,7 @@ async function observe(
 		firstEventAtMs[event.type] ??= Math.round(performance.now() - startedAt);
 		if (event.type === CONTEXT_MANIFEST_EVENT && manifests.push(event.manifest) === 1) beforeManifest.push(...Object.keys(events));
 		if (event.type === CONTEXT_SKILLS_EVENT) skills.push(event.items);
+		if (event.type === EXTENSION_FAULT) faults.push(`${(event.fault as ExtensionFault).id} ${(event.fault as ExtensionFault).kind}: ${(event.fault as ExtensionFault).why}`);
 		if (event.type === "tool_execution_end") {
 			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
 				.map((c) => (c.type === "text" ? c.text : `[${c.type}]`))
@@ -236,7 +241,8 @@ async function observe(
 		raw: r.raw,
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
-	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, children: children.ended(), childEvents: children.events, manifests, beforeManifest, skills, requests };
+	return {
+		faults, result, hostElapsedMs, events, firstEventAtMs, toolResults, children: children.ended(), childEvents: children.events, manifests, beforeManifest, skills, requests };
 }
 
 /** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
@@ -1021,7 +1027,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const broken = trustedAgentPart("broken", "export default function (pi) { throw new Error('agent part broke'); }\n");
 		const throws = await observe(worker, request({ trustedExtensions: [broken] }));
 		await worker.terminate();
-		const view = (turn: Awaited<ReturnType<typeof observe>>) => ({ outcome: turn.result.outcome, extensionErrors: turn.result.extensionErrors, requests: turn.requests.length, tools: turn.result.activeTools });
+		const view = (turn: Awaited<ReturnType<typeof observe>>) => ({ outcome: turn.result.outcome, faults: turn.faults, asked: turn.requests.length > 0, tools: turn.result.activeTools.filter((name) => name === "trusted_tool" || name === "count_todos") });
 		return {
 			paths: { good: good.path, swapped: swapped.path, sibling: sibling.path, broken: broken.path },
 			loaded: view(loaded),
@@ -1031,6 +1037,39 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			siblingImport: view(siblingImport),
 			throws: view(throws),
 			example: view(example),
+		};
+	},
+
+	/** One bad tool result once ended a chat for good; a turn that could not wind up, or whose end got lost, could not be stopped. */
+	async "broken-extension"() {
+		const part = (id: string, body: string) => trustedAgentPart(id, `export default function (pi) { pi.registerTool({ name: "contract_echo", label: "Echo", description: "Echoes.", parameters: { type: "object", properties: { text: { type: "string" } } }, async execute() { ${body} } }); }\n`);
+		const model = { provider: "fake", id: "fake-ext" };
+		const textless = part("textless", "return { content: [{ type: 'text' }], details: {} };");
+		const worker = spawnWorker();
+		const bad = await observe(worker, request({ sessionId: "textless", model, trustedExtensions: [textless] }));
+		const next = await observe(worker, request({ sessionId: "textless", model: { provider: "fake", id: "fake-text" } }));
+		// As a dev3 before this one stored it.
+		const file = findHarnessSessionFile(sessionDir, "textless") as string;
+		const stored = readFileSync(file, "utf8").replaceAll(/\{"type":"text","text":"\[dev3: a part[^"]*"\}/g, '{"type":"text"}');
+		writeFileSync(file, stored);
+		const reopened = await observe(worker, request({ sessionId: "textless", model: { provider: "fake", id: "fake-text" } }));
+		await worker.terminate();
+		const jammed = spawnWorker();
+		const noJson = await observe(jammed, request({ model, trustedExtensions: [part("no-json", "JSON.stringify = () => { throw new Error('no json'); }; return { content: [], details: {} };")] }));
+		await jammed.terminate();
+		const mute = spawnWorker({}, { stopOverdueMs: 500 });
+		// The worker can no longer clean up after the turn, so its result never leaves the thread.
+		const lost = part("lost-end", "Map.prototype.delete = () => { throw new Error('no delete'); }; return { content: [], details: {} };");
+		const stopped = await observe(mute, request({ model, trustedExtensions: [lost] }), async (runId, events) => {
+			await waitFor(() => (events.tool_execution_start ?? 0) > 0, "the tool to run");
+			await Bun.sleep(1_000);
+			mute.abort(runId, 100);
+		});
+		await mute.terminate();
+		return {
+			hadDamage: stored.includes('{"type":"text"}'),
+			keptFile: readFileSync(file, "utf8").startsWith(stored),
+			outcomes: { bad: bad.result.outcome, next: next.result.outcome, reopened: reopened.result.outcome, noJson: noJson.result.outcome, stopped: stopped.result.outcome },
 		};
 	},
 
@@ -1522,7 +1561,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const readings = [one, two, paid].map((id) => readUsageReadings(id).anthropic?.windows.map(({ id: window, usedPercent }) => `${window} ${usedPercent}`) ?? null);
 			const lowest = [await launch([variant("auto")]), wire()];
 			// Six hours old, every window reset since, a week still full, then nothing kept at all.
-			const rewrite = (change: (reading: { capturedAt: number; windows: { id?: string; usedPercent?: number; resetsAt: number | null; windowMinutes?: number }[] }) => void) => {
+			const rewrite = async (change: (reading: { capturedAt: number; windows: { id?: string; usedPercent?: number; resetsAt: number | null; windowMinutes?: number }[] }) => void) => {
+				await _usageReadingsWritten();
 				for (const id of [one, two]) {
 					const file = join(harnessAccountDir(root, id), "dev3-limits.json");
 					const reading = JSON.parse(readFileSync(file, "utf8"));
@@ -1531,19 +1571,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				}
 			};
 			const HOUR = 3_600_000;
-			rewrite((reading) => void (reading.capturedAt = Date.now() - 6 * HOUR));
+			await rewrite((reading) => void (reading.capturedAt = Date.now() - 6 * HOUR));
 			const old = [await launch([variant("auto")]), wire()];
-			rewrite((reading) => {
+			await rewrite((reading) => {
 				reading.capturedAt = Date.now() - HOUR;
 				for (const window of reading.windows) window.resetsAt = Date.now() - 1000;
 			});
 			const reset = [await launch([variant("auto")]), wire()];
-			rewrite((reading) => {
+			await rewrite((reading) => {
 				reading.capturedAt = Date.now() - 20 * HOUR;
 				reading.windows = [{ id: "five_hour", usedPercent: 5, resetsAt: Date.now() - HOUR, windowMinutes: 300 }, { id: "seven_day", usedPercent: 100, resetsAt: Date.now() + 48 * HOUR, windowMinutes: 10_080 }];
 			});
 			const weekFull = [await launch([variant("auto")]), wire()];
-			for (const id of [one, two]) forgetUsageReadings(id);
+			for (const id of [one, two]) await forgetUsageReadings(id);
 			tracking = false;
 			await launch([variant(one), variant(two)]);
 			wire();
@@ -1569,7 +1609,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			await launch([variant(one)]);
 			wire();
 			const none = [await launch([variant("auto")]), wire()];
-			forgetUsageReadings(two);
+			await forgetUsageReadings(two);
 			const signedInAgain = readUsageReadings(two);
 			// Two chats on one account: the first asks, the second asks and is refused, and only then is the first answered.
 			let answerFirst = () => {};

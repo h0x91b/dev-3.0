@@ -1,3 +1,5 @@
+import { OWN_AGENT_FULL_NAME } from "./own-agent-name";
+
 export const CLI_EXIT_CODE_SUCCESS = 0;
 export const CLI_EXIT_CODE_COMMAND_FAILED = 1;
 export const CLI_EXIT_CODE_APP_NOT_RUNNING = 2;
@@ -64,6 +66,8 @@ export const CLI_EXIT_CODE_GLOBAL_SETTING_FORBIDDEN = 62;
 export const CLI_EXIT_CODE_COMPLETION_TOO_EARLY = 63;
 export const CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED = 64;
 export const CLI_EXIT_CODE_GITHUB_NO_ACCESS = 65;
+export const CLI_EXIT_CODE_MESH_USER_ONLY = 66;
+export const CLI_EXIT_CODE_MESH_UNAVAILABLE = 67;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -389,7 +393,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_HARNESS_TASK_HIDDEN",
 		code: CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
 		description:
-			"The command named a task run by dev3 Agent while Settings → Advanced Experience → dev3 Agent (beta) is off, so **nothing** was sent, queued or changed: `dev3 message` (now or `--in`/`--at`), `--start-after`, `pr watch` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.",
+			`The command named a task run by ${OWN_AGENT_FULL_NAME.en}, while its switch in Settings → Advanced Experience is off, so **nothing** was sent, queued or changed: \`dev3 message\` (now or \`--in\`/\`--at\`), \`--start-after\`, \`pr watch\` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.`,
 	},
 	{
 		constant: "CLI_EXIT_CODE_ARTIFACT_TOO_LARGE",
@@ -449,12 +453,24 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED",
 		code: CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED,
 		description:
-			"`dev3 subagent propose` was refused, so the user was shown **nothing**: the caller is not a dev3 Agent chat (a subagent, a terminal agent or a plain shell), the task runs someone else's code, a field is not valid, the name is taken, or too many proposals or subagents exist. The message says which. Distinct from exit 1 so an agent fixes the named field or stops, and never reads it as the user's refusal.",
+			`\`dev3 subagent propose\` was refused, so the user was shown **nothing**: the caller is not a chat with ${OWN_AGENT_FULL_NAME.en} (a subagent, a terminal agent or a plain shell), the task runs someone else's code, a field is not valid, the name is taken, or too many proposals or subagents exist. The message says which. Distinct from exit 1 so an agent fixes the named field or stops, and never reads it as the user's refusal.`,
 	},
 	{
 		constant: "CLI_EXIT_CODE_GITHUB_NO_ACCESS",
 		code: CLI_EXIT_CODE_GITHUB_NO_ACCESS,
 		description:
 			"A GitHub account lacks access to the repository. `dev3 pr watch`: no account the app may read with can see it, so NOTHING was subscribed. `dev3 pr create` and `dev3 pr auto-merge`: the account `gh` acts as cannot see the repository or may not write to it; for `create` the branch is already pushed, but no pull request was opened. The message names the account by login. dev3 tries the other signed-in accounts for reading only. Distinct from exit 38 (no such pull request) because retrying cannot help: sign in or choose another account.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_MESH_USER_ONLY",
+		code: CLI_EXIT_CODE_MESH_USER_ONLY,
+		description:
+			"A `dev3 mesh` command that changes the group, shows its secret or sends a text ran inside a task or without a terminal. Only the user may do that, so **nothing** changed. Ask them to run it in a terminal outside any task, or to use the window behind the QR icon. Distinct from exit 1 so an agent stops instead of retrying.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_MESH_UNAVAILABLE",
+		code: CLI_EXIT_CODE_MESH_UNAVAILABLE,
+		description:
+			"`dev3 mesh` cannot work in this dev3: the closed beta is not unlocked, or this build does not contain it. **Nothing** was started or changed. Distinct from exit 1 because retrying cannot help.",
 	},
 ] as const;

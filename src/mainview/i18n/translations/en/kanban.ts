@@ -1,3 +1,5 @@
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_LINE } from "../../../../shared/own-agent-name";
+
 const kanban = {
 	"autoHibernateSuggestion.inactive_one": "Inactive for {count} minute",
 	"autoHibernateSuggestion.inactive_other": "Inactive for {count} minutes",
@@ -210,7 +212,6 @@ const kanban = {
 	"task.preparingStage.resolvingConfig": "Resolving project config",
 	"task.preparingStage.fetchingOrigin": "Fetching origin",
 	"task.preparingStage.creatingWorktree": "Creating worktree",
-	"task.preparingStage.applyingSparseCheckout": "Applying sparse checkout",
 	"task.preparingStage.cloningSharedPaths": "Cloning shared paths",
 	"task.preparingStage.runningSetup": "Running the setup script",
 	"task.setupOutputLabel": "Setup script output",
@@ -477,7 +478,8 @@ const kanban = {
 	"launch.accountForLaunchTitle": "Account for this launch",
 	"launch.accountForLaunchSubtitle": "Applies to this launch only — your default account stays unchanged.",
 	"launch.accountForLaunchHint": "Usage figures come from each account's own limits, refreshed when the agent last reported.",
-	"launch.dev3NeedsAccount": "Sign in to use dev3 Agent, with a subscription or an API key.",
+	"launch.ownAgentLine": OWN_AGENT_LINE.en,
+	"launch.dev3NeedsAccount": `Sign in to use ${OWN_AGENT_FULL_NAME.en}. A subscription or an API key will do.`,
 	"launch.dev3SignIn": "Sign in",
 	"launch.dev3AccountForLaunchSubtitle": "This variant keeps the account for its whole life. Another account means another variant.",
 	"launch.dev3AccountDefaultSubtitle": "Preselected for new launches; each one can still use another account. Auto compares usage again at every launch.",
@@ -598,7 +600,7 @@ const kanban = {
 
 	// SpawnAgentModal
 	"spawnAgent.title": "Add agent to this task",
-	"spawnAgent.joinsDev3": "It opens in a terminal tab beside dev3 Agent, which stays primary. The tab closes once everything running in it has exited, including any shell left behind, and the task stays open.",
+	"spawnAgent.joinsDev3": `It opens in a terminal tab beside ${OWN_AGENT_FULL_NAME.en}, which stays primary. The tab closes once everything running in it has exited, including any shell left behind, and the task stays open.`,
 	"spawnAgent.spawn": "Add agent",
 	"spawnAgent.spawning": "Adding…",
 	"spawnAgent.failed": "Unable to add the agent. {error}",

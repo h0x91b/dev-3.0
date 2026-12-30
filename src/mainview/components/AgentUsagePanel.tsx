@@ -6,12 +6,14 @@ import { findAgySnapshotByEmail, findRateLimitSnapshot, hasReportedLimits, isUnl
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { useT, type TFunction } from "../i18n";
+import type { OpenTaskUsage } from "../hooks/useOpenTaskUsage";
 import { notifyAgentAccountsChanged } from "./AgentAccountIndicator";
 import { autoRowEarned } from "./auto-account-ui";
 import UsageSessionsStrip from "./UsageSessionsStrip";
 import {
 	ACCOUNT_CARD_CLASS,
 	AccountCardHeader,
+	AccountIdentityLine,
 	AccountQuotaLines,
 	CapturedAgeSuffix,
 	LimitsNotReported,
@@ -19,6 +21,7 @@ import {
 	type AccountLine,
 	hasQuotaLines,
 	resolveAccount,
+	useNoGaugeText,
 } from "./rate-limit-ui";
 
 /** Account kinds with limit windows shown per account; omp and pi report none. */
@@ -370,6 +373,35 @@ function UsageRowCard({
 	);
 }
 
+/** The open chat's sign-in, where no terminal login below is known to spend the same subscription: the pill's figures always stand in the menu too. */
+function ChatAccountCard({ chat, now }: { chat: OpenTaskUsage; now: number }) {
+	const t = useT();
+	const noGaugeText = useNoGaugeText();
+	const { snap, payPerUse } = chat;
+	const unlimited = !!snap && isUnlimitedRateLimitSnapshot(snap);
+	return (
+		<div className="space-y-1" role="group" aria-label={t("rateLimits.thisChat")} data-testid="usage-this-chat">
+			<div className="px-2 text-fg-muted text-micro font-semibold uppercase tracking-wider">{t("rateLimits.thisChat")}</div>
+			<div className={`${ACCOUNT_CARD_CLASS} w-full text-left`}>
+				<AccountIdentityLine
+					provider={chat.signIn ?? ""}
+					name={chat.name ? { text: chat.name, isPrivate: true } : null}
+					organization={chat.team ? { text: chat.team, isPrivate: true } : null}
+					trailing={unlimited && <span className="ml-auto text-success-strong text-micro px-1 py-px bg-success/10 rounded shrink-0 font-medium">{t("rateLimits.unlimited")}</span>}
+				/>
+				{snap && hasQuotaLines(snap) ? (
+					<AccountQuotaLines snap={snap} now={now} />
+				) : unlimited ? null : snap && !payPerUse ? (
+					<LimitsNotReported capturedAt={snap.capturedAt} now={now} className="text-fg-3 tabular-nums" hint={t("launch.dev3LimitsNotReportedHint")} />
+				) : (
+					<span className="text-fg-3">{noGaugeText(snap, payPerUse)}</span>
+				)}
+				{snap?.assumed && <span className="text-fg-3">{t("rateLimits.fromCodex")}</span>}
+			</div>
+		</div>
+	);
+}
+
 /**
  * Usage details for every agent account: the quota cards the header pill has
  * always shown, plus the settings screen's radio semantics — picking a card
@@ -401,6 +433,7 @@ export default function AgentUsagePanel({
 	pinnedLogins = [],
 	projectPinned = false,
 	projectId = null,
+	chat = null,
 	interactive,
 	onOpenSettings,
 	onOpenSessions,
@@ -413,6 +446,8 @@ export default function AgentUsagePanel({
 	projectPinned?: boolean;
 	/** The screen's project; only its tasks' sessions count. Null counts all. */
 	projectId?: string | null;
+	/** The open dev3 Agent chat's account, when no row here is its subscription. */
+	chat?: OpenTaskUsage | null;
 	interactive: boolean;
 	onOpenSettings: () => void;
 	/** Opens the full Sessions screen. A navigation, so the dwell gate does not apply. */
@@ -525,6 +560,7 @@ export default function AgentUsagePanel({
 					{t("rateLimits.manageAccounts")}
 				</button>
 			</div>
+			{chat && <ChatAccountCard chat={chat} now={now} />}
 			{blocks.map((block) => {
 				// One tab stop per group: the current default, or the first row.
 				const stop = block.rows.find((row) => row.isDefault) ?? block.rows[0];

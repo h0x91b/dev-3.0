@@ -4,8 +4,9 @@ import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
 import type { TaskApproval } from "../../shared/task-approvals";
 import type { TaskPriority } from "../../shared/types";
+import Tooltip from "../components/Tooltip";
 import PriorityBadge from "../components/PriorityBadge";
-import { TOUCH_TARGET } from "./touch-target";
+import { FOLDED, FOLDS_ATTR, TAB_TEXT_ATTR, useNamesFit } from "./names-fit";
 import { useSteadyOrder } from "./useSteadyOrder";
 
 /** One decision the agent waits on: a parked batch (`approval`), who does its subagents' work (`subagents`), who pays (`payment`) or a question (`question:<id>`). */
@@ -28,10 +29,18 @@ export interface DockedAway {
 	line: ReactNode;
 }
 
-/** What does not wait for the user: always last, a closed chip when nothing else is there, opened only by their press. */
+/** What does not wait for the user: a button at the row's end, opened only by their press. */
 export interface DockedAside {
-	key: typeof DECIDED_TAB | typeof HELD_TAB;
+	key: typeof AWAY_TAB | typeof DECIDED_TAB | typeof HELD_TAB;
 	label: string;
+	/** What it holds that the user has not seen: at 0 it is pale. Absent where nothing is counted. */
+	count?: number;
+	/** Something bad is among it. */
+	alarm?: boolean;
+	/** Beside the closed buttons, when no decision is there. */
+	beside?: string;
+	/** The user's press brought its card forward, or put it away. */
+	onOpen?: (open: boolean) => void;
 	card: ReactNode;
 	/** Decisions its card shows: asked for by one of these keys, it opens. */
 	holds?: readonly string[];
@@ -45,7 +54,9 @@ export const SUBAGENT_SETUP_DECISION = "subagents";
 /** Before the id of an own subagent the agent proposed. */
 export const KIND_PROPOSAL_DECISION = "subagent-kind:";
 export const PAYMENT_DECISION = "payment";
-/** What the coordinator settled itself: news, never a decision that waits. */
+/** "While you were away": news, never a decision that waits. */
+export const AWAY_TAB = "away";
+/** "Decided for you": what the coordinator settled itself. */
 export const DECIDED_TAB = "decided";
 /** Questions the task's coordinator answers first: the user may, and need not. */
 export const HELD_TAB = "held";
@@ -65,7 +76,7 @@ export const DOCKED_ACTIONS =
 export const DOCKED_EYEBROW = "text-micro font-semibold uppercase tracking-[0.07em] text-warning-strong";
 
 export function DecisionIcon({ decisionKey, className = "size-3.5" }: { decisionKey: string; className?: string }) {
-	return <HarnessIcon name={decisionKey === DECIDED_TAB ? "check-check" : decisionKey === APPROVAL_DECISION || decisionKey.startsWith(TASK_APPROVAL_DECISION) ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION || decisionKey.startsWith(KIND_PROPOSAL_DECISION) ? "bot" : decisionKey === PAYMENT_DECISION ? "key" : "askBubble"} className={className} />;
+	return <HarnessIcon name={decisionKey === AWAY_TAB ? "history" : decisionKey === DECIDED_TAB ? "check-check" : decisionKey === APPROVAL_DECISION || decisionKey.startsWith(TASK_APPROVAL_DECISION) ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION || decisionKey.startsWith(KIND_PROPOSAL_DECISION) ? "bot" : decisionKey === PAYMENT_DECISION ? "key" : "askBubble"} className={className} />;
 }
 
 const shows = new Map<string, (key: string | null) => boolean>();
@@ -125,13 +136,15 @@ export function DecisionMarker({ taskId, count, onInView }: { taskId: string; co
 	);
 }
 
+const NO_ASIDES: readonly DockedAside[] = [];
+
 /**
  * The decisions a dev3 conversation waits on, above its composer so none scrolls away: one at a time, a tab
  * each when several wait. Cards that wait out of sight in the chat share it, on one line. Never dismissed and never focused on its own; answering one moves focus to the next,
- * or to the composer when none is left. `aside`, what a coordinator settled or still has, is always last and opens only
- * by the user's press; with no decision left it is one small closed chip.
+ * or to the composer when none is left. `asides`, what a coordinator tells, settled or still has, are buttons at
+ * the row's end that open only by the user's press; their names fold to icons while the row has no room for them. `lead` says what waits in another tab.
  */
-export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; away?: DockedAway | null; aside?: DockedAside | null; onEmpty: () => void }) {
+export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASIDES, lead, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; away?: DockedAway | null; asides?: readonly DockedAside[]; lead?: ReactNode; onEmpty: () => void }) {
 	const t = useT();
 	const id = useId();
 	const { shown: decisions, hold } = useSteadyOrder(ordered, (decision) => decision.key);
@@ -147,10 +160,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty 
 	const focusInside = useRef(false);
 	const root = useRef<HTMLElement>(null);
 	const keys = decisions.map((decision) => decision.key);
-	if (aside) keys.push(aside.key);
-	const asideKey = aside?.key;
-	const held = useRef(aside?.holds);
-	held.current = aside?.holds;
+	keys.push(...asides.map((aside) => aside.key));
 	const active = picked !== null && keys.includes(picked) ? picked : (decisions[0]?.key ?? null);
 	const keyList = keys.join("\n");
 	useEffect(() => {
@@ -164,8 +174,11 @@ export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty 
 	const previous = useRef<{ keys: string[]; active: string | null }>({ keys, active });
 	const docked = useRef(keys);
 	docked.current = keys;
-	const asideNow = useRef(asideKey);
-	asideNow.current = asideKey;
+	const asidesNow = useRef(asides);
+	asidesNow.current = asides;
+	// Where the user was before they opened an aside: closing it goes back there.
+	const resting = useRef<string | null>(null);
+	if (decisions.some((decision) => decision.key === active)) resting.current = active;
 	const front = useRef(active);
 	front.current = active;
 
@@ -179,8 +192,8 @@ export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty 
 		const back = () => {
 			const box = root.current;
 			if (document.visibilityState === "hidden" || !box || box.matches(":hover") || box.contains(document.activeElement)) return;
-			// With nothing waiting, an opened aside stays as the user left it.
-			setPicked((before) => (docked.current.some((key) => key !== asideNow.current) ? null : before));
+			// An opened aside stays: closing what they were reading would lose it.
+			setPicked((before) => (asidesNow.current.some((aside) => aside.key === before) ? before : null));
 		};
 		window.addEventListener("focus", back);
 		return () => window.removeEventListener("focus", back);
@@ -189,7 +202,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty 
 	useEffect(() => {
 		shows.set(taskId, (asked) => {
 			const wanted = asked ?? front.current;
-			const key = wanted !== null && asideNow.current && held.current?.includes(wanted) ? asideNow.current : wanted;
+			const key = asidesNow.current.find((aside) => wanted !== null && aside.holds?.includes(wanted))?.key ?? wanted;
 			if (key === null || !docked.current.includes(key)) return false;
 			setPicked(key);
 			setFocusKey({ key });
@@ -216,7 +229,8 @@ export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty 
 	useLayoutEffect(() => {
 		const before = previous.current;
 		previous.current = { keys, active };
-		if (!focusInside.current || !before.active || keys.includes(before.active)) return;
+		// With no decision left, closing the aside can take its chip away: that is the last thing here.
+		if (!focusInside.current || !(before.active ? !keys.includes(before.active) : before.keys.some((key) => !keys.includes(key)))) return;
 		const lost = !document.activeElement || document.activeElement === document.body || !root.current?.contains(document.activeElement);
 		if (!lost) return;
 		focusInside.current = false;
@@ -224,20 +238,33 @@ export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty 
 		else onEmpty();
 	});
 
-	if (decisions.length === 0 && !away && !aside) return null;
-	const tabs = [...decisions, ...(aside ? [{ ...aside, priority: undefined, task: undefined }] : [])];
+	const openAside = asides.find((aside) => aside.key === active)?.key;
+	const heard = useRef(new Map<string, DockedAside["onOpen"]>());
+	for (const aside of asides) heard.current.set(aside.key, aside.onOpen);
+	useEffect(() => {
+		if (!openAside) return;
+		const all = heard.current;
+		all.get(openAside)?.(true);
+		return () => all.get(openAside)?.(false);
+	}, [openAside]);
+
+	const row = useRef<HTMLDivElement>(null);
+	const waiting = decisions.length + (away?.count ?? 0);
+	const tabbed = decisions.length > 1;
+	const named = useNamesFit(row, JSON.stringify([waiting, !!lead, decisions.map(({ key, label, task, priority }) => [key, label, task, priority]), asides.map(({ key, label, count }) => [key, label, count])]));
+
+	if (decisions.length === 0 && !away && !asides.length && !lead) return null;
 	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-		const last = tabs.length - 1;
-		const to = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + last) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
+		const last = decisions.length - 1;
+		const to = event.key === "ArrowRight" ? (index + 1) % decisions.length : event.key === "ArrowLeft" ? (index + last) % decisions.length : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
 		if (to < 0) return;
 		event.preventDefault();
-		const next = tabs[to];
+		const next = decisions[to];
 		setPicked(next.key);
 		root.current?.querySelector<HTMLElement>(`[data-decision-tab="${CSS.escape(next.key)}"]`)?.focus();
 	};
-	const tabbed = decisions.length > 0 && tabs.length > 1;
 	const tab = (index: number) => {
-		const decision = tabs[index];
+		const decision = decisions[index];
 		const selected = decision.key === active;
 		return (
 			<button
@@ -247,20 +274,43 @@ export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty 
 				id={`${id}-tab-${index}`}
 				aria-selected={selected}
 				aria-controls={`${id}-panel-${index}`}
-				tabIndex={selected ? 0 : -1}
+				tabIndex={selected || (openAside && index === 0) ? 0 : -1}
 				data-decision-tab={decision.key}
-				className={`${FOCUS_RING} ${decision.key === asideKey || decision.key === APPROVAL_DECISION ? "shrink-0" : `${aside ? "min-w-20" : "min-w-28"} max-w-72`} flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${decision.key === asideKey ? `bg-raised ${selected ? "border-edge-active font-medium text-fg" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}` : selected ? "border-warning/60 bg-warning/10 font-medium text-warning-strong" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}`}
+				className={`${FOCUS_RING} ${decision.key === APPROVAL_DECISION ? "shrink-0" : `${asides.length ? "min-w-20" : "min-w-28"} max-w-72`} flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${selected ? "border-warning/60 bg-warning/10 font-medium text-warning-strong" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}`}
 				onClick={() => setPicked(decision.key)}
 				onKeyDown={(event) => onTabKey(event, index)}
 			>
 				{decision.priority ? <PriorityBadge priority={decision.priority} /> : <DecisionIcon decisionKey={decision.key} className="size-3.5 shrink-0" />}
 				{decision.task !== undefined && <span className="shrink-0">#{decision.task}</span>}
-				<span className="min-w-0 truncate">{decision.label}</span>
+				<span className="min-w-0 truncate" {...{ [TAB_TEXT_ATTR]: "" }}>{decision.label}</span>
 			</button>
 		);
 	};
-	const waiting = decisions.length + (away?.count ?? 0);
-	const height = (active !== null && active === asideKey) || decisions.find((decision) => decision.key === active)?.tall ? "max-h-[65%]" : away ? "max-h-[calc(33%+3.5rem)]" : "max-h-[33%]";
+	const asideButton = (aside: DockedAside) => {
+		const open = aside.key === active;
+		const pale = aside.count === 0 && !open;
+		// Its size stays the same, pale or not, so its neighbours never move when it is read.
+		const button = (
+			<button
+				key={aside.key}
+				type="button"
+				aria-expanded={open}
+				aria-controls={`${id}-${aside.key}`}
+				aria-label={aside.count ? t("away.unread", { name: aside.label, count: String(aside.count) }) : aside.label}
+				className={`${FOCUS_RING} relative flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs transition-colors max-sm:h-[28px] [@media(pointer:coarse)]:h-[28px] after:absolute after:-inset-y-[9px] after:inset-x-0 after:content-[''] ${pale ? "border-edge/60 text-fg-3 hover:border-edge-active hover:text-fg" : `border-edge-active bg-raised text-fg ${aside.count ? "font-medium" : ""}`}`}
+				onClick={() => setPicked(open ? resting.current : aside.key)}
+				data-testid={`${aside.key}-chip`}
+			>
+				<DecisionIcon decisionKey={aside.key} className={`size-3.5 shrink-0 ${aside.alarm && aside.count ? "text-danger" : ""}`} />
+				<span className={named ? "" : FOLDED} {...{ [FOLDS_ATTR]: named ? "" : "folded" }}>{aside.label}</span>
+				{!!aside.count && <span className="tabular-nums">{aside.count}</span>}
+				<span className={named ? "" : FOLDED} {...{ [FOLDS_ATTR]: named ? "" : "folded" }}><HarnessIcon name="chevron-right" className={`size-3 transition-transform duration-150 ${open ? "rotate-90" : ""}`} /></span>
+			</button>
+		);
+		return <Tooltip key={aside.key} content={aside.label} disabled={named} placement="top">{button}</Tooltip>;
+	};
+	const beside = !decisions.length && !openAside ? asides.find((aside) => aside.beside) : undefined;
+	const height = openAside || decisions.find((decision) => decision.key === active)?.tall ? "max-h-[65%]" : away ? "max-h-[calc(33%+3.5rem)]" : "max-h-[33%]";
 	return (
 		<section
 			ref={root}
@@ -286,33 +336,28 @@ export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty 
 			}}
 		>
 			{away?.urgent && away.line}
-			{tabs.length > 0 && <>
-			{aside && decisions.length === 0 ? (
-				<button type="button" aria-expanded={active === aside.key} className={`${FOCUS_RING} ${TOUCH_TARGET} flex w-fit shrink-0 items-center gap-1.5 rounded-full border border-edge px-2.5 py-0.5 text-xs text-fg-2 transition-colors hover:border-edge-active hover:text-fg`} onClick={() => setPicked(active === aside.key ? null : aside.key)} data-testid={`${aside.key}-chip`}>
-					<DecisionIcon decisionKey={aside.key} className="size-3.5 shrink-0" />
-					{aside.label}
-					<HarnessIcon name="chevron-right" className={`size-3 transition-transform duration-150 ${active === aside.key ? "rotate-90" : ""}`} />
-				</button>
-			) : (
-			<div className="flex min-w-0 shrink-0 items-center gap-3 [container-type:inline-size]">
-				<h3 className="flex shrink-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.07em] text-warning-strong">
-					<HarnessIcon name="list-checks" className="size-3.5 shrink-0" />
-					{waiting > 1 ? t("harness.dockTitleCount", { count: String(waiting) }) : t("harness.dockTitle")}
-				</h3>
-				{tabbed && (
-					<div role="tablist" aria-label={t("harness.dockTitle")} className="-m-0.5 flex min-w-0 gap-1.5 p-0.5">
-						<div role="presentation" className="-m-0.5 flex min-w-0 gap-1.5 overflow-x-auto p-0.5 [scrollbar-width:none]">{decisions.map((_, index) => tab(index))}</div>
-						{/* Outside what scrolls: always in sight, and never over a question. */}
-						{aside && tab(tabs.length - 1)}
-					</div>
+			{(keys.length > 0 || lead) && <>
+			<div ref={row} className={`flex min-w-0 shrink-0 items-center gap-x-3 gap-y-1.5 [container-type:inline-size] ${decisions.length ? "" : "max-sm:flex-wrap"}`} data-testid="harness-dock-row">
+				{decisions.length > 0 && (
+					<h3 data-row-part="fixed" className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold uppercase tracking-[0.07em] text-warning-strong">
+						<HarnessIcon name="list-checks" className="size-3.5 shrink-0" />
+						{waiting > 1 ? t("harness.dockTitleCount", { count: String(waiting) }) : t("harness.dockTitle")}
+					</h3>
 				)}
-				<span className="hidden min-w-0 shrink text-xs text-fg-2 [@container(min-width:38rem)]:inline" data-testid="harness-dock-hint">
-					{t("harness.dockHint")}
-				</span>
+				{tabbed && (
+					<div role="tablist" aria-label={t("harness.dockTitle")} data-row-part="tabs" className="-m-0.5 flex min-w-0 gap-1.5 overflow-x-auto p-0.5 [scrollbar-width:none]">{decisions.map((_, index) => tab(index))}</div>
+				)}
+				{lead && <div data-row-part="fixed" className="shrink-0">{lead}</div>}
+				{decisions.length > 0 && (
+					<span data-row-part="rest" className={`hidden min-w-0 shrink-[999] truncate text-xs text-fg-2 ${asides.length ? "[@container(min-width:60rem)]:inline" : "[@container(min-width:38rem)]:inline"}`} data-testid="harness-dock-hint">
+						{t("harness.dockHint")}
+					</span>
+				)}
+				{beside && <span className="min-w-0 flex-1 truncate text-end text-sm text-fg-2 max-sm:order-last max-sm:line-clamp-2 max-sm:basis-full max-sm:whitespace-normal max-sm:text-start" data-testid={`${beside.key}-newest`}>{beside.beside}</span>}
+				{asides.length > 0 && <div data-row-part="names" className="ms-auto flex shrink-0 items-center gap-1.5">{asides.map(asideButton)}</div>}
 			</div>
-			)}
-			<div ref={scroller} onScroll={measure} data-covered={covered || undefined} className="group/dock min-h-0 scroll-pb-[4.5rem] overflow-y-auto rounded-[16px]" data-testid="harness-dock-scroll">
-			{tabs.map((decision, index) => (
+			<div ref={scroller} onScroll={measure} data-covered={covered || undefined} className={`group/dock min-h-0 scroll-pb-[4.5rem] overflow-y-auto rounded-[16px] ${openAside && covered ? "[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]" : ""}`} data-testid="harness-dock-scroll">
+			{decisions.map((decision, index) => (
 				<div
 					key={decision.key}
 					data-decision-panel={decision.key}
@@ -322,6 +367,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, aside, onEmpty 
 					{decision.card}
 				</div>
 			))}
+			{asides.map((aside) => <div key={aside.key} id={`${id}-${aside.key}`} data-decision-panel={aside.key} hidden={aside.key !== active}>{aside.card}</div>)}
 			</div>
 			</>}
 			{away && !away.urgent && away.line}

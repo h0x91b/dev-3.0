@@ -14,6 +14,9 @@ A dev3 Agent chat asked which Claude account should run its subagents, though it
 
 - **Auto is the default.** `SubagentRouting` calls the launch's own Auto (`auto-account.ts`): same readings, reservations and ties. It takes subscriptions only.
 - **A question is left for what costs money or cannot work:** only an API key could pay, no subscription has room, or the account the user keeps to cannot do it. While every subscription is at its limit the subagent waits, the card names the nearest reset, and it starts by itself. An API key is offered only when no subscription is left to offer, never as the main button.
+- **A model the user picks to replace a failed subagent may ask for a key too** (2026-12-27). Without that pick, a replacement never trades its subscription for a key. The old rule also applied after the pick, so a Bedrock model ended with "no account is signed in" though one was.
+- **"Pay this time" covers one start** (2026-12-27): a Restart of that subagent asks again. It used to reuse the paid account silently. Only an account the user keeps to is not asked about.
+- **A provider's only account is listed in Settings when it is paid** (2026-12-27): Auto never takes it, so keeping to it is a real choice, and one made on the card can be taken back.
 - **An account that refuses the very first request** hands over to the next subscription. Any tool call, or part of a reply, keeps the subagent where it is.
 - **A kept account** is an entry with `pinned: true` in `harness-subagent-accounts.json`. Auto chosen by hand is `accountId: "auto"`.
 - **Old choices:** a subscription saved without `pinned` reads as Auto, because neither the card nor the settings offered Auto then, so a real pin cannot be told from a forced answer. Settings names that account beside Auto. An API key the user agreed to stays. Files are read as they are, never renamed or deleted.

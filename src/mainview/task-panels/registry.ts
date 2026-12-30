@@ -48,6 +48,8 @@ export interface TaskPanelBadge {
 	subscribe: (onChange: () => void) => () => void;
 	/** What the count means, for screen readers: "2 waiting on you". */
 	label: (t: TFunction, count: number) => string;
+	/** News that asks for nothing: a dot with no number, beside the count. It changes with `subscribe` too. */
+	dot?: Pick<TaskPanelBadge, "count" | "label">;
 }
 
 /** What the panel's subject is doing (Output: a dev server runs, or failed); null shows nothing. */
@@ -104,11 +106,11 @@ export function panelClosable(def: TaskPanelDef, taskId: string): boolean {
 	return typeof def.closable === "function" ? def.closable(taskId) : def.closable !== false;
 }
 
-/** A panel's badge count for a task; a throwing `count` counts as none. */
-export function panelBadgeCount(def: TaskPanelDef, taskId: string): number {
-	if (!def.badge) return 0;
+/** The task's count from `source`, the panel's badge or its dot; no source or a throwing `count` is none. */
+export function panelBadgeCount(def: TaskPanelDef, taskId: string, source: Pick<TaskPanelBadge, "count"> | undefined): number {
+	if (!source) return 0;
 	try {
-		const count = def.badge.count(taskId);
+		const count = source.count(taskId);
 		return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
 	} catch (err) {
 		reportSlotItemFailure("taskPanels", def.id, "callback", "badge.count() threw", err);

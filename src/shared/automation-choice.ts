@@ -1,6 +1,7 @@
 import type { AutomationAgentChoice, AutomationBlock } from "./types/automations";
 import type { LaunchVariant } from "./types";
 import { type LaunchDefaultSettings, launchDefault } from "./dev3-agent";
+import { OWN_AGENT_OFF } from "./own-agent-name";
 
 /** `terminal-default`: saved before dev3 Agent could run an automation, and kept on the agent it always had. */
 export type AutomationAgentMode = "pick" | "default" | "terminal-default";
@@ -20,7 +21,7 @@ export function automationVariant(choice: AutomationAgentChoice, settings: Launc
 /** In English, for the CLI, the log and a toast's fallback; the app says it in the user's language. */
 export function automationBlockText(block: AutomationBlock): string {
 	switch (block.reason) {
-		case "dev3-off": return "dev3 Agent is off. Turn it on in Settings or pick another agent for this automation.";
+		case "dev3-off": return `${OWN_AGENT_OFF}. Turn it on in Settings or pick another agent for this automation.`;
 		case "no-account": return "No dev3 account is signed in.";
 		case "account-removed": return "The dev3 account this automation ran on was removed. Edit the automation to choose another one.";
 		case "signed-out": return "Its dev3 account is signed out.";

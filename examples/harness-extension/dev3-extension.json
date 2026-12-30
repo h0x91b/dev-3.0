@@ -3,6 +3,7 @@
   "name": "Conversation extras",
   "version": "1.0.0",
   "publisher": "dev3 examples",
+  "description": "Draws CSV tables and a test summary in chats, and a panel that counts tool calls.",
   "engines": { "dev3": "^1.3.0" },
   "contributes": {
     "harnessMarkdownBlocks": [{ "id": "csv-table" }],

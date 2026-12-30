@@ -47,7 +47,7 @@ export function longRetryPlan(records: readonly LedgerRecord[], messages: readon
 	const run = latestRun(records);
 	if (!run || run.planned) return null;
 	const { start, end } = run;
-	if (end?.stoppedBy || run.marked("cancelled") || end?.outcome === "refused" || end?.extension || pendingApproval(records)) return null;
+	if (end?.stoppedBy || run.marked("cancelled") || end?.outcome === "refused" || pendingApproval(records)) return null;
 	const { longRetry } = start;
 	const origin = longRetry?.origin ?? start.checkpoint?.origin ?? start.at;
 	const since = (at: string) => messages.filter((message) => (message.role === "user" || message.role === "assistant") && Date.parse(message.at) >= Date.parse(at));

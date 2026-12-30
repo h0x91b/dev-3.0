@@ -134,7 +134,7 @@ export function recoveryFor(dir: string, records: readonly LedgerRecord[], messa
 	const run = latestRun(records);
 	if (!run || run.planned) return null;
 	const { start, end, marked, last, retries, steers } = run;
-	if (end?.stoppedBy || marked("cancelled") || run.completed || end?.outcome === "refused" || end?.extension || end?.parked || end?.question) return null;
+	if (end?.stoppedBy || marked("cancelled") || run.completed || end?.outcome === "refused" || end?.parked || end?.question) return null;
 	if (end && end.outcome !== "interrupted" && end.outcome !== "error" && !end.stopCause) return null;
 
 	const { checkpoint, runId } = start;

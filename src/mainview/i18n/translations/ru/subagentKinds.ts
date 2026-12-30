@@ -1,7 +1,9 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const subagentKinds = {
 	"contextPanel.part.subagentKinds": "Ваши сабагенты",
 	"subagentKinds.title": "Ваши сабагенты",
-	"subagentKinds.desc": "dev3 Agent выбирает подходящего по описанию или когда вы называете его по имени.",
+	"subagentKinds.desc": `${OWN_AGENT_NAME} выбирает подходящего по описанию или когда вы называете его по имени.`,
 	"subagentKinds.new": "Новый сабагент",
 	"subagentKinds.emptyTitle": "Своих пока нет",
 	"subagentKinds.emptyDesc": "Добавьте сабагента для работы, которую часто поручаете: проверить изменения или написать тесты. Он каждый раз получает ваши инструкции.",
@@ -13,7 +15,7 @@ const subagentKinds = {
 	"subagentKinds.namePlaceholder": "Ревьюер",
 	"subagentKinds.when": "Когда использовать",
 	"subagentKinds.whenPlaceholder": "Ищет ошибки в готовом изменении. Передайте ему diff.",
-	"subagentKinds.whenHint": "Одно предложение. По нему dev3 Agent делает выбор.",
+	"subagentKinds.whenHint": `Одно предложение. По нему ${OWN_AGENT_NAME} делает выбор.`,
 	"subagentKinds.used": "{used} / {max}",
 	"subagentKinds.access": "Что ему можно",
 	"subagentKinds.accessHint": "Никогда не больше, чем чату, который его запускает.",
@@ -29,7 +31,7 @@ const subagentKinds = {
 	"subagentKinds.instructions": "Инструкции",
 	"subagentKinds.optional": "(необязательно)",
 	"subagentKinds.instructionsPlaceholder": "Что проверять, как работать, что сообщить в ответ",
-	"subagentKinds.instructionsHint": "Он получает их перед каждым заданием. dev3 Agent их не читает.",
+	"subagentKinds.instructionsHint": `Он получает их перед каждым заданием. ${OWN_AGENT_NAME} их не читает.`,
 	"subagentKinds.more": "Другие настройки",
 	"subagentKinds.availableIn": "Где доступен",
 	"subagentKinds.everyProject": "Во всех проектах",
@@ -63,7 +65,7 @@ const subagentKinds = {
 	"subagentKinds.discardConfirm": "Отбросить изменения",
 	"subagentKinds.newer": "Создан в более новой версии dev3. Обновите dev3, чтобы использовать или изменить его.",
 	"subagentKinds.proposalTitle": "Добавить «{name}» к вашим сабагентам?",
-	"subagentKinds.proposalNote": "Его составил dev3 Agent. Пока вы не добавите его, ничего не сохранится.",
+	"subagentKinds.proposalNote": `Его составил ${OWN_AGENT_NAME}. Пока вы не добавите его, ничего не сохранится.`,
 	"subagentKinds.editFirst": "Сначала изменить",
 	"subagentKinds.drop": "Не добавлять",
 	"subagentKinds.noInstructions": "Нет",

@@ -13,6 +13,8 @@ export interface TrustedExtensionRef {
 	name: string;
 	path: string;
 	sha256: string;
+	/** Faults of this very code in this chat so far (`extension-guard.ts`). */
+	faults?: number;
 }
 
 /** The packages pi's loader serves an extension from its bundle (its `VIRTUAL_MODULES`); nothing else resolves. */
@@ -88,35 +90,34 @@ export function agentImportRefusal(code: string, scan: ScanImports = bunScan): s
 
 /**
  * The agent parts a turn loads, each read and hashed again here; what pi then runs is these bytes, not the file.
- * A foreign-code turn loads none whatever the host sent: the last hop before pi. Errors read as pi's load errors.
+ * A foreign-code turn loads none whatever the host sent: the last hop before pi. A refused part is left out by its id.
  */
 export function verifyTrustedExtensions(
 	refs: readonly TrustedExtensionRef[],
 	foreignCode: boolean,
 	scan?: ScanImports,
-): { parts: VerifiedAgentPart[]; errors: string[] } {
-	if (foreignCode) return { parts: [], errors: [] };
+): { parts: VerifiedAgentPart[]; refused: { id: string; why: string }[] } {
+	if (foreignCode) return { parts: [], refused: [] };
 	const parts: VerifiedAgentPart[] = [];
-	const errors: string[] = [];
+	const refused: { id: string; why: string }[] = [];
 	for (const ref of refs) {
-		const label = trustedExtensionLabel(ref.id);
 		let bytes: Buffer;
 		try {
 			bytes = readFileSync(ref.path);
 		} catch {
-			errors.push(`${label}: cannot be read`);
+			refused.push({ id: ref.id, why: "cannot be read" });
 			continue;
 		}
 		if (createHash("sha256").update(bytes).digest("hex") !== ref.sha256) {
-			errors.push(`${label}: is not the code that was consented to`);
+			refused.push({ id: ref.id, why: "is not the code that was consented to" });
 			continue;
 		}
 		const source = bytes.toString("utf8");
 		const refusal = agentImportRefusal(source, scan);
-		if (refusal) errors.push(`${label}: ${refusal}`);
+		if (refusal) refused.push({ id: ref.id, why: refusal });
 		else parts.push({ id: ref.id, path: ref.path, source });
 	}
-	return { parts, errors };
+	return { parts, refused };
 }
 
 interface PartJiti {

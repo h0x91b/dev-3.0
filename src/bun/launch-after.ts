@@ -175,8 +175,10 @@ export async function clearLaunchAfter(project: Project, task: Task): Promise<Ta
 export async function startLaunchAfterNow(project: Project, task: Task): Promise<void> {
 	const cond = task.launchAfter;
 	if (!cond) throw new Error("This task has no start condition.");
+	// Settled before the claim: a refusal leaves the condition in place.
+	const variant = await launchVariantFor(project, task, cond, true);
 	if (!await claim(project, task, cond)) throw new Error("This task is no longer waiting to start.");
-	await launchDirectly(project, task, await launchVariantFor(project, task, cond, true));
+	await launchDirectly(project, task, variant);
 }
 
 /** Set or clear "Start without asking" on an agent-armed condition. Board only: an agent never pre-approves its own start. */
@@ -209,15 +211,18 @@ async function launchDirectly(project: Project, task: Task, variant: LaunchVaria
 
 /**
  * What a firing condition launches: the agent chosen at arm time, else what the prerequisite
- * ran on, checked now. The login (account, AWS profile) only when `withLogin`: an agent never picks one.
+ * ran on, checked now. dev3 Agent that cannot run now throws its reason. The login (account, AWS profile) only when `withLogin`: an agent never picks one.
  */
 export async function launchVariantFor(project: Project, task: Task, cond: LaunchAfter, withLogin: boolean, satisfiedById?: string): Promise<LaunchVariant | null> {
 	if (cond.variant) return pickedEarlier(cond.variant);
 	// The waiting task's own stored agent (a reset task) and a coordinator's preset outrank the prerequisite's.
 	if (task.agentId != null || isCoordinatorTask(task)) return null;
-	const prereq = satisfyingMember(cond, prerequisiteMembers(cond, await data.loadTasks(project)), satisfiedById);
+	// A dev3 prerequisite is hidden while dev3 is off, and must still say so instead of reading as gone.
+	const tasks = [...await data.loadTasks(project), ...await data.loadHiddenHarnessTasks(project)];
+	const prereq = satisfyingMember(cond, prerequisiteMembers(cond, tasks), satisfiedById);
 	const inherited = prereq ? prerequisiteVariant(prereq, withLogin) : null;
 	if (!inherited) return null;
+	if (isDev3Variant(inherited)) return (await loadDev3Suggestion()).dev3FollowUp(prereq!, inherited, task);
 	const { validateLaunchVariant } = await loadAgentSpawn();
 	const ids = { taskId: task.id.slice(0, 8), prerequisite: prereq!.id.slice(0, 8) };
 	try {
@@ -266,6 +271,7 @@ const loadApprovals = lazy(() => import("./cli-socket/approvals"));
 const loadTaskResolution = lazy(() => import("./cli-socket/task-resolution"));
 const loadPrStatus = lazy(() => import("./github-pr-status"));
 const loadAgentSpawn = lazy(() => import("./cli-agent-spawn"));
+const loadDev3Suggestion = lazy(() => import("./dev3-launch-suggestion"));
 
 async function lightAttention(taskId: string, projectId: string, reason: string): Promise<void> {
 	const { pushCliAttention } = await loadShared();
@@ -380,7 +386,7 @@ async function probe(project: Project, task: Task, cond: LaunchAfter, prNumbers:
 	const merged = prNumbers[states.indexOf("MERGED")];
 	if (merged !== undefined) {
 		// The probe writes nothing back, so name the variant whose PR merged for the inheritance.
-		const members = prerequisiteMembers(cond, await data.loadTasks(project));
+		const members = prerequisiteMembers(cond, [...await data.loadTasks(project), ...await data.loadHiddenHarnessTasks(project)]);
 		await fire(project, task, cond, members.find((t) => t.status === "completed" && prNumberOf(t) === merged)?.id);
 	}
 	else if (states.every((s) => s === "CLOSED")) await abandon(project, task, cond, "pr-closed");

@@ -1,5 +1,6 @@
 import type { TranslationKey } from "./i18n";
-import { DEV3_AGENT_ID } from "../shared/dev3-agent";
+import { DEV3_AGENT, DEV3_AGENT_ID } from "../shared/dev3-agent";
+import { withFormerAgentNames } from "../shared/own-agent-name";
 import { ownHarnessOn } from "../shared/own-harness";
 import type { GlobalSettings } from "../shared/types";
 
@@ -1361,6 +1362,12 @@ export function settingsEntryPage(entry: SettingsEntry): AgentSettingsPage | nul
 	return section && "page" in section ? section.page : null;
 }
 
+/** That inner page by name; null for a row on its category's own page. */
+export function settingsEntryPageName(entry: SettingsEntry): string | null {
+	const page = settingsEntryPage(entry);
+	return page === "dev3" ? DEV3_AGENT.name : page === "claude" ? "Claude" : null;
+}
+
 /** The page a target opens. A named row decides over `section`, so a link written before the row moved still lands on it. */
 export function settingsLocation({ section, agent, anchor, preset }: SettingsTarget): { category: SettingsCategoryId; agentId: string | null } {
 	const entry = anchor ? (SETTINGS_ENTRIES as readonly SettingsEntry[]).find((candidate) => candidate.anchor === anchor) : undefined;
@@ -1388,10 +1395,8 @@ export function filterSettingsEntries(
 	const normalized = query.trim().toLocaleLowerCase();
 	if (!normalized) return entries;
 	return entries.filter((entry) => {
-		const haystack = [entry.titleKey, entry.descriptionKey, ...(entry.searchKeys ?? [])]
-			.map((key) => localizedText(key))
-			.join(" ")
-			.toLocaleLowerCase();
+		const text = [entry.titleKey, entry.descriptionKey, ...(entry.searchKeys ?? [])].map((key) => localizedText(key)).join(" ");
+		const haystack = withFormerAgentNames(text).toLocaleLowerCase();
 		return haystack.includes(normalized);
 	});
 }

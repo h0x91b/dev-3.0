@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
+import { commandName } from "../../shared/background-command";
 import type { HarnessActiveCommand, HarnessCommandPart, HarnessCommandsRunningPart } from "../../shared/harness-conversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { visibleApprovalText } from "../../shared/visible-text";
@@ -54,7 +55,7 @@ function Elapsed({ command }: { command: HarnessActiveCommand }) {
 
 export function ActiveCommandRow({ command, projectId, taskId, open, onToggle }: { command: HarnessActiveCommand; projectId: string; taskId: string; open: boolean; onToggle: () => void }) {
 	const t = useT();
-	const { commandId, command: text, state, elsewhere } = command;
+	const { commandId, command: text, title, state, elsewhere } = command;
 	const itemId = commandItemId(commandId);
 	const panelId = itemPanelId(taskId, itemId);
 	const asTab = useItemTabsAvailable(taskId);
@@ -63,11 +64,11 @@ export function ActiveCommandRow({ command, projectId, taskId, open, onToggle }:
 	const inFront = useItemInFront(taskId, panelId) && asTab;
 	const shown = open && !asTab;
 	const tail = useCommandTail(projectId, taskId, commandId, (tabOpen || shown) && !elsewhere);
-	const item = useMemo<ToolCardProps>(() => ({ id: itemId, name: "bash", args: { command: text, background: true }, state: "running", tail, projectId, taskId }), [itemId, text, tail, projectId, taskId]);
+	const item = useMemo<ToolCardProps>(() => ({ id: itemId, name: "bash", args: { command: text, background: true, ...(title ? { title } : {}) }, state: "running", tail, projectId, taskId }), [itemId, text, title, tail, projectId, taskId]);
 	useEffect(() => {
 		if (tabOpen) publishHarnessItem(panelId, item);
 	}, [tabOpen, panelId, item]);
-	const line = text.replace(/\s+/g, " ").trim();
+	const name = commandName(command);
 	const onDetails = (event: React.MouseEvent<HTMLButtonElement>) => {
 		// `detail` is 0 for a click from Enter or Space: the keyboard user is taken to the tab.
 		if (asTab && openHarnessItem(item, { from: event.currentTarget, keyboard: event.detail === 0 })) return;
@@ -78,7 +79,7 @@ export function ActiveCommandRow({ command, projectId, taskId, open, onToggle }:
 			<div className="flex min-h-8 min-w-0 items-center gap-2 px-2 py-0.5 max-sm:min-h-[44px] max-sm:gap-[12px] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:gap-[12px]">
 				<SubagentStateMark state={state} />
 				<div className="flex min-w-0 flex-1 flex-col [@container(min-width:34rem)]:flex-row [@container(min-width:34rem)]:items-center [@container(min-width:34rem)]:gap-2">
-					<span className="min-w-0 truncate font-mono text-xs text-fg [@container(min-width:34rem)]:order-2 [@container(min-width:34rem)]:flex-1" title={text} data-testid="harness-command-text">{line}</span>
+					<span className={`min-w-0 truncate text-xs text-fg ${title ? "font-semibold" : "font-mono"} [@container(min-width:34rem)]:order-2 [@container(min-width:34rem)]:flex-1`} title={text} data-testid="harness-command-text">{name}</span>
 					<span className="flex min-w-0 items-center gap-1.5 text-micro text-fg-2 [@container(min-width:34rem)]:contents">
 						<span className="flex shrink-0 items-center gap-1 [@container(min-width:34rem)]:order-1 [@container(min-width:34rem)]:rounded-full [@container(min-width:34rem)]:bg-fg/10 [@container(min-width:34rem)]:px-2 [@container(min-width:34rem)]:py-px [@container(min-width:34rem)]:font-semibold">
 							<HarnessIcon name="terminal" className="size-3 shrink-0" />
@@ -95,7 +96,7 @@ export function ActiveCommandRow({ command, projectId, taskId, open, onToggle }:
 						<button
 							type="button"
 							className={SMALL_ACTION}
-							aria-label={t("harnessCommand.outputLabel", { command: line })}
+							aria-label={t("harnessCommand.outputLabel", { command: name })}
 							aria-expanded={asTab ? undefined : shown}
 							aria-current={inFront || undefined}
 							title={t("harness.toolOutput")}
@@ -106,7 +107,7 @@ export function ActiveCommandRow({ command, projectId, taskId, open, onToggle }:
 							<HarnessIcon name={asTab ? tabIcon : "chevron-right"} className={`size-3.5 shrink-0 transition-transform ${shown ? "rotate-90" : ""}`} />
 							<span className="hidden [@container(min-width:34rem)]:inline">{t("harness.toolOutput")}</span>
 						</button>
-						<StopCommandButton projectId={projectId} taskId={taskId} commandId={commandId} command={line} stopping={state === "stopping"} compact />
+						<StopCommandButton projectId={projectId} taskId={taskId} commandId={commandId} name={name} command={text} stopping={state === "stopping"} compact />
 					</>
 				)}
 			</div>
@@ -135,10 +136,10 @@ export const CommandsRunningRow = memo(function CommandsRunningRow({ part: { com
 		<div className="min-w-0 pt-1 text-xs text-fg-3" data-testid="harness-commands-running">
 			<p>{t.plural("harnessCommand.reminded", commands.length)}</p>
 			<ul>
-				{commands.map(({ commandId, command, elapsedMs }) => (
+				{commands.map(({ commandId, command, title, elapsedMs }) => (
 					<li key={commandId} className="flex min-w-0 gap-1.5">
 						<span className="shrink-0 tabular-nums">{formatDuration(elapsedMs, locale, { whole: true })}</span>
-						<span className="min-w-0 truncate font-mono" title={visibleApprovalText(command)}>{visibleApprovalText(command).replace(/\s+/g, " ")}</span>
+						<span className={`min-w-0 truncate ${title ? "" : "font-mono"}`} title={visibleApprovalText(command)}>{commandName({ title, command })}</span>
 					</li>
 				))}
 			</ul>
@@ -149,8 +150,8 @@ export const CommandsRunningRow = memo(function CommandsRunningRow({ part: { com
 /** An ended background command, where the agent got its result or will: a tool call's card under a line that says what it was. */
 export const CommandResultCard = memo(function CommandResultCard({ part, projectId, taskId }: { part: HarnessCommandPart; projectId: string; taskId: string }) {
 	const t = useT();
-	const { commandId, command, cause, exitCode, durationMs, output } = part;
-	const args = useMemo(() => ({ command, background: true }), [command]);
+	const { commandId, command, title, cause, exitCode, durationMs, output } = part;
+	const args = useMemo(() => ({ command, background: true, ...(title ? { title } : {}) }), [command, title]);
 	const ok = cause === "exited" && exitCode === 0;
 	const result = useMemo(() => ({ text: output, isError: !ok, ...(exitCode !== undefined ? { exitCode } : {}), ...(durationMs !== undefined ? { durationMs } : {}) }), [output, ok, exitCode, durationMs]);
 	return (

@@ -506,9 +506,9 @@ describe("a parent writes to its subagent, or stops it", () => {
 	const starts = () => readLedger(dir).flatMap((record) => (record.type === "subagent-started" ? [record] : []));
 	const say = ({ desk, chat }: ReturnType<typeof setup>, task: string) => desk.tell(chat(), "call_2", { to: HANDLE, task });
 	/** As `HarnessConversations` sends one: into the run at work, else as one more run. */
-	const write = (host: ReturnType<typeof setup>, task: string) => {
+	const write = (host: ReturnType<typeof setup>, task: string, routes: Partial<SubagentRoutes> = {}) => {
 		const finished = () => host.desk.finished(host.chat(), HANDLE);
-		return say(host, task) ?? ("error" in finished() ? finished() : host.desk.goOn(host.chat(), parent({ runId: "run-2" }), { toolCallId: "call_3" }, { to: HANDLE, task }, finished() as FinishedSubagent, fixedRoutes(async () => host.worker)));
+		return say(host, task) ?? ("error" in finished() ? finished() : host.desk.goOn(host.chat(), parent({ runId: "run-2" }), { toolCallId: "call_3" }, { to: HANDLE, task }, finished() as FinishedSubagent, fixedRoutes(async () => host.worker, routes)));
 	};
 
 	it("loses no message to the child's end, and starts one run for all that came too late", async () => {
@@ -551,6 +551,33 @@ describe("a parent writes to its subagent, or stops it", () => {
 		expect(host.turns[1].request).toMatchObject({ runId: "run-2:sub:1", model: FIXED_ROUTE.model, subagent: { role: "scout", continues: true } });
 		// The second one reached it before or after its worker took it, and either way once.
 		expect([host.turns[1].request.prompt, ...host.steered.map((each) => each.text)].join().split("<agent-message>\ntwo")).toHaveLength(2);
+	});
+
+	it("waits for the user before a key paid for one run pays for the next, keeps every message and starts once", async () => {
+		const host = setup();
+		const answers: ((prepared: PreparedSubagent) => void)[] = [];
+		const prepare: SubagentRoutes["prepare"] = ({ goesOn }, _signal, asks) => {
+			expect(goesOn).toEqual(FIXED_ROUTE);
+			asks("only an API key could pay for it");
+			return new Promise((resolve) => answers.push(resolve));
+		};
+		host.launch("a");
+		await host.tick();
+		host.turns[0].finish({ outcome: "error", error: "boom", sessionFile: store(host.turns[0].request.sessionId) });
+		await host.tick();
+		const sent = write(host, "one", { prepare });
+		expect(await host.desk.answered(host.chat(), sent as Extract<typeof sent, { ok: boolean }>)).toMatchObject({ ok: true, run: 2, state: "choosing", why: "only an API key could pay for it" });
+		// Stopped while it waits, it can still be written to, and asks again.
+		host.desk.stopFor(host.chat(), { to: HANDLE, task: "" });
+		await host.tick();
+		expect(write(host, "two", { prepare })).toMatchObject({ ok: true, run: 3 });
+		expect(write(host, "three", { prepare })).toMatchObject({ ok: true, act: "message", state: "choosing" });
+		await host.tick();
+		expect(host.turns).toHaveLength(1);
+		answers[1]({ ok: true, route: FIXED_ROUTE, images: [] });
+		await host.tick();
+		expect(host.turns).toHaveLength(2);
+		expect(host.turns[1].request).toMatchObject({ sessionId: host.turns[0].request.sessionId, prompt: expect.stringMatching(/two[^]*three/), subagent: { continues: true } });
 	});
 
 	it("adds a message to a child that has not begun, through a restart too", async () => {

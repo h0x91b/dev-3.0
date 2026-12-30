@@ -24,6 +24,7 @@ const SCENARIOS = [
 	"slow-load",
 	"recycle",
 	"trusted-tier",
+	"broken-extension",
 	"host-in-worker",
 	"memory",
 ] as const;
@@ -234,42 +235,34 @@ describe("features the chunk must carry", () => {
 	});
 });
 
-describe("H5b-2 trusted tier: installed agent parts in a turn (review 2593 W3)", () => {
-	type View = { outcome: string; extensionErrors: string[]; requests: number; tools: string[] };
-	type Out = { paths: Record<"good" | "swapped" | "sibling" | "broken", string>; loaded: View; marker: boolean; jitiCache: string[]; tampered: View; siblingImport: View; throws: View; example: View };
-
-	it("loads an agent part from its content-addressed copy on the user's own code (the control)", () => {
-		const out = output<Out>("trusted-tier");
-		expect(out.loaded).toMatchObject({ outcome: "settled", extensionErrors: [] });
-		expect(out.loaded.tools).toContain("trusted_tool");
-		expect(out.marker).toBe(true);
-	});
-
-	it("runs the bytes it hashed: no jiti transform cache is written that a later load would run instead (review 2594 W1)", () => {
-		const out = output<Out>("trusted-tier");
-		expect(out.loaded.outcome).toBe("settled");
-		expect(out.jitiCache).toEqual([]);
-	});
-
-	it("fails the turn, before any request, when the copy is not the consented bytes", () => {
-		const out = output<Out>("trusted-tier");
-		expect(out.tampered).toMatchObject({ outcome: "error", requests: 0, extensionErrors: ["<inline:dev3-extension:swapped>: is not the code that was consented to"] });
-	});
-
-	it("refuses an import of a file the consent never covered", () => {
-		const out = output<Out>("trusted-tier");
-		expect(out.siblingImport).toMatchObject({
-			outcome: "error",
-			requests: 0,
-			extensionErrors: ['<inline:dev3-extension:sibling>: imports "../lib.js": an agent part may import only node builtins and the pi packages dev3 bundles'],
+describe("an extension that breaks a turn", () => {
+	it("never costs the user the chat: a bad result, a chat it already damaged, a turn that cannot end", () => {
+		expect(output<unknown>("broken-extension")).toEqual({
+			hadDamage: true,
+			keptFile: true,
+			outcomes: { bad: "settled", next: "settled", reopened: "settled", noJson: "error", stopped: "aborted" },
 		});
 	});
+});
 
-	it("fails the turn naming the part when it throws while loading, so the host can name the extension", () => {
+describe("H5b-2 trusted tier: installed agent parts in a turn (review 2593 W3)", () => {
+	type View = { outcome: string; faults: string[]; asked: boolean; tools: string[] };
+	type Out = { loaded: View; marker: boolean; jitiCache: string[]; tampered: View; siblingImport: View; throws: View; example: View };
+
+	it("loads an agent part from its content-addressed copy, and leaves no jiti cache a later load would run instead (review 2594 W1)", () => {
 		const out = output<Out>("trusted-tier");
-		expect(out.throws.outcome).toBe("error");
-		expect(out.throws.requests).toBe(0);
-		expect(out.throws.extensionErrors).toEqual([expect.stringMatching(/^<inline:dev3-extension:broken>: .*agent part broke/)]);
+		expect(out.loaded).toEqual({ outcome: "settled", faults: [], asked: true, tools: ["trusted_tool"] });
+		expect(out.marker).toBe(true);
+		expect(out.jitiCache).toEqual([]);
+		expect(out.example.tools).toEqual(["count_todos"]);
+	});
+
+	it("runs the turn without a part that is not the consented bytes, imports a file nobody consented to, or throws", () => {
+		const out = output<Out>("trusted-tier");
+		const without = (fault: unknown) => ({ outcome: "settled", faults: [fault], asked: true, tools: [] });
+		expect(out.tampered).toEqual(without("swapped load: is not the code that was consented to"));
+		expect(out.siblingImport).toEqual(without('sibling load: imports "../lib.js": an agent part may import only node builtins and the pi packages dev3 bundles'));
+		expect(out.throws).toEqual(without("broken load: agent part broke"));
 	});
 });
 

@@ -1,5 +1,7 @@
 import { recordHarnessQuit } from "./harness/run-turn";
 import { noteHarnessQuit } from "./harness/harness-thread";
+import { flushUsageReadingsNow } from "./harness/usage-readings";
+import { flushUnsentTextNow } from "./unsent-text-service";
 import { stopAgentMessageLogWatches } from "./agent-message-log-watch";
 import { probeDevServer, resolveMainViewUrl } from "./main-view-url";
 import { startBoardCopy, stopBoardCopy } from "./board-copy";
@@ -100,7 +102,8 @@ import { configureSpawnThreads } from "./spawn-thread";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { configureClipboardImageWorker } from "./clipboard-image-reader";
 import { shouldOpenLaunchWindowInBackground } from "./fresh-start";
-import { createAppWindow, focusFocusedWindow, getFocusedWindow, getWindowCount, handleDisplayConfigurationChange, loadWindowSession, sendToFocusedWindow, setOpenNewWindow, flushWindowState } from "./window-manager";
+import { createAppWindow, focusFocusedWindow, getFocusedWindow, getWindowCount, handleDisplayConfigurationChange, loadWindowSession, replaceWindow, sendToFocusedWindow, setOpenNewWindow, flushWindowState } from "./window-manager";
+import { setExtensionsKillSwitch } from "./extensions";
 import type { WindowState } from "./window-state";
 import { pushEverywhere } from "./push-targets";
 import electrobunConfig, { cliBinaryName } from "../../electrobun.config";
@@ -342,7 +345,6 @@ if (process.platform === "win32") {
 	getLocalVersion()
 		.then(({ channel }) =>
 			ensureWindowsShortcuts({
-				appName: electrobunConfig.app.name,
 				identifier: electrobunConfig.app.identifier,
 				channel,
 			}),
@@ -923,6 +925,9 @@ void refreshStalePaneHooks().catch((err) => log.warn("Refreshing stale pane-exit
 
 function runGlobalQuitCleanup(): void {
 	writeLogOnTheSpot();
+	// First: nothing below may keep typed text from the disk, and an update's restart comes this way too.
+	flushUnsentTextNow();
+	flushUsageReadingsNow();
 	restartGate.commitPaused();
 	recordHarnessQuit();
 	noteHarnessQuit(isUpdateRelaunch() ? "app-update" : "app-quit");
@@ -1087,6 +1092,10 @@ Electrobun.events.on("application-menu-clicked", async (e) => {
 	if (e.data.action === MENU_ACTIONS.hardRefresh) {
 		log.info("Hard refresh — navigating to home page");
 		focused?.webview.loadURL(url);
+	} else if (e.data.action === MENU_ACTIONS.reloadExtensionsOff) {
+		log.info("Menu: reload with extensions off");
+		await setExtensionsKillSwitch(false).catch((err) => log.warn("Could not save the extensions switch", { error: String(err) }));
+		await replaceWindow(focused, (restore) => openMainWindow(restore));
 	} else if (e.data.action === MENU_ACTIONS.featureFlags) {
 		sendToFocusedWindow("showFeatureFlags", {});
 	} else if (e.data.action === MENU_ACTIONS.terminalPerfOverlay) {

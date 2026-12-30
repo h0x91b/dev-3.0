@@ -82,6 +82,10 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/bun/packaged-http-request-limit.ts",
 	"src/shared/http-request-limit.ts",
 	"scripts/package-windows-launched-tree.ts",
+	"scripts/windows-installer/**",
+	"scripts/verify-windows-installer.ts",
+	"src/shared/windows-names.ts",
+	"src/bun/windows-shortcuts/**",
 	// The prose that ships WITH the Windows download — the unsigned-launch warning and the entry
 	// point, rendered into both the run summary and the release body. Under (1): a break here
 	// reaches a human as wrong instructions for a build nothing else describes.
@@ -92,6 +96,9 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/bun/app-ready-marker.ts",
 	"src/bun/renderer-readiness.ts",
 	"src/bun/index.ts",
+	// (1) the size the window opens with; an unusable one leaves the packaged app without a webview.
+	"src/bun/window-manager.ts",
+	"src/bun/window-state.ts",
 	"scripts/native-terminal-host-manifest/**",
 	"src/bun/native-terminal-host/**",
 	"src/bun/native-task-terminal.ts",
@@ -158,6 +165,8 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/bun/__tests__/git-op-script.test.ts",
 	"src/bun/__tests__/git-op-pane.bun-e2e.ts",
 	"src/bun/rpc-handlers/__tests__/git-op-pane-launch.test.ts",
+	// Worktree creation with parallel checkout. Criterion (1): git starts its workers differently on Windows.
+	"src/bun/__tests__/worktree-parallel-checkout.test.ts",
 	// The dev-server pane (Seq 1546, issue #1387). Same criterion (1): its wrapper is
 	// the user's own dev command surrounded by dev3's, and only a Windows run can tell
 	// the two dialects apart. `task-aux-panes.ts` is in for the marker that re-finds

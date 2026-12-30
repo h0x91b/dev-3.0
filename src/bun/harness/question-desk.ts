@@ -7,10 +7,12 @@
 import { randomUUID } from "node:crypto";
 import { ASK_USER_WAIT_MS, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
 import type { HarnessAnswerBy } from "../../shared/harness-conversation";
+import type { HarnessEarlierAnswer } from "../../shared/harness-conversation";
 import type { PassReason, QuestionHolder, QuestionSource } from "./coordinated-questions";
 import { threadOf } from "./discussions";
 import { appendLedger, type LedgerRecord, readLedger } from "./ledger";
-import { type AnswerChoice, composeAnswer } from "./question-answer";
+import { type AnswerChoice, composeAnswer, type EarlierChoice } from "./question-answer";
+import { besideAnswer, confirmedAnswer } from "./passed-answer";
 import { type LoadedPicture, pictureChanged, samePictures, storePictures } from "./question-pictures";
 import { adoptLegacyQuestion, lostAnswers, MAX_ANSWER_CHARS, MAX_OPEN_QUESTIONS, newQuestionId, type QuestionNotice, type QuestionState, questionState, sessionHolds } from "./questions";
 import { clearQueuedAnswer, readQueuedAnswer } from "./queued-answer";
@@ -113,14 +115,18 @@ export class QuestionDesk {
 		return { reply: { ok: true, status: "withdrawn", questionId: id }, closed: open.question };
 	}
 
-	/** The user's answer; the question's text when this one counts, null when the question no longer waits. */
-	answer(chat: QuestionChat, id: string, choice: AnswerChoice): string | null {
+	/** The user's answer; the question's text when this one counts, null when the question no longer waits. `fromTask`: given on the task's own card, so that task has it. */
+	answer(chat: QuestionChat, id: string, choice: AnswerChoice | EarlierChoice, fromTask = false): string | null {
 		const records = this.read(chat);
 		const open = questionState(records).open.find((each) => each.id === id);
 		if (!open) return null;
-		const { text, picks } = composeAnswer(open, choice, (index) => pictureChanged(chat.dir, records, id, index));
+		const earlier = open.passed?.earlier;
+		if ("earlier" in choice && !earlier) throw new Error("There is no earlier answer to this question");
+		const { text, ...picked }: ReturnType<typeof composeAnswer> = "earlier" in choice ? { text: confirmedAnswer(earlier!, choice.text?.trim() ?? "") } : composeAnswer(open, choice, (index) => pictureChanged(chat.dir, records, id, index));
 		if (text.length > MAX_ANSWER_CHARS) throw new Error(`An answer is limited to ${MAX_ANSWER_CHARS} characters`);
-		return this.settle(chat, id, (notice) => ({ type: "question-answered", at: this.at(), id, text, notice, ...(picks ? { picks } : {}) })) ? open.question : null;
+		const at = this.at();
+		const beside = fromTask ? {} : besideAnswer(records, { id, at, answer: text, topicId: open.topicId });
+		return this.settle(chat, id, (notice) => ({ type: "question-answered", at, id, text, notice, ...picked, ...beside })) ? open.question : null;
 	}
 
 	/** An answer that came through the task's coordinator; the question's text when this one counts. */
@@ -136,10 +142,10 @@ export class QuestionDesk {
 	}
 
 	/** The user is asked from here on; the question's text, or null when the coordinator did not have it. */
-	pass(chat: QuestionChat, id: string, why: PassReason): string | null {
+	pass(chat: QuestionChat, id: string, why: PassReason, earlier?: HarnessEarlierAnswer): string | null {
 		const open = questionState(this.read(chat)).open.find((each) => each.id === id);
 		if (!open?.coordinator) return null;
-		appendLedger(chat.dir, { type: "question-passed", at: this.at(), id, why });
+		appendLedger(chat.dir, { type: "question-passed", at: this.at(), id, why, ...(earlier ? { earlier } : {}) });
 		return open.question;
 	}
 
@@ -148,11 +154,14 @@ export class QuestionDesk {
 	 * the agent: a waiting call gets it as its result, otherwise it is marked told.
 	 */
 	settleFromChat(chat: QuestionChat, id: string, text: string, quotedFrom?: string): string | null {
-		const open = questionState(this.read(chat)).open.find((each) => each.id === id);
+		const records = this.read(chat);
+		const open = questionState(records).open.find((each) => each.id === id);
 		if (!open) return null;
+		const at = this.at();
+		const beside = besideAnswer(records, { id, at, answer: text, topicId: open.topicId, quotedFrom });
 		const waited = this.waits.has(keyOf(chat.key, id));
 		let told = "";
-		const settled = this.settle(chat, id, (notice) => ({ type: "question-answered", at: this.at(), id, text, notice: (told = notice), fromChat: true, ...(quotedFrom ? { quotedFrom } : {}) }));
+		const settled = this.settle(chat, id, (notice) => ({ type: "question-answered", at, id, text, notice: (told = notice), fromChat: true, ...beside, ...(quotedFrom ? { quotedFrom } : {}) }));
 		if (!settled) return null;
 		if (!waited) appendLedger(chat.dir, { type: "question-told", at: this.at(), notice: told });
 		return open.question;
@@ -190,7 +199,7 @@ export class QuestionDesk {
 		this.take(chat.key, id);
 		this.carry(chat.key, notice.notice, wait.runId);
 		const about = { ok: true as const, questionId: id, notice: notice.notice };
-		if (notice.kind === "answered") wait.resolve({ ...about, status: "answered", answer: notice.answer ?? "", ...(notice.by ? { by: notice.by } : {}) });
+		if (notice.kind === "answered") wait.resolve({ ...about, status: "answered", answer: notice.answer ?? "", ...(notice.by ? { by: notice.by } : {}), ...(notice.heldFor ? { heldFor: notice.heldFor } : {}) });
 		else if (notice.kind === "dismissed") wait.resolve({ ...about, status: "dismissed" });
 		else wait.resolve({ ...about, status: "timeout", ...(typeof idleSeconds === "number" ? { idleSeconds } : {}) });
 		return true;

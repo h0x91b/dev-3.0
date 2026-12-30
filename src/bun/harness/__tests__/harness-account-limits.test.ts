@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readAllAccountLimits } from "../account-limits";
 import { createHarnessAccountDir, harnessAccountDir, registerHarnessAccount } from "../accounts";
 import { USAGE_LIMITS_EVENT } from "../protocol";
@@ -16,9 +16,7 @@ beforeEach(() => {
 	root = join(tmp, "harness-accounts");
 });
 
-afterEach(() => {
-	rmSync(tmp, { recursive: true, force: true });
-});
+afterEach(() => vi.waitFor(() => rmSync(tmp, { recursive: true, force: true })));
 
 function account(): string {
 	const id = createHarnessAccountDir(root);

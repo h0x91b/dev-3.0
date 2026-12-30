@@ -1,10 +1,12 @@
+import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const userProfile = {
 	"contextPanel.part.profile": "Your profile",
 	"settings.categoryProfile": "Profile",
 	"settings.categoryProfileDesc": "What agents know about you, so they explain at the right level.",
 	"userProfile.use": "Agents use my profile",
 	"userProfile.useDesc": "Agents note how well you know each topic, mostly from the questions you ask, and every agent explains accordingly. The profile stays on this computer, and agents pass it to their model providers as part of their prompts. Turning it off keeps the records.",
-	"userProfile.answerLabels": "Show topics and levels under dev3 Agent answers",
+	"userProfile.answerLabels": `Show topics and levels under ${OWN_AGENT_NAME} answers`,
 	"userProfile.answerLabelsDesc": "Under longer answers where the agent names topics from your profile. You can change the level there.",
 	"userProfile.answer.title": "Your level in this answer's topics",
 	"userProfile.answer.change": "Change level",
@@ -42,7 +44,7 @@ const userProfile = {
 	"userProfile.guess.removeOf": "Remove {name} from your profile",
 	"userProfile.guess.removed": "{name} is no longer in your profile, and agents will not add it again.",
 	"userProfile.topics": "Topics",
-	"userProfile.topicsDesc": "While there are fewer than five, agents rate you from almost any message. Every change shows under the answer in a dev3 Agent chat, or as a notification. A level you set yourself stays until you change it.",
+	"userProfile.topicsDesc": `While there are fewer than five, agents rate you from almost any message. Every change shows under the answer in a chat with ${OWN_AGENT_FULL_NAME.en}, or as a notification. A level you set yourself stays until you change it.`,
 	"userProfile.empty": "Nothing here yet. Agents add topics as you talk to them, or add one yourself.",
 	"userProfile.topicName": "Topic name",
 	"userProfile.topicPlaceholder": "For example, databases",

@@ -18,6 +18,7 @@
  */
 
 import { CANARY_PLATFORMS } from "./canary-publish";
+import { windowsInstallerName } from "./windows-names";
 
 /**
  * The tag the rolling release carries, moved to the newest published commit on every run.
@@ -93,6 +94,7 @@ export function classifyCanaryArtifact(name: string): ArtifactVerdict {
  * to know which file is the app.
  */
 export function platformOfArtifact(name: string): string {
+	if (name === windowsInstallerName("canary")) return "win-x64";
 	const prefix = name.startsWith("dev3-cli-") ? "cli-" : "";
 	for (const { os, arch } of CANARY_PLATFORMS) {
 		if (name.includes(`${os}-${arch}`)) return `${prefix}${os}-${arch}`;
@@ -116,7 +118,9 @@ export type CanaryBodyInput = {
  * read before clicking a download.
  */
 export function renderCanaryReleaseBody({ assets, version, repoUrl, generatedAt }: CanaryBodyInput): string {
-	const rows = assets.map((entry) => {
+	// The installer goes before the zip: it is what most people need.
+	const listed = [...assets].sort((a, b) => Number(b.asset === windowsInstallerName("canary")) - Number(a.asset === windowsInstallerName("canary")));
+	const rows = listed.map((entry) => {
 		const url = `${repoUrl}/releases/download/${CANARY_RELEASE_TAG}/${entry.asset}`;
 		const run = `[${entry.runId}](${repoUrl}/actions/runs/${entry.runId})`;
 		return `| ${entry.platform} | [\`${entry.asset}\`](${url}) | \`${entry.sha.slice(0, 9)}\` | ${run} | ${entry.builtAt} |`;
@@ -140,10 +144,10 @@ export function renderCanaryReleaseBody({ assets, version, repoUrl, generatedAt 
 		"",
 		"### Windows",
 		"",
-		"The zip is the tree a CI job actually launched and shut down cleanly. It is **unsigned**,",
-		"so the first launch shows SmartScreen's warning — that is the missing certificate, not a",
-		"malware verdict. Extract it with Explorer and run the executable inside; there is nothing",
-		"to install.",
+		`Run \`${windowsInstallerName("canary")}\`: it installs dev3 Canary beside a stable dev3, adds it to Start and opens`,
+		"it. It is **unsigned**, so SmartScreen warns first — that is the missing certificate, not a",
+		"malware verdict. A CI job installed, started and removed these exact bytes. The zip holds the",
+		"same app for people who do not want to install anything: extract it and run `bin\\launcher.exe`.",
 		"",
 		"### Sent here by the app's own refusal?",
 		"",
@@ -153,7 +157,7 @@ export function renderCanaryReleaseBody({ assets, version, repoUrl, generatedAt 
 		"to install the other channel's build from the releases page — that is this page, and the",
 		"file is the one on the `win-x64` row above. Once it is running, canary updates itself",
 		"inside the canary channel on macOS and Linux; on Windows in-place updating is not reliable",
-		"yet, so download the `win-x64` zip from this page again to move to a newer canary.",
+		"yet, so run the installer from this page again to move to a newer canary.",
 		"",
 		"## Updates do not come from this page",
 		"",

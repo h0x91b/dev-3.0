@@ -3,7 +3,7 @@ import { boardViewAction } from "../board-views/view-commands";
 import { openBoardView } from "../app-actions";
 import { getCommandsRegistry, type BuiltinCommand, type CommandCategory, type CommandContext, type PaletteCommand } from "./registry";
 import type { TranslationKey } from "../i18n";
-import { reportSlotItemFailure } from "../plugins/runtime";
+import { reportSlotItemFailure, runItem } from "../plugins/runtime";
 import { commandWhenContext } from "./public";
 
 export const COMMAND_CATEGORY_KEY: Record<CommandCategory, TranslationKey> = {
@@ -52,7 +52,7 @@ function hiddenByProjectKind(command: PaletteCommand, ctx: CommandContext): bool
 function isWhenMet(command: PaletteCommand, ctx: CommandContext): boolean {
 	try {
 		// `=== true`: an extension's rule shows its command only on a real yes.
-		return command.origin === "extension" ? command.when!(commandWhenContext(ctx)) === true : command.when!(ctx);
+		return command.origin === "extension" ? runItem(command.id, () => command.when!(commandWhenContext(ctx))) === true : command.when!(ctx);
 	} catch (err) {
 		console.error(`[commands] "${command.id}" visibility rule failed`, err);
 		reportSlotItemFailure("commands", command.id, "callback", "when() threw", err);

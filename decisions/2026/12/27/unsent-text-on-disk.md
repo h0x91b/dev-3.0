@@ -3,6 +3,8 @@
 Supersedes the draft hold in `decisions/2026/12/21/restart-waits-for-dev3-agent-work.md` for text that is saved, and the
 "lost by a quit" risk in `quit-asks-while-agents-work.md`.
 
+The host no longer writes synchronously: `decisions/2026/12/29/limits-and-unsent-text-written-off-thread.md`. An answered save is still on disk.
+
 ## Context
 
 A dev3 Agent message lived in the window: a map, and `sessionStorage` for added chats and the ⌃S stash. A quit, a crash or

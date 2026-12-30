@@ -12,6 +12,7 @@ import type { HarnessDiscussionPart } from "../../shared/harness-discussions";
 import { traceBlocking } from "../stall-breadcrumbs";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 import { folderNames } from "./unchanged-read";
+import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 
 export const INBOX_DIR = "inbox";
 /** One line per queued message: what the view needs to show who sent it, kept after its file goes. */
@@ -172,7 +173,7 @@ function readRecords(dir: string, limit: number): Map<string, InboxLogRecord> {
 
 export class HarnessInboxFullError extends Error {
 	constructor(readonly queued: number) {
-		super(`the task's dev3 Agent queue is full: ${queued} messages wait unread. Nothing was sent. Wait until the agent has read them, then send what still matters as one message`);
+		super(`the queue of the task's agent (${OWN_AGENT_FULL_NAME.en}) is full: ${queued} messages wait unread. Nothing was sent. Wait until the agent has read them, then send what still matters as one message`);
 		this.name = "HarnessInboxFullError";
 	}
 }

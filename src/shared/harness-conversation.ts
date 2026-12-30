@@ -1,7 +1,9 @@
+import type { ChatExtensionFault } from "./extension-faults";
 import type { DecisionKind } from "./coordinator-autonomy";
 import type { TaskPriority } from "./types/task-priority";
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
 import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
+import type { HarnessAway } from "./harness-away";
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart, HarnessDiscussionPreview } from "./harness-discussions";
 import type { HarnessAnswerTopic } from "./harness-answer-topics";
@@ -139,6 +141,8 @@ export interface HarnessActiveCommand {
 	toolCallId: string;
 	/** Clipped and made visible. */
 	command: string;
+	/** The agent's own words for it: a command from before titles, or one that moved by itself, has none. */
+	title?: string;
 	state: "running" | "stopping";
 	/** How long it had run when this was sent: a view counts on from there, on its own clock. */
 	elapsedMs: number;
@@ -154,6 +158,7 @@ export interface HarnessBackgroundWork {
 	released?: true;
 	/** The one that has run longest, clipped and made visible. */
 	command?: string;
+	title?: string;
 	/** How long it had run when this was sent. */
 	elapsedMs?: number;
 	/** The coordinator its question waits for; `asked`: that one asked the user. */
@@ -173,6 +178,7 @@ export interface HarnessCommandPart {
 	handle: string;
 	toolCallId: string;
 	command: string;
+	title?: string;
 	/** `interrupted`: dev3 closed or restarted while it ran. */
 	cause: "exited" | "stopped" | "timed-out" | "interrupted";
 	/** Only for one that exited. */
@@ -187,6 +193,7 @@ export interface HarnessRunningCommand {
 	commandId: string;
 	handle: string;
 	command: string;
+	title?: string;
 	elapsedMs: number;
 	/** Since its last output; null when it printed nothing yet, absent when dev3 could not tell. */
 	quietMs?: number | null;
@@ -305,7 +312,9 @@ export type HarnessMessageSender =
 	/** An external sender (`dev3 message --as-sender`): self-asserted, it attributes and does not prove. */
 	| { kind: "external"; id: string; label: string }
 	/** A reminder this task's own agent set earlier (`dev3 message --in`, `--remind-me-in`). `label` is what an older dev3 shows. */
-	| { kind: "reminder"; label: string };
+	| { kind: "reminder"; label: string }
+	/** The user pressed a button this extension drew in the chat: `label` is its name, the words are its own. */
+	| { kind: "extension"; id: string; label: string };
 
 /** A message another agent sent, as dev3 delivered it: sender, subject and body from the delivery's own record. */
 export interface HarnessAgentMessagePart {
@@ -560,6 +569,8 @@ export interface HarnessParkedCall {
 export interface HarnessApprovalCall extends HarnessParkedCall {
 	/** A bash command as is, any other call's arguments as JSON; null when too large to review here, or no longer stored as parked. */
 	detail: string | null;
+	/** The agent's own words for a background command: beside the command, never in its place. */
+	title?: string;
 	/** The file it writes, in a plain folder: the card then asks in plain words. */
 	file?: HarnessApprovalFile;
 }
@@ -635,6 +646,14 @@ export interface HarnessSettledQuestion {
 	pictures?: number;
 	/** What was picked: one entry per item, or one for a picture question. */
 	picks?: HarnessQuestionPick[];
+	/** The option picked with words beside it; `answer` holds both. */
+	option?: number;
+	/** A coordinator's answer dev3 held back from the task that asked: what else the user wrote there was unclear. */
+	held?: true;
+	/** Of a held answer: no hand-over is owed any more. */
+	handedOver?: true;
+	/** What the user typed in its topic beside the answer, which goes to that task too. */
+	beside?: string[];
 	/** The topic it belongs to, with what its card needs once the transcript is out of reach. */
 	topicId?: string;
 	question?: string;
@@ -693,21 +712,31 @@ export interface HarnessQuestion {
 	/** The task's coordinator has it first, until then; `asked`: it put it to the user in its own chat. The user may answer here all the same. */
 	coordinator?: { projectId: string; taskId: string; seq: number; title: string; until: string; asked?: string };
 	/** The coordinator had it, and now the user is asked: it said nothing in time, is not there, or gave it back. */
-	passed?: { why: "late" | "gone" | "returned"; projectId: string; seq: number };
+	passed?: { why: "late" | "gone" | "returned"; projectId: string; seq: number; earlier?: HarnessEarlierAnswer };
+}
+
+/** What the user already answered in the coordinator's chat, never brought to the task. They send it on or answer anew. */
+export interface HarnessEarlierAnswer {
+	answer: string;
+	/** The coordinator's own wording of the question, where it is not the task's. */
+	asked?: string;
+	/** What they typed beside it, before and after the answer: it may be about something else. */
+	before?: string[];
+	after?: string[];
 }
 
 /** The conversation's questions: the open ones in the order to answer them (`questionOrder`), and the settled ones. */
 export interface HarnessQuestions {
 	open: HarnessQuestion[];
 	settled: HarnessSettledQuestion[];
-	/** Absent in a chat whose agent never settled anything itself. */
-	decided?: HarnessOwnDecisions;
 }
 
 /** A decision a coordinator made itself, kept as the question it was. Never the user's word. */
 export interface HarnessOwnDecision {
 	id: string;
 	at: string;
+	/** What was decided, in one line; absent in what an older dev3 kept. */
+	line?: string;
 	question: string;
 	options: string[];
 	/** Indexes into `options`. */
@@ -723,15 +752,6 @@ export interface HarnessOwnDecision {
 	seen?: true;
 	/** The user asked the agent to undo it. Whether it did is said in the chat. */
 	undoAskedAt?: string;
-}
-
-/** What the user has not seen yet, newest first, and how much there is in all: the rest is read with `getHarnessDecisions`. */
-export interface HarnessOwnDecisions {
-	/** At most the newest thirty of `unseenCount`. */
-	unseen: HarnessOwnDecision[];
-	unseenCount: number;
-	total: number;
-	undoAsked: number;
 }
 
 /** What dev3 told the agent about one of its questions, delivered as a message. */
@@ -977,13 +997,6 @@ export interface HarnessComposerState {
 	accounts?: HarnessComposerAccount[];
 }
 
-/** An installed extension whose agent part failed to load, and pi's error, raw: the view words it. */
-export interface FailedAgentExtension {
-	id: string;
-	name: string;
-	error: string;
-}
-
 /** One row of the queue a harness task's next turn takes: the composer's "Up next" tray. */
 export interface HarnessQueueItem {
 	id: string;
@@ -1128,6 +1141,8 @@ export interface HarnessConversation {
 	questions: HarnessQuestions;
 	/** The discussions beside its replies; absent from an older host. */
 	discussions?: HarnessDiscussion[];
+	/** "While you were away" and "Decided for you"; absent in a chat that never had an entry. */
+	away?: HarnessAway;
 	/** How many of a coordinator's topics are finished, all of them; `discussions` carries only the newest. */
 	finishedTopics?: number;
 	/** Absent from an older host. */
@@ -1136,8 +1151,8 @@ export interface HarnessConversation {
 	commands?: HarnessCommands;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
-	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
-	extensionFailure: (FailedAgentExtension & { runId: string }) | null;
+	/** Installed extensions that had a fault here, one each: paused ones, and those the chat still runs with. Absent from an older host. */
+	extensionFaults?: ChatExtensionFault[];
 	/** The newest turn ended before its prompt reached the model; null while a turn runs. */
 	unsentTurn: { runId: string; outcome: string; error?: string } | null;
 	composer: HarnessComposerState;
@@ -1199,7 +1214,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it.
 		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
 		 */
-		| { kind: "turn-ended"; outcome: string; error?: string; failure?: HarnessProviderFailure; extension?: { id: string; name: string }; notRun?: true; /** dev3 goes on with it by itself later. */ retrying?: true }
+		| { kind: "extension-faults"; faults: ChatExtensionFault[] }
+		| { kind: "turn-ended"; outcome: string; error?: string; failure?: HarnessProviderFailure; notRun?: true; /** dev3 goes on with it by itself later. */ retrying?: true }
 		/** The wait before dev3 tries again was called off: read the conversation again. */
 		| { kind: "retry-wait" }
 		/**
@@ -1224,6 +1240,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "questions"; questions: HarnessQuestions }
 		/** The discussions changed: this replaces what the view has. */
 		| { kind: "discussions"; discussions: HarnessDiscussion[]; finishedTopics?: number }
+		/** One of those two lists changed: this replaces what the view has. */
+		| { kind: "away"; away: HarnessAway | undefined }
 		/** An answer in a discussion as it is written: `text` continues what the view has at `from`. */
 		| ({ kind: "discussion-preview"; from: number } & HarnessDiscussionPreview)
 		/** These calls ended without an answer: what they showed goes. */

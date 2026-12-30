@@ -1,5 +1,7 @@
 # The Windows app writes and repairs its own shortcuts, and the Setup installer stays unpublished
 
+> Superseded in part on 2026-12-29 by `decisions/2026/12/29/windows-one-file-installer.md`: the shortcuts are called `dev3` and `dev3 Canary`, and an installer of our own is published. Electrobun's Setup stays unpublished; it registers no uninstaller, contrary to what this record says.
+
 ## Context
 
 A Windows user who downloads `canary-win-x64-dev-3.0-canary.zip` (or the stable zip attached by

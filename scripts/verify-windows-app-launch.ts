@@ -324,6 +324,21 @@ function listExecutables(root: string, prefix = ""): string[] {
 	return found.sort();
 }
 
+/** Every file and folder under `root`, relative to it. */
+export function listTree(root: string): Set<string> {
+	return new Set(readdirSync(root, { recursive: true }).map(String));
+}
+
+/**
+ * Removes what the launched app wrote into its own tree, so the published zip holds the packaged files
+ * only: v1.69.1 shipped a `bin/app.log` with the runner's paths. Returns what it removed.
+ */
+export function removeLaunchLeftovers(root: string, packaged: Set<string>): string[] {
+	const added = [...listTree(root)].filter((path) => !packaged.has(path)).sort();
+	for (const path of added) rmSync(join(root, path), { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+	return added;
+}
+
 function sleep(ms: number): Promise<void> {
 	return new Promise((done) => setTimeout(done, ms));
 }
@@ -331,6 +346,9 @@ function sleep(ms: number): Promise<void> {
 function tailOf(text: string, lines = 40): string {
 	return text.split(/\r?\n/).slice(-lines).join("\n");
 }
+
+/** What electrobun prints when the window has no room for a page: the app then runs with nothing on screen. */
+const NO_WEBVIEW_CONTAINER = "Failed to create container";
 
 async function main(): Promise<void> {
 	const repoRoot = resolve(import.meta.dir, "..");
@@ -438,6 +456,7 @@ async function main(): Promise<void> {
 			throw new Error(`Expected exactly one top-level bundle directory in the archive; found ${bundleDirs.length}.`);
 		}
 		const bundleRoot = join(unpackedDir, bundleDirs[0].name);
+		const packagedTree = listTree(bundleRoot);
 
 		// ── AC1: archive contents ──────────────────────────────────────────────
 		// Written before selection so a layout change uploads its own evidence
@@ -496,11 +515,31 @@ async function main(): Promise<void> {
 
 		// ── AC2: launch, ready marker, clean shutdown ──────────────────────────
 		const markerPath = join(workspace, "app-ready.json");
+		// A data root of its own, holding what older versions saved for a minimised window on this
+		// very screen. Restoring that size left a real PC with no webview at all.
+		const dev3Home = join(workspace, "dev3-home");
+		mkdirSync(dev3Home);
+		const [screenWidth, screenHeight] = requireSuccess(
+			run(
+				powershell,
+				["-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \"$($b.Width) $($b.Height)\""],
+				workspace,
+				process.env,
+			),
+			"Windows screen size query",
+		).split(" ").map(Number);
+		const minimisedWindow = {
+			frame: { x: -32000, y: -32000, width: 160, height: 28 },
+			fullscreen: false,
+			displayId: 0,
+			displayBounds: { x: 0, y: 0, width: screenWidth, height: screenHeight },
+		};
+		writeFileSync(join(dev3Home, "window-state.json"), JSON.stringify({ ...minimisedWindow, windows: [minimisedWindow] }));
 		// Electrobun itself launches the bundle from the exec directory, and so does
 		// Explorer on a double-click.
 		const child = spawn(desktopExecutable, [], {
 			cwd: dirname(desktopExecutable),
-			env: { ...process.env, DEV3_READY_MARKER_FILE: markerPath, ELECTROBUN_CONSOLE: "1" },
+			env: { ...process.env, DEV3_HOME: dev3Home, DEV3_READY_MARKER_FILE: markerPath, ELECTROBUN_CONSOLE: "1" },
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
 		});
@@ -516,6 +555,9 @@ async function main(): Promise<void> {
 		const startedAt = Date.now();
 		let marker: AppReadyMarker | null = null;
 		while (Date.now() - startedAt < READY_TIMEOUT_MS) {
+			if (stdout.includes(NO_WEBVIEW_CONTAINER)) {
+				throw new Error(`The app opened a window without a webview container.\nstdout:\n${tailOf(stdout)}`);
+			}
 			if (existsSync(markerPath)) {
 				try {
 					const parsed = JSON.parse(readFileSync(markerPath, "utf8")) as unknown;
@@ -590,6 +632,7 @@ async function main(): Promise<void> {
 			);
 		}
 		launcherPid = null;
+		const removedLaunchLeftovers = removeLaunchLeftovers(bundleRoot, packagedTree);
 
 		const proof = {
 			archiveName: basename(archivePath),
@@ -634,6 +677,7 @@ async function main(): Promise<void> {
 			shutdownMethod,
 			shutdownAfterMs,
 			survivingOwnedProcesses: [] as number[],
+			removedLaunchLeftovers,
 			stdoutTail: tailOf(stdout),
 			stderrTail: tailOf(stderr),
 		};

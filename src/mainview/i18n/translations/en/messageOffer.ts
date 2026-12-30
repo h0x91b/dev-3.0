@@ -1,3 +1,5 @@
+import { OWN_AGENT_NAME } from "../../../../shared/own-agent-name";
+
 const messageOffer = {
 	"messageOffer.heading": "Your message to another task",
 	"messageOffer.textLabel": "Exact text that will be sent",
@@ -47,7 +49,7 @@ const messageOffer = {
 	"messageOffer.blocked.notStarted": "Cannot be sent yet: the task is not running.",
 	"messageOffer.blocked.hibernated": "Cannot be sent yet: the task is hibernated. Wake it first.",
 	"messageOffer.blocked.stopping": "Cannot be sent: the task is stopping.",
-	"messageOffer.blocked.harnessOff": "Cannot be sent yet: dev3 Agent is off.",
+	"messageOffer.blocked.harnessOff": `Cannot be sent yet: ${OWN_AGENT_NAME} is off.`,
 	"messageOffer.blocked.chatGone": "Cannot be sent: that conversation no longer exists.",
 	"messageOffer.blocked.approvalOpen": "Cannot be sent now: the agent waits for your answer in the task.",
 	"messageOffer.blocked.sourceClosed": "Cannot be sent: this task is closed.",

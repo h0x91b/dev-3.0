@@ -1,3 +1,5 @@
+import { OWN_AGENT_FULL_NAME } from "../../../../shared/own-agent-name";
+
 const tips = {
 	// Tips (feature discovery)
 	"tip.badge": "¿Sabías que...?",
@@ -220,7 +222,7 @@ const tips = {
 	"tip.terminalPathLinks.title": "Abre archivos que menciona el agente",
 	"tip.terminalPathLinks.body": "⌘-clic (Ctrl en Linux) en una ruta del terminal la previsualiza en dev3; en el ajuste puedes elegir abrirla o mostrarla.",
 	"tip.cliDoctorWorktrees.title": "Recupera gigas de worktrees",
-	"tip.cliDoctorWorktrees.body": "Ejecuta `dev3 doctor --worktrees` para ver qué guarda ~/.dev3.0 en disco; añade --prune-orphans para borrar carpetas sin tarea, chats de dev3 Agent incluidos.",
+	"tip.cliDoctorWorktrees.body": `Ejecuta \`dev3 doctor --worktrees\` para ver qué guarda ~/.dev3.0 en disco; añade --prune-orphans para borrar carpetas sin tarea, chats de ${OWN_AGENT_FULL_NAME.es}, incluidos.`,
 	"tip.shareArtifactLink.title": "Comparte un informe como enlace",
 	"tip.shareArtifactLink.body": "Pide al agente que comparta un artefacto: publica el informe como gist secreto y devuelve un enlace que puedes abrir en el móvil.",
 	"tip.modelCatalogRoles.title": "Mezcla modelos en un agente",

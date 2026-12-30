@@ -22,6 +22,8 @@ import { escapePathEmphasis, parsePathLinkUrl, remarkBarePathLinks, remarkBareTa
 import { pathLinkLabel } from "../../text-path-links";
 import { parseRefUri } from "../../../shared/task-refs";
 import { parsePathRefUri, pathRefUri } from "../../../shared/path-refs";
+import { parseSettingsRefUri } from "../../settings-refs";
+import { SettingsRefLink } from "../SettingsRefLink";
 import { GitHubRefLink, PathLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
 import { useHarnessCodeRenderers } from "../../harness-slots/markdown-blocks";
 import { INLINE_BLOCK_RENDERER } from "../../harness/inline-blocks/InlineUiBlock";
@@ -292,6 +294,9 @@ export function MarkdownContent({
 			const target = unprotect(href);
 			const taskRef = target ? parseRefUri(target) : null;
 			if (taskRef) return <TaskRefLink taskRef={taskRef}>{children}</TaskRefLink>;
+			const settingsRef = target ? parseSettingsRefUri(target) : null;
+			// Its own label, not the author's; outside task text (a PR comment) the words stay words.
+			if (settingsRef) return taskText ? <SettingsRefLink name={settingsRef} /> : <>{children}</>;
 			// Only a mention the task text minted (label = token): `[x](docs/a.md#2)` stays a relative link.
 			const githubRef = taskText && target && children === target ? parseGitHubRef(target) : null;
 			if (githubRef) return <GitHubRefLink githubRef={githubRef} label={target} />;

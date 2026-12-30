@@ -1,7 +1,7 @@
 import { MAX_UPLOAD_BYTES } from "../../shared/uploads";
 import { api } from "../rpc";
 
-async function fileToBase64(file: File): Promise<string> {
+export async function fileToBase64(file: File): Promise<string> {
 	const buffer = await file.arrayBuffer();
 	const bytes = new Uint8Array(buffer);
 	const chunks: string[] = [];

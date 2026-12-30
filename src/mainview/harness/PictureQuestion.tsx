@@ -1,5 +1,5 @@
 import { type KeyboardEvent, useId } from "react";
-import type { HarnessQuestionPick } from "../../shared/harness-conversation";
+import type { HarnessQuestion, HarnessQuestionPick } from "../../shared/harness-conversation";
 import { plainRefs } from "../../shared/task-refs";
 import { hasTextRefs } from "../components/TaskRefText";
 import { useT } from "../i18n";
@@ -53,16 +53,57 @@ function Picture({ item, className, onOpen }: { item: PreviewItem; className: st
 	);
 }
 
-/** An open question the user answers by eye: one picture per option. A picture only opens; its radio or caption picks it, and Send sends. */
-export function PictureQuestionCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked, readOnly = false }: QuestionCardProps) {
+/** One picture per option. A picture only opens; its radio or caption picks it, and a second press takes the pick back. */
+export function PictureGrid({ question, projectId, taskId, chosen, onPick, disabled, name, labelledBy, className = "", captionClass, noteClass, radioClass, testId }: { question: HarnessQuestion; projectId: string; taskId: string; chosen: number | undefined; onPick: (option: number | undefined) => void; disabled: boolean; name: string; labelledBy: string; className?: string; captionClass: string; noteClass: string; radioClass: string; testId: string }) {
+	const t = useT();
+	const items = pictureItems(projectId, taskId, question.id, question.options);
+	return (
+		<div role="radiogroup" aria-labelledby={labelledBy} className={`grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))] ${className}`}>
+			{items.map((item, index) => {
+				const picked = chosen === index;
+				return (
+					<div key={item.key} className={`relative flex min-w-0 flex-col gap-1.5 rounded-xl p-1.5 transition-colors ${picked ? "bg-accent/[0.13] ring-2 ring-inset ring-accent/70" : "ring-1 ring-inset ring-edge hover:bg-raised-hover"}`}>
+						{/* The kit's buttons outside its card too; not on the radio, which the caller draws. */}
+						<span className="dev3-ui contents">
+							<Picture item={item} className="h-44 w-full" onOpen={(trigger) => openAttachmentPreview(items, index, trigger)} />
+						</span>
+						<OptionLabel
+							text={question.options[index]}
+							detail={question.consequences?.[index]}
+							note={index === question.recommended ? t("topics.advised") : undefined}
+							noteClassName={noteClass}
+							className={`flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 pe-10 ps-1 max-sm:pe-[52px] [@media(pointer:coarse)]:pe-[52px] ${captionClass} ${TOUCH_TARGET}`}
+							input={{ type: "radio", name, checked: picked, disabled, onChange: () => onPick(index), onClick: () => picked && onPick(undefined), className: radioClass, "data-testid": testId }}
+						/>
+						<span className="dev3-ui contents">
+							<button
+								type="button"
+								onClick={(event) => openAttachmentPreview(items, index, event.currentTarget)}
+								aria-haspopup="dialog"
+								aria-label={t("harness.pictureOpen", { option: item.label })}
+								title={t("harness.pictureOpen", { option: item.label })}
+								className="ghost !absolute bottom-1.5 end-1.5 flex size-8 items-center justify-center !p-0 max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px]"
+								data-testid="harness-picture-open"
+							>
+								<HarnessIcon name="zoom-in" className="size-4" />
+							</button>
+						</span>
+					</div>
+				);
+			})}
+		</div>
+	);
+}
+
+/** An open question the user answers by eye: one picture per option, and Send sends. */
+export function PictureQuestionCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked }: QuestionCardProps) {
 	const t = useT();
 	const id = useId();
 	const [[pick], change, forget] = usePickDraft(taskId, question.id, 1);
 	const state = useQuestionActions(question.id, onAnswer, onDismiss, forget);
 	const hint = useQuestionHint(question, running);
-	const items = pictureItems(projectId, taskId, question.id, question.options);
 	const chosen = pick.options[0];
-	const choice = chosen === undefined ? undefined : t("harness.pictureChoose", { option: items[chosen].label });
+	const choice = chosen === undefined ? undefined : t("harness.pictureChoose", { option: plainRefs(question.options[chosen]) });
 	const remark = pick.text?.trim() ?? "";
 	const send = () => {
 		if (chosen !== undefined) void state.send({ option: chosen, ...(remark ? { text: remark } : {}) });
@@ -80,7 +121,6 @@ export function PictureQuestionCard({ question, onAnswer, onDismiss, running = f
 			projectId={projectId}
 			taskId={taskId}
 			docked={docked}
-			readOnly={readOnly}
 			hint={hint}
 			state={state}
 			actions={
@@ -97,35 +137,7 @@ export function PictureQuestionCard({ question, onAnswer, onDismiss, running = f
 				</>
 			}
 		>
-			<div role="radiogroup" aria-labelledby={questionHeadingId(id)} className="mt-3 grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
-				{items.map((item, index) => {
-					const picked = chosen === index;
-					return (
-						<div key={item.key} className={`relative flex min-w-0 flex-col gap-1.5 rounded-xl p-1.5 transition-colors ${picked ? "bg-accent/[0.13] ring-2 ring-inset ring-accent/70" : "ring-1 ring-inset ring-edge hover:bg-raised-hover"}`}>
-							<Picture item={item} className="h-44 w-full" onOpen={(trigger) => openAttachmentPreview(items, index, trigger)} />
-							<OptionLabel
-								text={question.options[index]}
-								detail={question.consequences?.[index]}
-								note={index === question.recommended ? t("topics.advised") : undefined}
-								noteClassName="text-role-agent"
-								className={`flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 pe-10 ps-1 text-sm text-fg max-sm:pe-[52px] [@media(pointer:coarse)]:pe-[52px] ${TOUCH_TARGET}`}
-								input={{ type: "radio", name: id, checked: picked, disabled: readOnly || state.sending, onChange: () => change(0, { options: [index] }), onClick: () => picked && change(0, { options: [] }), className: "shrink-0", "data-testid": "harness-picture-option" }}
-							/>
-							<button
-								type="button"
-								onClick={(event) => openAttachmentPreview(items, index, event.currentTarget)}
-								aria-haspopup="dialog"
-								aria-label={t("harness.pictureOpen", { option: item.label })}
-								title={t("harness.pictureOpen", { option: item.label })}
-								className="ghost !absolute bottom-1.5 end-1.5 flex size-8 items-center justify-center !p-0 max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px]"
-								data-testid="harness-picture-open"
-							>
-								<HarnessIcon name="zoom-in" className="size-4" />
-							</button>
-						</div>
-					);
-				})}
-			</div>
+			<PictureGrid question={question} projectId={projectId} taskId={taskId} chosen={chosen} onPick={(option) => change(0, { options: option === undefined ? [] : [option] })} disabled={state.sending} name={id} labelledBy={questionHeadingId(id)} className="mt-3" captionClass="text-sm text-fg" noteClass="text-xs text-role-agent" radioClass="shrink-0" testId="harness-picture-option" />
 		</QuestionFrame>
 	);
 }

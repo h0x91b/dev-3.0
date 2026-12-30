@@ -107,7 +107,7 @@ function decide(request: HarnessAutoRequest, { subscriptions, candidates, unread
 	const scope = kindOf(provider);
 	const routable = ({ account, reading, outUntil }: Weighed): RoutableAccount => ({
 		id: account.id, label: account.label, metered: false, excluded: false, dedupeKey: deps.subscription(account.id, provider), refusedUntil: outUntil,
-		snapshot: reading && { source: scope, capturedAt: lastMeasuredAt(reading, now) ?? reading.capturedAt, windows: withKnownResets(reading), creditsBalance: null, monthlyCredits: null, planType: null },
+		snapshot: reading && { source: scope, capturedAt: lastMeasuredAt(reading, now) ?? reading.capturedAt, windows: withKnownResets(reading), creditsBalance: reading.unlimited ? "unlimited" : null, monthlyCredits: null, planType: null },
 	});
 	const pick = (account: HarnessComposerAccount, reason: AccountPickReason, basis: "usage" | "only", accounts: HarnessAutoAccount[]): HarnessAutoPreview =>
 		({ ok: true, accountId: account.id, label: account.label, reason, basis, accounts });

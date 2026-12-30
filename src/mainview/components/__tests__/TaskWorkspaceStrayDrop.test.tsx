@@ -41,7 +41,7 @@ const task: Task = {
 
 const conversation = (): HarnessConversation => ({
 	messages: [], truncated: false, sessionId: "session-1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {},
-	interrupted: false, newerVersion: false, queued: 0, questions: { open: [], settled: [] }, approval: null, extensionFailure: null,
+	interrupted: false, newerVersion: false, queued: 0, questions: { open: [], settled: [] }, approval: null,
 	unsentTurn: null, queue: { items: [], together: true, held: false, waitsFor: null },
 	composer: {
 		account: { id: "fake", label: "Fake", signedIn: true, status: "ready" },

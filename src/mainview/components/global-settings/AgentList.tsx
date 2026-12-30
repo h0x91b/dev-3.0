@@ -9,6 +9,8 @@ import type { AgentAvailability } from "./useAgentAvailability";
 /** Terminal agents in view at once, so the default choices below stay on a 13-inch screen. The rest is folded. */
 const OPEN_ROWS = 3;
 const LIST = "divide-y divide-edge/50 rounded-xl border border-edge bg-glass-card overflow-hidden";
+/** dev3's own agent stands out a little from the terminal agents below it. */
+const OWN_CARD = "rounded-xl border border-accent/40 bg-accent/10 overflow-hidden";
 const CAPTION = "text-fg-3 text-xs font-semibold uppercase tracking-wide";
 const ROW = "flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-elevated-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent";
 
@@ -84,11 +86,11 @@ export default function AgentList({ t, agents, dev3On, availability, onOpenAgent
 			{dev3On && (
 				<div>
 					<h3 className={`${CAPTION} mb-2`}>{t("settings.agentsBuiltIn")}</h3>
-					<div className={LIST}>
+					<div className={OWN_CARD}>
 						<button type="button" data-agent-row={DEV3_AGENT_ID} onClick={() => onOpenAgent(DEV3_AGENT_ID)} className={`${ROW} rounded-xl`}>
 							<span className="min-w-0 flex-1">
 								<span className="flex flex-wrap items-center gap-2">
-									<span className="text-fg text-sm font-semibold">{DEV3_AGENT.name}</span>
+									<span className="text-accent-emphasis text-sm font-semibold">{DEV3_AGENT.name}</span>
 									{accounts !== null && <Badge tone={accounts ? "success" : "warning"}>{accounts ? t.plural("settings.dev3AgentAccounts", accounts) : t("harnessAccounts.notSignedIn")}</Badge>}
 								</span>
 								<span className="mt-0.5 block text-xs text-fg-3 text-pretty">{t("settings.dev3AgentRowDesc")}</span>

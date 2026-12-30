@@ -1,15 +1,15 @@
-import { Fragment, useEffect, useRef, useState, type Dispatch, type MouseEvent } from "react";
-import { isDev3Variant, terminalIsNative } from "../../shared/dev3-agent";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type MouseEvent } from "react";
+import { hasUserTerminal, isDev3Variant, terminalIsNative } from "../../shared/dev3-agent";
 import type { HarnessChat } from "../../shared/harness-chats";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { isTaskAgentless, isTaskWorking, type Task, type TmuxWindowEntry } from "../../shared/types";
 import { confirm } from "../confirm";
-import { clearTaskTerminalEnded, focusHarnessChat, markTaskTerminalEnded, reopenTaskTerminal } from "../harness/chat-selection";
+import { clearTaskTerminalEnded, focusHarnessChat } from "../harness/chat-selection";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import { useAgents } from "../hooks/useAgents";
 import { useTaskPaneState } from "../hooks/useTaskPaneState";
 import { useTmuxWindows } from "../hooks/useTmuxWindows";
-import { fetchPaneState } from "../pane-state-bus";
+import { fetchPaneState, subscribePaneState } from "../pane-state-bus";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import type { AppAction } from "../state";
@@ -35,8 +35,8 @@ interface TaskTabsProps {
 	primary?: HarnessChat;
 	/** The terminal that chat replaced has ended. */
 	ended: boolean;
-	/** The user asked for that terminal back. */
-	reopened: boolean;
+	/** Whether the row is drawn: one conversation alone has nothing to switch to. */
+	onShown: (shown: boolean) => void;
 	dispatch: Dispatch<AppAction>;
 	/** Takes the element at the row's right end where the terminal on screen puts its toolbar. */
 	onToolbarSlot: (slot: HTMLElement | null) => void;
@@ -54,9 +54,10 @@ export function agentTabId(taskId: string, id?: string): string {
 
 /**
  * The one tab row of a task that has dev3 chats and a terminal: chats and tmux windows as siblings,
- * the group that leads the task first. It owns the window poll, so a poll re-renders only the row.
+ * the group that leads the task first. It owns the window poll, so a poll re-renders only the row. A chat alone
+ * gets no row; the poll goes on, so a terminal that opens elsewhere brings the row back.
  */
-export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, dispatch, onToolbarSlot, onActiveWindow }: TaskTabsProps) {
+export function TaskTabs({ task, chats = [], chatId, primary, ended, onShown, dispatch, onToolbarSlot, onActiveWindow }: TaskTabsProps) {
 	const t = useT();
 	const agents = useAgents();
 	const [pending, setPending] = useState(false);
@@ -69,25 +70,27 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	const hasWindows = !native && !asleep;
 	const terminalOnScreen = chatId === null;
 
+	const panes = task.sessionState?.panes ?? [];
 	const tmux = useTmuxWindows(task.id, hasWindows, { viewing: terminalOnScreen, quietHome: false });
 	useRememberTmuxSideBySide(task.id, tmux.windows);
 	const windows = ended || asleep ? [] : tmux.windows.map((w) => ({ ...w, active: terminalOnScreen && w.active }));
-	// The host found no session: a resume offer stands where the windows were.
 	const sessionGone = hasWindows && tmux.loaded && tmux.windows.length === 0;
-	// The one "Terminal" tab: no windows to list, and not an ended terminal that only `+` can bring back.
-	const singleTab = windows.length === 0 && !(ended && hasWindows);
-	const canOpenWindow = hasWindows && (ended || !sessionGone);
+	const paneState = useTaskPaneState(task.id);
+	// A chat took over: its terminal is offered once it is known to run, or asleep while it holds agents to wake.
+	const secondaryRuns = asleep ? panes.some((pane) => !pane.parked) : native && !!paneState && !paneState.sessionAbsent;
+	// The one "Terminal" tab: no windows to list.
+	const singleTab = windows.length === 0 && (!primary || (!ended && (terminalOnScreen || secondaryRuns)));
+	const canOpenWindow = hasWindows && (!!primary || !sessionGone);
 
-	const panes = task.sessionState?.panes ?? [];
 	const agentNames = (held: typeof panes) => [...new Set(held.flatMap((pane) => agents.find((agent) => agent.id === pane.agentId)?.name ?? []))].join(" + ");
 	const windowTitle = (w: TmuxWindowEntry) => agentNames(panes.filter((pane) => !pane.parked && !!pane.paneId && w.paneIds.includes(pane.paneId)));
 	// Before the first read the single tab already carries the name its window will have.
-	const singleName = (hasWindows && !reopened && !tmux.loaded && agentNames(panes.filter((pane) => !pane.window && !pane.parked))) || t("harness.terminalTab");
+	const singleName = (hasWindows && !tmux.loaded && agentNames(panes.filter((pane) => !pane.window && !pane.parked))) || t("harness.terminalTab");
 
 	const main = mainPaneEntry(panes);
 	// Not `home`, which follows the agent pane last focused: the terminal's actions act on the main pane.
 	const isMainWindow = (w: TmuxWindowEntry) => !!main?.paneId && !main.parked && w.paneIds.includes(main.paneId);
-	const agentPanes = useTaskPaneState(task.id)?.agentPanes;
+	const agentPanes = paneState?.agentPanes;
 	const primaryId = task.primaryChatId ?? null;
 	const paneId = !dev3 && !asleep && !main?.parked && (!primaryId || agentPanes?.some((pane) => pane.paneId === main?.paneId)) ? main?.paneId : null;
 	const terminalBadge = !primaryId && paneId ? t("harness.primaryChat") : undefined;
@@ -102,6 +105,12 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 		? [{ id: DEV3_CONVERSATION_TAB, name: t("harness.dev3Tab") }]
 		: chats.map(({ id }, index) => ({ id, name: t("harness.chatTab", { number: String(index + 1) }) }));
 	const chatTabs = primary ? [...numbered.filter(({ id }) => id === primary.id), ...numbered.filter(({ id }) => id !== primary.id)] : numbered;
+
+	const shown = chatTabs.length + windows.length + (singleTab ? 1 : 0) > 1;
+	useLayoutEffect(() => {
+		onShown(shown);
+		return () => onShown(false);
+	}, [onShown, shown]);
 
 	const activeWindowId = tmux.active?.windowId;
 	useEffect(() => {
@@ -143,6 +152,17 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 		if (ended && tmux.windows.some((w) => !before?.has(w.windowId))) clearTaskTerminalEnded(task.id);
 	}, [task.id, tmux.loaded, tmux.windows, ended]);
 
+	// A native terminal has no window list to say so: ask when the task record changes, as an agent that joined changes it.
+	const wentAway = native && ended;
+	useEffect(() => {
+		if (!wentAway) return;
+		const stop = subscribePaneState(task.id, (state) => {
+			if (!state.sessionAbsent) clearTaskTerminalEnded(task.id);
+		});
+		void fetchPaneState(task.id).catch(() => {});
+		return stop;
+	}, [task.id, task.updatedAt, wentAway]);
+
 	// Only the newest click may move the view once tmux answers.
 	const clickRef = useRef(0);
 	async function whenTmuxAnswers(move: Promise<boolean>, show: () => void) {
@@ -161,14 +181,13 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 
 	function selectTerminal() {
 		clickRef.current++;
-		if (ended && primary) reopenTaskTerminal(task.id, primary.id);
-		else focusHarnessChat(task.id, null);
+		focusHarnessChat(task.id, null);
 		requestTaskTerminalFocus(task.id, { currentPane: true });
 	}
 
 	function openWindow() {
-		if (ended) return selectTerminal();
 		void whenTmuxAnswers(openTmuxWindow(task.id), () => {
+			clearTaskTerminalEnded(task.id);
 			focusHarnessChat(task.id, null);
 			requestTaskTerminalFocus(task.id);
 		});
@@ -180,12 +199,6 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 		if (!event.detail || isTouchPrimary()) return;
 		event.currentTarget.blur();
 		if (id === chatId) document.getElementById(`${agentTabId(task.id, id)}-panel`)?.querySelector<HTMLElement>('[data-testid="harness-composer-input"]')?.focus();
-	}
-
-	function dropResumeOffer() {
-		if (!primary) return;
-		clickRef.current++;
-		markTaskTerminalEnded(task.id, primary.id);
 	}
 
 	function closeNativeTerminal() {
@@ -223,7 +236,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	}
 
 	const terminalId = agentTabId(task.id);
-	const closeSingle = primary && sessionGone ? dropResumeOffer : dev3 && native ? closeNativeTerminal : undefined;
+	const closeSingle = native && (dev3 || hasUserTerminal(task)) ? closeNativeTerminal : undefined;
 
 	const chatGroup = (
 		<Fragment key="chats">
@@ -295,6 +308,8 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	);
 
 	const divider = <span key="divider" aria-hidden="true" data-tab-divider="" className="mx-1 h-4 w-px shrink-0 bg-edge" />;
+
+	if (!shown) return null;
 
 	return (
 		<div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-edge bg-glass-panel px-2 py-1">

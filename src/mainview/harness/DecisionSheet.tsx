@@ -5,23 +5,43 @@ import { TaskRefText } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { HarnessIcon } from "./HarnessIcon";
 import { OptionLabel } from "./OptionText";
-import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, useQuestionHint } from "./QuestionFrame";
-import { hasAnswer, NO_PICK, usePickDraft, useQuestionActions } from "./question-answer";
+import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, submitOn, useQuestionHint } from "./QuestionFrame";
+import { hasAnswer, NO_PICK, sheetChoice, usePickDraft, useQuestionActions } from "./question-answer";
 import { TOUCH_TARGET } from "./touch-target";
 import { UserText } from "./UserText";
 
 const CHOICE = `flex min-h-8 max-w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1 text-sm transition-colors ${TOUCH_TARGET}`;
 
-/** One decision: its options, one or several, and the user's own words beside or instead of them. */
-function SheetItem({ item, index, pick, name, disabled, readOnly, onChange, onKeyDown }: { item: HarnessQuestionItem; index: number; pick: HarnessQuestionPick; name: string; disabled: boolean; readOnly: boolean; onChange: (change: Partial<HarnessQuestionPick>) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void }) {
+/** The user's own words on one item: a button until asked for, then the field; at once where the item has no options. */
+export function ItemWords({ item, text, testId, disabled, fieldDisabled, onChange, onKeyDown }: { item: HarnessQuestionItem; text: string | undefined; testId: string; disabled: boolean; fieldDisabled?: boolean; onChange: (text: string) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void }) {
 	const t = useT();
 	const [asked, setAsked] = useState(false);
 	// Words typed in the card's other copy show here too.
-	const writing = asked || !item.options.length || pick.text !== undefined;
+	const writing = asked || !item.options.length || text !== undefined;
 	const field = useRef<HTMLTextAreaElement | null>(null);
 	useEffect(() => {
 		if (asked) field.current?.focus();
 	}, [asked]);
+	return writing ? (
+		<div className="flex min-w-0 basis-full">
+			<AnswerField inputRef={field} value={text ?? ""} onChange={onChange} onKeyDown={onKeyDown} label={t("harness.sheetOwnWordsLabel", { question: plainRefs(item.question) })} placeholder={t("harness.questionAnswerPlaceholder")} testId={`${testId}-words`} disabled={fieldDisabled} />
+		</div>
+	) : (
+		<button
+			type="button"
+			disabled={disabled}
+			onClick={() => setAsked(true)}
+			className="ghost !min-h-8 !px-2.5 !py-1 text-sm max-sm:!min-h-[44px] [@media(pointer:coarse)]:!min-h-[44px]"
+			data-testid={`${testId}-write`}
+		>
+			{t("harness.sheetOwnWords")}
+		</button>
+	);
+}
+
+/** One decision: its options, one or several, and the user's own words beside or instead of them. */
+function SheetItem({ item, index, pick, name, disabled, onChange, onKeyDown }: { item: HarnessQuestionItem; index: number; pick: HarnessQuestionPick; name: string; disabled: boolean; onChange: (change: Partial<HarnessQuestionPick>) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void }) {
+	const t = useT();
 	const toggle = (option: number) => {
 		const chosen = pick.options.includes(option);
 		if (item.multiple) onChange({ options: chosen ? pick.options.filter((each) => each !== option) : [...pick.options, option].sort((a, b) => a - b) });
@@ -60,29 +80,14 @@ function SheetItem({ item, index, pick, name, disabled, readOnly, onChange, onKe
 						/>
 					);
 				})}
-				{!writing && (
-					<button
-						type="button"
-						disabled={disabled}
-						onClick={() => setAsked(true)}
-						className="ghost !min-h-8 !px-2.5 !py-1 text-sm max-sm:!min-h-[44px] [@media(pointer:coarse)]:!min-h-[44px]"
-						data-testid="harness-sheet-write"
-					>
-						{t("harness.sheetOwnWords")}
-					</button>
-				)}
-				{writing && (
-					<div className="flex min-w-0 basis-full">
-						<AnswerField inputRef={field} value={pick.text ?? ""} onChange={(text) => onChange({ text })} onKeyDown={onKeyDown} label={t("harness.sheetOwnWordsLabel", { question: plainRefs(item.question) })} placeholder={t("harness.questionAnswerPlaceholder")} testId="harness-sheet-words" disabled={readOnly} />
-					</div>
-				)}
+				<ItemWords item={item} text={pick.text} testId="harness-sheet" disabled={disabled} onChange={(words) => onChange({ text: words })} onKeyDown={onKeyDown} />
 			</div>
 		</fieldset>
 	);
 }
 
 /** An open decision sheet: every item is answered here, then all of them go to the agent at once. */
-export function DecisionSheetCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked, readOnly = false }: QuestionCardProps) {
+export function DecisionSheetCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked }: QuestionCardProps) {
 	const t = useT();
 	const id = useId();
 	const items = question.items ?? [];
@@ -93,12 +98,7 @@ export function DecisionSheetCard({ question, onAnswer, onDismiss, running = fal
 	const complete = done === items.length;
 	const progressId = `${id}-progress`;
 	const send = () => {
-		if (complete) void state.send({ picks: picks.map(({ options, text }) => ({ options, ...(text?.trim() ? { text: text.trim() } : {}) })) });
-	};
-	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-		if (event.nativeEvent.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-		event.preventDefault();
-		send();
+		if (complete) void state.send(sheetChoice(picks));
 	};
 	return (
 		<QuestionFrame
@@ -107,7 +107,6 @@ export function DecisionSheetCard({ question, onAnswer, onDismiss, running = fal
 			projectId={projectId}
 			taskId={taskId}
 			docked={docked}
-			readOnly={readOnly}
 			hint={hint}
 			state={state}
 			actions={
@@ -123,7 +122,7 @@ export function DecisionSheetCard({ question, onAnswer, onDismiss, running = fal
 		>
 			<div className="mt-3 flex flex-col gap-3.5 pb-1">
 				{items.map((item, index) => (
-					<SheetItem key={index} item={item} index={index} pick={picks[index] ?? NO_PICK} name={`${id}-${index}`} disabled={readOnly || state.sending} readOnly={readOnly} onChange={(patch) => change(index, patch)} onKeyDown={onKeyDown} />
+					<SheetItem key={index} item={item} index={index} pick={picks[index] ?? NO_PICK} name={`${id}-${index}`} disabled={state.sending} onChange={(patch) => change(index, patch)} onKeyDown={submitOn(send)} />
 				))}
 			</div>
 		</QuestionFrame>

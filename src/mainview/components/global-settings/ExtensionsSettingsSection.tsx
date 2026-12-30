@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { KANBAN_VIEW_ID } from "../../../shared/board-view-state";
-import { contributesToHarness, EXTENSION_AUTHOR_GUIDE_URL, EXTENSION_CHANGED_ERROR, type ExtensionTrustReason, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
+import { contributesToHarness, EXTENSION_AUTHOR_GUIDE_URL, EXTENSION_CHANGED_ERROR, type ExtensionSource, type ExtensionTrustReason, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
 import type { ExtensionFailureEvent } from "../../../shared/extension-failures";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
@@ -16,12 +16,16 @@ import {
 	syncPlugins,
 	type ExtensionLoadState,
 } from "../../plugins/runtime";
+import ExtensionDropArea, { type DroppedExtension } from "./ExtensionDropArea";
 import ExtensionConsentModal, { type ExtensionConsentRequest } from "./ExtensionConsentModal";
+import { useExtensionInstall } from "./useExtensionInstall";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
 import SettingsToggle from "./SettingsToggle";
 
 const PRESS = "transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
+
+const SETTINGS_ORIGIN = { source: "settings" } as const;
 
 type ChipTone = "accent" | "muted" | "warning" | "danger";
 
@@ -72,7 +76,7 @@ export default function ExtensionsSettingsSection({ t, onOpenMcpServers }: {
 	const runtime = useSyncExternalStore(subscribePlugins, getPluginsSnapshot);
 	const [overview, setOverview] = useState<ExtensionsOverview | null>(runtime.overview);
 	const [consent, setConsent] = useState<(ExtensionConsentRequest & { onConfirm: () => Promise<void> }) | null>(null);
-	const [busy, setBusy] = useState(false);
+	const [acting, setBusy] = useState(false);
 
 	const refresh = useCallback(async () => {
 		const next = await syncPlugins();
@@ -96,36 +100,25 @@ export default function ExtensionsSettingsSection({ t, onOpenMcpServers }: {
 		}
 	}, [refresh, t]);
 
-	const install = useCallback(async () => {
-		const path = await openFolderPicker({ title: t("extensions.pickTitle") });
-		if (!path) return;
-		let inspection;
-		try {
-			inspection = await api.request.inspectExtension({ path });
-		} catch (err) {
-			toast.error(t("extensions.inspectFailed", { error: errorText(err) }), { source: "settings" });
-			return;
-		}
-		const doInstall = (consentGiven: boolean) => run(async () => {
-			clearExtensionFailure(inspection.manifest.id);
-			const installed = await api.request.installExtension({ path, consent: consentGiven, codeHash: inspection.codeHash });
-			toast.success(t("extensions.installed", { name: installed.manifest?.name ?? installed.id }), { source: "settings" });
-		});
-		// Consent unless this exact code is already trusted: any change asks again.
-		if (inspection.alreadyTrusted) {
-			await doInstall(false);
-			return;
-		}
-		setConsent({
-			manifest: inspection.manifest,
-			sourcePath: inspection.sourcePath,
-			compatible: inspection.compatible,
-			apiVersion: overview?.apiVersion ?? "",
-			mode: "install",
-			onConfirm: () => doInstall(true),
-		});
-	}, [overview?.apiVersion, run, t]);
+	const { start, busy: installing, dialog: installDialog } = useExtensionInstall({ origin: SETTINGS_ORIGIN, onSettled: refresh });
+	const install = useCallback((source: ExtensionSource) => start({ inspect: () => api.request.inspectExtension(source), source }), [start]);
 
+	const pickAndInstall = useCallback(async () => {
+		const path = await openFolderPicker({ title: t("extensions.pickTitle"), find: "extension" });
+		if (path) await install({ path });
+	}, [install, t]);
+
+	const installDropped = useCallback(async (reading: Promise<DroppedExtension>) => {
+		const dropped = await reading.catch((err) => {
+			toast.error(t("extensions.inspectFailed", { error: errorText(err) }), SETTINGS_ORIGIN);
+			return null;
+		});
+		if (!dropped) return;
+		if ("refusal" in dropped) toast.error(t(dropped.refusal, { name: dropped.name ?? "" }), SETTINGS_ORIGIN);
+		else await install(dropped.source);
+	}, [install, t]);
+
+	const busy = acting || installing;
 	const remove = useCallback(async (ext: InstalledExtension) => {
 		const name = ext.manifest?.name ?? ext.id;
 		const ok = await confirm({
@@ -230,15 +223,18 @@ export default function ExtensionsSettingsSection({ t, onOpenMcpServers }: {
 						{remote ? (
 							<p className="text-fg-muted text-xs">{t("extensions.remoteReadOnly")}</p>
 						) : (
+							<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
 							<button
 								type="button"
 								disabled={busy}
-								onClick={() => void install()}
+								onClick={() => void pickAndInstall()}
 								data-testid="extensions-install"
 								className={`px-3 py-1.5 text-sm rounded-lg border border-edge text-fg hover:bg-raised-hover disabled:opacity-50 ${PRESS}`}
 							>
 								{t("extensions.install")}
 							</button>
+							<span className="text-fg-3 text-xs">{t("extensions.drop.hint")}</span>
+							</div>
 						)}
 						<p className="text-fg-3 text-xs" data-testid="extensions-write-own">
 							{t("extensions.writeOwn")}{" "}
@@ -262,6 +258,9 @@ export default function ExtensionsSettingsSection({ t, onOpenMcpServers }: {
 					</button>
 				</SettingsSection>
 			)}
+
+			{installDialog}
+			<ExtensionDropArea readOnly={remote} disabled={busy || consent !== null || !!installDialog} onDrop={(dropped) => void installDropped(dropped)} />
 
 			{consent && (
 				<ExtensionConsentModal

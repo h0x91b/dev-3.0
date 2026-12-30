@@ -47,7 +47,7 @@ The fixture copies the packaged worker resources into a temporary directory, blo
 
 One thread serves every click, terminal byte and CLI call of the desktop app. When it is stuck for 0.2 seconds or more, the daily log gets a `[loop] Event loop stall detected` line, written once the thread moves again. Three of its fields say what dev3 was doing:
 
-- `blocking`: synchronous work that held the thread, with its total time in the stall and how often it ran. `start git status` is the time macOS took to start that process, `sync tmux` a call that waited for a process, `log write` appending to this log, `board parse` / `board encode` the JSON of `tasks.json`, `rpc getTasks` / `cli task.show` a request up to its first wait, `push taskUpdated` telling every window, `harness event` one step of a dev3 Agent chat.
+- `blocking`: synchronous work that held the thread, with its total time in the stall and how often it ran. `start git status` is the time macOS took to start that process, `sync tmux` a call that waited for a process, `log write` appending to this log, `board parse` / `board encode` the JSON of `tasks.json`, `rpc getTasks` / `cli task.show` a request up to its first wait, `push taskUpdated` telling every window, `harness event` one step of a chat with Bobr, dev3's built-in agent.
 - `inFlight`: asynchronous jobs open during the stall, such as `worktree clone`, `board write`, `git worktree` or `rate-limit poll`, with how long the longest had been going. They ran beside the stall; that alone does not make them its cause.
 - `answered`: requests that were answered around the stall, newest first. Packing a large answer for the window has no name of its own, so a stall with an empty `blocking` right after `rpc getTasks` is a lead.
 
@@ -92,10 +92,10 @@ Every five minutes, starting a minute after launch, dev3 (the desktop app and `d
 
 - `footprintMb`: the process's physical footprint, the number Activity Monitor shows. macOS only; elsewhere `rssMb` stands in, which also counts pages already given back.
 - `heapMb`, `externalMb`: the JavaScript heap of the thread that serves the UI, and the buffers it owns. Growing night after night means dev3 itself keeps something.
-- `workers`, `workerHeapMb`, `largestWorkerHeapMb`: the live dev3 Agent workers and their heaps, uncollected garbage included.
+- `workers`, `workerHeapMb`, `largestWorkerHeapMb`: the live Bobr workers and their heaps, uncollected garbage included.
 - `otherMb`: the footprint without those heaps: native memory, compiled code, freed pages not given back. It can be negative: macOS does not charge a page that Bun gave back and then used again.
 - `allocatorLiveMb`: the bytes in use in Bun's own allocator, all threads. Far below `footprintMb`: the memory was freed and not given back. As high as it: something still holds it.
 
 Between samples dev3 checks the footprint every ten seconds and writes an `[app-memory] jump` line, with `fromMb` and the same fields, when it grew by 100 MB or more. The lines around it say what was running (macOS only).
 
-Each turn of a stored chat also writes `[harness-worker] Opened a dev3 Agent session` with the file's size, its number of entries, the milliseconds it took to read and the worker's heap after it. Both lines hold sizes, counts and shortened task and run ids, never a title, a path or text.
+Each turn of a stored chat also writes `[harness-worker] Opened a Bobr session` with the file's size, its number of entries, the milliseconds it took to read and the worker's heap after it. Both lines hold sizes, counts and shortened task and run ids, never a title, a path or text.

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { ModelCatalog } from "../../shared/model-catalog";
 
@@ -158,6 +159,17 @@ function remember(endpoint: unknown) {
 }
 
 describe("starting", () => {
+	it("finds the app's proxy from the CLI copy the desktop app keeps outside its bundle", async () => {
+		delete process.env.DEV3_BIFROST_BINARY;
+		vi.stubEnv("DEV3_VIEWS_DIR", "/apps/dev3.app/Contents/Resources/app/views");
+		h.fs.realpathSync.mockReturnValue("/home/me/.dev3.0/bin/dev3");
+		const proxy = resolve(`/apps/dev3.app/Contents/Resources/app/bifrost/bifrost-http${process.platform === "win32" ? ".exe" : ""}`);
+		h.fs.existsSync.mockImplementation((path: string) => path === proxy);
+		const { resolveSidecarBinary } = await freshModule();
+		expect(resolveSidecarBinary()).toBe(proxy);
+		vi.unstubAllEnvs();
+	});
+
 	it("comes up on a loopback port and serves concurrent launches from one process instead of racing two", async () => {
 		const { ensureModelSidecar, getModelSidecarStatus } = await freshModule();
 		const [runtime, other] = await Promise.all([ensureModelSidecar(), ensureModelSidecar()]);

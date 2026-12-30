@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { atomicWriteFile } from "./atomic-write";
+import { openExtensionZip, ZIP_WITHOUT_EXTENSION, type ExtensionZip } from "./extension-zip";
 import { withFileLock } from "./file-lock";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
@@ -12,6 +13,8 @@ import {
 	EXTENSION_MAIN_FILE,
 	EXTENSION_MANIFEST_FILE,
 	EXTENSION_MAX_BUNDLE_BYTES,
+	EXTENSION_MAX_MANIFEST_BYTES,
+	EXTENSION_MAX_ZIP_BYTES,
 	TOGGLEABLE_BUILTIN_VIEWS,
 	extensionTrustVerdict,
 	extensionsEnvLock,
@@ -23,11 +26,13 @@ import {
 	type ExtensionCodeHashes,
 	type ExtensionInspection,
 	type ExtensionManifest,
+	type ExtensionSource,
 	type ExtensionTrustHashesFile,
 	type ExtensionsOverview,
 	type ExtensionsStateFile,
 	type InstalledExtension,
 } from "../shared/extensions";
+import type { FolderExtension } from "../shared/types";
 
 // All three are NEW siblings under ~/.dev3.0 (AGENTS.md on-disk rules 2 and 5): nothing
 // here renames or migrates anything. Older versions read and rewrite the state file but
@@ -164,28 +169,34 @@ interface ExtensionFolder {
 
 type ReadResult = ({ ok: true } & ExtensionFolder) | { ok: false; error: string };
 
-/** One code file the manifest names, size-checked before it is read. */
-async function readCodeFile(dir: string, name: string): Promise<{ ok: true; bytes: Buffer } | { ok: false; error: string }> {
+type FileRead = { ok: true; bytes: Buffer } | { ok: false; error: string };
+
+/** One file of an extension, size-checked before it is read. */
+async function readNamedFile(dir: string, name: string, maxBytes: number): Promise<FileRead> {
+	const tooBig = { ok: false as const, error: `${name} is larger than ${maxBytes / 1024 / 1024} MB` };
 	try {
 		const info = await stat(join(dir, name));
 		if (!info.isFile()) return { ok: false, error: `${name} is not a file` };
-		if (info.size > EXTENSION_MAX_BUNDLE_BYTES) return { ok: false, error: `${name} is larger than 5 MB` };
+		if (info.size > maxBytes) return tooBig;
 		const bytes = await readFile(join(dir, name));
-		if (bytes.length > EXTENSION_MAX_BUNDLE_BYTES) return { ok: false, error: `${name} is larger than 5 MB` };
+		if (bytes.length > maxBytes) return tooBig;
 		return { ok: true, bytes };
 	} catch (error) {
 		return { ok: false, error: (error as NodeJS.ErrnoException)?.code === "ENOENT" ? `${name} is missing` : `${name} cannot be read` };
 	}
 }
 
-/** Reads, validates and hashes a folder's files — never imports or evaluates the code (D11). */
-async function readExtensionFolder(dir: string, folderName?: string): Promise<ReadResult> {
-	let manifestBytes: Buffer;
-	try {
-		manifestBytes = await readFile(join(dir, EXTENSION_MANIFEST_FILE));
-	} catch {
-		return { ok: false, error: `${EXTENSION_MANIFEST_FILE} is missing` };
-	}
+type ReadFile = (name: string, maxBytes: number) => FileRead | Promise<FileRead>;
+
+function readExtensionFolder(dir: string, folderName?: string): Promise<ReadResult> {
+	return readExtension((name, maxBytes) => readNamedFile(dir, name, maxBytes), folderName);
+}
+
+/** Reads, validates and hashes an extension's files, wherever they are — never imports or evaluates the code (D11). */
+async function readExtension(readFileNamed: ReadFile, folderName?: string): Promise<ReadResult> {
+	const read = await readFileNamed(EXTENSION_MANIFEST_FILE, EXTENSION_MAX_MANIFEST_BYTES);
+	if (!read.ok) return read;
+	const manifestBytes = read.bytes;
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(manifestBytes.toString("utf8"));
@@ -195,9 +206,9 @@ async function readExtensionFolder(dir: string, folderName?: string): Promise<Re
 	const validation = validateExtensionManifest(parsed, folderName);
 	if (!validation.ok) return validation;
 	const { manifest } = validation;
-	const main = manifest.main ? await readCodeFile(dir, EXTENSION_MAIN_FILE) : null;
+	const main = manifest.main ? await readFileNamed(EXTENSION_MAIN_FILE, EXTENSION_MAX_BUNDLE_BYTES) : null;
 	if (main && !main.ok) return main;
-	const agent = manifest.agent ? await readCodeFile(dir, EXTENSION_AGENT_FILE) : null;
+	const agent = manifest.agent ? await readFileNamed(EXTENSION_AGENT_FILE, EXTENSION_MAX_BUNDLE_BYTES) : null;
 	if (agent && !agent.ok) return agent;
 	const hashes: ExtensionCodeHashes = {
 		manifestSha256: sha256(manifestBytes),
@@ -205,6 +216,22 @@ async function readExtensionFolder(dir: string, folderName?: string): Promise<Re
 		...(agent ? { agentSha256: sha256(agent.bytes) } : {}),
 	};
 	return { ok: true, manifest, manifestBytes, ...(main ? { mainBytes: main.bytes } : {}), ...(agent ? { agentBytes: agent.bytes } : {}), hashes };
+}
+
+/**
+ * What the folder picker says about a folder before it is picked: the reading an install does, so its answer cannot
+ * differ. Null for a folder or a zip without a manifest.
+ */
+export async function peekExtension(path: string): Promise<FolderExtension | null> {
+	if (!isZipName(path) && !(await stat(join(path, EXTENSION_MANIFEST_FILE)).catch(() => null))) return null;
+	const folder = await readSource({ path });
+	if (!folder.ok) return folder.error === ZIP_WITHOUT_EXTENSION ? null : { problem: folder.error };
+	const copy = await readExtensionFolder(join(extensionsDir(), folder.manifest.id), folder.manifest.id);
+	return {
+		manifest: folder.manifest,
+		compatible: isApiCompatible(folder.manifest.engines.dev3),
+		...(copy.ok ? { installed: { version: copy.manifest.version, sameCode: codeHash(copy.hashes) === codeHash(folder.hashes) } } : {}),
+	};
 }
 
 function incompatibility(manifest: ExtensionManifest): string | undefined {
@@ -263,18 +290,57 @@ export async function getExtensionsOverview(): Promise<ExtensionsOverview> {
 	};
 }
 
-export async function inspectExtensionFolder(path: string): Promise<ExtensionInspection> {
-	const sourcePath = resolve(path);
-	const result = await readExtensionFolder(sourcePath);
-	if (!result.ok) throw new Error(result.error);
-	return inspectionOf(result, sourcePath, await loadTrustRecords());
+export const isZipName = (name: string): boolean => /\.zip$/i.test(name);
+
+function describeSource(source: ExtensionSource): Pick<ExtensionInspection, "sourcePath" | "sourceKind"> {
+	if ("droppedZip" in source) return { sourcePath: source.droppedZip.name, sourceKind: "droppedZip" };
+	if ("droppedFolder" in source) return { sourcePath: source.droppedFolder.name, sourceKind: "droppedFolder" };
+	return { sourcePath: resolve(source.path), sourceKind: isZipName(source.path) ? "zip" : "folder" };
 }
 
-function inspectionOf(folder: ExtensionFolder, sourcePath: string, records: TrustRecords): ExtensionInspection {
+/** Base64 of at most `maxBytes`, refused by its length before it is decoded. */
+function decodeDropped(name: string, base64: string, maxBytes: number): FileRead {
+	if (typeof base64 !== "string" || base64.length > Math.ceil(maxBytes / 3) * 4) return { ok: false, error: `${name} is larger than ${maxBytes / 1024 / 1024} MB` };
+	return { ok: true, bytes: Buffer.from(base64, "base64") };
+}
+
+async function readZip(zip: FileRead): Promise<ReadResult> {
+	if (!zip.ok) return zip;
+	let opened: ExtensionZip;
+	try {
+		opened = openExtensionZip(zip.bytes);
+	} catch (error) {
+		return { ok: false, error: error instanceof RangeError ? "the zip is damaged" : (error as Error).message };
+	}
+	return readExtension((name, maxBytes) => opened.read(name, maxBytes));
+}
+
+/** The one reading behind the picker's mark, the consent dialog and the install, whatever the source is. */
+async function readSource(source: ExtensionSource): Promise<ReadResult> {
+	if ("droppedZip" in source) return readZip(decodeDropped("the zip", source.droppedZip.base64, EXTENSION_MAX_ZIP_BYTES));
+	if ("droppedFolder" in source) {
+		const { files } = source.droppedFolder;
+		return readExtension((name, maxBytes) => {
+			const file = files.find((candidate) => candidate.name === name);
+			return file ? decodeDropped(name, file.base64, maxBytes) : { ok: false, error: `${name} is missing` };
+		});
+	}
+	const path = resolve(source.path);
+	if (isZipName(path) && !(await stat(path).catch(() => null))?.isDirectory()) return readZip(await readNamedFile(dirname(path), basename(path), EXTENSION_MAX_ZIP_BYTES));
+	return readExtensionFolder(path);
+}
+
+export async function inspectExtension(source: ExtensionSource): Promise<ExtensionInspection> {
+	const result = await readSource(source);
+	if (!result.ok) throw new Error(result.error);
+	return inspectionOf(result, source, await loadTrustRecords());
+}
+
+function inspectionOf(folder: ExtensionFolder, source: ExtensionSource, records: TrustRecords): ExtensionInspection {
 	const problem = incompatibility(folder.manifest);
 	return {
 		manifest: folder.manifest,
-		sourcePath,
+		...describeSource(source),
 		compatible: !problem,
 		problem,
 		alreadyTrusted: extensionTrustVerdict(records.state, records.hashes, folder.manifest, folder.hashes).trusted,
@@ -308,20 +374,19 @@ async function recordConsent(manifest: ExtensionManifest, hashes: ExtensionCodeH
 /**
  * Copies the manifest and the code files it names — and nothing else — into `~/.dev3.0/extensions/<id>/` and
  * records trust for that code. Consent is required unless this exact code is already trusted:
- * any change, an update from the same publisher included, asks again.
+ * any change, an update from the same publisher included, asks again. A folder, a zip and a drop all come through here.
  */
-export async function installExtensionFromFolder(path: string, consent: boolean, reviewedCodeHash: string): Promise<InstalledExtension> {
-	const sourcePath = resolve(path);
-	const folder = await readExtensionFolder(sourcePath);
+export async function installExtension(source: ExtensionSource, consent: boolean, reviewedCodeHash: string): Promise<InstalledExtension> {
+	const folder = await readSource(source);
 	if (!folder.ok) throw new Error(folder.error);
 	// The bytes checked here are the bytes written below: one read.
 	assertReviewed(folder, reviewedCodeHash);
 	const { manifest } = folder;
-	if (!inspectionOf(folder, sourcePath, await loadTrustRecords()).alreadyTrusted && !consent) {
+	if (!inspectionOf(folder, source, await loadTrustRecords()).alreadyTrusted && !consent) {
 		throw new Error("Installing an extension needs the user's consent");
 	}
 	const targetDir = join(extensionsDir(), manifest.id);
-	if (resolve(targetDir) !== sourcePath) {
+	if (!("path" in source) || resolve(targetDir) !== resolve(source.path)) {
 		await mkdir(targetDir, { recursive: true });
 		await atomicWriteFile(join(targetDir, EXTENSION_MANIFEST_FILE), folder.manifestBytes);
 		// A file this version does not name is removed, so an update that drops a part leaves none of it behind.

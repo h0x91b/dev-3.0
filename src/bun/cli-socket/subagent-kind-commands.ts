@@ -11,6 +11,7 @@ import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
 import type { Handler } from "./shared";
 import { resolveTaskAcrossProjects } from "./task-resolution";
+import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 
 const refused = (why: string) => new Error(`${KIND_PROPOSAL_REFUSED_PREFIX}${why}`);
 
@@ -30,7 +31,7 @@ export const subagentKindCommandHandlers: Record<string, Handler> = {
 		const caller = ref && isOwnHarnessEnabled() ? await resolveTaskAcrossProjects(ref) : null;
 		const chatId = caller ? sendingChatId(caller.task, params) : undefined;
 		if (!caller || params.sourceSubagent === true || (!chatId && !provenDev3Agent(caller.task, params))) {
-			throw refused("Only a dev3 Agent chat may propose a subagent, never a subagent or a terminal agent. The user can add one in Settings → Agents.");
+			throw refused(`Only a chat with ${OWN_AGENT_FULL_NAME.en}, may propose a subagent, never a subagent or a terminal agent. The user can add one in Settings → Agents.`);
 		}
 		const { project, task } = caller;
 		if (task.foreignCode) throw refused("This task runs someone else's code, so it may not propose a subagent. The user can add one in Settings → Agents.");

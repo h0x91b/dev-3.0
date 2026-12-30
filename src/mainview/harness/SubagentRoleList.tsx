@@ -19,7 +19,7 @@ const LINE = "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2";
 
 /**
  * Every role's model and effort: the ones all chats share, or with `ids` one chat's own over them. A pick is saved at
- * once. The shared list also says, for a provider with several accounts, whether Auto takes one or which one they keep to.
+ * once. The shared list also says, for a provider with several accounts or a paid one, whether Auto takes one or which one they keep to.
  */
 export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 	const t = useT();

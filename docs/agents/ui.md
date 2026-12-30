@@ -74,6 +74,6 @@ A green suite does not verify a visual surface: layout shift, overflow at one vi
 
 This covers dev-3.0's own UI, the artifact shell included (`src/assets/artifact-template/app.css`, `src/assets/artifact-template/app.js`). A report only published as a dev3 HTML artifact follows "Before you publish" in `src/assets/artifact-template/AUTHORING.md`.
 
-**Before/after artifact, before the merge.** Every visible change publishes one dev3 artifact in its own task, also from a dev3 Agent chat: before and after side by side for each change, with a close-up when it is small. A screen that did not exist has no "before": say so. Never commit the artifact.
+**Before/after artifact, before the merge.** Every visible change publishes one dev3 artifact in its own task, also from a Bobr chat: before and after side by side for each change, with a close-up when it is small. A screen that did not exist has no "before": say so. Never commit the artifact.
 
 **Streamer mode, always.** Append `&streamer=on` to the app URL: it blurs account emails and labels, orgs, home paths, tunnel URLs and the remote-access QR (`decisions/2026/07/23/streamer-mode-css-blur-masking.md`). Any screenshot can end up in a PR or a recording. The only exception is a task about verifying the unmasked values: capture the minimum and say so.

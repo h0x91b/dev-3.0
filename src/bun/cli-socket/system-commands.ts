@@ -15,6 +15,7 @@ import type { Project, Task } from "../../shared/types";
 import { LAUNCH_ACTIVATE_METHOD, handleLaunchActivate } from "../launch-handoff";
 import { log, type Handler } from "./shared";
 import { readEnvParam, readServerParams, resolveTaskFromParams } from "./task-resolution";
+import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 
 export const systemHandlers: Record<string, Handler> = {
 	// A second Linux desktop launch asking this instance to show a window instead.
@@ -216,7 +217,7 @@ export function deferredUpdateMessage({ waiting, drafts, typing, underWay }: { w
 	if (underWay) return "A restart of this server is already under way.";
 	const after = "each pauses after its current step and nothing new starts. It installs and the server restarts by itself once they paused, nobody has typed in the app for 30 seconds and all unsent text is saved. They go on after the restart. Cancel the wait from the Update chip in the app.";
 	if (waiting > 0) {
-		const what = waiting === 1 ? "1 dev3 Agent conversation is" : `${waiting} dev3 Agent conversations are`;
+		const what = waiting === 1 ? `1 conversation with ${OWN_AGENT_FULL_NAME.en}, is` : `${waiting} conversations with ${OWN_AGENT_FULL_NAME.en}, are`;
 		return `${what} still working, so the update waits instead of cutting their turns off: ${after}`;
 	}
 	if (drafts > 0) {

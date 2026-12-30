@@ -93,7 +93,7 @@ no agent session is at risk because the supervisor can tear down the whole cgrou
 container.
 
 Past **72 hours** of waiting, browser and observable terminal activity stop delaying the
-update, but the supervisor safety gate still applies. A working **dev3 Agent** chat
+update, but the supervisor safety gate still applies. A working chat with **Bobr**, dev3's built-in agent,
 holds the restart only until it finishes its current step: it then pauses, new messages queue, dev3
 restarts once nobody has typed in the app for 30 seconds, and the chats go on by themselves. An
 automatic update first waits up to 10 minutes for the chats' background commands. If it still cannot

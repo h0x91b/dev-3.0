@@ -1,5 +1,7 @@
 # Start after: inherit the prerequisite's agent, and a person can pre-approve an agent's start
 
+Superseded in part on 2026-12-29 by `decisions/2026/12/29/start-after-stays-on-dev3-agent.md`: a dev3 Agent prerequisite never falls back to the default agent.
+
 ## Context
 
 A start-after condition armed without `--agent` started on the global default agent and the registry default account. That is usually not the login the user ran the stacked work on. An agent-armed condition also always opened the launch dialog, so a chain an agent queued overnight waited for the auto-approve timer, and with the timer off it waited for the user.

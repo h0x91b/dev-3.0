@@ -155,18 +155,24 @@ jobs:
           echo "=== ./artifacts/ ==="
           ls -lhR ./artifacts/ 2>/dev/null || echo "(empty)"
 
-      # Nothing else starts the process every dev3 Agent chat runs in from the published archive: a turn against a
-      # stand-in model, a killed process, a restart after an update. The channel's own default, no switch.
-      - name: Prove the packaged chat engine
-        shell: bash
-        timeout-minutes: 8
-        run: bun scripts/verify-packaged-harness.ts artifacts/*.tar.zst
+      # The sidecar as it ships, on a private DHT of this runner.
+      - name: Prove the mesh sidecar
+        if: inputs.channel == 'canary'
+        run: bun scripts/smoke-mesh.ts
 
       - name: Create CLI tarball
         run: bash ./scripts/create-cli-tarball.sh linux ${{ inputs.arch }}
 
       - name: Create release artifacts
         run: bash ./scripts/create-release-artifacts.sh linux ${{ inputs.arch }} ${{ inputs.channel }}
+
+      # Every published file, from the folder that is uploaded next. Nothing else starts dev3 Agent from them: a turn
+      # against a stand-in model, in the desktop build also a killed process and a restart after an update. The CLI
+      # tarball runs its own `dev3 remote`. The channel's own default, no switch.
+      - name: Prove dev3 Agent in every published file
+        shell: bash
+        timeout-minutes: 15
+        run: bun scripts/verify-packaged-harness.ts artifacts-linux-${{ inputs.arch }}
 
       - name: Upload artifacts for release job
         uses: actions/upload-artifact@v5

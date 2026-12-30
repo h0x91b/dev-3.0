@@ -12,6 +12,11 @@ export function unsentTextStore(): UnsentTextStore {
 	return (store ??= new UnsentTextStore(`${DEV3_HOME}/unsent-text`));
 }
 
+/** Before this process ends: text still on its way to the disk is written on the spot. */
+export function flushUnsentTextNow(): void {
+	store?.flushSync();
+}
+
 /** Every window hears of a change, its author included, which only takes the revision. */
 export function pushUnsentText(entry: Pick<UnsentEntry, "key" | "rev" | "value">, by: string): void {
 	getPushMessage()?.("unsentTextChanged", { ...entry, by });

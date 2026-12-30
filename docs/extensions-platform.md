@@ -1,7 +1,7 @@
 # Extensions platform: macro plan and status
 
 A living document. Update it when a phase moves; it is the one place that says where the effort stands.
-Last updated: 2026-12-22.
+Last updated: 2026-12-29.
 
 ## The goal
 
@@ -110,7 +110,7 @@ Open:
   (`decisions/2026/12/09/bun-checks-value-checkable-writes.md`). Still to build: consent copy that says what full
   trust means (the agent conversation and approvals included). An opaque-origin realm per extension is the
   documented upgrade path in that record.
-- `EXTENSION_API_VERSION` is `1.4.0` (`commands` 1.2.0, the conversation slots 1.3.0, the agent part 1.4.0). Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
+- `EXTENSION_API_VERSION` is `1.5.0` (`commands` 1.2.0, the conversation slots 1.3.0, the agent part 1.4.0, `reply` and `mediaUrl` in the conversation slots 1.5.0). Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
   minor per additive slot, service or manifest kind; major on any incompatible change (removal, rename, signature,
   type or semantics), after which extensions whose `engines.dev3` no longer matches show as incompatible and stay
   off, with a migration note in `docs/extensions.md`. It stayed `1.1.0` through the internal migration track.
@@ -279,7 +279,8 @@ recycling and a memory regression check, with `runHarnessTaskTurn` (`src/bun/har
 H4a's `harness` delivery arm will call.
 H5a (API 1.3.0) opened the UI tier to extensions: `harnessMarkdownBlocks`, `harnessToolRenderers` and
 `harnessPanels` (`src/mainview/harness-slots/`, `decisions/2026/12/12/harness-ui-plugin-slots.md`, example
-`examples/harness-extension`). The trusted tier (pi extensions in the account worker) is decided in
+`examples/harness-extension`). API 1.5.0 let what they draw answer the agent on the user's press, in the extension's words and
+with none of the user's authority (`decisions/2026/12/29/extension-buttons-answer-the-agent.md`, `examples/pick-one-extension`). The trusted tier (pi extensions in the account worker) is decided in
 `decisions/2026/12/13/harness-trusted-tier-extensions.md`: H5b-1 (API 1.4.0) lets the extension store install, pin
 and consent to an `agent.js` part; H5b-2 loads it into turns (worker per extension set, fail closed with Disable).
 S1+S4 of the 2026-12-12 redesign (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`) replaced

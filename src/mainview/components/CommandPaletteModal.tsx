@@ -12,6 +12,7 @@ import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { paletteShortcutKeys } from "../keymap";
 import { spaceModifierGlyphs } from "../keymap-bindings";
 import { useKeymapVersion } from "../keymap-store";
+import { withFormerAgentNames } from "../../shared/own-agent-name";
 import { isMac, isRemote } from "../utils/platform";
 
 interface CommandPaletteModalProps {
@@ -57,7 +58,7 @@ function CommandPaletteModal({ context, onRun, onClose }: CommandPaletteModalPro
 			getKey={(c) => c.id}
 			getText={labelOfCommand}
 			// Typing an extension's name finds its commands; the hint itself is not matched.
-			getSearchText={(c) => (c.origin === "extension" ? `${labelOfCommand(c)} ${sourceOf(c)}` : labelOfCommand(c))}
+			getSearchText={(c) => withFormerAgentNames(c.origin === "extension" ? `${labelOfCommand(c)} ${sourceOf(c)}` : labelOfCommand(c))}
 			onSelect={onRun}
 			onClose={onClose}
 			placeholder={t("commandPalette.placeholder")}

@@ -21,6 +21,7 @@ import {
 	type UserProfile,
 	type UserProfileEdit,
 } from "../shared/user-profile";
+import { OWN_AGENT_NAME } from "../shared/own-agent-name";
 
 const log = createLogger("user-profile");
 
@@ -88,7 +89,7 @@ export async function loadTurnProfile(foreignCode: boolean): Promise<{ section: 
 		const profile = await loadUserProfile();
 		return { section: profilePromptSection(profile, { foreignCode, namesTopics: true }), topics: answerTopicsOf(profile) };
 	} catch (err) {
-		log.warn("User profile left out of a dev3 Agent turn: it cannot be read", { error: String(err) });
+		log.warn(`User profile left out of a ${OWN_AGENT_NAME} turn: it cannot be read`, { error: String(err) });
 		return { section: "", topics: [] };
 	}
 }

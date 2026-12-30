@@ -1,4 +1,4 @@
-import { hasDev3Terminal, isDev3Variant } from "../../shared/dev3-agent";
+import { hasDev3Terminal, hasUserTerminal, isDev3Variant } from "../../shared/dev3-agent";
 import type { Task } from "../../shared/types";
 import type { TFunction } from "../i18n";
 import { api } from "../rpc";
@@ -21,7 +21,10 @@ export async function hibernateConfirmBody(task: Task, t: TFunction): Promise<st
 	}
 	// Extra agent panes come back only through "Wake and resume agent"; a plain-shell wake starts none of them, so the dialog counts them.
 	const paneCount = task.sessionState?.panes?.length ?? 0;
-	return paneCount > 1
-		? `${t("task.hibernateConfirmBody")}\n\n${t("task.hibernateConfirmMulti", { count: String(paneCount) })}`
-		: t("task.hibernateConfirmBody");
+	const note = hasUserTerminal(task) ? await hibernateTerminalNote({ taskId: task.id, projectId: task.projectId }, t) : null;
+	return [
+		t("task.hibernateConfirmBody"),
+		...(paneCount > 1 ? [t("task.hibernateConfirmMulti", { count: String(paneCount) })] : []),
+		...(note ? [note] : []),
+	].join("\n\n");
 }

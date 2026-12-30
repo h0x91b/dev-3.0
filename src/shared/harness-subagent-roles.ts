@@ -65,7 +65,7 @@ export interface SubagentAccountOption {
 	payment: RoutePayment;
 }
 
-/** A provider with several accounts, as the settings and the sheet offer them. */
+/** A provider with several accounts or a paid one, as the settings and the sheet offer them. */
 export interface SubagentProvider {
 	provider: string;
 	options: SubagentAccountOption[];

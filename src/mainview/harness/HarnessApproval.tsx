@@ -127,7 +127,10 @@ export function ApprovalCard({ approval, onDecide, docked = false, projectId, ta
 				{approval.calls.map((call) => (
 					<li key={call.toolCallId} className="flex min-w-0 flex-col gap-1">
 						{call.detail !== null ? (
-							<ApprovalDetail name={call.name} detail={call.detail} />
+							<>
+								<ApprovalDetail name={call.name} detail={call.detail} />
+								{call.title && <p className="text-xs text-fg-3 text-pretty [overflow-wrap:anywhere]" data-testid="harness-approval-title">{t("harness.approvalTitle", { title: call.title })}</p>}
+							</>
 						) : (
 							<>
 							<span className="font-mono text-xs text-fg-3">{call.name}</span>

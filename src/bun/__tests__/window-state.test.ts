@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
-import { loadWindowStates, saveWindowStates, type WindowState } from "../window-state";
+import { loadWindowStates, resolveRestoreFrame, saveWindowStates, type WindowState } from "../window-state";
 
 const tmpDirs: string[] = [];
 function tmpFile(): string {
@@ -54,3 +54,10 @@ describe("loadWindowStates / saveWindowStates", () => {
 	});
 });
 
+// The app opened no window at all on such a file, at every start, in every version.
+it("does not reopen a Windows window in the size of a minimised one", () => {
+	const displays = [{ id: 1, bounds: baseState.displayBounds }];
+	const minimised = { ...baseState, frame: { x: -32000, y: -32000, width: 160, height: 28 } };
+	expect(resolveRestoreFrame(minimised, displays, "win32")).toBeNull();
+	expect(resolveRestoreFrame(baseState, displays, "win32")).toEqual({ frame: baseState.frame, fullscreen: false });
+});

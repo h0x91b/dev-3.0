@@ -4,7 +4,7 @@ import type { Context } from "cordis";
 import type { Locale, TranslationKey } from "../i18n";
 import type { AppActionContext } from "../app-actions";
 import { isBuiltinItem } from "../plugins/slot-registry";
-import { isBuiltinContext, refuseReservedId, reportSlotItemFailure } from "../plugins/runtime";
+import { isBuiltinContext, refuseReservedId, reportSlotItemFailure, runItem } from "../plugins/runtime";
 import { commandRunContext, toExtensionCommand, type ExtensionCommandDef, type ExtensionCommandItem } from "./public";
 
 // Public since extension API 1.2.0: an extension registers the commands its manifest
@@ -100,7 +100,7 @@ export function runCommandSafely(command: PaletteCommand, ctx: AppActionContext,
 		reportSlotItemFailure("commands", command.id, "callback", "run() failed", err);
 	};
 	try {
-		const result = command.origin === "extension" ? command.run(commandRunContext(ctx, locale)) : command.run(ctx);
+		const result = command.origin === "extension" ? runItem(command.id, () => command.run(commandRunContext(ctx, locale))) : command.run(ctx);
 		Promise.resolve(result).catch(fail);
 	} catch (err) {
 		fail(err);

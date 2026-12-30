@@ -36,6 +36,8 @@ Rules that already exist and stay: a recommended option is marked, never picked;
 
 ## Built: "Decided for you"
 
+**Superseded in part on 2026-12-29** by `decisions/2026/12/29/while-you-were-away.md`: the decisions stand in "While you were away" with other news, and opening it clears them, not "Seen".
+
 - **`report_decision`** (`src/bun/harness/decision-tool.ts`), for a coordinator's primary dev3 Agent chat only. It stores a full question: the options, what the asking task advised, what was taken, why, when, and which task asked, with the title it had then.
 - **The history is kept.** `decision-made` records are read from the whole ledger, so they outlive a restarted conversation, a compaction and the task they were about. "Seen" clears the list; the Session panel keeps every entry, and each opens to the options not taken.
 - **Placed by the maintainer: the last tab of the question bar.** It never opens by itself, also not after the last question is answered. With no question open it is one small closed chip. It raises no badge and no notification, and leaves the card where it is.

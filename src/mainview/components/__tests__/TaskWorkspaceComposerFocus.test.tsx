@@ -9,6 +9,7 @@ import { I18nProvider } from "../../i18n";
 import { installTaskPanelBuiltins } from "../../task-panels/__tests__/install-builtins";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import TaskWorkspacePane from "../TaskWorkspacePane";
+import { OWN_AGENT_NAME } from "../../../shared/own-agent-name";
 
 const request = vi.hoisted(() => ({
 	exitCopyModeAllPanes: vi.fn().mockResolvedValue(undefined),
@@ -38,7 +39,7 @@ const task: Task = {
 
 const conversation = (): HarnessConversation => ({
 	messages: [], truncated: false, sessionId: "session-1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {},
-	interrupted: false, newerVersion: false, queued: 0, questions: { open: [], settled: [] }, approval: null, extensionFailure: null,
+	interrupted: false, newerVersion: false, queued: 0, questions: { open: [], settled: [] }, approval: null,
 	unsentTurn: null, queue: { items: [], together: true, held: false, waitsFor: null },
 	composer: {
 		account: { id: "fake", label: "Fake", signedIn: true, status: "ready" },
@@ -82,16 +83,16 @@ beforeEach(async () => {
 describe("chat tabs and the composer", () => {
 	it("puts the keyboard in the composer of each chat tab the user clicks", async () => {
 		mount();
-		await screen.findByRole("tab", { name: /^dev3 Agent 1/ });
-		clickTab("dev3 Agent 1");
+		await screen.findByRole("tab", { name: new RegExp(`^${OWN_AGENT_NAME} 1`) });
+		clickTab(`${OWN_AGENT_NAME} 1`);
 		await waitFor(() => expect(composer()).toHaveFocus());
 		fireEvent.change(composer()!, { target: { value: "for the first chat" } });
 
-		clickTab("dev3 Agent 2");
+		clickTab(`${OWN_AGENT_NAME} 2`);
 		await waitFor(() => expect(composer()).toHaveFocus());
 		expect((composer() as HTMLTextAreaElement).value).toBe("");
 
-		clickTab("dev3 Agent 1");
+		clickTab(`${OWN_AGENT_NAME} 1`);
 		await waitFor(() => expect(composer()).toHaveFocus());
 		expect((composer() as HTMLTextAreaElement).value).toBe("for the first chat");
 	});

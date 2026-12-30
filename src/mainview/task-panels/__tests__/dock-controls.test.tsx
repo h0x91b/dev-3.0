@@ -9,7 +9,7 @@ import { getTaskDock, getTaskDockSide, isTaskDockHidden, openTaskPanel, resetTas
 import { handleSidePanelsShortcut } from "../side-panels-shortcut";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
-import { decisionCount, resetDecisionCounts, subscribeDecisionCounts } from "../../harness/decision-count";
+import { decisionCount, publishDecisionCount, resetDecisionCounts, subscribeDecisionCounts } from "../../harness/decision-count";
 
 function Probe({ taskId, presentation, openDiff }: TaskPanelProps) {
 	return <div data-testid={`probe-${taskId}`} data-presentation={presentation} data-open-diff={openDiff ? "yes" : "no"} />;
@@ -113,6 +113,19 @@ describe("task dock controls", () => {
 		localStorage.setItem("dev3-task-dock-hidden", "1");
 		vi.resetModules();
 		expect((await import("../dock-store")).isTaskDockHidden("t1")).toBe(false);
+	});
+});
+
+describe("a panel's badge", () => {
+	it("shows no dot for a panel that has none, on its tab and on the Show rail", () => {
+		publishDecisionCount("t1", 2);
+		act(() => openTaskPanel("t1", "ext:badged"));
+		render(<Screen />);
+		expect(screen.getByTestId("task-dock-badge")).toHaveTextContent("2");
+		expect(screen.queryByTestId("task-dock-dot")).toBeNull();
+
+		fireEvent.click(screen.getByTestId("task-dock-hide"));
+		expect(screen.queryByTestId("task-dock-show-dot")).toBeNull();
 	});
 });
 

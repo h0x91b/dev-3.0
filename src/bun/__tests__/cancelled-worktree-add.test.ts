@@ -91,13 +91,14 @@ describe.skipIf(process.platform === "win32")("cancelling a `git worktree add` m
 		return existsSync(wtPath) ? readdirSync(wtPath).filter((name) => name.endsWith(".txt")).length : 0;
 	}
 
-	it("kills the checkout git spawned, and the next start reclaims what it left", async () => {
+	it.each([["every file", null], ["the file filter on", { cone: true, patterns: ["kept"] }]])("kills the checkout git spawned, and the next start reclaims what it left (%s)", async (_, rules) => {
+		const options = { filterRulesAt: async () => rules };
 		for (let i = 0; i < FILES; i++) writeFileSync(join(repo.local, `f${i}.txt`), `${i}\n`);
 		g("git add . && git commit -q -m files && git push -q origin main", repo.local);
 		g('git config filter.slow.smudge "sleep 0.05; cat" && git config filter.slow.clean cat', repo.local);
 		writeFileSync(join(repo.local, ".git", "info", "attributes"), "*.txt filter=slow\n");
 
-		const preparing = withTaskPreparation(task().id, "test", () => createWorktree(project(repo.local), task()));
+		const preparing = withTaskPreparation(task().id, "test", () => createWorktree(project(repo.local), task(), undefined, undefined, options));
 		await vi.waitFor(() => expect(fileCount()).toBeGreaterThanOrEqual(3), { timeout: 10_000, interval: 20 });
 
 		// What the lifecycle's cancel does: kill each tracked process, the whole tree when it is marked as one.
@@ -116,7 +117,7 @@ describe.skipIf(process.platform === "win32")("cancelling a `git worktree add` m
 		await expect(assertWorkspaceReclaimable(wtPath)).resolves.toBeUndefined();
 
 		rmSync(join(repo.local, ".git", "info", "attributes"));
-		const created = await createWorktree(project(repo.local), task());
+		const created = await createWorktree(project(repo.local), task(), undefined, undefined, options);
 
 		expect(created.branchName).toBe(OWN);
 		expect(fileCount()).toBe(FILES);
