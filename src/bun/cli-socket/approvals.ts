@@ -175,8 +175,8 @@ function isPendingRequest(kind: "complete" | "cancel" | "reset" | "launch", task
  * client and settled by the first answer.
  *
  * `attachOnly` is the re-attach a CLI makes after its socket dropped mid-wait.
- * It joins the live request or reports how it ended, and never creates one: a
- * restarted app has no request left, and opening a fresh dialog then would be a
+ * It joins the live request or reports how it ended, and never creates one: only
+ * completion requests outlive a restart, and opening a fresh dialog then would be a
  * second ask the agent never made.
  */
 /** What each pending reset request asked to destroy, fixed when its dialog opened. */
@@ -267,7 +267,10 @@ export async function requestDestructiveApproval(
 		}
 		// Kept ON the request, not just pushed: the push is a one-shot event, so a
 		// renderer that reloads before answering can be handed it again on connect.
-		request = createAgentRequest(kind, task.id, project.id, { dialog });
+		request = createAgentRequest(kind, task.id, project.id, {
+			dialog,
+			...(kind === "complete" ? { persist: { run: taskResetConsent(task), ownAgentAsks: params.sourceTaskId === task.id } } : {}),
+		});
 		if (kind === "reset" && !resetConsentByRequestId.has(request.requestId)) {
 			resetConsentByRequestId.set(request.requestId, taskResetConsent(task));
 		}
@@ -295,6 +298,17 @@ export async function requestDestructiveApproval(
 	if (!asker) return settle();
 	await answerLater({ asker, kind, target: { project, task }, requestId: request.requestId, ...approvalBatchField(params), settle });
 	return { pending: true };
+}
+
+/** A completion request that outlived a restart is answered like any other. */
+export function settleRestoredCompletion(
+	project: Project,
+	task: Task,
+	request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; newWork?: boolean; attachedRepo?: string | null }> },
+	ownAgentAsks: boolean,
+) {
+	const params = ownAgentAsks ? { sourceTaskId: task.id } : {};
+	return settleDestructiveRequest({ kind: "complete", params, project, task, request, parked: ownAgentAsks && task.status === "user-questions" });
 }
 
 /** Waits for the user's answer and carries it out. */

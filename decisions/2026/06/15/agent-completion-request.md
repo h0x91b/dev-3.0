@@ -1,5 +1,7 @@
 # 067 — Agent-initiated task completion via blocking CLI approval
 
+Partly superseded on 2026-12-30 by `decisions/2026/12/30/completion-requests-survive-a-restart.md`: pending requests are no longer in-memory only, an unanswered one survives an app restart.
+
 Amended on 2026-12-24 by `decisions/2026/12/24/completion-waits-for-the-users-reaction.md`: a request asked before the user reacted to the last answer is refused, and new work withdraws an open one, so it no longer waits forever.
 
 Superseded on 2026-11-13 by `decisions/2026/11/13/opt-in-self-completion-with-force.md`: a task that was opted in to self-completion completes with `--force` and no dialog. Every other task still goes through the approval described here.

@@ -278,6 +278,8 @@ describe("task.requestCompletion from a dev3 Agent chat", () => {
 
 	it("says after a restart that the request is gone, and says it once", async () => {
 		await ask();
+		// Nothing came back from disk: the new process holds no request.
+		_resetAgentRequestsForTests();
 		current = { ...current, awaitedApprovals: current.awaitedApprovals!.map((each) => ({ ...each, pid: 999_999_999 })) };
 		await announceLostApprovals(makeProject(), current);
 		await announceLostApprovals(makeProject(), current);

@@ -72,6 +72,7 @@ import { applyFullShellEnvToProcess, getShellRcFiles, getUserShell, resolveShell
 import { resetEnvFromDev3Pane } from "./pane-launch-env";
 import { takeHttpRequestLimit } from "../shared/http-request-limit";
 import { startSocketServer, stopSocketServer } from "./cli-socket-server";
+import { restoreCompletionRequests } from "./completion-request-restore";
 import { startRemoteAccessServerGuarded, setRemoteAccessStatusHook } from "./remote-access-server";
 import { writeSystemClipboard } from "./system-clipboard";
 import { stopTunnel } from "./cloudflare-tunnel";
@@ -411,6 +412,8 @@ applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== f
 // ── CLI socket server ──
 // Unix domain socket on POSIX, loopback-only TCP plus an endpoint record on
 // Windows (see src/bun/cli-listener.ts).
+// Before the socket opens: an early message must find the request it withdraws.
+restoreCompletionRequests();
 const cliSocketPath = startSocketServer();
 log.info("CLI socket server ready", { path: cliSocketPath });
 

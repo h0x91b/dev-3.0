@@ -18,7 +18,7 @@ import { loadTaskLineage } from "../task-lineage";
 import { epicForNewTask } from "../task-epics";
 import * as git from "../git";
 import * as github from "../github";
-import { type AgentRequestDialog, pendingAgentLaunchDialogs, holdAgentRequestAutoApprove as holdAutoApprove, listPendingAgentRequests, markAgentRequestShown as markShown, pendingLaunchTarget, resolveAgentRequest, setAgentRequestLaunchDraft } from "../agent-requests";
+import { type AgentRequestDialog, completionRequestsRestored, pendingAgentLaunchDialogs, holdAgentRequestAutoApprove as holdAutoApprove, listPendingAgentRequests, markAgentRequestShown as markShown, pendingLaunchTarget, resolveAgentRequest, setAgentRequestLaunchDraft } from "../agent-requests";
 import { loadSettingsSync, recordFavoriteUsages } from "../settings";
 import { emitTaskSound, takeResetBranchOutcome } from "../lifecycle/executor";
 import { getPushMessage, isActive, log, pushCliAttention } from "./shared";
@@ -1272,6 +1272,7 @@ function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellation
  * blocked agent's retry joins the same entry instead of triggering a new push.
  */
 async function listPendingCompletionRequests(): Promise<AgentCompletionRequest[]> {
+	await completionRequestsRestored();
 	return listPendingAgentRequests("complete").map((r) => ({
 		requestId: r.requestId,
 		taskId: r.taskId,
