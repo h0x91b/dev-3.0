@@ -44,9 +44,18 @@ export function startAfterAbandonedMessage(reason: StartAfterAbandonReason, seq:
 	return START_AFTER_ABANDONED[reason].text(seq);
 }
 
+/** Why a reopen or resume was refused before it started anything: an agent of the task runs, or may run, elsewhere in tmux. */
+export type MovedAgentReason = "running" | "unlisted";
+
+export const MOVED_AGENT_MESSAGES: Record<MovedAgentReason, string> = {
+	running: "Cannot start this task's agents: one of them still runs in another tmux session. Close its pane or move it back first. Nothing was stopped.",
+	unlisted: "Cannot start this task's agents: tmux did not list its panes, so an agent of this task may still be running. Nothing was stopped. Try again.",
+};
+
 export type PreparationFailure =
 	| { kind: "start-branch-missing"; branch: string; rest: string }
 	| { kind: "start-after-abandoned"; reason: StartAfterAbandonReason; seq: number }
+	| { kind: "moved-agent"; reason: MovedAgentReason }
 	| { kind: "unknown" };
 
 /** Recognize a known failure on the first line; `rest` keeps any lines appended after it. */
@@ -58,6 +67,9 @@ export function classifyPreparationFailure(errorText: string | null | undefined)
 	for (const [reason, { pattern }] of Object.entries(START_AFTER_ABANDONED) as [StartAfterAbandonReason, { pattern: RegExp }][]) {
 		const hit = pattern.exec(first);
 		if (hit) return { kind: "start-after-abandoned", reason, seq: Number(hit[1]) };
+	}
+	for (const reason of ["running", "unlisted"] as const) {
+		if (first === MOVED_AGENT_MESSAGES[reason]) return { kind: "moved-agent", reason };
 	}
 	return { kind: "unknown" };
 }

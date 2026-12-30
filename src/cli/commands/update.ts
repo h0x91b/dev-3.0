@@ -12,7 +12,7 @@ const SELF_UPDATE_TIMEOUT_MS = 15 * 60 * 1000;
 const UPDATE_HELP = `dev3 update — install a newer dev3 on this machine.
 
 Usage:
-  dev3 update
+  dev3 update [--now]
   dev3 update --check
   dev3 update --dry-run
 
@@ -32,9 +32,13 @@ What it does:
   unsent text (cancel it from the Update chip, or Restart Anyway there to lose
   that text on purpose).
 
+  Background commands of those chats (a build, a measurement) are waited for too,
+  and the server prints which. Servers and watchers are not. --now cuts them off.
+
   With no server running, the files are simply replaced and nothing restarts.
 
 Flags:
+  --now       Do not wait for background commands of the server's chats.
   --check     Say whether an update exists and stop. Changes nothing.
   --dry-run   Print the detected install method and exactly what would run,
               then stop. Use this when an update did something surprising —
@@ -65,7 +69,7 @@ export async function handleUpdate(args: ParsedArgs): Promise<void> {
 	if (args.positional.length > 0) {
 		exitUsage(`Unknown positional argument: "${args.positional[0]}"\nRun "dev3 update --help" for usage.`);
 	}
-	rejectUnknownFlags(args, ["check", "dry-run", "supervise", "help", "h"]);
+	rejectUnknownFlags(args, ["check", "dry-run", "now", "supervise", "help", "h"]);
 
 	// THIS MUST BE SET BEFORE ANY `bun/` IMPORT BELOW. `buildPlan` reaches
 	// `./updater`, which statically imports the Electrobun platform shim — and
@@ -133,7 +137,7 @@ export async function handleUpdate(args: ParsedArgs): Promise<void> {
 			// release download and extract. The default 30 s would time out on any real
 			// network and report a stack trace for an update that then succeeds and
 			// restarts the box behind our back.
-			resp = await sendRequest(state.socketPath, "remote.selfUpdate", {}, { timeoutMs: SELF_UPDATE_TIMEOUT_MS });
+			resp = await sendRequest(state.socketPath, "remote.selfUpdate", args.flags.now === "true" ? { now: true } : {}, { timeoutMs: SELF_UPDATE_TIMEOUT_MS });
 		} catch (err) {
 			if (err instanceof Error && err.message === "APP_NOT_RUNNING") {
 				exitError(

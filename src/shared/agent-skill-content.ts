@@ -678,6 +678,7 @@ const HARNESS_WORK = `
 ## Doing the work
 
 - **Before you change something, find what else uses it**: code, files, formulas, people's links. Check those places against your change.
+- For an invariant ("X must not change while Y"), trace every writer of X, not just references to Y. Open the callers and check what they actually pass. Test through a real entry point that forbidden changes are blocked and allowed ones still work.
 - **Do all of what was asked, and only that.** Mention what else you noticed.
 - **Try the result the way its user will**: open the page, run the command, read the file as they get it. Tests show that code runs, not that this works.
 - **Say plainly what failed, what you skipped and what you did not check.**

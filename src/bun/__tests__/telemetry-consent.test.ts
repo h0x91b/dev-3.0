@@ -27,8 +27,8 @@ describe("DO_NOT_TRACK", () => {
 
 describe("resolveTelemetryOptOut", () => {
 	it("names each source", () => {
-		expect(resolveTelemetryOptOut({ DEV3_TELEMETRY: "off" }, {})).toBe("env");
-		expect(resolveTelemetryOptOut({ DO_NOT_TRACK: "1" }, {})).toBe("do-not-track");
-		expect(resolveTelemetryOptOut({}, { telemetryDisabled: true })).toBe("setting");
+		expect(resolveTelemetryOptOut({ DEV3_TELEMETRY: "off" }, {}, "dev", false)).toBe("env");
+		expect(resolveTelemetryOptOut({ DO_NOT_TRACK: "1" }, {}, "stable", false)).toBe("do-not-track");
+		expect(resolveTelemetryOptOut({}, { telemetryDisabled: true }, "canary", false)).toBe("setting");
 	});
 });

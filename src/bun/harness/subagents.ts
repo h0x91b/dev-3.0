@@ -156,7 +156,7 @@ export interface HarnessSubagentCall {
 
 /** Taken on, or held until dev3 has restarted, never finished: the result comes later, as a message of its own. */
 export type HarnessSubagentReply =
-	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; state: "setup" | "choosing" | "running" | "queued" | "held"; /** Of one that is `choosing`. */ why?: string; /** The model its call named, as the account calls it. */ model?: string; run?: number; act?: "message" | "stop" }
+	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; state: "setup" | "choosing" | "running" | "queued" | "held" | "aws-sign-in"; /** Of one that is `choosing`. */ why?: string; /** The model its call named, as the account calls it. */ model?: string; run?: number; act?: "message" | "stop" }
 	| { ok: false; error: string };
 
 export type HarnessSubagentHost = (call: HarnessSubagentCall) => Promise<HarnessSubagentReply>;
@@ -309,7 +309,7 @@ export function parentMessage(text: string): string {
 }
 
 /** The message that brings a finished child's answer to its parent. `others`: the children that have not ended. */
-export function subagentNotice(handle: string, details: SubagentDetails, answer: string, others: readonly { handle: string; label: string; choosing?: boolean }[]): string {
+export function subagentNotice(handle: string, details: SubagentDetails, answer: string, others: readonly { handle: string; label: string; choosing?: boolean; signingIn?: boolean }[]): string {
 	const clipped = clipTail(answer.trim(), SUBAGENT_RESULT_LIMIT);
 	const lines: string[] = [
 		`${subagentOpening(handle, details.run)} (${details.outcome}): "${details.label}"`,
@@ -333,10 +333,12 @@ export function subagentNotice(handle: string, details: SubagentDetails, answer:
 	const queued = details.queuedMs >= 1000 ? ` (after ${Math.round(details.queuedMs / 1000)} s waiting for a slot)` : "";
 	lines.push(`[${subagentRoleName(details)} · ${details.outcome} · ${Math.round(details.durationMs / 1000)} s${queued} · ${usage.input} in / ${usage.output} out tokens${formatCost(usage)}]`);
 	const named = (children: typeof others) => children.map((child) => `${child.handle} "${child.label}"`).join(", ");
-	const running = others.filter((child) => !child.choosing);
+	const running = others.filter((child) => !child.choosing && !child.signingIn);
+	const signingIn = others.filter((child) => child.signingIn);
 	const choosing = others.filter((child) => child.choosing);
 	lines.push(running.length ? `Still at work: ${named(running)}. Each result comes the same way.` : "No other subagent is at work.");
 	if (choosing.length) lines.push(`${CHOOSING[0].toUpperCase()}${CHOOSING.slice(1)}: ${named(choosing)}.`);
+	if (signingIn.length) lines.push(`Waiting for the user to sign in to AWS, not working: ${named(signingIn)}. It goes on by itself after that, so do not start its work again.`);
 	return lines.join("\n\n");
 }
 
@@ -376,7 +378,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns its handle at once; its final answer comes later in a [dev3] message of its own. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. It cannot ask the user or start subagents. Commands, git or GitHub need a worker, told to change nothing when the job is only to look.`,
 			promptSnippet: "Delegate a self-contained task to a subagent with a clean context",
 			promptGuidelines: [
-				"When you need only the conclusion and the way to it will probably pass about 10k tokens (an audit of many files, logs or transcripts, tracing something across a codebase, long reports, many PRs or tasks), give it to a subagent before your first search. A self-contained change can go to one too. It sees none of this conversation: put everything it needs in the task, and ask for the answer with its evidence, not raw output. Do it yourself when one command answers it, or when you will edit those files.",
+				"When you need only the conclusion and the way to it will probably pass about 10k tokens (an audit of many files, logs or transcripts, tracing something across a codebase, long reports, many PRs or tasks), give it to a subagent before your first search. Implement changes yourself by default. Delegate coding only when the user asks or the task has substantial, independent workstreams. Prefer one or two workers unless the user asks for a different number. Keep tightly coupled changes together. It sees none of this conversation: put everything it needs in the task, and ask for the answer with its evidence, not raw output. Do it yourself when one command answers it, or when you will edit those files.",
 				"After starting subagents, go on with work that does not depend on them and use each result as it comes. Nothing left until then: say what is still at work and end your turn; dev3 wakes you. Never sleep, poll, ask one how far it is or start it again to learn its state.",
 				"Pass `model` or `effort` only when the user asked for one, now or in a standing instruction: never on your own.",
 				"Use `to` when a fact or the goal changed for a running subagent, or for a follow-up on the same material with a finished one. Stop one nobody needs any more.",
@@ -425,6 +427,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				const who = `Subagent ${handle} ("${label}")`;
 				if (act) {
 					const said = act === "stop" ? `${who} is being stopped. What it has so far comes as its result.`
+						: state === "aws-sign-in" ? `${who} is waiting for the user to sign in to AWS. It reads your message when it goes on.`
 						: state === "running" ? `${who} reads your message at its next step. Its result comes as before.`
 						: state === "choosing" ? `${who} is ${CHOOSING}. It begins with your message added.`
 						: `${who} has not begun: it begins with your message added. Its result comes as before.`;
@@ -433,6 +436,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				if (state === "choosing") return { content: [{ type: "text" as const, text: `${who} is ${CHOOSING}${why ? ` (${why})` : ""}. ${run ? "Your message is kept for it. " : ""}${WAITING_RULES} Once it runs, its result comes in a [dev3] message of its own.` }], details: { started: { ...start, choosing: true as const } } };
 				const now = state === "queued" ? `is queued: ${MAX_RUNNING_SUBAGENTS} already run, and it starts when one ends`
 					: state === "held" ? "is queued: dev3 is about to restart, and it starts once dev3 is back"
+					: state === "aws-sign-in" ? "is waiting for the user to sign in to AWS"
 					: state === "setup" ? "is starting" : "is at work";
 				return {
 					content: [{ type: "text" as const, text: `${who} ${run ? `goes on with your message and ` : ""}${now}.${runsOn ? ` It runs on ${runsOn}, as asked.` : ""} Its ${run ? "new " : ""}result will come in a [dev3] message of its own: go on with other work, or end your turn if none is left.` }],

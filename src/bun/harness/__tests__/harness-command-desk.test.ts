@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CommandChat, CommandDesk } from "../command-desk";
 import { type CommandEnd, type CommandOutput } from "../command-process";
-import { commandNotice, commandState, readCommandOutput, runningNotice } from "../command-state";
+import { commandNotice, commandState, failedBeside, readCommandOutput, runningNotice } from "../command-state";
 import type { CommandRunner } from "../command-thread";
-import { readLedger } from "../ledger";
+import { appendLedger, readLedger } from "../ledger";
 
 const output = (text = ""): CommandOutput => ({ text, bytes: text.length, dropped: 0 });
 let dir: string;
@@ -38,7 +38,7 @@ beforeEach(() => {
 			moved(output("so far"));
 		},
 	};
-	chat = { projectId: "p", key: "t", dir, lease: () => ({ key: "", release: () => void releases++ }), changed: vi.fn(), ended: vi.fn(async () => {}) };
+	chat = { projectId: "p", owner: { projectId: "p", taskId: "t", chatId: null }, key: "t", dir, lease: () => ({ key: "", release: () => void releases++ }), changed: vi.fn(), ended: vi.fn(async () => {}) };
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -49,6 +49,22 @@ const start = (it: CommandDesk, command: string, runId?: string) => run(it, comm
 const state = () => commandState(readLedger(dir));
 
 describe("CommandDesk", () => {
+	it("names a failed command beside those that run, until the user writes", async () => {
+		let now = 1_000_000;
+		const it = desk({ now: () => now });
+		for (const command of ["serve", "bad", "good", "ended"]) await start(it, command);
+		now += 1_000;
+		ends.get("bad")!({ exitCode: 1 });
+		ends.get("good")!({});
+		it.stop("t", "user", { id: it.active("t", dir).find((each) => each.command === "ended")!.commandId });
+		ends.get("ended")!({ cause: "stopped", exitCode: null });
+		await vi.waitFor(() => expect(it.count("t")).toBe(1));
+		const failed = () => failedBeside(readLedger(dir), it.active("t", dir)).map(({ command, exitCode }) => [command, exitCode]);
+		expect(failed()).toEqual([["bad", 1]]);
+		appendLedger(dir, { type: "run-start", runId: "next", at: new Date(now + 1).toISOString(), pid: 1, instance: "i", said: [{ text: "go on" }] } as never);
+		expect(failed()).toEqual([]);
+	});
+
 	it("says a command its thread lost was interrupted, never that it finished", async () => {
 		const it = desk();
 		await start(it, "a");

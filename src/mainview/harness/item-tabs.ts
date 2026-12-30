@@ -1,5 +1,6 @@
 import { createContext, useSyncExternalStore } from "react";
-import { closeTaskPanel, getTaskDock, getTaskDocks, isTaskDockAway, isTaskDockDrawer, openTaskPanel, replaceTaskPanel, requestTaskDockTabFocus, setTaskDockDrawerReturn, subscribeTaskDocks, taskCanDock } from "../task-panels/dock-store";
+import { taskPanelSlot } from "../task-panels/dock-layout";
+import { closeTaskPanel, getTaskDock, getTaskDocks, isFrontTab, isTaskDockAway, isTaskDockDrawer, openTaskPanel, replaceTaskPanel, requestTaskDockTabFocus, setTaskDockDrawerReturn, subscribeTaskDocks, taskCanDock } from "../task-panels/dock-store";
 import type { SubagentCardProps } from "./SubagentCard";
 
 /**
@@ -145,20 +146,9 @@ export function useItemTabsAvailable(taskId: string): boolean {
 	return useSyncExternalStore(subscribeAvailability, () => itemTabsAvailable(taskId));
 }
 
-/** The item's tab is the one in front of a dock the user can see: its row shows as selected. */
+/** The item's tab is the front one of a side the user can see: its row shows as selected. */
 export function useItemInFront(taskId: string, panelId: string): boolean {
-	return useSyncExternalStore(subscribeTaskDocks, () => {
-		const dock = getTaskDock(taskId);
-		return dock.active === panelId && dock.open.includes(panelId) && !isTaskDockAway(taskId);
-	});
-}
-
-/** The item tab in front of a dock the user can see, or null when another tab is, or the dock is away. */
-export function useFrontItem(taskId: string): string | null {
-	return useSyncExternalStore(subscribeTaskDocks, () => {
-		const dock = getTaskDock(taskId);
-		return dock.active && isItemPanelId(dock.active) && dock.open.includes(dock.active) && !isTaskDockAway(taskId) ? dock.active : null;
-	});
+	return useSyncExternalStore(subscribeTaskDocks, () => isFrontTab(taskId, panelId) && !isTaskDockAway(taskId, taskPanelSlot(panelId)));
 }
 
 export function useItemTabOpen(taskId: string, panelId: string): boolean {

@@ -78,7 +78,9 @@ import {
 	tmux,
 } from "../tmux";
 import {
+	assertNoMovedAgentPane,
 	cleanupTaskTmuxState,
+	forgetClosedAgentPanes,
 	killDevServerSession,
 	launchColumnAgent,
 	launchTaskPty,
@@ -1266,6 +1268,7 @@ function preparationFailurePayload(ctx: LifecycleExecutionContext, effect: Extra
 		error: effect.message === "taskPreparationFailed"
 			? effect.payload.error ?? "Task preparation failed"
 			: "Task preparation failed",
+		...(effect.message === "taskPreparationFailed" && effect.payload.reopenRefused ? { reopenRefused: true as const } : {}),
 	};
 	return payload;
 }
@@ -1363,6 +1366,9 @@ export async function executeLifecycleEffect(
 	switch (effect.type) {
 		case "reject":
 			throw new Error(effect.message);
+		case "refuseMovedAgent":
+			await assertNoMovedAgentPane(ctx.sourceTask);
+			return {};
 		case "reserveMergePrompt":
 			ctx.hooks.reserveMergePrompt(ctx.task.id, effect.fingerprint, effect.reservedAt);
 			return {};
@@ -1520,6 +1526,8 @@ export async function executeLifecycleEffect(
 			return {};
 		}
 		case "gracefulAgentExit":
+			// While tmux still tells a closed agent pane from an open one: a wake or reopen starts what stays saved.
+			await forgetClosedAgentPanes(ctx.sourceTask.id);
 			// Buys the agent its own exit hooks before the kill below; bounded, and it
 			// catches its own failures — a timeout, an unreadable process table or a
 			// refused send is logged as an outcome and teardown proceeds regardless.
@@ -1890,11 +1898,9 @@ export async function executeLifecycleEffect(
 		case "persistPreparationFailure": {
 			const preparationError = [effect.error, ctx.failureWorkspaceKept].filter(Boolean).join("\n") || null;
 			const failureUpdates: Partial<Task> = {
-				status: "todo",
 				...clearedPreparationFields(),
-				worktreePath: null,
-				branchName: null,
-				customColumnId: null,
+				// Back to a finished column: the folder a finished Operations task keeps on its card stays too.
+				...(effect.column ?? { status: "todo" as const, customColumnId: null, worktreePath: null, branchName: null }),
 				pendingHandoff: null,
 				preparationError,
 				runtimeState: runtimeState({ phase: "idle" }),

@@ -95,7 +95,7 @@ export interface SubagentChat {
 	lease: () => Lease | null;
 	/** The child stands between two steps: gives `lease` up if a restart waits, as a chat's turn does. Null: it goes on. */
 	pause: (lease: Lease, commit: () => void, resume: (lease: Lease) => void) => (() => void) | null;
-	/** A restart runs, or a person asked for one that waits: a child that has not begun does not begin now. */
+	/** A restart runs, or waits with the agents paused: a child that has not begun does not begin now. */
 	restarting: () => boolean;
 	/** Runs once that is over without a restart. */
 	afterRestart: (run: () => void) => void;
@@ -105,6 +105,10 @@ export interface SubagentChat {
 	confirm: (approval: HarnessApproval | null) => void;
 	/** A child's end is recorded. Resolves once its result is on its way to the agent, or waits for a later turn. */
 	ended: () => Promise<void>;
+	awsSessionEnded?: (run: { runId: string; accountId: string; again: boolean }) => void;
+	/** A sign-in to the account's AWS session succeeded just now: a request that failed left before it. */
+	awsJustSignedIn?: (accountId: string) => boolean;
+	forgetAwsSignIn?: (runId: string) => void;
 	/** Its parent has something to hear of a child that waits for the user's choice. `again`: it still waits, so the user is called once more. */
 	waits: (again: boolean) => void;
 	/** Image generation for the chat's workers, on the user's own setting; absent: none. */
@@ -179,7 +183,9 @@ interface LiveChild {
 	lease: Lease | null;
 	/** Shared with its worker: the user's change of permissions reaches a running child at once. */
 	approvals: Int32Array;
-	state: "setup" | "queued" | "running";
+	state: "setup" | "queued" | "running" | "aws-sign-in";
+	/** Went on after a sign-in and got no answer yet: failing the same way must not open the browser again. */
+	awsRetried?: true;
 	/** From 2 on: it goes on with its earlier run's session, on that run's route and no other. */
 	run?: number;
 	/** It was at work when its dev3, or its process, went: what it goes on from (`subagent-running.ts`). */
@@ -234,6 +240,34 @@ export class SubagentDesk {
 	/** Children of the chat this dev3 runs or has queued. */
 	count(key: string): number {
 		return this.of(key).length;
+	}
+
+	/** The account a child needs an AWS sign-in for; `endedAt` when the child is over and will not go on by itself. */
+	awsSignInAccount(chat: SubagentChat, id: string): { accountId: string; endedAt?: number } | null {
+		const child = this.of(chat.key).find((each) => each.id === id);
+		if (child) return child.state === "aws-sign-in" && !child.stop && child.route ? { accountId: child.route.accountId } : null;
+		// An already-ended child (including older cards) can sign in, but no result is replayed.
+		const record = subagentState(readLedger(chat.dir)).children.find((each) => each.id === id);
+		return record?.end?.details.failure?.session === "aws-sso" && !record.end.details.stopCause && record.route ? { accountId: record.route.accountId, endedAt: Date.parse(record.end.at) } : null;
+	}
+
+	resumeAwsSignIn(key: string, id: string, accountId: string, cwd: string, foreignCode?: boolean): boolean {
+		const child = this.of(key).find((each) => each.id === id);
+		if (!child || child.state !== "aws-sign-in" || child.stop || child.route?.accountId !== accountId) return false;
+		if (child.request.cwd !== cwd || child.request.foreignCode !== !!foreignCode) return false;
+		child.state = "queued";
+		child.awsRetried = true;
+		child.resumed = { ...(child.resumed as RunningSubagent), signedIn: true };
+		// A restart may hold it back now: the next dev3 must not ask for the same sign-in again.
+		this.keepRunning(child);
+		this.schedule(key);
+		child.chat.changed();
+		return true;
+	}
+
+	/** The children that wait for the user to sign in to AWS, by id. */
+	signingIn(key: string): Set<string> {
+		return new Set(this.of(key).flatMap(({ id, state, stop }) => (state === "aws-sign-in" && !stop ? [id] : [])));
 	}
 
 	/** The user's own subagent the child behind `handle` started as; null when it was a built-in one. */
@@ -370,7 +404,7 @@ export class SubagentDesk {
 			child.worker?.steer(child.id, { id: message.id, text: message.text, from: "agent" });
 		}
 		chat.changed();
-		return { ok: true, ...startOf(child), state: !joins ? "running" : child.asks ? "choosing" : "queued", act: "message" };
+		return { ok: true, ...startOf(child), state: child.state === "aws-sign-in" ? child.state : !joins ? "running" : child.asks ? "choosing" : "queued", act: "message" };
 	}
 
 	/** The agent's stop of one child. One that ended first keeps its result. */
@@ -505,7 +539,7 @@ export class SubagentDesk {
 		const live = this.of(key);
 		if (live[0]?.chat.restarting()) return this.hold(live);
 		for (const child of live) {
-			if (child.state === "running" || child.stop) continue;
+			if (child.state === "running" || child.state === "aws-sign-in" || child.stop) continue;
 			child.lease ??= child.chat.lease();
 			if (child.state !== "setup" || child.routing) continue;
 			child.routing = true;
@@ -529,11 +563,15 @@ export class SubagentDesk {
 				void this.finish(child, unstarted(child.id, "error", `not started: ${String((error as Error)?.message ?? error)}`));
 				continue;
 			}
-			void this.run(child).then((result) => (result ? this.finish(child, result) : this.schedule(key)));
+			void this.run(child).then(async (result) => {
+				if (!result) return this.schedule(key);
+				await this.endCommands(child);
+				return this.finish(child, result);
+			});
 		}
 	}
 
-	/** A restart a person asked for waits now: what has not begun, in any chat, stops holding it off. */
+	/** A restart waits with the agents paused: what has not begun, in any chat, stops holding it off. */
 	holdWaiting(): void {
 		for (const live of [...this.chats.values()]) if (live[0]?.chat.restarting()) this.hold(live);
 	}
@@ -545,7 +583,7 @@ export class SubagentDesk {
 
 	/** Children that have not begun wait on disk for the restart to be over, and hold it off no longer. */
 	private hold(live: LiveChild[]): void {
-		const waiting = live.filter((child) => child.state !== "running" && !child.stop);
+		const waiting = live.filter((child) => child.state !== "running" && child.state !== "aws-sign-in" && !child.stop);
 		if (!waiting.length) return;
 		const { chat } = waiting[0];
 		chat.afterRestart(() => {
@@ -625,7 +663,11 @@ export class SubagentDesk {
 			request: { ...saved.request, ...(contextLimits ? { contextLimits } : {}), ...begin.request, sessionDir: join(chat.dir, SUBAGENT_DIR), approvals, liveConfirmMs: this.deps.liveConfirmMs() },
 		});
 		Object.assign(child, { resumed: saved, messages: saved.messages, began: saved.began, workedMs: saved.workedMs, queuedMs: saved.queuedMs, toolCalls: saved.toolCalls } satisfies Partial<LiveChild>);
+		const waits = saved.awsSignIn && !saved.signedIn;
+		if (waits) child.state = "aws-sign-in";
+		else if (saved.signedIn) child.awsRetried = true;
 		this.chats.set(chat.key, [...this.of(chat.key), child]);
+		if (waits) chat.awsSessionEnded?.({ runId: id, accountId: saved.route.accountId, again: true });
 	}
 
 	/** What a child ended with, read at once: only for one that does not go on. */
@@ -749,7 +791,7 @@ export class SubagentDesk {
 		child.messages = child.messages.filter((message) => found.messages.includes(message) || !known.includes(message));
 		child.toolCalls = found.toolCalls;
 		if (found.how === "done") return { end: { ...unstarted(id, "settled"), lastText: found.answer } };
-		child.losses = saved.planned || saved.waits || saved.quit ? 0 : saved.losses + 1;
+		child.losses = saved.planned || saved.waits || saved.quit || saved.awsSignIn ? 0 : saved.losses + 1;
 		child.wallMs = found.wallMs;
 		return found;
 	}
@@ -757,8 +799,9 @@ export class SubagentDesk {
 	private async notResumed(child: LiveChild, saved: RunningSubagent, why: string): Promise<HarnessTurnResult> {
 		const file = findHarnessSessionFile(join(child.chat.dir, SUBAGENT_DIR), child.request.sessionId);
 		const work = subagentWork(file ? await readFile(file, "utf8").catch(() => "") : "", saved.began);
-		child.toolCalls = work.toolCalls;
-		return { ...unstarted(child.id, "interrupted", cutOff(why, work)), lastText: work.said };
+		child.toolCalls = Math.max(work.toolCalls, saved.toolCalls);
+		const missing = saved.toolCalls > work.toolCalls ? `It had made ${saved.toolCalls} tool call${saved.toolCalls === 1 ? "" : "s"}, and nobody knows what came of them` : workDone(work);
+		return { ...unstarted(child.id, "interrupted", saved.awsSignIn ? `the user signed in to AWS again, but it did not go on: ${why}. ${missing}` : cutOff(why, work)), lastText: work.said };
 	}
 
 	/** The end of a child that went on: its last worker knew only its own part of the run. */
@@ -821,6 +864,8 @@ export class SubagentDesk {
 				await child.paused?.over;
 				this.clock(child, false);
 				child.awaits = false;
+				// Its commands go on beside the wait, and it hears of them once it is back.
+				if (this.waitForAwsSignIn(child, route, result)) return null;
 				// Stopped or out of time: what it started does not outlive it.
 				await child.chat.commands?.end(child.id);
 			} catch (error) {
@@ -848,6 +893,32 @@ export class SubagentDesk {
 		}
 	}
 
+	private waitForAwsSignIn(child: LiveChild, route: SubagentRoute, result: HarnessTurnResult): boolean {
+		const { chat } = child;
+		if (!chat.awsSessionEnded || child.stop || result.stopCause || result.outcome !== "error" || result.failure?.session !== "aws-sso"
+			|| result.failure.phase !== "before-reply" || child.running.size || result.parked?.length || child.wallMs <= 0) return false;
+		const saved = { ...this.snapshot(child), format: 1 as const, awsSignIn: true as const };
+		if (!saved.worktree) return false;
+		try {
+			keepRunningSubagent(chat.dir, saved);
+		} catch (error) {
+			log.warn("Could not keep a subagent waiting for AWS sign-in", { error: String(error) });
+			return false;
+		}
+		if (!child.awsRetried && chat.awsJustSignedIn?.(route.accountId)) {
+			// A sibling's sign-in serves it too: nobody is asked, and `run`'s caller puts it back to work.
+			Object.assign(child, { state: "queued", resumed: { ...saved, signedIn: true }, sent: false, worker: undefined, awsRetried: true } satisfies Partial<LiveChild>);
+			this.keepRunning(child);
+			return true;
+		}
+		const lease = child.lease;
+		Object.assign(child, { state: "aws-sign-in", resumed: saved, sent: false, worker: undefined, lease: null } satisfies Partial<LiveChild>);
+		lease?.release();
+		chat.changed();
+		chat.awsSessionEnded({ runId: child.id, accountId: route.accountId, again: child.awsRetried === true });
+		return true;
+	}
+
 	/** Its account failed before it did anything: back to finding one that can. */
 	private routeAgain(child: LiveChild, route: SubagentRoute): void {
 		dropRunningSubagent(child.chat.dir, child.request.sessionId);
@@ -858,7 +929,7 @@ export class SubagentDesk {
 
 	/** The account Auto took turned away its very first request, so another subscription may do it from the start. */
 	private refusedAtStart(child: LiveChild, route: SubagentRoute, { outcome, failure }: HarnessTurnResult): boolean {
-		return outcome === "error" && !!route.auto && !child.stop && !child.run && !child.resumed && child.toolCalls === 0 && failure?.phase === "before-reply" && ACCOUNT_REFUSALS.has(failure.kind) && !child.refusedBy.includes(route.accountId);
+		return outcome === "error" && !!route.auto && !child.stop && !child.run && !child.resumed && child.toolCalls === 0 && failure?.phase === "before-reply" && failure.session !== "aws-sso" && ACCOUNT_REFUSALS.has(failure.kind) && !child.refusedBy.includes(route.accountId);
 	}
 
 	private commands(child: LiveChild) {
@@ -907,6 +978,7 @@ export class SubagentDesk {
 		const subagentId = child.id;
 		if (event.type === "tool_execution_start") {
 			const name = text(event.toolName) ?? "tool";
+			child.awsRetried = undefined;
 			child.toolCalls++;
 			child.running.set(toolCallId, name);
 			this.push(child, { kind: "subagent-tool-started", subagentId, toolCallId, name, args: clipToolArgs(name, event.args) });
@@ -981,7 +1053,16 @@ export class SubagentDesk {
 		for (const child of queued) {
 			child.settingUp.abort();
 		}
-		for (const child of queued) void this.finish(child, unstarted(child.id, "aborted"));
+		for (const child of queued) {
+			if (!child.resumed) {
+				void this.finish(child, unstarted(child.id, "aborted"));
+				continue;
+			}
+			// It worked before it waited: what it did, spent and left running counts. No restart may cut that short.
+			child.lease ??= child.chat.lease();
+			dropRunningSubagent(child.chat.dir, child.request.sessionId);
+			void this.endCommands(child).then(() => this.whole(child, unstarted(child.id, "aborted"))).then((result) => this.finish(child, result));
+		}
 		for (const child of wanted) {
 			if (child.state !== "running") continue;
 			// Someone wanted it over: a dev3 that dies now does not go on with it.
@@ -998,8 +1079,14 @@ export class SubagentDesk {
 		await Promise.all(this.of(key).flatMap((child) => (!ids || ids.has(child.id) ? [child.done] : [])));
 	}
 
+	/** One that waited for a sign-in left its commands running: its end waits for theirs, as after any run. */
+	private async endCommands(child: LiveChild): Promise<void> {
+		if (child.resumed) await child.chat.commands?.end(child.id).catch((error) => log.warn("A subagent's commands could not be ended", { chat: child.chat.key.slice(0, 8), error: String(error) }));
+	}
+
 	private async finish(child: LiveChild, result: HarnessTurnResult): Promise<void> {
 		const { chat } = child;
+		if (child.state === "aws-sign-in") chat.forgetAwsSignIn?.(child.id);
 		child.progress.close();
 		this.asked(child);
 		this.clock(child, false);

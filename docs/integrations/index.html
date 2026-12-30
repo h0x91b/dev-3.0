@@ -46,9 +46,16 @@
 <main>
   <p class="eyebrow">Integrations</p>
   <h1>Agents dev-3.0 runs, and how far each one is wired in</h1>
-  <p class="lede">dev-3.0 does not ship its own model or host agents for you. It launches the coding-agent CLI you already installed, under your own account, inside each task's git worktree and terminal. What differs per agent is how much dev-3.0 can do around it.</p>
+  <p class="lede">dev-3.0 runs agents under your own account with an AI provider. Use Bobr, dev3's built-in agent, or a coding-agent CLI you already installed. What differs per agent is how much dev-3.0 can do around it.</p>
 
-  <h2>Built-in agent support</h2>
+  <h2>Bobr, dev3's built-in agent</h2>
+  <p>A task opens as a chat instead of a terminal, with nothing else to install. Connect an API key, for example from Anthropic, OpenAI or OpenRouter, or sign in with a ChatGPT plan (Go, Plus, Pro or Business). The model is not included: your provider bills you.</p>
+  <p>By default it works without asking first; choose <strong>Ask before changes</strong> to approve each step.</p>
+
+  <h2>Folders without git</h2>
+  <p>Add any folder and choose <strong>Work directly in this folder</strong>: tasks then run right in it. There is no separate copy, so changes reach your files at once: keep a backup of anything you cannot lose. For work with no folder of its own, use the Operations board. A new git repository needs its first commit before tasks get their own copies.</p>
+
+  <h2>Supported agent CLIs</h2>
   <p>These agents have a dedicated adapter: dev-3.0 knows their flags, installs the dev3 skill for them, and can bring a task's session back after a restart.</p>
   <div class="table-wrap">
     <table>
@@ -74,7 +81,7 @@
   <p>Any command can be configured as a task's agent. dev-3.0 starts it in the task's worktree and terminal and passes the task prompt, but there are no status hooks, no dev3 skill and no session resume: you move the card yourself.</p>
 
   <h2>Model backends</h2>
-  <p>Claude Code and Codex can each run against their native API or against Amazon Bedrock, switched per agent in Settings → Coding Agents. dev-3.0 sets only the provider switch and the model; your credentials stay in your own agent setup.</p>
+  <p>Claude Code and Codex can each run against their native API or against Amazon Bedrock, switched per agent in Settings → Agents. dev-3.0 sets only the provider switch and the model; your credentials stay in your own agent setup.</p>
 
   <h2>Tools around the agent</h2>
   <ul>

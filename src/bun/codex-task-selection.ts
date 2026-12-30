@@ -61,7 +61,8 @@ export class CodexSelectionRefusal extends Error {
 /**
  * Choose the conversation of every Codex pane in `panes` (indices into it),
  * from one snapshot, and claim the choices on the task before anything launches.
- * Throws the refusal reason when any pane cannot be chosen safely.
+ * Throws the refusal reason when the main pane, or one with a saved id, cannot be chosen
+ * safely. An extra without an id refuses nobody: it gets a conversation only if one is safely its own.
  *
  * Only for relaunching EVERY pane passed: all are treated as not live. So it
  * refuses `automatic-recovery`, which may run beside live panes: that caller uses
@@ -72,8 +73,11 @@ export async function chooseTaskCodexConversations(
 	task: Task,
 	panes: PaneSessionEntry[],
 	intent: Exclude<CodexSelectionIntent, "automatic-recovery">,
-	/** `onDisk`: the panes stored now, when `panes` was rebuilt (a lost pane record). */
-	options: { persist: boolean; onDisk?: PaneSessionEntry[] },
+	/**
+	 * `onDisk`: the panes stored now, when `panes` was rebuilt (a lost pane record). `undecidedExtras` receives
+	 * the extras without an id for which a conversation was found that another pane could own as well.
+	 */
+	options: { persist: boolean; onDisk?: PaneSessionEntry[]; undecidedExtras?: Set<number> },
 ): Promise<Map<number, CodexPaneChoice>> {
 	if ((intent as CodexSelectionIntent) === "automatic-recovery") {
 		throw new Error("chooseTaskCodexConversations treats every pane as relaunched; automatic recovery must call selectCodexConversations with real pane liveness.");
@@ -100,10 +104,13 @@ export async function chooseTaskCodexConversations(
 		},
 		additionalHomes: [...homes],
 	});
-	const refusal = selections.find((selection) => selection.kind === "none" || selection.kind === "ambiguous" || selection.kind === "account-mismatch");
-	if (refusal && "reason" in refusal) throw new CodexSelectionRefusal(refusal.kind, `Cannot resume Codex: ${refusal.reason}`);
 	selections.forEach((selection, i) => {
-		if (selection.kind === "selected") choices.set(codexIndices[i], { sessionId: selection.sessionId, codexHome: selection.codexHome });
+		const index = codexIndices[i];
+		if (selection.kind === "selected") choices.set(index, { sessionId: selection.sessionId, codexHome: selection.codexHome });
+		else if ("reason" in selection) {
+			if (index === 0 || panes[index].sessionId) throw new CodexSelectionRefusal(selection.kind, `Cannot resume Codex: ${selection.reason}`);
+			if (selection.kind !== "none") options.undecidedExtras?.add(index);
+		}
 	});
 	if (options.persist) await claimCodexChoices(project, task, options.onDisk ?? panes, panes, choices);
 	return choices;

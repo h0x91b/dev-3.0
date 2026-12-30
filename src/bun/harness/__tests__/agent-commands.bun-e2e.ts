@@ -21,7 +21,7 @@ let calls = 0;
 function bash(limits: Partial<CommandDeskDeps> = {}) {
 	const desk = new CommandDesk({ now: () => Date.now(), runner, ...limits });
 	const key = `chat-${++calls}`;
-	const chat: CommandChat = { projectId: "p", key, dir: join(dir, key), lease: () => ({ key, release: () => {} }), changed: () => {}, ended: async () => {} };
+	const chat: CommandChat = { projectId: "p", owner: { projectId: "p", taskId: "t", chatId: null }, key, dir: join(dir, key), lease: () => ({ key, release: () => {} }), changed: () => {}, ended: async () => {} };
 	const host = async (call: HarnessCommandCall) => {
 		if (call.action === "run") return desk.run(chat, "run", call);
 		if (call.action === "abort") desk.abort(call.id);

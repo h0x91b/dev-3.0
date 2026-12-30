@@ -62,6 +62,9 @@ dev3 remote restart         # relaunch (accepts start flags, e.g. --port 3000)
 dev3 remote stop            # SIGTERM, then SIGKILL fallback
 ```
 
+In a terminal, `restart` and `stop` first name the background commands of your Bobr chats that would be cut
+off, and offer to wait for them. Without a terminal (a script, a service manager) they act at once.
+
 Add `--no-detach` to keep it in the foreground instead — required when a supervisor owns the
 process (systemd `Type=simple`, a Docker `CMD`, …).
 
@@ -75,7 +78,8 @@ nobody opens a terminal on it. So it updates itself.
 ```sh
 dev3 update --check     # is there anything newer?
 dev3 update --dry-run   # which install method was detected, and what would it run
-dev3 update             # do it
+dev3 update             # do it, after the chats' background commands
+dev3 update --now       # do it without waiting for them
 ```
 
 `dev3 update` works out how this dev3 was installed — Homebrew formula, Homebrew cask, or a
@@ -98,7 +102,10 @@ holds the restart only until it finishes its current step: it then pauses, new m
 restarts once nobody has typed in the app for 30 seconds, and the chats go on by themselves. An
 automatic update first waits up to 10 minutes for the chats' background commands. If it still cannot
 restart after the chats stood paused for 15 minutes, they work on and it tries again later; **Restart Now** in the
-Update popover makes it yours. The Update button and `dev3 update` pause the chats at once. Unsent text is saved and comes back after the restart. Only text dev3
+Update popover makes it yours. The Update button and `dev3 update` wait for the
+background commands of the chats without that limit and pause the chats after them. The button first names
+the commands and offers to cut them off instead (**Restart Now**); so does `dev3 update --now`. Servers and
+watchers are never waited for. Unsent text is saved and comes back after the restart. Only text dev3
 could not save holds it: the Update chip then says "Waiting for unsaved text", its popover lists the
 chats of that window, and **Restart Anyway…** restarts after you confirm the text is lost. Turn the whole thing off in
 **Settings → System → "Update a remote box on its own"** to hold a box on one build while

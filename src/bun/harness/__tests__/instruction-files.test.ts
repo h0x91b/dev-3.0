@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { harnessContextFiles, MAX_INSTRUCTION_FILE_BYTES, readUserGlobalInstructions } from "../instruction-files";
+import { harnessContextFiles, MAX_INSTRUCTION_FILE_BYTES, readUserGlobalInstructions, renderUserGlobalInstructions } from "../instruction-files";
+import { sectionChanges } from "../system-changes";
 
 // Every path lives under a scratch dir: the real HOME is never read.
 let root = "";
@@ -56,6 +57,22 @@ describe("readUserGlobalInstructions", () => {
 
 describe("harnessContextFiles", () => {
 	const file = (path: string) => ({ path, content: `content of ${path}` });
+
+	it("delivers approval rules at the end of long user and project instructions without another read", () => {
+		const content = `${"Setup notes.\n".repeat(6000)}## Never merge\nWait for approval.`;
+		write(join(home, ".agents", "AGENTS.md"), content);
+		const user = readUserGlobalInstructions(home);
+		if (!user.ok) throw new Error(user.reason);
+		const files = ["AGENTS.md", "nested/AGENTS.override.md"].map((name) => ({ path: join(root, name), content }));
+		const project = harnessContextFiles(files, { cwd: root, home, foreignCode: false });
+		expect(renderUserGlobalInstructions([user])?.includes(content)).toBe(true);
+		expect(project.map((file) => file.content === content)).toEqual([true, true]);
+	});
+
+	it("does not revoke project rules when an upgraded chat switches to checkout-relative paths", () => {
+		const section = (path: string) => `<project_instructions path="/account/AGENTS.md">\n${"a".repeat(4000)}\n</project_instructions>\n\n<project_instructions path="${path}">\n## Never merge\nWait for approval.\n</project_instructions>`;
+		expect(sectionChanges("project_context", section(join(root, "AGENTS.md")), section("AGENTS.md"))).toBeNull();
+	});
 
 	it("drops only the checkout's own files for foreign code", () => {
 		const files = [file("/acct/agent/AGENTS.md"), file("/home/u/AGENTS.md"), file("/wt/task/AGENTS.md"), file("/wt/task-sibling/AGENTS.md")];

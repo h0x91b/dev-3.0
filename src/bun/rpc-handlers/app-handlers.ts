@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { PATHS, Updater, Utils } from "../electrobun-platform";
 import { getLaunchLocationIssue as detectLaunchLocation, installBundleCopy, scheduleRelaunch } from "../launch-location";
 import { quitWhenIdle, quitWork } from "../quit-request";
-import { restartWhenIdle } from "../restart-gate";
+import { commandIds, restartWhenIdle } from "../restart-gate";
 import { readHostClipboardImage } from "../clipboard-image-reader";
 import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../drag-file-paths";
 import type { AddProjectFailure, AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FolderExtension, FirstVersionPlan, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
@@ -81,9 +81,15 @@ async function updateMenuContext(params: MenuContext): Promise<void> {
 	});
 }
 
-async function quitApp(params?: { wait?: boolean } | void): Promise<{ waiting: number; drafts: number } | void> {
+async function quitApp(params?: { wait?: boolean; cutCommands?: unknown } | void): Promise<{ waiting: number; drafts: number; unnamed?: boolean } | void> {
 	log.info("→ quitApp (confirmed by renderer)", { wait: params?.wait === true });
 	if (params?.wait === true) return quitWhenIdle(() => Utils.quit());
+	const named = commandIds(params?.cutCommands);
+	if (named) {
+		const { restartCommands } = await import("./harness-conversation");
+		// One that began after the dialog's list was read is asked about first.
+		if (restartCommands().commands.some(({ id }) => !named.includes(id))) return { waiting: 0, drafts: 0, unnamed: true };
+	}
 	// Mark the quit as user-confirmed so the `before-quit` gate lets it through
 	// instead of re-asking.
 	markQuitConfirmed();

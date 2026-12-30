@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../i18n";
 import ActiveTasksSidebar from "../ActiveTasksSidebar";
-import { _resetCompletionOffersForTests } from "../../completion-offers";
+import { _resetCompletionOffersForTests, showCompletionAskOnScreen } from "../../completion-offers";
 import type { CodingAgent, Project, Task } from "../../../shared/types";
 import { installTaskMenuBuiltins } from "../../task-menu/__tests__/install-builtins";
 import { installTaskMarkerBuiltins } from "../../task-markers/__tests__/install-builtins";
@@ -82,6 +82,8 @@ afterEach(() => {
 beforeEach(() => {
 	localStorage.removeItem("dev3-sidebar-scope");
 	localStorage.removeItem("dev3-sidebar-show-hidden");
+	localStorage.removeItem("dev3-sidebar-nested");
+	localStorage.removeItem("dev3-sidebar-collapsed-parents");
 	terminalPreview.close.mockClear();
 });
 
@@ -183,7 +185,8 @@ function makeTask(overrides?: Partial<Task>): Task {
 
 		expect(screen.getByText("Visible task")).toBeInTheDocument();
 		expect(screen.queryByText("Hidden task")).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Show hidden tasks" }));
+		await user.click(screen.getByRole("button", { name: "View" }));
+		await user.click(screen.getByRole("checkbox", { name: "Show hidden tasks" }));
 		expect(screen.getByText("Hidden task")).toBeInTheDocument();
 		expect(screen.getByTestId("sidebar-task-hidden-badge-hidden")).toBeInTheDocument();
 		expect(localStorage.getItem("dev3-sidebar-show-hidden")).toBe("true");
@@ -195,7 +198,53 @@ function makeTask(overrides?: Partial<Task>): Task {
 			</I18nProvider>,
 		);
 		expect(screen.getByText("Hidden task")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Show hidden tasks" })).toHaveAttribute("aria-pressed", "true");
+	});
+
+	it("keeps a folded parent open while it holds the open task or the one being asked about", () => {
+		localStorage.setItem("dev3-sidebar-nested", "true");
+		localStorage.setItem("dev3-sidebar-collapsed-parents", JSON.stringify(["parent"]));
+		const solo = { groupId: null, variantIndex: null };
+		const tasks = [
+			makeTask({ ...solo, id: "parent", title: "Parent task" }),
+			makeTask({ ...solo, id: "child", title: "Child task", origin: { kind: "task", taskId: "parent", projectId: "p1" } }),
+		];
+		const sidebar = (activeTaskId?: string) => (
+			<I18nProvider>
+				<ActiveTasksSidebar project={project} tasks={tasks} activeTaskId={activeTaskId} dispatch={vi.fn()}
+					navigate={vi.fn()} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
+			</I18nProvider>
+		);
+		const { rerender } = render(sidebar());
+		expect(screen.queryByText("Child task")).not.toBeInTheDocument();
+
+		rerender(sidebar("child"));
+		expect(screen.getByText("Child task")).toBeInTheDocument();
+
+		rerender(sidebar());
+		expect(screen.queryByText("Child task")).not.toBeInTheDocument();
+		let answered = () => {};
+		act(() => { answered = showCompletionAskOnScreen({ taskId: "child", projectId: "p1" }); });
+		expect(screen.getByText("Child task")).toBeInTheDocument();
+		act(() => answered());
+		expect(screen.queryByText("Child task")).not.toBeInTheDocument();
+	});
+
+	it("consumes the Escape that closes the View menu", () => {
+		const appListener = vi.fn();
+		window.addEventListener("keydown", appListener);
+		render(
+			<I18nProvider>
+				<ActiveTasksSidebar project={project} tasks={[makeTask()]} dispatch={vi.fn()}
+					navigate={vi.fn()} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
+			</I18nProvider>,
+		);
+		fireEvent.click(screen.getByTestId("sidebar-view-button"));
+		// fireEvent returns false when the default action was prevented.
+		expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
+		window.removeEventListener("keydown", appListener);
+		expect(appListener).not.toHaveBeenCalled();
+		expect(screen.queryByTestId("sidebar-view-menu")).not.toBeInTheDocument();
+		expect(screen.getByTestId("sidebar-view-button")).toHaveFocus();
 	});
 
 	describe("hibernated tasks", () => {
@@ -217,7 +266,7 @@ function makeTask(overrides?: Partial<Task>): Task {
 			return { ...view, rerenderTasks };
 		}
 
-		it("leaves hibernated tasks out by default and brings them back with the eye", async () => {
+		it("leaves hibernated tasks out by default and brings them back from the View menu", async () => {
 			const { api } = await import("../../rpc");
 			vi.mocked(api.request.setTaskHidden).mockClear();
 			const user = userEvent.setup();
@@ -228,10 +277,8 @@ function makeTask(overrides?: Partial<Task>): Task {
 
 			expect(screen.getByText("Live task")).toBeInTheDocument();
 			expect(screen.queryByText("Sleeping task")).not.toBeInTheDocument();
-			const eye = screen.getByTestId("sidebar-show-hidden");
-			expect(eye).toHaveAttribute("aria-pressed", "false");
-
-			await user.click(eye);
+			await user.click(screen.getByTestId("sidebar-view-button"));
+			await user.click(screen.getByTestId("sidebar-view-show-hidden"));
 			expect(screen.getByText("Sleeping task")).toBeInTheDocument();
 			expect(screen.getByTestId("sidebar-hibernated-badge")).toBeInTheDocument();
 			// Visibility only: revealing never writes anything about the task.
@@ -246,7 +293,8 @@ function makeTask(overrides?: Partial<Task>): Task {
 				makeTask({ id: "live", title: "Live task", status: "review-by-user", groupId: null, variantIndex: null }),
 				makeTask({ id: "sleep", title: "Sleeping task", status: "review-by-user", worktreePath: "/tmp/wt", groupId: null, variantIndex: null, hibernated: true }),
 			]);
-			await user.click(screen.getByTestId("sidebar-show-hidden"));
+			await user.click(screen.getByTestId("sidebar-view-button"));
+			await user.click(screen.getByTestId("sidebar-view-show-hidden"));
 			const rail = (id: string) => within(screen.getByTestId(`sidebar-status-rail-${id}`));
 
 			expect(rail("live").getByTestId("task-card-quick-complete")).toBeInTheDocument();

@@ -3,9 +3,13 @@
  * without this the desktop window and a remote browser are two persons of the
  * same machine and a percentage rollout can half-enable it.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { store } = vi.hoisted(() => ({ store: { settings: {} as Record<string, unknown> } }));
+const { store } = vi.hoisted(() => ({ store: { channel: "stable", settings: {} as Record<string, unknown> } }));
+
+vi.mock("../../shared/build-info.generated", () => ({ get BUILD_CHANNEL() { return store.channel; } }));
 
 vi.mock("../settings", () => ({
 	loadSettings: vi.fn(async () => ({ ...store.settings })),
@@ -13,12 +17,19 @@ vi.mock("../settings", () => ({
 	saveSettings: vi.fn(async (next: Record<string, unknown>) => { store.settings = { ...next }; }),
 }));
 
-import { telemetryBootstrapScript, resolveAnalyticsDistinctId } from "../analytics-identity";
+import { telemetryBootstrapScript, telemetryOptOutSync, resolveAnalyticsDistinctId } from "../analytics-identity";
 
 beforeEach(() => {
+	store.channel = "stable";
 	store.settings = {};
+	// Settings are in memory; model a normal install even when Vitest lives under /tmp.
+	vi.stubEnv("HOME", "/home/fixture");
+	vi.stubEnv("DO_NOT_TRACK", undefined);
+	vi.stubEnv("DEV3_TELEMETRY", undefined);
 	vi.clearAllMocks();
 });
+
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("analytics distinct id", () => {
 	it("adopts the seed the first renderer offers, so an existing person survives", async () => {
@@ -36,9 +47,39 @@ describe("renderer bootstrap script", () => {
 });
 
 describe("telemetry opt-out in the renderer bootstrap", () => {
-	beforeEach(() => {
-		delete process.env.DEV3_TELEMETRY;
+	it("withholds identity before page scripts in source and dev builds", () => {
+		store.settings.analyticsDistinctId = "desktop-id";
+		for (const channel of ["", "dev"]) {
+			store.channel = channel;
+			expect(telemetryOptOutSync()).toBe("dev");
+			expect(telemetryBootstrapScript()).toBe('window.__DEV3_TELEMETRY_OPT_OUT__="dev";');
+		}
+	});
+
+	it("keeps installed apps in task terminals live but silences agent checks", () => {
+		store.settings.analyticsDistinctId = "desktop-id";
+		vi.stubEnv("DEV3_TASK_ID", "task");
+		for (const channel of ["stable", "canary"]) {
+			store.channel = channel;
+			expect(telemetryBootstrapScript()).toContain("desktop-id");
+			vi.stubEnv("DEV3_AGENT_PROOF", "agent");
+			expect(telemetryBootstrapScript()).toBe('window.__DEV3_TELEMETRY_OPT_OUT__="qa";');
+			vi.stubEnv("DEV3_AGENT_PROOF", undefined);
+		}
+		vi.stubEnv("HOME", join(tmpdir(), "throwaway"));
+		expect(telemetryOptOutSync()).toBe("qa");
+	});
+
+	it("allows deliberate dev telemetry but never overrides consent", () => {
+		store.channel = "dev";
+		process.env.DEV3_TELEMETRY = "on";
+		expect(telemetryOptOutSync()).toBeNull();
+		expect(telemetryBootstrapScript()).toBe("window.__DEV3_TELEMETRY_OPT_OUT__=null;");
+		process.env.DO_NOT_TRACK = "1";
+		expect(telemetryOptOutSync()).toBe("do-not-track");
 		delete process.env.DO_NOT_TRACK;
+		store.settings.telemetryDisabled = true;
+		expect(telemetryOptOutSync()).toBe("setting");
 	});
 
 	it("names the setting as the source and withholds the id entirely", async () => {

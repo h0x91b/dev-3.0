@@ -10,12 +10,27 @@ export type GitReader = (args: string[]) => Promise<string | null>;
 /** Room for the names; the rest are counted. */
 const NAMES_BUDGET = 400;
 
-export async function leftOutFoldersNotice(git: GitReader): Promise<string | null> {
-	// Outside cone mode git lists patterns, not folders.
-	for (const key of ["core.sparseCheckout", "core.sparseCheckoutCone"]) {
-		if ((await git(["config", "--type=bool", "--get", key]))?.trim() !== "true") return null;
+/** Rules for "everything except these folders", which folders added to the repository later pass too. The last match wins. */
+export function exceptFoldersRules(excluded: string[], alwaysKept: string[]): { cone: false; patterns: string[] } {
+	const pattern = (folder: string) => `/${folder.replace(/[\\*?[\]]/g, "\\$&")}`;
+	return { cone: false, patterns: [...new Set(["/*", ...excluded.map((folder) => `!${pattern(folder)}`), ...alwaysKept.map(pattern)])] };
+}
+
+type GitLines = (args: string[]) => Promise<string[]>;
+
+/** Reads {@link exceptFoldersRules} back. A folder brought back later is a pattern after its exclusion. */
+async function excludedFolders(lines: GitLines): Promise<string[]> {
+	const plain = (pattern: string) => pattern.replace(/^\/|\/$/g, "").replace(/\\(.)/g, "$1");
+	const out = new Set<string>();
+	for (const pattern of await lines(["sparse-checkout", "list"])) {
+		if (pattern.startsWith("!")) out.add(plain(pattern.slice(1)));
+		else for (const folder of out) if (`${folder}/`.startsWith(`${plain(pattern)}/`)) out.delete(folder);
 	}
-	const lines = async (args: string[]) => (await git(args))?.split("\n").filter(Boolean) ?? [];
+	// Only what this branch really has: the setting may name a folder that is gone.
+	return out.size ? lines(["--literal-pathspecs", "ls-tree", "--full-tree", "--name-only", "HEAD", "--", ...out]) : [];
+}
+
+async function unlistedFolders(lines: GitLines): Promise<string[]> {
 	const kept = new Set(await lines(["sparse-checkout", "list"]));
 	const partial = new Set([...kept].flatMap((folder) => folder.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"))));
 	const folders = [
@@ -23,7 +38,14 @@ export async function leftOutFoldersNotice(git: GitReader): Promise<string | nul
 		...(partial.size ? await lines(["ls-tree", "-d", "--full-tree", "--name-only", "HEAD", "--", ...[...partial].map((folder) => `${folder}/`)]) : []),
 	];
 	const whole = (folder: string) => folder.split("/").some((_, i, parts) => kept.has(parts.slice(0, i + 1).join("/")));
-	const leftOut = folders.filter((folder) => !partial.has(folder) && !whole(folder));
+	return folders.filter((folder) => !partial.has(folder) && !whole(folder));
+}
+
+export async function leftOutFoldersNotice(git: GitReader): Promise<string | null> {
+	const on = async (key: string) => (await git(["config", "--type=bool", "--get", key]))?.trim() === "true";
+	if (!await on("core.sparseCheckout")) return null;
+	const lines: GitLines = async (args) => (await git(args))?.split("\n").filter(Boolean) ?? [];
+	const leftOut = await (await on("core.sparseCheckoutCone") ? unlistedFolders(lines) : excludedFolders(lines));
 	if (leftOut.length === 0) return null;
 	let names = "";
 	let shown = 0;

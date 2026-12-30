@@ -4,7 +4,7 @@ Every way to get dev-3.0 onto a machine. The two fastest paths (agent-driven and
 in the [README quick start](../README.md#quick-start) — this page is the full reference.
 
 - [macOS desktop app](#macos--desktop-app)
-- [Windows — zip download](#windows--zip-download)
+- [Windows](#windows)
 - [Windows via WSL, with the UI in a Windows browser](#windows-via-wsl-with-the-ui-in-a-windows-browser)
 - [Linux](#linux)
 - [tmux on Linux — the version matters](#tmux-on-linux--the-version-matters)
@@ -13,7 +13,11 @@ in the [README quick start](../README.md#quick-start) — this page is the full 
 
 ## macOS — desktop app
 
-### Homebrew (recommended)
+The app needs macOS 13 or newer.
+
+### Homebrew (Apple Silicon)
+
+The cask is for Apple Silicon only. On an Intel Mac, use the [manual download](#manual-download).
 
 ```sh
 brew tap h0x91b/dev3
@@ -39,7 +43,7 @@ or [**Intel**](https://github.com/h0x91b/dev-3.0/releases/latest/download/stable
 plus `cloudflared` if you want the public-tunnel feature (`brew install cloudflared`; safe to
 skip otherwise).
 
-Apple Silicon and Intel are both supported. For Windows, see the next section.
+For Windows, see the next section.
 
 ### Repositories on Desktop or Documents
 
@@ -49,22 +53,30 @@ Projects under `~/Desktop` or `~/Documents` are supported. If a task terminal la
 The fix observed so far involves the running tmux binary, which is a different entry from the app
 in macOS privacy settings. Full Disk Access is broad and not a blanket installation step.
 
-## Windows — zip download
+<a id="windows--zip-download"></a>
 
-**Windows support is brand new and may still be rough.** x64 only, and there is no installer or
-Homebrew path — one zip you extract and run. Every tagged release carries it:
+## Windows
 
-1. Download [**`stable-win-x64-dev-3.0.zip`**](https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip)
-   from the latest release; the release page shows its size. **Automatic updating is
-   not proven on Windows.** The first observed attempt hung — a blank console window, and a stale
-   `launcher.exe` still holding the extracted tree, which had to be killed by hand before the
-   update finished. Treat a new build as a fresh download of this zip until that is fixed.
-2. Right-click the zip → **Extract All**. Nothing else is needed; the app carries its own runtime.
-3. Open the extracted `dev-3.0` folder and double-click `bin\launcher.exe`.
-4. **The first launch shows a full-screen blue SmartScreen warning.** This build is not
-   code-signed at this time — there is no certificate today, and that may change in the future.
-   Two clicks get past it: **More info**, then **Run anyway**, once per build. That dialog means
-   Windows does not recognise the publisher; it is not a virus report.
+**Windows support is brand new and may still be rough.** x64 only. Every tagged release carries an installer:
+
+1. Download [**`dev3-setup.exe`**](https://github.com/h0x91b/dev-3.0/releases/latest/download/dev3-setup.exe)
+   and open it. The browser may first ask whether to keep a file it does not know.
+2. **Windows shows a blue SmartScreen warning.** This build is not code-signed at this time — there is
+   no certificate today, and that may change in the future. Two clicks get past it: **More info**, then
+   **Run anyway**. It means Windows does not recognise the publisher; it is not a virus report.
+3. Press **Install**. It needs no administrator rights. dev3 opens by itself when it is done.
+
+Later you find **dev3** in Start and on the desktop. It replaces the older `dev-3.0 (stable)` shortcut.
+
+- **A newer version:** download the installer again and run it over the installed one. It asks before it
+  closes a running dev3. If you cancel, or a file is in use, the version you had comes back. **Automatic updating is
+  not proven on Windows** — the first observed attempt hung.
+- **Uninstall:** Windows Settings → Apps → dev3. Your projects, tasks and settings stay in
+  `%USERPROFILE%\.dev3.0`; delete that folder yourself if you want them gone.
+- **Without an installation:** extract
+  [`stable-win-x64-dev-3.0.zip`](https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip)
+  and run `bin\launcher.exe`. An update inside the app installs to
+  `%LOCALAPPDATA%\dev3.electrobun.dev\stable\app`; the extracted folder keeps the old version.
 
 `git` has to be on `PATH` (dev3 creates a git worktree per task). Terminals run over PowerShell —
 no tmux and no WSL involved. The `dev3` CLI ships inside the bundle at
@@ -74,15 +86,15 @@ dev3 cannot yet prove which terminal agent sent a message on Windows. Such an ag
 but they carry no reply command, and its `dev3 message --resolve` does not end the other agent's reminder.
 
 Testing `main` instead? The rolling [`canary`](https://github.com/h0x91b/dev-3.0/releases/tag/canary)
-pre-release carries `canary-win-x64-dev-3.0-canary.zip`, rebuilt from `main` and deliberately not
+pre-release carries `dev3-canary-setup.exe` and a zip, rebuilt from `main` and deliberately not
 marked "Latest" — canary builds are not tested releases.
 
-Every Windows zip, on either channel, is the exact tree CI extracted and launched on a Windows
-runner before publishing — that is the only guarantee on offer, and it is not the same as "tested".
+Every Windows installer, on either channel, was installed, started and removed by CI on a Windows
+runner before publishing, and the zip holds the same files — that is the only guarantee on offer, and it is not the same as "tested".
 
 ## Windows via WSL, with the UI in a Windows browser
 
-The alternative to the zip: run the Linux `dev3` engine inside WSL2, where agents get real tmux
+The alternative to the installer: run the Linux `dev3` engine inside WSL2, where agents get real tmux
 terminals and a Linux toolchain, and open the UI in a browser on Windows. Nothing runs on the
 Windows side except the browser.
 
@@ -216,7 +228,7 @@ missing or not executable the launch fails with an error naming the agent and th
 falls back to the `claude` on your PATH. The wrapper receives `CLAUDE_CONFIG_DIR`, the arguments,
 the working directory and stdio of a normal launch. If the wrapper itself fails, dev3 does not retry.
 
-**Add without signing in.** In Settings → Agent Accounts, click Add account. dev3 first asks what to
+**Add without signing in.** In Settings → Accounts, click Add account. dev3 first asks what to
 do — **Sign in**, **Cancel**, and for Claude Code also **Add without signing in** — and creates or
 runs nothing until you choose. **Sign in** opens the sign-in terminal. **Add without signing in**
 keeps the account's folder as an account with no identity. The window shows the command to sign in later by hand
@@ -246,7 +258,8 @@ you open from your laptop. `tmux`, `git`, and `cloudflared` come along as brew d
 
 > ⚠️ **Don't run the Homebrew installer as `root`** — it refuses by design. On a fresh VM,
 > create a regular user first: `useradd -m -s /bin/bash dev3 && su - dev3`.
-> Glibc ≥ 2.28 required (Ubuntu 18.04+, Debian 10+, RHEL 8+).
+> `dev3 remote` needs glibc 2.17 or newer, so it does not run on Alpine. The desktop app (`dev3 gui`)
+> needs glibc 2.38 or newer: Ubuntu 24.04+ or Debian 13+.
 
 **1. Install Homebrew** (one-time). Pick the line matching your shell — the only difference is
 which rc file gets the PATH:
@@ -340,7 +353,6 @@ sudo dnf install -y tmux                              # Fedora / RHEL 9+ / Alma 
 sudo yum install -y tmux                              # RHEL 8 / CentOS 8
 sudo zypper install -y tmux                           # openSUSE
 sudo pacman -S --noconfirm tmux                       # Arch (rolling — check `tmux -V`, may already be 3.7!)
-sudo apk add tmux                                     # Alpine
 ```
 
 If your distro already ships 3.7.x (rolling releases), install exactly 3.6a instead — either via

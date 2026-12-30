@@ -6,6 +6,7 @@
 import { keepActive } from "./active-tools";
 import { MAX_ASK_USER_OPTIONS, MAX_OPTION_CHARS } from "./ask-user";
 import { DECISION_KINDS, type DecisionKind, parseDecisionKinds } from "../../shared/coordinator-autonomy";
+import { MAX_DECISION_LINE_CHARS } from "../../shared/harness-away";
 import type { HarnessTopicHost } from "./topic-tool";
 import type { ExtensionFactory } from "./turn";
 
@@ -14,6 +15,7 @@ const MAX_QUESTION_CHARS = 500;
 const MAX_WHY_CHARS = 300;
 
 interface ReportParams {
+	line: string;
 	question: string;
 	options: string[];
 	chosen: string;
@@ -25,6 +27,7 @@ interface ReportParams {
 
 /** What the host stores. `chosen` and `recommended` are indexes into `options`; `task` is absent when it is about none. */
 export interface ReportedDecision {
+	line: string;
 	question: string;
 	options: string[];
 	chosen: number;
@@ -37,15 +40,16 @@ export interface ReportedDecision {
 const PARAMETERS = {
 	type: "object",
 	properties: {
-		question: { type: "string", minLength: 1, maxLength: MAX_QUESTION_CHARS, description: "What had to be decided, as you would have asked the user. Clear on its own: name what it is about" },
-		options: { type: "array", items: { type: "string", minLength: 1, maxLength: MAX_OPTION_CHARS }, minItems: 2, maxItems: MAX_ASK_USER_OPTIONS, description: "Every option there was, also the ones you did not take" },
+		line: { type: "string", minLength: 1, maxLength: MAX_DECISION_LINE_CHARS, description: "All the user sees until they open it: what you decided and about what" },
+		question: { type: "string", minLength: 1, maxLength: MAX_QUESTION_CHARS, description: "What had to be decided, as you would have asked the user" },
+		options: { type: "array", items: { type: "string", minLength: 1, maxLength: MAX_OPTION_CHARS }, minItems: 2, maxItems: MAX_ASK_USER_OPTIONS, description: "Every option there was" },
 		chosen: { type: "string", description: "The option you took, word for word" },
 		recommended: { type: "string", description: "The option the asking task advised, word for word. Omit when it advised none" },
-		why: { type: "string", minLength: 1, maxLength: MAX_WHY_CHARS, description: "One short sentence the user reads: why this one" },
+		why: { type: "string", minLength: 1, maxLength: MAX_WHY_CHARS, description: "One short sentence: why this one" },
 		kinds: { type: "array", items: { type: "string", enum: DECISION_KINDS }, minItems: 1, description: "Every kind it touches, as your system text defines them" },
 		task: { type: "integer", minimum: 0, description: "The number of the task that asked, on this board. 0 when it is about none" },
 	},
-	required: ["question", "options", "chosen", "why", "kinds", "task"],
+	required: ["line", "question", "options", "chosen", "why", "kinds", "task"],
 	additionalProperties: false,
 } as const;
 
@@ -60,9 +64,9 @@ function reported(params: ReportParams): ReportedDecision {
 	const question = params.question.trim();
 	const kinds = parseDecisionKinds(params.kinds) ?? [];
 	if (!kinds.length || kinds.length !== new Set(params.kinds).size) throw new Error(`Not recorded: kinds are ${DECISION_KINDS.join(", ")}`);
-	const why = params.why.replace(/\s+/g, " ").trim();
-	if (!question || !why) throw new Error("Not recorded: question and why are required");
-	return { question, options, chosen: indexOf("chosen", params.chosen), ...(params.recommended?.trim() ? { recommended: indexOf("recommended", params.recommended) } : {}), why, kinds, ...(params.task ? { task: params.task } : {}) };
+	const [line, why] = [params.line, params.why].map((text) => text.replace(/\s+/g, " ").trim());
+	if (!line || !question || !why) throw new Error("Not recorded: line, question and why are required");
+	return { line, question, options, chosen: indexOf("chosen", params.chosen), ...(params.recommended?.trim() ? { recommended: indexOf("recommended", params.recommended) } : {}), why, kinds, ...(params.task ? { task: params.task } : {}) };
 }
 
 export function decisionExtension(host: HarnessTopicHost): ExtensionFactory {
@@ -75,7 +79,7 @@ export function decisionExtension(host: HarnessTopicHost): ExtensionFactory {
 			name: REPORT_DECISION_TOOL,
 			label: "Report your own decision",
 			exposure: "model-only",
-			description: "Record a decision you made yourself instead of asking the user. It shows in this chat's \"While you were away\" list and stays in its history. It informs the user; it is not their approval.",
+			description: "Record a decision you made yourself instead of asking the user. It joins this chat's \"Decided for you\" list. It informs the user; it is not their approval.",
 			promptSnippet: "Record a decision you made instead of asking the user",
 			promptGuidelines: [
 				"Settled yourself what a task asked you, or what you would otherwise have asked the user? Call report_decision at once, one call for each. Not for routine steps nobody would ask about.",

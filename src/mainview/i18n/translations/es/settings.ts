@@ -793,8 +793,14 @@ const settings = {
 	"projectSettings.portCount": "Asignación de puertos",
 	"projectSettings.portCountDesc": "Puertos a asignar por tarea. Inyectados como $DEV3_PORT0, $DEV3_PORT1, etc. 0 para desactivar.",
 	"projectSettings.sparseCheckout": "Filtro de archivos del worktree (monorepos grandes)",
-	"projectSettings.sparseCheckoutDesc": "Para monorepos grandes: limita qué directorios se descargan en los worktrees. Acelera la creación de worktrees y ahorra espacio en disco. Si tu repositorio es pequeño, deja \"Incluir todos los archivos\" activado.",
+	"projectSettings.sparseCheckoutDesc": "Para repositorios muy grandes. Desactiva \"Incluir todos los archivos\" y elige qué carpetas recibe el worktree de una tarea nueva. Las demás siguen en git, pero nunca se escriben en el disco, así que el worktree está listo antes y ocupa menos. El agente sabe qué falta y puede recuperar una carpeta.",
 	"projectSettings.sparseCheckoutAll": "Incluir todos los archivos",
+	"projectSettings.sparseCheckoutMode": "Carpetas de un worktree nuevo",
+	"projectSettings.sparseCheckoutModeExcept": "Todo excepto",
+	"projectSettings.sparseCheckoutModeOnly": "Solo estas carpetas",
+	"projectSettings.sparseCheckoutExceptHint": "Estas carpetas quedan fuera. Las que se añadan después al repositorio aparecen solas.",
+	"projectSettings.sparseCheckoutOnlyHint": "Los archivos de la raíz del repositorio y .dev3 siempre están. Las carpetas ocultas que no incluyas, como .claude o .github, también quedan fuera.",
+	"projectSettings.sparseCheckoutExceptPlaceholder": "data/archive",
 	"projectSettings.sparseCheckoutAddPath": "Agregar directorio",
 	"projectSettings.sparseCheckoutPlaceholder": "packages/my-service",
 	"projectSettings.sparseCheckoutOpenFinder": "Abrir en Finder",
@@ -1080,6 +1086,8 @@ const settings = {
 		"La telemetría se detuvo de inmediato. Volver a activarla surte efecto tras reiniciar la aplicación.",
 	"settings.telemetryResumesAfterRestart":
 		"La telemetría se reanudará la próxima vez que inicies la aplicación.",
+	"settings.telemetryLockedDev": "La telemetría está desactivada por defecto en las versiones de desarrollo. Para probarla, inicia dev3 con DEV3_TELEMETRY=on.",
+	"settings.telemetryLockedQA": "La telemetría está desactivada porque dev3 se inició en un entorno de prueba o lo inició un agente.",
 	"settings.telemetryLockedEnv":
 		"Desactivado por DEV3_TELEMETRY en el entorno de esta aplicación. Quítala y reinicia para poder cambiarlo aquí.",
 	"settings.telemetryLockedDoNotTrack":

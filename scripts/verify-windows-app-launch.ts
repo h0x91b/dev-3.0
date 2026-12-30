@@ -539,7 +539,7 @@ async function main(): Promise<void> {
 		// Explorer on a double-click.
 		const child = spawn(desktopExecutable, [], {
 			cwd: dirname(desktopExecutable),
-			env: { ...process.env, DEV3_HOME: dev3Home, DEV3_READY_MARKER_FILE: markerPath, ELECTROBUN_CONSOLE: "1" },
+			env: { ...process.env, DEV3_TELEMETRY: "off", DEV3_HOME: dev3Home, DEV3_READY_MARKER_FILE: markerPath, ELECTROBUN_CONSOLE: "1" },
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
 		});

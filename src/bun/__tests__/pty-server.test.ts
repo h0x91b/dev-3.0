@@ -426,16 +426,14 @@ describe("pty-server", () => {
 		const call = (path: string, peer: string | null = "127.0.0.1") =>
 			served.fetch!(new Request(`http://127.0.0.1:${getPtyPort()}${path}`), { requestIP: () => (peer ? { address: peer } : null), upgrade: vi.fn() });
 
-		it("tells the app which task's window to re-cut when the hook names a live task session", async () => {
+		it("passes on a session no terminal is open for, as after an app restart", async () => {
 			const killed = vi.fn();
 			setOnPaneKilled(killed);
-			const id = track("task-kill-001");
-			createSession(id, "proj-1", "/tmp/test-cwd", "bash", {});
 
-			const response = call(`/pane-killed?session=${getSessionTmuxName(id)}`);
+			const response = call("/pane-killed?session=dev3-taskkill");
 
 			expect(await response?.text()).toBe("ok");
-			expect(killed).toHaveBeenCalledWith(id);
+			expect(killed).toHaveBeenCalledWith("dev3-taskkill");
 		});
 
 		it("refuses the hook from off this machine", () => {

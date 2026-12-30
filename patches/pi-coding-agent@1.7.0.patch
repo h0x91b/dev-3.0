@@ -1,0 +1,22 @@
+diff --git a/dist/core/tools/bash.js b/dist/core/tools/bash.js
+--- a/dist/core/tools/bash.js
++++ b/dist/core/tools/bash.js
+@@ -275,7 +275,7 @@
+                         text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines}. ${fullOutput}]`;
+                     }
+                     else {
+-                        text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines} (${formatSize(DEFAULT_MAX_BYTES)} limit). ${fullOutput}]`;
++                        text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines} (${formatSize(truncation.maxBytes)} limit). ${fullOutput}]`;
+                     }
+                 }
+                 return { text, details };
+@@ -311,6 +311,9 @@
+                     }
+                     throw err;
+                 }
++                // Keep the full error tail. Only on success lower the limit before finish() saves the log.
++                if (config.name === "bash" && exitCode === 0)
++                    output.maxBytes = 32 * 1024;
+                 const snapshot = await finishOutput();
+                 const { text: outputText, details } = formatOutput(snapshot);
+                 if (exitCode === null) {

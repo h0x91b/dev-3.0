@@ -652,8 +652,8 @@ setOnPaneExited((taskId, paneId) => {
 	});
 });
 
-setOnPaneKilled((taskId) => {
-	routePaneKilled(taskId).catch((err) => {
+setOnPaneKilled((sessionName) => {
+	routePaneKilled(sessionName).catch((err) => {
 		log.error("routePaneKilled failed", { error: String(err) });
 	});
 });

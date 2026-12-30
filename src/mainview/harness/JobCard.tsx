@@ -15,6 +15,7 @@ import { failureText, providerFailureHint } from "./provider-failure";
 import { formatSubagentDuration } from "./SubagentCard";
 import { StreamRow } from "./StreamRow";
 import { TOUCH_TARGET } from "./touch-target";
+import { leaveBottom } from "./transcript-scroll";
 
 const jobs = coordinatedRead<CoordinatorJob>({
 	read: (projectId, taskId) => api.request.getCoordinatorJobs({ projectId, taskId }),
@@ -27,7 +28,12 @@ const jobs = coordinatedRead<CoordinatorJob>({
 export const useCoordinatorJobs = jobs.use;
 
 const jobCardId = (taskId: string) => `job-card-${taskId}`;
-export const revealJobCard = (taskId: string): void => document.getElementById(jobCardId(taskId))?.scrollIntoView({ block: "center" });
+export const revealJobCard = (taskId: string): void => {
+	const card = document.getElementById(jobCardId(taskId));
+	if (!card) return;
+	leaveBottom(card);
+	card.scrollIntoView({ block: "center" });
+};
 
 const STATE: Record<CoordinatorJobState, { key: TranslationKey; tone: string }> = {
 	new: { key: "jobCard.new", tone: "text-accent" },

@@ -103,6 +103,7 @@ function preparationFailureEffects(
 	includeFailurePush: boolean,
 	preserveWorkspace = false,
 	preserveTerminal = false,
+	returnTo?: LifecycleColumn,
 ): LifecycleEffect[] {
 	const effects: LifecycleEffect[] = [
 		effect({ type: "cancelPreparationProcesses" }),
@@ -128,14 +129,14 @@ function preparationFailureEffects(
 		effects.push(effect({ type: "removeWorktree", allowDerivedPath: true, failureCleanup: true }));
 	}
 	effects.push(
-		effect({ type: "persistPreparationFailure", error }, "abort"),
+		effect({ type: "persistPreparationFailure", error, ...(returnTo ? { column: returnTo } : {}) }, "abort"),
 		effect({ type: "push", message: "taskUpdated", view: "current" }),
 	);
 	if (includeFailurePush) {
 		effects.push(effect({
 			type: "push",
 			message: "taskPreparationFailed",
-			payload: { error },
+			payload: { error, ...(returnTo ? { reopenRefused: true as const } : {}) },
 		}));
 	}
 	return effects;
@@ -364,6 +365,8 @@ function moveTransition(
 		return {
 			next: { ...state, column: target, runtime },
 			effects: [
+				// A reopen brings the saved agents back. Before the first write, with no compensation: a refusal changes nothing.
+				...(TERMINAL_STATUSES.has(oldStatus) ? [effect({ type: "refuseMovedAgent" }, "abort")] : []),
 				effect({
 					type: "persistRuntime",
 					runtime,
@@ -563,6 +566,9 @@ function goOnTransition(state: LifecycleState, pending: PendingStart): Transitio
 		next: { ...state, runtime },
 		effects: [
 			effect({ type: "claimCutOffStart", runtime, pending }, "abort"),
+			// After the claim, so a refusal ends this run. Folder and terminal stay: cleaning up would stop the moved agent.
+			// The card goes back where it was reopened from: a start from To Do would drop its saved agents.
+			...(TERMINAL_STATUSES.has(pending.origin.status) ? [effect({ type: "refuseMovedAgent" }, "abort", { ...failed, preserveWorkspace: true, preserveTerminal: true, returnTo: pending.origin })] : []),
 			effect({ type: "push", message: "taskUpdated", view: "current" }),
 			effect({ type: "releasePorts" }),
 			effect({
@@ -895,10 +901,10 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 			return {
 				next: {
 					...state,
-					column: { status: "todo", customColumnId: null },
+					column: event.returnTo ?? { status: "todo", customColumnId: null },
 					runtime: { phase: "idle" },
 				},
-				effects: preparationFailureEffects(state, event.error, true, event.preserveWorkspace === true, event.preserveTerminal === true),
+				effects: preparationFailureEffects(state, event.error, true, event.preserveWorkspace === true, event.preserveTerminal === true, event.returnTo),
 			};
 		}
 		case "preparedPersistFailed": {

@@ -5,7 +5,8 @@ import { worktreeIdentity } from "./continuation";
 import type { PlannedRestart } from "./ledger";
 import { ADDS_NOTHING } from "./session-path";
 import type { PiModule } from "./turn";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { NormalizedBuildSystemPromptOptions, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { applyBasePrompt, type PromptEngine } from "./base-prompt";
 
 type Session = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
 type Manager = Session["sessionManager"];
@@ -134,12 +135,12 @@ export async function dropOldCompactRequest(session: Pick<Session, "sendCustomMe
 }
 
 /** pi 1.7.0 has agent.continue(), but only AgentSession owns compaction, retries and before-settle handlers. */
-export async function resumeBatch(session: Session, signal: AbortSignal, prepare: Session["agent"]["prepareNextTurnWithContext"], sections: Readonly<Record<string, string>> = {}): Promise<void> {
+export async function resumeBatch(session: Session, signal: AbortSignal, prepare: Session["agent"]["prepareNextTurnWithContext"], sections: Readonly<Record<string, string>>, engine: PromptEngine): Promise<void> {
 	const runtime = session as unknown as {
 		_startRun(): Promise<void>;
 		_prepareRun(): Promise<unknown[]>;
-		_baseSystemPromptOptions?: { sections?: Record<string, string> };
-		_runSystemPromptOptions?: unknown;
+		_baseSystemPromptOptions: NormalizedBuildSystemPromptOptions;
+		_runSystemPromptOptions?: NormalizedBuildSystemPromptOptions;
 	};
 	const agent = session.agent;
 	if (!prepare || typeof runtime._startRun !== "function" || typeof runtime._prepareRun !== "function") {
@@ -158,7 +159,10 @@ export async function resumeBatch(session: Session, signal: AbortSignal, prepare
 		runtime._prepareRun = original;
 		// No `before_agent_start` runs here: without its sections pi would tell the model they were removed.
 		const base = runtime._baseSystemPromptOptions;
-		runtime._runSystemPromptOptions = { ...base, sections: { ...base?.sections, ...sections } };
+		const options = { ...base, sections: { ...base.sections }, toolGuidelines: { ...base.toolGuidelines } };
+		applyBasePrompt(engine, options);
+		Object.assign(options.sections, sections);
+		runtime._runSystemPromptOptions = options;
 		const next = await prepare({ message, toolResults, context: { messages, tools }, newMessages: [] }, signal);
 		if (next?.context) agent.state.messages = next.context.messages;
 		if (signal.aborted) throw new Error("Stopped before resuming");

@@ -49,7 +49,7 @@ function normalizeLocalConfig(config: Dev3RepoConfig, inherited: Dev3RepoConfig)
 export type WorktreeSubTab = "repo" | "local";
 
 /**
- * Strip empty strings from clonePaths, sparseCheckoutPaths and extraFolders before saving.
+ * Strip empty strings from the path lists before saving.
  * Only includes these fields if they were actually present in the input config —
  * avoids creating phantom `clonePaths: []` entries that shadow project-level values. See #378.
  */
@@ -68,6 +68,9 @@ function sanitizeConfigPaths<T extends Dev3RepoConfig>(config: T): T {
 	}
 	if (rest.sparseCheckoutPaths !== undefined) {
 		result.sparseCheckoutPaths = rest.sparseCheckoutPaths.filter((p) => p.trim() !== "");
+	}
+	if (rest.sparseCheckoutExclude !== undefined) {
+		result.sparseCheckoutExclude = rest.sparseCheckoutExclude.filter((p) => p.trim() !== "");
 	}
 	if (rest.extraFolders !== undefined) {
 		result.extraFolders = rest.extraFolders.filter((p) => p.trim() !== "");
@@ -176,6 +179,7 @@ export function useProjectSettingsController({
 		peerReviewEnabled: p.peerReviewEnabled,
 		sparseCheckoutEnabled: p.sparseCheckoutEnabled,
 		sparseCheckoutPaths: p.sparseCheckoutPaths,
+		sparseCheckoutExclude: p.sparseCheckoutExclude,
 		extraFolders: p.extraFolders,
 		env: p.env,
 	}), []);
@@ -368,6 +372,7 @@ export function useProjectSettingsController({
 		const spA = (a.sparseCheckoutPaths ?? []).join("\0");
 		const spB = (b.sparseCheckoutPaths ?? []).join("\0");
 		if (spA !== spB) return false;
+		if (!sameList(a.sparseCheckoutExclude, b.sparseCheckoutExclude)) return false;
 		// Schema-rendered fields have no hand-written comparison; an empty list equals unset,
 		// except where the schema gives [] its own meaning (it hides a lower layer's list).
 		for (const key of genericFieldKeys()) {

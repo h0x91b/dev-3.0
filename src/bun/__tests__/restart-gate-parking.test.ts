@@ -2,7 +2,6 @@
  * A restart a person asked for against chats at work, on a synthetic clock with the host's real heartbeat reading.
  * A chat is its loop only: a model request, then a tool batch that completes `everyMs` later and asks the gate to pause.
  */
-import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -158,24 +157,24 @@ describe("an automatic update waits for background commands, ten minutes at most
 	beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "dev3-update-wait-"))));
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-	/** One chat works through 20 s batches while a command of another one runs. */
-	async function building() {
+	/** One chat works through 20 s batches while a command of another one runs. Without `source` nothing has asked for a restart yet. */
+	async function building(source: RestartSource | null = "update-auto") {
 		const gate = hostGate();
 		const ends = new Map<string, (end: CommandEnd) => void>();
 		const stop = vi.fn();
-		const desk = new CommandDesk({ now: () => Date.now(), runner: { start: async (spec, onEnd) => void ends.set(spec.command, onEnd), stop, read: async () => null, check: async () => ({ quietMs: null }), detach: (_, moved) => moved({ text: "", bytes: 0, dropped: 0 }) }, holdMs: 0 });
-		gate.subscribe((state) => desk.restartChanged(gate.refusesTurns() ? "now" : state.phase === "idle" ? "none" : "waits"));
-		const start = (command: string) => desk.run(
-			{ projectId: "p2", key: "t2", dir, lease: () => gate.holdCommand("harness:p2:t2"), changed: () => {}, ended: async () => {} },
-			"run", { action: "run", id: randomUUID(), background: true, toolCallId: command, command, cwd: dir, env: {}, shell: { shell: "sh", args: [] }, feed: { channel: "c", unread: new Int32Array(1) } },
+		const desk = new CommandDesk({ now: () => Date.now(), runner: { start: async (spec, onEnd) => void ends.set(spec.command, onEnd), stop, read: async () => null, check: async () => ({ quietMs: null }), detach: (_, moved) => moved({ text: "", bytes: 0, dropped: 0 }) }, holdMs: 0, serviceHoldMs: 0 });
+		gate.subscribe(() => desk.restartChanged(gate.commandMode(), (id) => gate.cutsCommand(id)));
+		const start = (command: string, service = false) => desk.run(
+			{ projectId: "p2", owner: { projectId: "p", taskId: "t", chatId: null }, key: "t2", dir, lease: () => gate.holdCommand("harness:p2:t2"), changed: () => {}, ended: async () => {} },
+			"run", { action: "run", id: `id-${command}`, background: true, ...(service ? { service: true as const } : {}), toolCallId: command, command, cwd: dir, env: {}, shell: { shell: "sh", args: [] }, feed: { channel: "c", unread: new Int32Array(1) } },
 		);
 		const end = (command: string) => ends.get(command)!({ cause: "exited", exitCode: 0, durationMs: 1, output: { text: "", bytes: 0, dropped: 0 } });
 		await start("build");
 		const works = chat(gate, "harness:p1:t1", 20_000);
 		const perform = restarted();
 		await wait(MIN);
-		gate.requestRestart({ source: "update-auto", perform });
-		return { gate, start, end, stop, works, perform };
+		if (source) gate.requestRestart({ source, perform });
+		return { gate, desk, start, end, stop, works, perform };
 	}
 
 	it("the other chat works on, a later command adds no time, and past the ten minutes it pauses and dev3 restarts", async () => {
@@ -225,7 +224,7 @@ describe("an automatic update waits for background commands, ten minutes at most
 	});
 
 	it("lets the agents work on after fifteen minutes, pauses them again only once nobody types, and a person can take it over", async () => {
-		const { gate, works, perform } = await building();
+		const { gate, end, works, perform } = await building();
 		const reopened = vi.fn();
 		await wait(COMMAND_UPDATE_WAIT_MS, 25_000);
 		gate.whenReopened("message", reopened);
@@ -238,11 +237,62 @@ describe("an automatic update waits for background commands, ten minutes at most
 		expect(works.parkedAt).toBeNull();
 
 		gate.requestRestart({ source: "update", perform: restarted() });
-		expect(gate.state()).toMatchObject({ automatic: false, gaveWay: null, turnsWait: true });
+		// Theirs waits for the command that still runs, then pauses the agents.
+		expect(gate.state()).toMatchObject({ automatic: false, gaveWay: null, turnsWait: false, commands: 1 });
+		end("build");
+		await wait(1_000);
+		expect(gate.state()).toMatchObject({ turnsWait: true, commands: 0 });
 		await wait(PARK_LIMIT_MS * 2, 25_000);
 		expect(works.thaws).toBe(1);
 		expect(works.parkedAt).not.toBeNull();
 		await wait(RESTART_TYPING_QUIET_MS + 2_000);
 		expect(perform).toHaveBeenCalledOnce();
+	});
+
+	it("a person's restart waits for the command, lets the agents work, and one begun meanwhile holds it once and starts nothing new", async () => {
+		const { gate, start, end, works, perform } = await building("update");
+		await wait(40 * MIN);
+		expect(works.batches).toBe(123);
+		expect(gate.state()).toMatchObject({ commands: 1, turnsWait: false, automatic: false });
+		await start("begun meanwhile");
+		end("build");
+		await wait(25_000);
+		// The agents pause now, so no command can follow the one that is left.
+		expect(works.parkedAt).not.toBeNull();
+		expect(gate.admitTurn("harness:p3:t3")).toBeNull();
+		expect(gate.state()).toMatchObject({ commands: 1, turnsWait: true });
+		expect(perform).not.toHaveBeenCalled();
+		end("begun meanwhile");
+		await wait(RESTART_TYPING_QUIET_MS + MIN);
+		expect(perform).toHaveBeenCalledOnce();
+	});
+
+	it("Restart Now cuts off only the commands it named, and a service holds nothing", async () => {
+		const { gate, desk, start, end, perform } = await building(null);
+		await start("server", true);
+		await start("unseen");
+		expect(desk.restartCommands()).toMatchObject({ commands: [{ id: "id-build" }, { id: "id-unseen" }], services: [{ id: "id-server" }] });
+		gate.requestRestart({ source: "update", perform, cutCommands: ["id-build"] });
+		await wait(5 * MIN);
+		expect(gate.state()).toMatchObject({ commands: 1, turnsWait: true });
+		expect(perform).not.toHaveBeenCalled();
+		end("unseen");
+		await wait(RESTART_TYPING_QUIET_MS + MIN);
+		expect(perform).toHaveBeenCalledOnce();
+	});
+
+	it("a wait for commands can be cancelled, turned into Restart Now, and never outlasts a logout", async () => {
+		const { gate, end, works, perform } = await building("update");
+		await wait(MIN);
+		expect(gate.cancel()).toBe(true);
+		end("build");
+		await wait(5 * MIN);
+		expect(perform).not.toHaveBeenCalled();
+		expect(works.parkedAt).toBeNull();
+
+		const again = await building("quit");
+		again.gate.requestRestart({ source: "quit", perform: again.perform, cutCommands: "all" });
+		await wait(25_000);
+		expect(again.perform).toHaveBeenCalledOnce();
 	});
 });

@@ -12,9 +12,15 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-30 — "While you were away" and "Decided for you" are two lasting buttons at the end of the question row: names while they fit, else icons; pale once read. Rejected: one list, a row of their own, decisions in the message box, hiding routine decisions. Record `decided-for-you-apart`.
+
 2026-12-29 — "While you were away": one tab of the question bar for news, late topic answers and a coordinator's own decisions. Rejected: a line of its own, three open lines, a number on the card. Record `while-you-were-away`.
 
+2026-12-29 — Active Tasks gets one View menu in the filter row: nest child tasks (off by default) and show hidden tasks, which replaces the state-gated eye; the red dot moves to View. Record `active-tasks-nest-child-tasks`.
+
 2026-12-29 — What an extension's button sends stands on the user's side of the chat under "Sent with ‹name›": the user acted, the words are not theirs. Rejected: a plain user row (hides whose words), a peer card (hides that the user pressed). Record `extension-buttons-answer-the-agent`.
+
+2026-12-29 — Session, Context, Topics and Output each stand on either side of the chat, one layout for all tasks, width per task; up to two columns a side, made by the user only. The tab row shows `…` and Hide; `…` and right-click open one menu. Rejected: `+` and Move buttons (the row changed height), Hide alone (nothing said the menu exists), a layout per task. `side-panel-tabs-on-both-sides`.
 
 2026-12-28 — Hiding the task dock hides it in that task only, shared by its chats and terminal; a task with no choice shows it. Record `task-dock-visibility-per-task`.
 
@@ -719,6 +725,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-19 — Two or more merged-branch asks share one checklist grouped by project; a lone ask keeps its dialog. Why and defaults: `batch-merged-completion-offers`.
 2026-12-20 — A bulk start or wake (`--task a,b,c --status in-progress`, `task wake`) asks one launch dialog per task ("Task N of M"), never the batch checklist. `bulk-start-asks-one-launch-dialog-at-a-time`.
 2026-12-28 — MCP servers work like skills: found in the user's other apps, they stand in the chat's Context tab with Load / Unload and in Settings with a switch for every chat; that click is the consent, state and Retry are in the row. Typed or edited servers keep the dialog. Rejected: import, a trip to Settings. `one-click-mcp-servers`.
+2026-12-28 - A subagent whose AWS session ended waits in the strip with its own sign-in, and the card calls the user. Rejected: a failed card with Restart. `subagent-aws-sign-in`.
 2026-12-18 — The free-hand marker (D) keeps its line-width choice (3 presets, [ ]) and Undo inside the Annotate strip, shown only while they apply (free-hand chosen / a draft has markers). Rejected: a slider, a floating palette on the stage. `freehand-marker-polyline`.
 2026-12-29 — Context tab: extensions and MCP servers each hold their own tools with a switch per tool; built-in tools are view-only, no switch. Rejected: one Tools card for all, Load / Unload beside the switch. `per-chat-tool-switches`.
 2026-12-22 - Context tab: fixed, after Session; skill/MCP controls for this chat apply on next Send: undo, cache cost shown. Limits in the chip. `harness-context-choices`.
@@ -770,3 +777,6 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-29 — Folder picker: going to a folder (typed, pasted, crumb, place) selects it, and Enter in the path field never confirms; text typed but not opened turns Select off. Opened for an extension, its main area shows the extension as a card, a folder of several as a grid of cards with ordinary folders below, and the one button is `Review and install…`, before the unchanged consent. Nothing there looks like trust. Rejected: Enter confirms the open folder (a double Enter would choose), a badge in the file list, list with details, store rows with a button each.
 2026-12-29 — Built-in agent = Bobr; "Bobr, dev3's built-in agent" wherever the name stands alone, a second line in the agent picker. Its name is accent-coloured there and its Settings card accent-tinted, so it stands out a little from the terminal agents. Rejected: a badge. Record `built-in-agent-is-called-bobr`.
 2026-12-29 — One conversation has no tab row; a chat that took over from a terminal agent gets the header's New terminal, like a task born on Bobr. Rejected: a lone tab kept for resuming the old terminal. `no-tab-row-for-one-chat`.
+2026-12-30 — What stands between a dev3 chat and its message box is one height budget: 6px between its rows, and any number of background commands is one closed line that names a failed or stuck one, else the newest. The list is remembered per chat. Rejected: a badge alone, a line per command. `one-line-for-background-commands`.
+2026-12-30 — A restart or quit by hand that would cut off background commands asks in one dialog, named commands with their times: When Done (primary), Now, Cancel; services get one quiet line and never ask. The wait lives in the update chip. Rejected: a warning only in the Update popover, a checkbox per command, "don't ask again". `a-restart-names-the-commands-it-cuts`.
+2026-12-30 — With no question open, the closed command line and the buttons "While you were away" and "Decided for you" share one row above the message box. Short of room, the news text goes first, then the row splits in two; the buttons' names never fold for it. Rejected: moving the elements (loses focus). `commands-share-the-buttons-row`.

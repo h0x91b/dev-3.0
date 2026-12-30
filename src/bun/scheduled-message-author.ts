@@ -369,8 +369,8 @@ export async function exitedAgentPaneIds(task: Task, paneIds: readonly string[])
 	return exited;
 }
 
-/** What the keep-alive watchdog may conclude about a task's main agent. */
-export type MainAgentLiveness = "alive" | "exited" | "unknown";
+/** What the process table proves about the agent of one pane. */
+export type AgentLiveness = "alive" | "exited" | "unknown";
 
 /** A bare interactive shell: what the launch script `exec`s once its agent has ended. */
 function isHandedOverShell(table: ProcessTable, pid: number): boolean {
@@ -445,7 +445,7 @@ function relaunchedAgentPid(task: Task, paneId: string, table: ProcessTable, roo
 }
 
 /**
- * The task's MAIN agent, seen through the shell that outlives it (`keepShell`).
+ * A pane's agent, seen through the shell that outlives it (`keepShell`).
  * `exited` is proof, not absence of evidence: the pane's launch script has been
  * replaced by the interactive shell it hands over to only after the agent ends,
  * and that shell runs no agent the user started again by hand.
@@ -454,19 +454,28 @@ function relaunchedAgentPid(task: Task, paneId: string, table: ProcessTable, roo
  * script still running, Windows (no `ps`) — is `unknown`, because the watchdog
  * tears the terminal down on `exited`.
  */
-export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTable): Promise<MainAgentLiveness> {
+export async function agentPaneLiveness(task: Task, recordedPaneId: string | null | undefined, sharedTable?: ProcessTable): Promise<AgentLiveness> {
 	if (process.platform === "win32") return "unknown";
-	const paneId = task.sessionState?.panes?.[0]?.paneId?.trim();
+	const paneId = recordedPaneId?.trim();
 	if (!paneId) return "unknown";
 	const root = await paneRoot(task, paneId);
 	if (!root) return "unknown";
-	const table = sharedTable ?? await processTable();
-	if (!table.cmdlines.has(root.rootPid)) return "unknown"; // `ps` failed, timed out, or raced the pane
-	if (isHandedOverShell(table, root.rootPid)) {
-		const relaunched = relaunchedAgentPid(task, paneId, table, root.rootPid);
+	return agentLivenessUnder(task, paneId, root.rootPid, sharedTable ?? await processTable());
+}
+
+/** {@link agentPaneLiveness} for a pane whose root process is known, whatever tmux session it sits in. */
+export function agentLivenessUnder(task: Task, paneId: string, rootPid: number, table: ProcessTable): AgentLiveness {
+	if (!table.cmdlines.has(rootPid)) return "unknown"; // `ps` failed, timed out, or raced the pane
+	if (isHandedOverShell(table, rootPid)) {
+		const relaunched = relaunchedAgentPid(task, paneId, table, rootPid);
 		return relaunched === null ? "exited" : relaunched === "starting" ? "unknown" : "alive";
 	}
-	return launchedAgentPid(task, paneId, table, root.rootPid, "include-relaunched") ? "alive" : "unknown";
+	return launchedAgentPid(task, paneId, table, rootPid, "include-relaunched") ? "alive" : "unknown";
+}
+
+/** {@link agentPaneLiveness} of the task's MAIN agent. */
+export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTable): Promise<AgentLiveness> {
+	return agentPaneLiveness(task, task.sessionState?.panes?.[0]?.paneId, sharedTable);
 }
 
 /**

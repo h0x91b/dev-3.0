@@ -1,5 +1,7 @@
 # `dev3 agent resume` reuses the Resume Session path, with CLI-only guards
 
+> Superseded in part on 2026-12-29 by `decisions/2026/12/29/closed-agent-panes-stay-closed.md`: an extra pane without a saved conversation id is dropped, whatever its CLI, not resumed, and `requireSessionIds` judges the main pane only. On tmux, `refuseFresh` still refuses for an extra with a saved id whose CLI cannot resume.
+
 ## Context
 
 After a machine restart a task keeps its worktree, branch and saved conversations but has no terminal (h0x91b/dev-3.0#1887). The app's **Resume Session** button recovers it; the CLI had nothing. `agent spawn` needs a live terminal, `task move --status in-progress` on an active task is a plain board move (`prepareTask` only runs on activation), and `task open` only navigates.

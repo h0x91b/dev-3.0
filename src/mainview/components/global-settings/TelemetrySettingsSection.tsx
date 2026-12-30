@@ -22,7 +22,13 @@ export default function TelemetrySettingsSection({
 	onToggle: (disabled: boolean) => void;
 }) {
 	const source = telemetryOptOutSource();
-	const lockedByEnvironment = source === "env" || source === "do-not-track";
+	const lockedByEnvironment = source !== null && source !== "setting";
+	const lockReason = {
+		env: "settings.telemetryLockedEnv",
+		"do-not-track": "settings.telemetryLockedDoNotTrack",
+		dev: "settings.telemetryLockedDev",
+		qa: "settings.telemetryLockedQA",
+	} as const;
 	// The toggle shows the user's stored CHOICE, not the live gate. Switching back on
 	// cannot take effect until a relaunch, and a switch that refuses to move reads as
 	// broken — so the control follows the choice and the note below explains the lag.
@@ -54,9 +60,7 @@ export default function TelemetrySettingsSection({
 					/>
 					<p className="text-fg-muted text-xs mt-2">
 						{lockedByEnvironment
-							? source === "do-not-track"
-								? t("settings.telemetryLockedDoNotTrack")
-								: t("settings.telemetryLockedEnv")
+							? t(lockReason[source])
 							: optedOut
 								? t("settings.telemetryStoppedNow")
 								: resumesAfterRestart

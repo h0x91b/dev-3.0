@@ -62,6 +62,7 @@ vi.mock("../rpc-handlers/shared-pure", () => ({
 vi.mock("../rpc-handlers/tmux-pty/task-launch", () => ({
 	launchTaskPty: vi.fn(async () => undefined),
 	ensureAgentTrust: vi.fn(),
+	forgetClosedAgentPanes: vi.fn(async () => undefined),
 	applyAgentHooksToCommand: vi.fn(async (_wt: string, _base: string, cmd: string) => cmd),
 	notifyStaleAccountDropped: vi.fn(),
 	openCodeServerEnv: vi.fn((_project: unknown, _task: unknown, _worktree: string, env: Record<string, string>) => env),

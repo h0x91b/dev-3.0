@@ -34,6 +34,7 @@ import Tooltip from "./Tooltip";
 import { EyeIcon } from "./TaskIcons";
 import VariantDots from "./VariantDots";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
+import { startErrorMessage } from "../utils/preparationFailureMessage";
 
 /** The sidebar counts seconds; the stamps subscribe themselves, so a tick never re-renders the row. */
 const SIDEBAR_AGE_TICK_MS = 1000;
@@ -172,7 +173,7 @@ function ActiveTaskRow({
 			});
 			dispatch({ type: "updateTask", task: updated });
 		} catch (err) {
-			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
+			toast.error(t("task.failedMove", { error: startErrorMessage(err, t) }), { taskId: task.id });
 		}
 		setMoving(false);
 	}

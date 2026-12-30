@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { withoutDev3Agent } from "../../shared/dev3-agent";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import { api } from "../rpc";
@@ -10,7 +10,8 @@ import { trackAgentLaunched, trackEvent } from "../analytics";
 import { agentTelemetryId } from "../../shared/telemetry-agent";
 import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
 import AgentConfigPicker from "./AgentConfigPicker";
-import { isTopmostTrap } from "../utils/useFocusTrap";
+import { useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
+import { isTopmostTrap, useFocusTrap } from "../utils/useFocusTrap";
 
 interface BugHuntersLightboxProps {
 	task: Task;
@@ -67,26 +68,34 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 		}).catch(() => {});
 	}, []);
 
+	// After a launch the next keys belong to the terminal, not to the button that opened this.
+	const spawnedRef = useRef(false);
+	const trapRef = useFocusTrap<HTMLDivElement>({ shouldRestoreFocus: () => !spawnedRef.current });
+	// A held Enter from the gesture that opened this must not launch agents.
+	useDialogKeyboardGuard(trapRef);
 	useEscapeKey(onClose);
 	useEffect(() => {
 		function handleKey(e: KeyboardEvent) {
 			if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
 				// A control already handled it (a Select picking a row that opens a dialog),
 				// or a dialog opened over this one (Connect a provider) owns the key.
-				if (e.defaultPrevented || !isTopmostTrap(null)) return;
-				const tag = (document.activeElement as HTMLElement | null)?.tagName;
-				if (tag === "INPUT" || tag === "TEXTAREA") return;
+				if (e.defaultPrevented || !isTopmostTrap(trapRef.current)) return;
+				// A focused control keeps its own Enter: Cancel must cancel, and the pickers must open.
+				const el = document.activeElement as HTMLElement | null;
+				const tag = el?.tagName;
+				if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON" || tag === "SELECT" || tag === "A" || el?.isContentEditable) return;
 				if (!launching && globalSettings) handleLaunch();
 			}
 		}
 		window.addEventListener("keydown", handleKey);
 		return () => window.removeEventListener("keydown", handleKey);
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [launching, globalSettings, agentId, configId, count, accountId, bedrockProfile]);
+	}, [launching, globalSettings, agentAvailability, agentId, configId, count, accountId, bedrockProfile]);
 
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);
 
 	async function handleLaunch() {
+		if (agentNotInstalled) return;
 		setLaunching(true);
 		setError(null);
 		try {
@@ -107,6 +116,7 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 			for (let i = 0; i < result.spawned; i++) {
 				trackAgentLaunched(agents, agentId, configId);
 			}
+			spawnedRef.current = true;
 			onClose();
 		} catch (err) {
 			setError(String(err));
@@ -124,7 +134,12 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 			onClick={onClose}
 		>
 			<div
-				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-xl mx-4 overflow-hidden"
+				ref={trapRef}
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="bug-hunters-title"
+				tabIndex={-1}
+				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-xl mx-4 overflow-hidden outline-none"
 				onClick={(e) => e.stopPropagation()}
 			>
 				{/* Header */}
@@ -137,7 +152,7 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 						{""}
 					</span>
 					<div className="min-w-0">
-						<h2 className="text-fg text-lg font-semibold">{t("bugHunters.title")}</h2>
+						<h2 id="bug-hunters-title" className="text-fg text-lg font-semibold">{t("bugHunters.title")}</h2>
 						<p className="text-fg-3 text-xs mt-0.5">{t("bugHunters.subtitle")}</p>
 					</div>
 					<HelpSpot topicId="modal.bug-hunters" />

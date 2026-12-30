@@ -106,7 +106,7 @@ export interface HarnessSubagentStart {
 }
 
 /** `setup`: dev3 finds who runs it. `choosing`: it has not started and waits for the user to say who does. `approval`: it runs, and one of its calls waits for the user. */
-export type HarnessSubagentState = "setup" | "choosing" | "queued" | "running" | "approval" | "stopping";
+export type HarnessSubagentState = "setup" | "choosing" | "queued" | "running" | "approval" | "aws-sign-in" | "stopping";
 
 /** A subagent that has not finished, as the area above the composer lists it. */
 export interface HarnessActiveSubagent extends HarnessSubagentStart {
@@ -148,6 +148,19 @@ export interface HarnessActiveCommand {
 	elapsedMs: number;
 	/** Another dev3 process runs it: only that one can stop it. */
 	elsewhere?: true;
+	/** Silent or running for so long that dev3 no longer waits for its end: it may hang. */
+	stuck?: true;
+}
+
+/** A background command that ended badly while others run on: the views name it until the user has seen it or written. */
+export interface HarnessFailedCommand {
+	commandId: string;
+	/** Clipped and made visible. */
+	command: string;
+	title?: string;
+	cause: "exited" | "timed-out" | "interrupted";
+	/** Only for one that exited. */
+	exitCode?: number;
 }
 
 /** What a chat with no turn running waits for: work whose end wakes the agent, so the task is not done. */
@@ -169,6 +182,8 @@ export interface HarnessBackgroundWork {
 export interface HarnessCommands {
 	active: HarnessActiveCommand[];
 	results: HarnessCommandPart[];
+	/** Oldest first; absent when there is none. */
+	failed?: HarnessFailedCommand[];
 }
 
 /** An ended background command, delivered to the agent as a message dev3 wrote. */
@@ -735,6 +750,8 @@ export interface HarnessQuestions {
 export interface HarnessOwnDecision {
 	id: string;
 	at: string;
+	/** What was decided, in one line; absent in what an older dev3 kept. */
+	line?: string;
 	question: string;
 	options: string[];
 	/** Indexes into `options`. */
@@ -1139,7 +1156,7 @@ export interface HarnessConversation {
 	questions: HarnessQuestions;
 	/** The discussions beside its replies; absent from an older host. */
 	discussions?: HarnessDiscussion[];
-	/** "While you were away"; absent in a chat that never had an entry. */
+	/** "While you were away" and "Decided for you"; absent in a chat that never had an entry. */
 	away?: HarnessAway;
 	/** How many of a coordinator's topics are finished, all of them; `discussions` carries only the newest. */
 	finishedTopics?: number;
@@ -1238,7 +1255,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "questions"; questions: HarnessQuestions }
 		/** The discussions changed: this replaces what the view has. */
 		| { kind: "discussions"; discussions: HarnessDiscussion[]; finishedTopics?: number }
-		/** "While you were away" changed: this replaces what the view has. */
+		/** One of those two lists changed: this replaces what the view has. */
 		| { kind: "away"; away: HarnessAway | undefined }
 		/** An answer in a discussion as it is written: `text` continues what the view has at `from`. */
 		| ({ kind: "discussion-preview"; from: number } & HarnessDiscussionPreview)

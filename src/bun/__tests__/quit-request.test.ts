@@ -5,7 +5,7 @@ import { quitForSessionEnd, quitWhenIdle, requestQuit, SESSION_END_PARK_MS } fro
 import { RestartGate } from "../restart-gate";
 
 const chat = chatWorkKey("p", "t");
-const nothing = async () => ({ chats: [], starts: [], terminalAgents: 0 });
+const nothing = async () => ({ chats: [], starts: [], terminalAgents: 0, commands: [], services: [] });
 
 describe("quitting while agents work", () => {
 	let gate: RestartGate;
@@ -28,7 +28,7 @@ describe("quitting while agents work", () => {
 		expect(quit).toHaveBeenCalledOnce();
 		expect(isQuitConfirmed()).toBe(true);
 		__resetQuitConfirmedForTests();
-		await requestQuit({ quit, ask, ackTimeoutMs: 100, gate, work: async () => ({ chats: [], starts: [], terminalAgents: 1 }) });
+		await requestQuit({ quit, ask, ackTimeoutMs: 100, gate, work: async () => ({ chats: [], starts: [], terminalAgents: 1, commands: [], services: [] }) });
 		expect(ask).toHaveBeenCalledOnce();
 		expect(quit).toHaveBeenCalledOnce();
 	});

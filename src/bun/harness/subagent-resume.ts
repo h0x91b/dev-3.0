@@ -77,7 +77,7 @@ export function workDone({ toolCalls, cut }: SubagentWork): string {
 
 export async function subagentResume(dir: string, saved: RunningSubagent, options: { cwd: string; foreignCode: boolean; /** The ends of its own commands it has not heard of. */ commandEnds: () => Promise<string> }): Promise<SubagentResume> {
 	const { began, messages, planned, request } = saved;
-	const paused = !!planned || !!saved.waits;
+	const paused = !!planned || !!saved.waits || !!saved.awsSignIn;
 	if (!saved.worktree || worktreeIdentity(options.cwd) !== saved.worktree) return { how: "refused", why: "the task's worktree is another one now" };
 	if (options.foreignCode && !paused) return { how: "refused", why: "work on someone else's code does not go on by itself after a crash" };
 	if (!paused && !saved.quit && saved.losses >= MAX_RETRIES) return { how: "refused", why: `it was cut off ${saved.losses + 1} times in a row` };
@@ -91,6 +91,7 @@ export async function subagentResume(dir: string, saved: RunningSubagent, option
 	const prompt = own.findIndex((entry) => entry.type === "message" && entry.message.role === "user");
 	// pi stores the task before it asks the model, so nothing has run and nothing was asked.
 	if (prompt < 0) {
+		if (saved.awsSignIn && saved.toolCalls) return { how: "refused", why: "its earlier work cannot be verified" };
 		if (file && !request.subagent?.continues) {
 			if (branch.some((entry) => entry.type === "message")) return { how: "refused", why: "its session is not the one it was started with" };
 			await rm(file, { force: true });
@@ -107,11 +108,14 @@ export async function subagentResume(dir: string, saved: RunningSubagent, option
 	};
 	const heard = saved.again === undefined || took(saved.again);
 	const unread = messages.filter((message) => !message.read && !took(message.text));
-	const { toolCalls } = workOf(own);
+	const { toolCalls, cut } = workOf(own);
 	const goesOn = { how: "goes-on" as const, messages: unread, wallMs, toolCalls };
 	const withMessage = (text: string) => ({ ...goesOn, more: { prompt: text, images: undefined }, again: text });
 	const last = [...tail].reverse().find((entry) => !ADDS_NOTHING.has(entry.type) && (entry.type === "message" || entry.type === "custom_message"));
 	const reply = last?.type === "message" && last.message.role === "assistant" ? last.message : undefined;
+	if (saved.awsSignIn && (reply?.stopReason !== "error" || cut.length || toolCalls < saved.toolCalls)) {
+		return { how: "refused", why: "the failed request or its earlier steps cannot be verified" };
+	}
 	if (reply && reply.stopReason !== "error" && reply.stopReason !== "aborted" && !reply.content.some((block) => block.type === "toolCall")) {
 		if (!heard) return withMessage(saved.again as string);
 		const ends = await options.commandEnds();

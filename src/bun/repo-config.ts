@@ -14,6 +14,7 @@ import {
 } from "../shared/config-schema";
 import { editJsonMember } from "../shared/config-file-edit";
 import { sanitizeEnvMap } from "../shared/env-text";
+import { exceptFoldersRules } from "../shared/left-out-folders";
 import { unionClonePaths } from "../shared/clone-paths";
 import { applyAgentEnvDefaults } from "../shared/agent-env-defaults";
 import { noticeClaudeFolderFallback, projectClaudeConfigDirAllowed, refusedProjectClaudeFolder, type ClaudeFolderFallbackTarget } from "./claude-config-git";
@@ -381,11 +382,16 @@ export async function worktreeFilterRules(
 		layers.push(...listConfigLayers(project));
 	}
 	if (!cascadeValue(project, layers, "sparseCheckoutEnabled")) return null;
-	const paths = cascadeValue(project, layers, "sparseCheckoutPaths");
-	const folders = (Array.isArray(paths) ? paths : [])
-		.filter((path): path is string => typeof path === "string")
-		.map((path) => path.trim().replace(/^(?:\.?\/)+|\/+$/g, ""))
-		.filter((path) => path && path !== ".");
+	const listed = (key: "sparseCheckoutPaths" | "sparseCheckoutExclude") => {
+		const paths = cascadeValue(project, layers, key);
+		return (Array.isArray(paths) ? paths : [])
+			.filter((path): path is string => typeof path === "string")
+			.map((path) => path.trim().replace(/^(?:\.?\/)+|\/+$/g, ""))
+			.filter((path) => path && path !== ".");
+	};
+	const excluded = listed("sparseCheckoutExclude");
+	if (excluded.length > 0) return exceptFoldersRules(excluded, [CONFIG_DIR]);
+	const folders = listed("sparseCheckoutPaths");
 	return folders.length > 0 ? { cone: true, patterns: [...new Set([CONFIG_DIR, ...folders])] } : null;
 }
 

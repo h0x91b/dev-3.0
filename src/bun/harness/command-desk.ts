@@ -10,10 +10,11 @@ import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commandName } from "../../shared/background-command";
+import type { RestartChat, RestartCommand, RestartCommands } from "../../shared/restart-wait";
 import type { HarnessActiveCommand, HarnessRunningCommand } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { createLogger } from "../logger";
-import { COMMAND_UPDATE_WAIT_MS, type Lease } from "../restart-gate";
+import { COMMAND_UPDATE_WAIT_MS, type Lease, type RestartCommandMode } from "../restart-gate";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandEnd, loggedOutput, NO_OUTPUT } from "./command-process";
 import { COMMAND_REMINDER_MS, COMMAND_SILENCE_MS, COMMAND_TEXT_CHARS, COMMAND_WAIT_MS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, spokenDuration } from "./command-state";
@@ -44,6 +45,8 @@ const TURN_END_MS = 3_000;
 
 export interface CommandChat {
 	projectId: string;
+	/** The conversation it belongs to, a subagent's too, as a restart names it. */
+	owner: RestartChat;
 	key: string;
 	dir: string;
 	/** Holds an app restart off; the desk lets go of it in time. */
@@ -125,19 +128,46 @@ interface Reminder {
 	due?: { notice: string; commands: HarnessRunningCommand[] };
 }
 
+/** One dev3 only took for a service is still work that may be lost. */
+const isService = (command: LiveCommand): boolean => command.service === true && !command.released;
+
 export class CommandDesk {
 	private readonly reminders = new Map<string, Reminder>();
 	private readonly chats = new Map<string, LiveCommand[]>();
 	/** Commands a call waits for, by id. */
 	private readonly foreground = new Map<string, LiveCommand>();
-	private restart: "none" | "waits" | "now" = "none";
+	private restart: RestartCommandMode = "none";
+	private cuts: (id: string) => boolean = () => false;
+	private settling: "no" | "yes" | "again" = "no";
 	private updateTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(private readonly deps: CommandDeskDeps) {}
 
-	/** A command holds an app restart off: always, but for the rest of its time once an update waits. */
-	private holdsRestart(): boolean {
+	/** An automatic update waits for each a limited time, a person's restart for each that is work and not agreed to be cut off. */
+	private holdsRestart(command: LiveCommand): boolean {
+		if (this.restart === "person") return !isService(command) && !this.cuts(command.id);
 		return this.restart === "none" || this.updateTimer !== null;
+	}
+
+	/** Each command holds the restart, or lets go of it, as the rules say now. A lease taken or given back calls in here again. */
+	private settleLeases(): void {
+		if (this.settling !== "no") {
+			this.settling = "again";
+			return;
+		}
+		do {
+			this.settling = "yes";
+			for (const command of [...this.chats.values()].flat()) {
+				if (this.holdsRestart(command)) {
+					if (!command.ending) command.lease ??= command.chat.lease();
+				} else if (command.lease) {
+					const { lease } = command;
+					command.lease = null;
+					lease.release();
+				}
+			}
+		} while ((this.settling as string) === "again");
+		this.settling = "no";
 	}
 
 	private get runner(): CommandRunner {
@@ -276,6 +306,7 @@ export class CommandDesk {
 		}
 		command.service = true;
 		command.released = by === "dev3" ? true : undefined;
+		this.settleLeases();
 		this.planReminder(command.chat);
 		command.chat.changed();
 		command.chat.released?.();
@@ -339,8 +370,8 @@ export class CommandDesk {
 	/** The same process goes on as a background command. One that ended first is a call's ordinary end. */
 	private move(command: LiveCommand): void {
 		const { chat, id, call, handle } = command;
-		// A restart a person asked for waits for the call, not for a background command: moving it now would kill it. One
-		// the agent wants in the background may never end, so nothing waits for it.
+		// A restart that waits for no background command waits for the call: moving it now would kill it. One the agent
+		// wants in the background may never end, so nothing waits for it.
 		if (!call || call.moving || command.stop || (this.restart === "now" && call.holdMs === undefined)) return;
 		call.moving = true;
 		this.runner.detach(id, (output) => {
@@ -357,7 +388,7 @@ export class CommandDesk {
 				call.answer({ ok: false, error: `dev3 stopped it: its record could not be kept (${String((error as Error)?.message ?? error)})` });
 				return;
 			}
-			if (this.holdsRestart()) command.lease = chat.lease();
+			this.settleLeases();
 			call.recorded();
 			chat.changed();
 			if (call.holdMs !== undefined) {
@@ -539,39 +570,59 @@ export class CommandDesk {
 		if (ids.size) this.stop(key, "dev3", { ids });
 	}
 
-	/** `waits`: an update nobody clicked for. `now`: a person asked, or it runs already. */
-	restartChanged(state: "none" | "waits" | "now"): void {
-		if (state === this.restart) return;
-		const first = this.restart === "none";
-		this.restart = state;
-		if (this.updateTimer) clearTimeout(this.updateTimer);
-		this.updateTimer = null;
-		const all = [...this.chats.values()].flat();
-		if (state !== "now") for (const each of this.foreground.values()) this.watch(each);
-		if (state === "none") for (const each of all) each.lease ??= each.chat.lease();
-		else if (state === "now") this.letGo(all);
-		// Once per update: a restart that lets the agents work on again does not wait for commands anew.
-		else if (first) {
-			this.updateTimer = setTimeout(() => {
-				this.updateTimer = null;
-				this.letGo([...this.chats.values()].flat());
-			}, this.deps.updateWaitMs ?? COMMAND_UPDATE_WAIT_MS);
-			this.updateTimer.unref?.();
+	/** `cuts`: the commands a person agreed to cut off. */
+	restartChanged(mode: RestartCommandMode, cuts: (id: string) => boolean = () => false): void {
+		this.cuts = cuts;
+		if (mode !== this.restart) {
+			const first = this.restart === "none";
+			this.restart = mode;
+			if (this.updateTimer) clearTimeout(this.updateTimer);
+			this.updateTimer = null;
+			// Once per update: a restart that lets the agents work on again does not wait for commands anew.
+			if (mode === "waits" && first) {
+				this.updateTimer = setTimeout(() => {
+					this.updateTimer = null;
+					this.settleLeases();
+				}, this.deps.updateWaitMs ?? COMMAND_UPDATE_WAIT_MS);
+				this.updateTimer.unref?.();
+			}
+			if (mode !== "now") for (const each of this.foreground.values()) this.watch(each);
 		}
+		this.settleLeases();
 	}
 
-	private letGo(commands: readonly LiveCommand[]): void {
-		const leases = commands.flatMap(({ lease }) => lease ?? []);
-		for (const command of commands) command.lease = null;
-		for (const lease of leases) lease.release();
+	/** What ends with dev3 now, of every chat and its subagents; without what a waiting restart may already cut off. */
+	restartCommands(): RestartCommands {
+		const found: RestartCommands = { commands: [], services: [] };
+		for (const command of [...this.chats.values()].flat()) {
+			if (command.ending || command.stop || this.cuts(command.id)) continue;
+			(isService(command) ? found.services : found.commands).push(this.named(command));
+		}
+		for (const list of [found.commands, found.services]) list.sort((a, b) => b.elapsedMs - a.elapsedMs);
+		return found;
+	}
+
+	private named(command: LiveCommand): RestartCommand {
+		const elapsedMs = Math.max(0, this.deps.now() - Date.parse(command.startedAt));
+		let silentMs = elapsedMs;
+		try {
+			if (command.released) silentMs = Math.min(elapsedMs, Math.max(0, this.deps.now() - statSync(command.log).mtimeMs));
+		} catch {
+			// No log: it never wrote anything.
+		}
+		return {
+			...command.chat.owner, id: command.id, name: visibleApprovalText(commandName(command)), elapsedMs,
+			...(command.timeoutMs ? { leftMs: Math.max(0, command.timeoutMs - elapsedMs) } : {}),
+			...(command.released ? { maybeServer: { silentMs } } : {}),
+		};
 	}
 
 	/** What runs, in launch order: this dev3's own, then another's, which only that one can stop. */
 	active(key: string, dir: string, records = readLedger(dir)): HarnessActiveCommand[] {
 		const own = this.of(key);
 		const ids = new Set(own.map((each) => each.id));
-		const shown = ({ id, handle, toolCallId, command, title, startedAt }: LiveCommand | CommandRecord, state: HarnessActiveCommand["state"]): HarnessActiveCommand => ({
-			commandId: id, handle, toolCallId, command: visibleApprovalText(command), ...(title ? { title } : {}), state, elapsedMs: Math.max(0, this.deps.now() - Date.parse(startedAt)),
+		const shown = ({ id, handle, toolCallId, command, title, startedAt, released }: LiveCommand | CommandRecord, state: HarnessActiveCommand["state"]): HarnessActiveCommand => ({
+			commandId: id, handle, toolCallId, command: visibleApprovalText(command), ...(title ? { title } : {}), state, elapsedMs: Math.max(0, this.deps.now() - Date.parse(startedAt)), ...(released ? { stuck: true as const } : {}),
 		});
 		const elsewhere = commandState(records).commands.filter((each) => !ids.has(each.id) && each.pid !== process.pid && commandAlive(each));
 		return [...own.map((each) => shown(each, each.stop ? "stopping" : "running")), ...elsewhere.map((each) => ({ ...shown(each, "running"), elsewhere: true as const }))];

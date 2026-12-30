@@ -1787,7 +1787,7 @@ describe("a coordinator's topics", () => {
 	it("keeps a decision the coordinator made itself through a restart, asks once to undo it, and takes none the user was shown", async () => {
 		const deps = (taskWatch?: unknown) => ({ autonomy: () => ({ kinds: ["details", "course"], board: true }) as never, turnContext: async () => ({ topics: true, ...(taskWatch ? { taskWatch } : {}) }) as never, hasTopics: () => true, boardTask: async ({ seq }: { seq: number }) => (seq === 4 ? { seq, title: "Ship the fix" } : null) });
 		const { conversations } = service(deps({ call: async () => ({}) }), undefined, null, { endMessage: reply });
-		const decide = (question: string, about = 4, kinds: DecisionKind[] = ["course"]) => topicTo({ action: "decided", toolCallId: "c", decision: { question, options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", kinds, task: about } });
+		const decide = (question: string, about = 4, kinds: DecisionKind[] = ["course"]) => topicTo({ action: "decided", toolCallId: "c", decision: { line: "Two files", question, options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", kinds, task: about } });
 		await conversations.send(project, task, "work");
 		await ask();
 		expect(await decide("open the  PR?")).toMatchObject({ ok: false, error: expect.stringContaining("theirs to decide") });
@@ -1795,7 +1795,7 @@ describe("a coordinator's topics", () => {
 		expect(await decide("Blue or green?", 4, ["details", "look"])).toMatchObject({ ok: false, error: expect.stringContaining("the user decides look") });
 		expect(await decide("Split it?")).toMatchObject({ ok: true });
 		const [{ decision: made }] = (await conversations.awayList(project, task)).entries as { decision: HarnessOwnDecision }[];
-		expect(made).toMatchObject({ question: "Split it?", options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", kinds: ["course"], setting: { on: ["details", "course"], board: true }, task: { seq: 4, title: "Ship the fix" } });
+		expect(made).toMatchObject({ line: "Two files", question: "Split it?", options: ["One file", "Two"], chosen: 1, recommended: 0, why: "Smaller review", kinds: ["course"], setting: { on: ["details", "course"], board: true }, task: { seq: 4, title: "Ship the fix" } });
 
 		const undos = await Promise.all([1, 2].map(() => conversations.undoDecision(project, task, made.id, "Undo it, please")));
 		expect(undos).toEqual([{ asked: true }, { asked: false }]);
@@ -1806,7 +1806,7 @@ describe("a coordinator's topics", () => {
 		await ended(1);
 
 		await conversations.restart(project, task, "again");
-		expect((await conversations.conversation(project, task)).away).toEqual({ unseen: [], unseenCount: 0, total: 1, undoAsked: 1 });
+		expect((await conversations.conversation(project, task)).away).toEqual({ news: { unseen: [], unseenCount: 0, total: 0 }, decided: { unseen: [], unseenCount: 0, total: 1, undoAsked: 1 } });
 
 		const plain = service(deps());
 		await vi.waitFor(() => expect(requests.length).toBeGreaterThan(1));
@@ -1822,7 +1822,7 @@ describe("a coordinator's topics", () => {
 		await conversations.send(project, task, "work");
 		let calls = 0;
 		const tell = (text: string, over: object = {}, toolCallId = `n${++calls}`) => topicTo({ action: "news", toolCallId, news: { kind: "bad", text, ...over } });
-		const unseen = async () => (await conversations.conversation(project, task)).away?.unseen.map((entry) => ("text" in entry ? entry.text : "")) ?? [];
+		const unseen = async () => (await conversations.conversation(project, task)).away?.news.unseen.map((entry) => ("text" in entry ? entry.text : "")) ?? [];
 		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", text: "It is out.", next: "none" });
 		const topicId = /d-[0-9a-f]+/.exec((opened as { text: string }).text)![0];
 		expect(await unseen()).toEqual(["Release: It is out."]);
@@ -1859,7 +1859,7 @@ describe("a coordinator's topics", () => {
 	it("keeps an answer that came after its news, and brings none back after a merge", async () => {
 		const { conversations } = service({ turnContext: async () => ({ topics: true, taskWatch: { call: async () => ({}) } }) as never, hasTopics: () => true }, undefined, null, { endMessage: reply });
 		await conversations.send(project, task, "work");
-		const unseen = async () => (await conversations.conversation(project, task)).away?.unseen ?? [];
+		const unseen = async () => (await conversations.conversation(project, task)).away?.news.unseen ?? [];
 		const topic = async (title: string) => /d-[0-9a-f]+/.exec(((await topicTo({ action: "manage", toolCallId: title, title, text: `${title} is done.`, next: "none" })) as { text: string }).text)![0];
 		const build = await topic("Build");
 		await new Promise((resolve) => setTimeout(resolve, 5));
@@ -1872,7 +1872,7 @@ describe("a coordinator's topics", () => {
 		const docs = await topic("Docs");
 		const { at } = (await unseen())[0];
 		await conversations.readDiscussion(project, task, docs, at, 0);
-		expect(pushes.filter((push) => push.kind === "away").slice(-1)[0]).toMatchObject({ away: { unseen: [], unseenCount: 0 } });
+		expect(pushes.filter((push) => push.kind === "away").slice(-1)[0]).toMatchObject({ away: { news: { unseen: [], unseenCount: 0 } } });
 		await topicTo({ action: "manage", toolCallId: "merge", topicId: build, mergeInto: docs });
 		expect(await unseen()).toEqual([]);
 		release();

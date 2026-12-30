@@ -1,10 +1,10 @@
-/** "While you were away": the card of the bar above the composer, and the whole history in the Session tab. */
-import { useEffect, useId, useState } from "react";
+/** "While you were away" and "Decided for you": each a card of the bar above the composer, and a history in the Session tab. */
+import { type ReactNode, useEffect, useId, useState } from "react";
 import type { DecisionKind } from "../../shared/coordinator-autonomy";
-import { AWAY_KINDS, type HarnessAway, type HarnessAwayEntry, type HarnessAwayFacts, type HarnessAwayKind } from "../../shared/harness-away";
+import { AWAY_KINDS, type AwayListName, awayListOf, type HarnessAway, type HarnessAwayEntry, type HarnessAwayFacts, type HarnessAwayKind } from "../../shared/harness-away";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { plainRefs } from "../../shared/task-refs";
-import { TaskRefText } from "../components/TaskRefText";
+import { hasTextRefs, TaskRefText } from "../components/TaskRefText";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { DisclosureSection, FailedLine } from "../task-panels/panel-cards";
@@ -33,30 +33,47 @@ const KINDS: Record<HarnessAwayKind, { label: TranslationKey; icon: HarnessIconN
 	answer: { label: "away.kindAnswer", icon: "message-square-text" },
 	decided: { label: "away.kindDecided", icon: "check-check" },
 };
-/** Seen entries the card lists before the rest is asked for. */
-const EARLIER_SHOWN = 10;
+export const AWAY_TITLES: Record<AwayListName, TranslationKey> = { news: "away.title", decided: "away.kindDecided" };
+const EMPTY: Record<AwayListName, TranslationKey> = { news: "away.neverNews", decided: "away.neverDecided" };
+/** Seen entries each press on "Show earlier" adds. */
+const EARLIER_STEP = 10;
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
 
 const failed = (taskId: string, message: string) => toast.error(message, { taskId: harnessOwnerTaskId(taskId) });
 
+type DecidedEntry = Extract<HarnessAwayEntry, { kind: "decided" }>;
+type NewsEntry = Exclude<HarnessAwayEntry, DecidedEntry>;
+
+/** An older dev3 kept no line of its own: what was chosen comes first, for the end may be cut. */
+const decidedLine = ({ decision }: DecidedEntry): string => decision.line ?? `${decision.options[decision.chosen]} · ${decision.question}`;
+
 /** An entry as one plain line. */
-export const awayLine = (entry: HarnessAwayEntry): string => plainRefs(entry.kind === "decided" ? `${entry.decision.question} ${entry.decision.options[entry.decision.chosen]}` : entry.text);
+export const awayLine = (entry: HarnessAwayEntry): string => plainRefs(entry.kind === "decided" ? decidedLine(entry) : entry.text);
 
 const refsOf = (entry: HarnessAwayEntry): string =>
 	entry.kind === "decided"
 		? (entry.decision.task ? `<seq:${entry.decision.task.seq}>` : "")
 		: [entry.kind !== "answer" && entry.pr ? `<pr:${entry.pr}>` : "", entry.task ? `<seq:${entry.task}>` : ""].filter(Boolean).join(" ");
 
-function AwayRow({ entry, chat, withKind }: { entry: HarnessAwayEntry; chat: Chat; withKind: boolean }) {
-	const t = useT();
+const refText = (chat: Chat, text: string) => <TaskRefText text={text} contextProjectId={chat.projectId} taskId={harnessOwnerTaskId(chat.taskId)} pathLinks={false} />;
+
+/** The task or pull request it is about, and when. */
+function About({ entry, chat, className }: { entry: HarnessAwayEntry; chat: Chat; className: string }) {
 	const [locale] = useLocale();
-	const [open, setOpen] = useState(false);
-	const detailsId = useId();
 	const when = clockDated(entry.at, locale);
-	const { icon, label } = KINDS[entry.kind];
-	const refs = (text: string) => <TaskRefText text={text} contextProjectId={chat.projectId} taskId={harnessOwnerTaskId(chat.taskId)} pathLinks={false} />;
 	const about = refsOf(entry);
-	const show = async () => {
+	return (
+		<span className={`shrink-0 gap-2 text-xs tabular-nums text-fg-2 ${className}`}>
+			{about && refText(chat, about)}
+			{when && <time dateTime={when.iso} title={when.full}>{when.label}</time>}
+		</span>
+	);
+}
+
+/** Takes the chat to where the agent said it; an entry with a topic opens there. */
+function useShowPlace(entry: HarnessAwayEntry, chat: Chat): () => void {
+	const t = useT();
+	return () => void (async () => {
 		const topicId = entry.kind === "decided" ? undefined : entry.topicId;
 		if (topicId && chat.topics) return openTopic(chat.taskId, topicId);
 		try {
@@ -65,42 +82,56 @@ function AwayRow({ entry, chat, withKind }: { entry: HarnessAwayEntry; chat: Cha
 		} catch (error) {
 			failed(chat.taskId, t("away.showFailed", { error: String((error as Error)?.message ?? error) }));
 		}
-	};
-	const decision = entry.kind === "decided" ? entry.decision : null;
+	})();
+}
+
+const ROW = "relative -mx-2 rounded-lg px-2 transition-colors hover:bg-raised-hover max-sm:min-h-[44px]";
+
+function NewsRow({ entry, chat }: { entry: NewsEntry; chat: Chat }) {
+	const t = useT();
+	const show = useShowPlace(entry, chat);
+	const { icon, label } = KINDS[entry.kind];
 	return (
-		<li className="relative -mx-2 rounded-lg px-2 py-1.5 transition-colors [container-type:inline-size] hover:bg-raised-hover max-sm:min-h-[44px]" data-testid="away-entry" data-entry-id={entry.id} data-kind={entry.kind}>
-			<button type="button" aria-label={`${t(label)}: ${awayLine(entry)}`} title={t("away.show")} className={`absolute inset-0 rounded-lg ${FOCUS}`} onClick={() => void show()} />
-			<div className={`${OVER_CONTROL} relative grid items-baseline gap-x-3 gap-y-0.5 ${withKind ? "grid-cols-[1fr_auto] [@container(min-width:34rem)]:grid-cols-[9.5rem_1fr_auto]" : "grid-cols-[1fr_auto]"}`}>
-				{withKind && (
-					<span className="flex min-w-0 items-baseline gap-1.5 text-xs font-medium text-fg-2">
-						<HarnessIcon name={icon} className="size-3.5 shrink-0 translate-y-[2.5px]" />
-						{t(label)}
-					</span>
-				)}
-				<span className={`min-w-0 break-words text-sm text-pretty ${entry.seen ? "text-fg-2" : "text-fg"} ${withKind ? "order-last col-span-2 [@container(min-width:34rem)]:order-none [@container(min-width:34rem)]:col-span-1" : ""}`}>
-					{decision ? (
-						<>
-							<span className="text-fg-2">{refs(decision.question)}</span> <span className="font-medium">{decision.options[decision.chosen]}</span>{" "}
-							<button type="button" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(!open)} className={`relative ms-1 inline-flex items-baseline gap-0.5 whitespace-nowrap rounded text-xs font-medium text-accent hover:text-accent-emphasis after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] ${FOCUS}`} data-testid="own-decision-details">
-								{t("away.details")}
-								<HarnessIcon name="chevron-right" className={`size-3 translate-y-[2px] transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
-							</button>
-						</>
-					) : refs("text" in entry ? entry.text : "")}
+		<li className={`${ROW} py-1.5 [container-type:inline-size]`} data-testid="away-entry" data-entry-id={entry.id} data-kind={entry.kind}>
+			<button type="button" aria-label={`${t(label)}: ${awayLine(entry)}`} title={t("away.show")} className={`absolute inset-0 rounded-lg ${FOCUS}`} onClick={show} />
+			<div className={`${OVER_CONTROL} relative grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-0.5 [@container(min-width:34rem)]:grid-cols-[8.5rem_1fr_auto]`}>
+				<span className="flex min-w-0 items-baseline gap-1.5 text-xs font-medium text-fg-2">
+					<HarnessIcon name={icon} className={`size-3.5 shrink-0 translate-y-[2.5px] ${entry.kind === "bad" ? "text-danger" : ""}`} />
+					{t(label)}
 				</span>
-				<span className="flex shrink-0 items-baseline gap-2 text-xs tabular-nums text-fg-2">
-					{about && refs(about)}
-					{when && <time dateTime={when.iso} title={when.full}>{when.label}</time>}
-				</span>
+				<span className={`order-last col-span-2 min-w-0 break-words text-sm text-pretty [@container(min-width:34rem)]:order-none [@container(min-width:34rem)]:col-span-1 ${entry.seen ? "text-fg-2" : "text-fg"}`}>{refText(chat, entry.text)}</span>
+				<About entry={entry} chat={chat} className="flex items-baseline" />
 			</div>
-			{decision && open && <div id={detailsId} className={`relative pt-1.5 ${withKind ? "[@container(min-width:34rem)]:ps-[10.25rem]" : ""}`}><DecisionDetails entry={entry as Extract<HarnessAwayEntry, { kind: "decided" }>} chat={chat} /></div>}
 		</li>
 	);
 }
 
+/** One line; the question it was, the options and the way back only once it is opened. */
+function DecidedRow({ entry, chat }: { entry: DecidedEntry; chat: Chat }) {
+	const [open, setOpen] = useState(false);
+	const detailsId = useId();
+	const line = decidedLine(entry);
+	return (
+		<li className="[container-type:inline-size]" data-testid="away-entry" data-entry-id={entry.id} data-kind="decided">
+			<div className={`${ROW} flex min-h-8 items-center gap-2`}>
+				<button type="button" aria-expanded={open} aria-controls={detailsId} aria-label={plainRefs(line)} title={plainRefs(line)} className={`absolute inset-0 rounded-lg ${FOCUS}`} onClick={() => setOpen(!open)} data-testid="own-decision-details" />
+				<HarnessIcon name="chevron-right" className={`pointer-events-none size-3 shrink-0 text-fg-3 transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
+				<span aria-hidden={!hasTextRefs(line) || undefined} className={`${OVER_CONTROL} min-w-0 flex-1 truncate text-sm ${entry.seen ? "text-fg-2" : "text-fg"}`}>{refText(chat, line)}</span>
+				<About entry={entry} chat={chat} className={`${OVER_CONTROL} hidden items-center [@container(min-width:34rem)]:flex`} />
+			</div>
+			<div id={detailsId} hidden={!open} className="pb-3 ps-5 pt-1">{open && <DecisionDetails entry={entry} chat={chat} />}</div>
+		</li>
+	);
+}
+
+const AwayRow = ({ entry, chat }: { entry: HarnessAwayEntry; chat: Chat }) => (entry.kind === "decided" ? <DecidedRow entry={entry} chat={chat} /> : <NewsRow entry={entry} chat={chat} />);
+
 /** Why, what else there was, and the way back. */
-function DecisionDetails({ entry: { decision }, chat: { projectId, taskId } }: { entry: Extract<HarnessAwayEntry, { kind: "decided" }>; chat: Chat }) {
+function DecisionDetails({ entry, chat }: { entry: DecidedEntry; chat: Chat }) {
 	const t = useT();
+	const { decision } = entry;
+	const { projectId, taskId } = chat;
+	const show = useShowPlace(entry, chat);
 	const [state, setState] = useState<"idle" | "sending" | "asked">(decision.undoAskedAt ? "asked" : "idle");
 	const names = (kinds: readonly DecisionKind[]) => kinds.map((kind) => t(KIND_LABELS[kind].name)).join(", ");
 	const undo = async () => {
@@ -116,6 +147,7 @@ function DecisionDetails({ entry: { decision }, chat: { projectId, taskId } }: {
 	};
 	return (
 		<div className="flex flex-col gap-1.5 text-xs text-fg-2" data-testid="own-decision-options">
+			<p className="break-words text-sm text-fg text-pretty">{refText(chat, decision.question)}</p>
 			<p className="text-pretty">{decision.why}</p>
 			<ul className="flex flex-col gap-1">
 				{decision.options.map((option, index) => (
@@ -131,13 +163,17 @@ function DecisionDetails({ entry: { decision }, chat: { projectId, taskId } }: {
 			</ul>
 			<p>{t("harness.decidedKinds", { kinds: names(decision.kinds) })} · {t(decision.setting.board ? "harness.decidedUnderBoard" : "harness.decidedUnderAll", { kinds: names(decision.setting.on) })}</p>
 			{decision.task && <p>{t("harness.decidedAskedBy", { task: decision.task.title })}</p>}
-			{state === "asked" ? (
-				<p data-testid="own-decision-undo-asked">{t("harness.decidedUndoAsked")}</p>
-			) : (
-				<button type="button" className={`${SMALL_ACTION} w-fit`} aria-disabled={state === "sending" || undefined} title={t("harness.decidedUndoHint")} onClick={() => void undo()} data-testid="own-decision-undo">
-					{t("harness.decidedUndo")}
-				</button>
-			)}
+			<About entry={entry} chat={chat} className="flex items-center [@container(min-width:34rem)]:hidden" />
+			<div className="flex flex-wrap items-center gap-2">
+				{state === "asked" ? (
+					<p data-testid="own-decision-undo-asked">{t("harness.decidedUndoAsked")}</p>
+				) : (
+					<button type="button" className={SMALL_ACTION} aria-disabled={state === "sending" || undefined} title={t("harness.decidedUndoHint")} onClick={() => void undo()} data-testid="own-decision-undo">
+						{t("harness.decidedUndo")}
+					</button>
+				)}
+				<button type="button" className={SMALL_ACTION} onClick={show}>{t("away.show")}</button>
+			</div>
 		</div>
 	);
 }
@@ -146,47 +182,41 @@ function FactsLine({ facts }: { facts: HarnessAwayFacts }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const what = [t.plural("away.finished", facts.finished), ...(facts.merged ? [t.plural("away.merged", facts.merged)] : [])];
-	return <p className="mt-3 text-xs text-fg-2 text-pretty" data-testid="away-facts">{t("away.facts", { ago: formatAway(Date.now() - Date.parse(facts.since), locale), what: what.join(", ") })}</p>;
+	return <p className="mt-2 text-xs text-fg-2 text-pretty" data-testid="away-facts">{t("away.facts", { ago: formatAway(Date.now() - Date.parse(facts.since), locale), what: what.join(", ") })}</p>;
 }
 
-/** The bar's card: what is new by kind, bad news first; what dev3 counted; what the user has seen before. */
-export function AwayCard({ opened, ...chat }: Chat & { opened: OpenAway }) {
+/** The bar's card of one list: what is new, then on request what was seen before, a portion at a time. */
+export function AwayCard({ list, opened, never, ...chat }: Chat & { list: AwayListName; opened: OpenAway; /** It never had an entry. */ never: boolean }) {
 	const t = useT();
-	const [every, setEvery] = useState(false);
+	const [shown, setShown] = useState(0);
 	const { fresh, all, facts } = opened;
 	const isFresh = new Set(fresh.map((entry) => entry.id));
 	const earlier = (all ?? []).filter((entry) => !isFresh.has(entry.id));
-	const groups = AWAY_KINDS.map((kind) => ({ kind, entries: fresh.filter((entry) => entry.kind === kind) })).filter(({ entries }) => entries.length > 0);
+	const left = earlier.length - shown;
+	const rows = (entries: readonly HarnessAwayEntry[]): ReactNode => <ul>{entries.map((entry) => <AwayRow key={entry.id} entry={entry} chat={chat} />)}</ul>;
 	return (
-		<section className="rounded-[16px] border border-edge bg-raised px-4 py-3" aria-label={t("away.title")} data-testid="away-card">
-			<h3 className="sr-only">{t("away.title")}</h3>
-			<div className="flex flex-col gap-3">
-				{groups.map(({ kind, entries }) => (
-					<div key={kind} data-testid="away-group">
-						<h4 className={`mb-0.5 flex items-center gap-1.5 text-xs font-semibold ${kind === "bad" ? "text-danger" : "text-fg-2"}`}>
-							<HarnessIcon name={KINDS[kind].icon} className="size-3.5" />
-							{t(KINDS[kind].label)}
-						</h4>
-						<ul>{entries.map((entry) => <AwayRow key={entry.id} entry={entry} chat={chat} withKind={false} />)}</ul>
-					</div>
-				))}
-			</div>
+		<section className="rounded-[16px] border border-edge bg-raised px-4 py-2.5" aria-label={t(AWAY_TITLES[list])} data-testid="away-card">
+			<h3 className="mb-1 text-xs font-semibold text-fg-2">{t(AWAY_TITLES[list])}</h3>
+			{fresh.length > 0
+				? rows(list === "news" ? AWAY_KINDS.flatMap((kind) => fresh.filter((entry) => entry.kind === kind)) : fresh)
+				: <p className="py-1 text-sm text-fg-2 text-pretty" data-testid="away-none">{t(never ? EMPTY[list] : "away.none")}</p>}
 			{facts && <FactsLine facts={facts} />}
-			{earlier.length > 0 && (
-				<div className={groups.length || facts ? "mt-4" : ""} data-testid="away-earlier">
+			{shown > 0 && (
+				<div className="mt-3" data-testid="away-earlier">
 					<h4 className="mb-0.5 text-xs font-semibold text-fg-2">{t("away.earlier")}</h4>
-					<ul>{(every ? earlier : earlier.slice(0, EARLIER_SHOWN)).map((entry) => <AwayRow key={entry.id} entry={{ ...entry, seen: true }} chat={chat} withKind />)}</ul>
-					{!every && earlier.length > EARLIER_SHOWN && <button type="button" className={`${SMALL_ACTION} mt-2`} onClick={() => setEvery(true)}>{t("away.showAll", { count: String(earlier.length) })}</button>}
+					{rows(earlier.slice(0, shown).map((entry) => ({ ...entry, seen: true as const })))}
 				</div>
 			)}
+			{left > 0 && <button type="button" className={`${SMALL_ACTION} my-1`} onClick={() => setShown(shown + EARLIER_STEP)} data-testid="away-show-earlier">{shown ? t("away.showMore", { count: String(Math.min(left, EARLIER_STEP)) }) : t("away.showEarlier")}</button>}
 		</section>
 	);
 }
 
 type History = { status: "loading" } | { status: "failed" } | { status: "ready"; entries: HarnessAwayEntry[] };
 
-/** Everything that was ever listed in this chat, read when opened and again when something changed. */
-export function AwayHistory({ away, ...chat }: Chat & { away: HarnessAway }) {
+/** Everything one list ever held in this chat, read when opened and again when something changed. */
+export function AwayHistory({ list, away: lists, ...chat }: Chat & { list: AwayListName; away: HarnessAway }) {
+	const away = lists[list];
 	const t = useT();
 	const { projectId, taskId } = chat;
 	const [open, setOpen] = useState(false);
@@ -196,18 +226,19 @@ export function AwayHistory({ away, ...chat }: Chat & { away: HarnessAway }) {
 		if (!open) return;
 		let current = true;
 		api.request.getHarnessAway({ projectId, taskId }).then(
-			({ entries }) => current && setHistory({ status: "ready", entries }),
+			({ entries }) => current && setHistory({ status: "ready", entries: entries.filter((entry) => awayListOf(entry) === list) }),
 			() => current && setHistory({ status: "failed" }),
 		);
 		return () => {
 			current = false;
 		};
-	}, [open, attempt, projectId, taskId, away.total, away.unseenCount, away.undoAsked, away.unseen[0]?.id]);
+	}, [open, attempt, list, projectId, taskId, away.total, away.unseenCount, lists.decided.undoAsked, away.unseen[0]?.id]);
+	if (!away.total) return null;
 	return (
-		<DisclosureSection title={t("away.title")} meta={String(away.total)} testId="session-away" open={open} onToggle={() => setOpen(!open)}>
+		<DisclosureSection title={t(AWAY_TITLES[list])} meta={String(away.total)} testId={`session-away-${list}`} open={open} onToggle={() => setOpen(!open)}>
 			{history.status === "loading" && <p className="text-fg-3">{t("sessionPanel.loading")}</p>}
 			{history.status === "failed" && <FailedLine message={t("away.historyFailed")} onRetry={() => setAttempt((n) => n + 1)} />}
-			{history.status === "ready" && <ul className="px-0.5">{history.entries.map((entry) => <AwayRow key={entry.id} entry={entry} chat={chat} withKind />)}</ul>}
+			{history.status === "ready" && <ul className="px-0.5">{history.entries.map((entry) => <AwayRow key={entry.id} entry={entry} chat={chat} />)}</ul>}
 		</DisclosureSection>
 	);
 }

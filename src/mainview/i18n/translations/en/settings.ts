@@ -783,8 +783,14 @@ const settings = {
 	"projectSettings.portCount": "Port Allocation",
 	"projectSettings.portCountDesc": "Number of ports to auto-allocate per task. Injected as $DEV3_PORT0, $DEV3_PORT1, etc. Set to 0 to disable.",
 	"projectSettings.sparseCheckout": "Worktree File Filter (Large Monorepos)",
-	"projectSettings.sparseCheckoutDesc": "For large monorepos: limit which directories are checked out into worktrees. This speeds up worktree creation and saves disk space. If your repository is small, leave \"Include All Files\" enabled.",
+	"projectSettings.sparseCheckoutDesc": "For very large repositories. Turn off \"Include All Files\" and choose which folders a new task worktree gets. The others stay in git but are never written to disk, so the worktree is ready sooner and takes less space. The agent is told what is missing and can bring a folder back.",
 	"projectSettings.sparseCheckoutAll": "Include All Files",
+	"projectSettings.sparseCheckoutMode": "Folders in a new worktree",
+	"projectSettings.sparseCheckoutModeExcept": "Everything except",
+	"projectSettings.sparseCheckoutModeOnly": "Only these folders",
+	"projectSettings.sparseCheckoutExceptHint": "These folders are left out. Folders added to the repository later appear by themselves.",
+	"projectSettings.sparseCheckoutOnlyHint": "Files in the repository's top folder and .dev3 are always there. Hidden folders you do not list, such as .claude or .github, are left out too.",
+	"projectSettings.sparseCheckoutExceptPlaceholder": "data/archive",
 	"projectSettings.sparseCheckoutAddPath": "Add Directory",
 	"projectSettings.sparseCheckoutPlaceholder": "packages/my-service",
 	"projectSettings.sparseCheckoutOpenFinder": "Open in Finder",
@@ -1070,6 +1076,8 @@ const settings = {
 		"Telemetry stopped immediately. Turning it back on takes effect after you restart the app.",
 	"settings.telemetryResumesAfterRestart":
 		"Telemetry will resume the next time you start the app.",
+	"settings.telemetryLockedDev": "Telemetry is off by default in development builds. To test it, start dev3 with DEV3_TELEMETRY=on.",
+	"settings.telemetryLockedQA": "Telemetry is off because dev3 started in a test environment or from an agent.",
 	"settings.telemetryLockedEnv":
 		"Locked off by DEV3_TELEMETRY in this app's environment. Unset it and restart to change this here.",
 	"settings.telemetryLockedDoNotTrack":

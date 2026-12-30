@@ -92,7 +92,7 @@ const childAsks = async (over: Partial<Extract<HarnessAskCall, { action: "ask" }
 	return reply.questionId;
 };
 const answer = (value: TaskAnswer) => now(turns.boss).topic({ action: "answer-task", toolCallId: "t1", answer: value });
-const own = (questionId: string, kinds: ("details" | "look")[] = ["details"]) => answer({ questionId, by: "own_decision", answers: ["Two"], why: "Smaller review", kinds });
+const own = (questionId: string, kinds: ("details" | "look")[] = ["details"]) => answer({ questionId, by: "own_decision", answers: ["Two"], lines: ["Two files"], why: "Smaller review", kinds });
 
 /** Both chats work, the child started by its coordinator. */
 async function working(over: Partial<ConversationDeps> = {}) {

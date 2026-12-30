@@ -18,6 +18,7 @@ import { evaluateQuietWindow, MAX_UPDATE_ATTEMPTS, PTY_QUIET_MS, retryBackoffMs,
 import { ACTIVE_STATUSES, type RemoteUpdateAttempts, type Task } from "../shared/types";
 import type { UpdateChannel } from "../shared/update-channel";
 import * as data from "./data";
+import { telemetryOptOutSync } from "./analytics-identity";
 import { createLogger } from "./logger";
 import { nativeTaskPanesAlive } from "./native-task-panes";
 import { readRemoteState, recordUpdateFailure } from "./remote-state";
@@ -450,6 +451,7 @@ async function preStage(
 export function startSelfUpdateWatch(push: (name: string, payload: unknown) => void): void {
 	if (timer) return;
 	const tick = (): void => {
+		if (telemetryOptOutSync()) return;
 		checkOnce(push).catch((err) => log.error("Self-update check failed", { error: String(err) }));
 	};
 	setTimeout(tick, FIRST_CHECK_DELAY_MS);

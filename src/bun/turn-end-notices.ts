@@ -225,12 +225,13 @@ async function releaseForTask(waiting: Filed[]): Promise<void> {
 		const { notice } = each;
 		const handed = handedOver.get(notice.id);
 		if ((handed && now - handed.at < HAND_OVER_EXPIRES_MS) || (retryAt.get(notice.id) ?? 0) > now) continue;
-		if (await recipientTurnRunning(task, notice.target, notice.author ?? notice.subscriber)) {
+		// The pane it goes to now: the subscriber's own may be gone since a resume.
+		const paneId = await paneFor(task, notice);
+		if (paneId ? await paneTurnRunning(task, paneId) : await recipientTurnRunning(task, notice.target, notice.author ?? notice.subscriber)) {
 			if (notice.merge) await holdMergeOffer(taskId, [notice.text], notice.merge.handover);
 			continue;
 		}
 		if (notice.notDuringQuestion && task.status === "user-questions") continue;
-		const paneId = await paneFor(task, notice);
 		if (!paneId) {
 			retryAt.set(notice.id, now + RETRY_MS);
 			log.info("A notice waits: its agent is not running", { taskId: taskId.slice(0, 8) });

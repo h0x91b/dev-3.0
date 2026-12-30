@@ -113,6 +113,12 @@ if (typeof window !== "undefined") {
 // that renders a component calling capture() doesn't crash on that module-level throw.
 vi.mock("./posthog", () => ({ default: { capture: () => undefined } }));
 
+// Exercise release consent and payloads regardless of the last local build.
+vi.mock("../shared/build-info.generated", async (original) => ({
+	...(await original<typeof import("../shared/build-info.generated")>()),
+	BUILD_CHANNEL: "stable",
+}));
+
 // Suppress happy-dom AbortError noise during window teardown.
 // When happy-dom tears down the test window it aborts all pending fetch requests,
 // which surfaces as DOMException(AbortError) stack traces in the test output.

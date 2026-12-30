@@ -170,6 +170,15 @@ export const PANE_START_COMMAND_FORMAT = tmuxFormat()
 	.tail("startCommand", "pane_start_command")
 	.build();
 
+/** Pane id and pid, its session and the command it was started with — which session an agent's pane sits in. */
+export const PANE_SESSION_COMMAND_FORMAT = tmuxFormat()
+	.string("paneId", "pane_id")
+	.number("panePid", "pane_pid")
+	.flag("dead", "pane_dead")
+	.string("sessionName", "session_name")
+	.tail("startCommand", "pane_start_command")
+	.build();
+
 /** Pane pid + current foreground command - the Repo terminal's busy check. */
 export const PANE_PID_COMMAND_FORMAT = tmuxFormat()
 	.number("panePid", "pane_pid")

@@ -5,7 +5,8 @@ import { I18nProvider } from "../../i18n";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { CONTEXT_PANEL_ID } from "../context-panel";
-import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, getTaskDock, openTaskPanel, resolveActiveTab, setTaskDockSeat } from "../dock-store";
+import { setTaskPanelSlot } from "../dock-layout";
+import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, DOCK_COLUMN_ATTR, getTaskDock, hideTaskTab, isTaskDockAway, openTaskPanel, setTaskDockSeat, toggleTaskDockHiddenFor } from "../dock-store";
 import { OUTPUT_PANEL_ID, showTaskRunOutput } from "../output-panel";
 import { SESSION_PANEL_ID } from "../session-panel";
 import { hideServerLog, refreshTaskRuns } from "../task-runs";
@@ -32,11 +33,11 @@ function run(overrides: Partial<Dev3RunView>): Dev3RunView {
 	return { kind: "script", name: "make test", running: false, exitCode: null, stopped: false, startedAt: "2026-12-12T00:00:00Z", restarted: false, logPath: "/x.log", ...overrides };
 }
 
-function Screen() {
+function Screen({ dev3, paneWidth }: { dev3?: boolean; paneWidth?: number }) {
 	return (
 		<I18nProvider>
 			<TaskPanelInstances tasks={[task]} />
-			<div className="flex"><TaskDock taskId="t1" covered={false} canDock /></div>
+			<div className="flex"><TaskDock taskId="t1" covered={false} canDock dev3={dev3} paneWidth={paneWidth} /></div>
 		</I18nProvider>
 	);
 }
@@ -61,7 +62,7 @@ describe("output panel", () => {
 		act(() => showTaskRunOutput("t1", { kind: "script", name: "make test" }));
 		await act(() => refreshTaskRuns("t1", "p1"));
 
-		expect(getTaskDock("t1").active).toBe(OUTPUT_PANEL_ID);
+		expect(getTaskDock("t1").recent[0]).toBe(OUTPUT_PANEL_ID);
 		await waitFor(() => expect(screen.getByTestId("task-output-state")).toHaveTextContent("Exited with 2"));
 		await waitFor(() => expect(screen.getByTestId("task-output-log")).toHaveTextContent("FAIL a.test.ts"));
 		expect(api.request.readDev3RunLog).toHaveBeenCalledWith(expect.objectContaining({ taskId: "t1", projectId: "p1", kind: "script", name: "make test" }));
@@ -89,7 +90,7 @@ describe("output panel", () => {
 		const see = async (...runs: Dev3RunView[]) => {
 			vi.mocked(api.request.listDev3Runs).mockResolvedValue(runs);
 			await act(() => refreshTaskRuns("t1", "p1"));
-			return getTaskDock("t1").active;
+			return getTaskDock("t1").recent[0];
 		};
 		const web = (startedAt: string, overrides: Partial<Dev3RunView> = {}) => run({ kind: "dev-server", name: "web", running: true, startedAt, ...overrides });
 		const failed = { running: false, exitCode: 1 };
@@ -101,37 +102,92 @@ describe("output panel", () => {
 		expect(await see(web("3"))).toBe(OUTPUT_PANEL_ID);
 		// Hide holds through a start too; only a failure brings the log back, once.
 		fireEvent.click(screen.getByTestId("task-output-hide"));
-		expect(getTaskDock("t1").active).toBe(SESSION_PANEL_ID);
+		expect(getTaskDock("t1").recent[0]).toBe(SESSION_PANEL_ID);
 		expect(await see(web("4"))).toBe(SESSION_PANEL_ID);
 		expect(await see(web("4", failed))).toBe(OUTPUT_PANEL_ID);
 		act(() => activateTaskPanel("t1", SESSION_PANEL_ID));
 		expect(await see(web("4", failed))).toBe(SESSION_PANEL_ID);
 	});
 
+	it("keeps a hidden log off screen when it is alone on its side, until a server fails", async () => {
+		act(() => {
+			setTaskPanelSlot(SESSION_PANEL_ID, "left");
+			openTaskPanel("t1", SESSION_PANEL_ID);
+		});
+		render(<Screen />);
+		const see = async (overrides: Partial<Dev3RunView> = {}) => {
+			vi.mocked(api.request.listDev3Runs).mockResolvedValue([run({ kind: "dev-server", name: "web", running: true, ...overrides })]);
+			await act(() => refreshTaskRuns("t1", "p1"));
+		};
+		await see();
+		expect(isTaskDockAway("t1", "right")).toBe(false);
+
+		act(() => hideServerLog("t1"));
+		expect(isTaskDockAway("t1", "right")).toBe(true);
+		act(() => toggleTaskDockHiddenFor("t1"));
+		act(() => toggleTaskDockHiddenFor("t1"));
+		expect([isTaskDockAway("t1", "left"), isTaskDockAway("t1", "right")]).toEqual([false, true]);
+		// Never drawn: only the dock's state matters here.
+		act(() => {
+			openTaskPanel("t1", CONTEXT_PANEL_ID);
+			closeTaskPanel("t1", CONTEXT_PANEL_ID);
+		});
+		expect(isTaskDockAway("t1", "right")).toBe(true);
+
+		await see({ running: false, exitCode: 1 });
+		expect(isTaskDockAway("t1", "right")).toBe(false);
+	});
+
+	it("keeps a hidden log out of an open drawer when its last neighbour is hidden", () => {
+		render(<Screen dev3 paneWidth={1000} />);
+		act(() => {
+			openTaskPanel("t1", SESSION_PANEL_ID);
+			openTaskPanel("t1", OUTPUT_PANEL_ID, { reveal: true });
+		});
+		act(() => hideServerLog("t1"));
+		expect(isTaskDockAway("t1", "right")).toBe(false);
+
+		act(() => hideTaskTab("t1", SESSION_PANEL_ID, [SESSION_PANEL_ID, OUTPUT_PANEL_ID]));
+		expect(isTaskDockAway("t1", "right")).toBe(true);
+		expect(screen.queryByTestId("task-dock")).toBeNull();
+	});
+
+	it("keeps a lone log hidden when storage refuses the write", () => {
+		render(<Screen />);
+		act(() => openTaskPanel("t1", OUTPUT_PANEL_ID, { reveal: true }));
+		const stored = localStorage;
+		vi.stubGlobal("localStorage", {
+			getItem: (key: string) => stored.getItem(key),
+			setItem: () => {
+				throw new Error("quota");
+			},
+			removeItem: (key: string) => stored.removeItem(key),
+		});
+		act(() => hideServerLog("t1"));
+		vi.unstubAllGlobals();
+		expect(isTaskDockAway("t1", "right")).toBe(true);
+	});
+
 	it.each([
-		["Output was the last pick", SESSION_PANEL_ID, false, false],
-		["Session is pinned beside it", CONTEXT_PANEL_ID, true, false],
-		["Session is pinned and the log was hidden", CONTEXT_PANEL_ID, true, true],
-	])("opens behind the panel the user types in: %s", async (_case, typedIn, pinned, hidden) => {
+		["Output was the last pick", false],
+		["the log was hidden", true],
+	])("opens behind the panel the user types in: %s", async (_case, hidden) => {
 		const body = document.body.appendChild(document.createElement("div"));
 		body.setAttribute(DOCK_BODY_ATTR, "t1");
+		body.setAttribute(DOCK_COLUMN_ATTR, "right");
 		const field = body.appendChild(document.createElement("textarea"));
 		openTaskPanel("t1", SESSION_PANEL_ID);
-		if (pinned) openTaskPanel("t1", CONTEXT_PANEL_ID, { activate: false });
-		else {
-			openTaskPanel("t1", OUTPUT_PANEL_ID, { reveal: true });
-			closeTaskPanel("t1", OUTPUT_PANEL_ID);
-		}
-		setTaskDockSeat("t1", {}, body, { dockable: true, pinned: pinned ? { panelId: SESSION_PANEL_ID, element: document.createElement("div") } : null });
+		openTaskPanel("t1", OUTPUT_PANEL_ID, { reveal: true });
+		closeTaskPanel("t1", OUTPUT_PANEL_ID);
+		setTaskDockSeat("t1", {}, { right: body }, { dockable: true });
 		if (hidden) hideServerLog("t1");
 		field.focus();
 
 		vi.mocked(api.request.listDev3Runs).mockResolvedValue([run({ kind: "dev-server", name: "web", running: true })]);
 		await refreshTaskRuns("t1", "p1");
-		const { active, open } = getTaskDock("t1");
-		const onScreen = resolveActiveTab("t1", open.filter((id) => !pinned || id !== SESSION_PANEL_ID), active);
+		const { recent, open } = getTaskDock("t1");
 		body.remove();
 		expect(open).toContain(OUTPUT_PANEL_ID);
-		expect(onScreen).toBe(typedIn);
+		expect(recent[0]).toBe(SESSION_PANEL_ID);
 	});
 });

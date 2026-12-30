@@ -345,6 +345,8 @@ describe("worktreeFilterRules — the file filter, asked before a worktree has f
 
 		expect(await worktreeFilterRules(makeProject(), "configured")).toMatchObject({ patterns: [".dev3", "from-commit"] });
 		expect(await worktreeFilterRules(makeProject(), "bare")).toMatchObject({ patterns: [".dev3", "from-main"] });
+		write({ ...filter("ignored"), sparseCheckoutExclude: ["/businesses/", ".dev3"] });
+		expect(await worktreeFilterRules(makeProject(), "bare")).toEqual({ cone: false, patterns: ["/*", "!/businesses", "!/.dev3", "/.dev3"] });
 		write({});
 		expect(await worktreeFilterRules(makeProject(), "bare")).toBeNull();
 	});

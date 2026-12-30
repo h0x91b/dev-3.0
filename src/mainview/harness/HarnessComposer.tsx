@@ -1888,7 +1888,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const startsWithNote = newerVersion || (!hibernated && (!choice || (pickModel && !running) || !!editing));
 	return (
 		<div
-			className="dev3-ui harness-composer bg-base pb-5 pt-2 max-sm:pb-3 [@media(pointer:coarse)]:pb-3"
+			className="dev3-ui harness-composer bg-base pb-5 pt-1.5 max-sm:pb-3 [@media(pointer:coarse)]:pb-3"
 			data-testid="harness-composer"
 			data-chat-edge={startsWithNote ? "line" : "frame"}
 			onDragOver={onDragOver}

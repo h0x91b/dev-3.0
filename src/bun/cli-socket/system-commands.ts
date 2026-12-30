@@ -1,4 +1,6 @@
-import { DEV3_REPO_CONFIG_KEYS, repoConfigEnabled } from "../../shared/types";
+import { DEV3_REPO_CONFIG_KEYS, getTaskTitle, repoConfigEnabled, taskSeqLabel } from "../../shared/types";
+import { commandLines, type NamedCommand } from "../../shared/named-command";
+import { isProcessAlive } from "../remote-state";
 import * as data from "../data";
 import { loadSpacesFile } from "../spaces-data";
 import { getPushMessage, getPushMessageLocal } from "../rpc-handlers";
@@ -206,16 +208,61 @@ export const systemHandlers: Record<string, Handler> = {
 		}
 		// The server's own restart: it waits for dev3 Agent work like every other one, and runs by itself after it.
 		const { restartWhenIdle } = await import("../restart-gate");
-		const outcome = await restartWhenIdle("update-cli", () => runSelfUpdate({ channel, restart: true }));
+		const outcome = await restartWhenIdle("update-cli", () => runSelfUpdate({ channel, restart: true }), undefined, (params as { now?: boolean } | undefined)?.now === true ? { cutCommands: "all" } : {});
 		if ("result" in outcome) return outcome.result;
-		return { ok: true, restarting: false, waiting: outcome.waiting, message: deferredUpdateMessage(outcome) };
+		return { ok: true, restarting: false, waiting: outcome.waiting, message: deferredUpdateMessage({ ...outcome, running: outcome.commands > 0 ? await namedCommands() : [] }) };
+	},
+
+	// What `dev3 remote stop` and `restart` name before they end the server.
+	"remote.restartCommands": async () => ({ commands: await namedCommands() }),
+
+	// Stops this server once its commands are done, for the CLI that asks and only while that CLI lives: Ctrl-C there
+	// calls it off, and a `restart` that died never leaves the machine without a server.
+	"remote.stopWhenDone": async (params) => {
+		const { cliPid } = params as { cliPid?: number };
+		if (process.env.DEV3_HEADLESS !== "1" || typeof cliPid !== "number" || !Number.isInteger(cliPid) || cliPid < 2) throw new Error("Only a dev3 remote server can be stopped this way.");
+		const { quitWhenIdle } = await import("../quit-request");
+		const { restartGate } = await import("../restart-gate");
+		const since = () => { const state = restartGate.state(); return state.source === "quit" && state.phase === "waiting" ? state.since : null; };
+		let stopping = false;
+		await quitWhenIdle(() => {
+			stopping = true;
+			process.kill(process.pid, "SIGTERM");
+		});
+		const asked = since();
+		const watch = setInterval(() => {
+			if (stopping || asked === null || since() !== asked) return clearInterval(watch);
+			if (isProcessAlive(cliPid)) return;
+			clearInterval(watch);
+			restartGate.cancel();
+		}, 1_000);
+		return {};
+	},
+
+	// Where that wait stands; `waiting: false` with the server alive means it was called off in the app.
+	"remote.stopWait": async () => {
+		const { restartGate } = await import("../restart-gate");
+		const { source, phase } = restartGate.state();
+		return { waiting: source === "quit" && phase !== "idle", commands: await namedCommands() };
 	},
 };
 
+/** The commands that would be cut off, with their tasks, for a terminal: the user's own machine, so nothing is masked. */
+async function namedCommands(): Promise<NamedCommand[]> {
+	const { restartCommands } = await import("../rpc-handlers/harness-conversation");
+	return Promise.all(restartCommands().commands.map(async ({ name, projectId, taskId, elapsedMs }) => {
+		const task = await data.getProject(projectId).then((project) => data.getTask(project, taskId)).catch(() => null);
+		return { name, elapsedMs, task: task ? `#${taskSeqLabel(task)} ${getTaskTitle(task)}` : null };
+	}));
+}
+
 /** What `dev3 update` prints when the server's restart does not run at once, by what holds it. */
-export function deferredUpdateMessage({ waiting, drafts, typing, underWay }: { waiting: number; drafts: number; typing: boolean; underWay: boolean }): string {
-	if (underWay) return "A restart of this server is already under way.";
+export function deferredUpdateMessage({ waiting, drafts, typing, underWay, running = [] }: { waiting: number; drafts: number; typing: boolean; underWay: boolean; running?: NamedCommand[] }): string {
+	if (underWay) return "The update is under way: the server restarts by itself in a moment.";
 	const after = "each pauses after its current step and nothing new starts. It installs and the server restarts by itself once they paused, nobody has typed in the app for 30 seconds and all unsent text is saved. They go on after the restart. Cancel the wait from the Update chip in the app.";
+	if (running.length > 0) {
+		return `The update waits for ${running.length === 1 ? "1 background command" : `${running.length} background commands`} that a restart would cut off:\n${commandLines(running)}\nIt installs and the server restarts by itself once they are done, and the agents work on until then. To cut them off instead: dev3 update --now. Cancel the wait from the Update chip in the app.`;
+	}
 	if (waiting > 0) {
 		const what = waiting === 1 ? `1 conversation with ${OWN_AGENT_FULL_NAME.en}, is` : `${waiting} conversations with ${OWN_AGENT_FULL_NAME.en}, are`;
 		return `${what} still working, so the update waits instead of cutting their turns off: ${after}`;

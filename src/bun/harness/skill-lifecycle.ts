@@ -145,20 +145,25 @@ function storedSkillFile(path: string, stat: Stats, parse: ParseFrontmatter): St
 	return stored;
 }
 
+function oversizedSkill(skill: CatalogSkill): SkillFile {
+	const path = skill.hiddenHere || skill.disableModelInvocation || skill.byUser ? "" : ` in ${skill.filePath}`;
+	return { refused: `its file is too long to load whole (over ${MAX_SKILL_CHARS} characters); read the parts you need${path}` };
+}
+
 /** A skill's file as it is on disk now, or why the agent may not have it. */
 export function readSkillFile(skill: CatalogSkill, parse: ParseFrontmatter): SkillFile {
 	if (skill.disableModelInvocation && !skill.explicit && !skill.byUser) return { refused: "only the user can invoke it" };
 	try {
 		const stat = statSync(skill.filePath);
 		if (!stat.isFile()) return { refused: "its file is not a regular file" };
-		if (stat.size > MAX_SKILL_CHARS * 4) return { refused: `its file is too long to load whole (over ${MAX_SKILL_CHARS} characters); read the parts you need` };
+		if (stat.size > MAX_SKILL_CHARS * 4) return oversizedSkill(skill);
 		const stored = storedSkillFile(skill.filePath, stat, parse);
 		// The catalog was read when the turn began: a file that has since become another skill, or the user's alone, is not it.
 		if (stored.userOnly && !skill.byUser) return { refused: "only the user can invoke it" };
 		if (stored.declaredName && stored.declaredName !== (skill.declaredName ?? skill.name)) return { refused: "its file now names another skill" };
 		const { body, sha256 } = stored;
 		if (!body) return { refused: "its file has no instructions" };
-		if (body.length > MAX_SKILL_CHARS) return { refused: `its file is too long to load whole (over ${MAX_SKILL_CHARS} characters); read the parts you need` };
+		if (body.length > MAX_SKILL_CHARS) return oversizedSkill(skill);
 		// pi's own form for `/skill:name`, so a skill reads the same however it came in.
 		const head = `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n`;
 		if (stored.form?.head !== head) {

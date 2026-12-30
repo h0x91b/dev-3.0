@@ -91,5 +91,23 @@ describe("chooseTaskCodexConversations", () => {
 		await expect(chooseTaskCodexConversations(project, t, snapshot, "explicit-resume", { persist: true })).rejects.toThrow(/changed while/);
 		expect(store.get("t1")!.sessionState!.panes[0].sessionId).toBe(OTHER);
 	});
+
+	it("finds the conversation of an extra without a saved id, and refuses nobody when it cannot tell whose it is", async () => {
+		const choose = async (panes: PaneSessionEntry[]) => {
+			const undecidedExtras = new Set<number>();
+			const choices = await chooseTaskCodexConversations(project, task(panes), panes, "explicit-resume", { persist: false, undecidedExtras });
+			return { chosen: [...choices].map(([index, choice]) => [index, choice.sessionId]), undecided: [...undecidedExtras] };
+		};
+		const main = codexPane({ sessionId: ID });
+		conversation(join(home, ".codex"), OTHER);
+		conversation(join(home, ".codex"), ID);
+		expect(await choose([main, codexPane()])).toEqual({ chosen: [[0, ID], [1, OTHER]], undecided: [] });
+		// Newer than the main's own: the main may have moved on to it, so nobody takes it.
+		conversation(join(home, ".codex"), OTHER);
+		expect(await choose([main, codexPane()])).toEqual({ chosen: [[0, ID]], undecided: [1] });
+
+		const unbound = [codexPane(), codexPane()];
+		await expect(chooseTaskCodexConversations(project, task(unbound), unbound, "explicit-resume", { persist: false })).rejects.toThrow(/more than one pane/);
+	});
 });
 

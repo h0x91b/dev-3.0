@@ -835,8 +835,14 @@ const settings = {
 	"projectSettings.portCount": "Выделение портов",
 	"projectSettings.portCountDesc": "Количество портов для авто-выделения на задачу. Доступны как $DEV3_PORT0, $DEV3_PORT1 и т.д. 0 — отключено.",
 	"projectSettings.sparseCheckout": "Фильтр файлов worktree (большие монорепо)",
-	"projectSettings.sparseCheckoutDesc": "Для больших монорепо: ограничьте, какие директории выгружаются в worktree. Ускоряет создание worktree и экономит место на диске. Если репозиторий небольшой, оставьте «Все файлы» включённым.",
+	"projectSettings.sparseCheckoutDesc": "Для очень больших репозиториев. Выключите «Все файлы» и выберите, какие папки получит worktree новой задачи. Остальные остаются в git, но на диск не пишутся, поэтому worktree готов быстрее и занимает меньше места. Агент знает, чего не хватает, и может вернуть папку.",
 	"projectSettings.sparseCheckoutAll": "Все файлы",
+	"projectSettings.sparseCheckoutMode": "Папки в новом worktree",
+	"projectSettings.sparseCheckoutModeExcept": "Всё, кроме",
+	"projectSettings.sparseCheckoutModeOnly": "Только эти папки",
+	"projectSettings.sparseCheckoutExceptHint": "Этих папок в worktree не будет. Новые папки репозитория появятся сами.",
+	"projectSettings.sparseCheckoutOnlyHint": "Файлы из корня репозитория и .dev3 есть всегда. Скрытых папок, которых нет в списке, например .claude или .github, тоже не будет.",
+	"projectSettings.sparseCheckoutExceptPlaceholder": "data/archive",
 	"projectSettings.sparseCheckoutAddPath": "Добавить директорию",
 	"projectSettings.sparseCheckoutPlaceholder": "packages/my-service",
 	"projectSettings.sparseCheckoutOpenFinder": "Открыть в Finder",
@@ -1124,6 +1130,8 @@ const settings = {
 		"Телеметрия остановлена сразу. Обратное включение подействует после перезапуска приложения.",
 	"settings.telemetryResumesAfterRestart":
 		"Телеметрия возобновится при следующем запуске приложения.",
+	"settings.telemetryLockedDev": "В сборках для разработки телеметрия по умолчанию выключена. Чтобы проверить её, запустите dev3 с DEV3_TELEMETRY=on.",
+	"settings.telemetryLockedQA": "Телеметрия выключена: dev3 запущен в тестовом окружении или агентом.",
 	"settings.telemetryLockedEnv":
 		"Выключено переменной DEV3_TELEMETRY в окружении приложения. Уберите её и перезапустите, чтобы менять здесь.",
 	"settings.telemetryLockedDoNotTrack":

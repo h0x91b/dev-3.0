@@ -14,7 +14,7 @@ import { useLocale, useT } from "../i18n";
 import { createProjectLabel } from "../utils/createProjectLabel";
 import { formatBytes } from "../utils/formatBytes";
 import { useCores } from "../utils/useCores";
-import { isKnownPreparationFailure, preparationBannerText } from "../utils/preparationFailureMessage";
+import { isKnownPreparationFailure, preparationBannerText, startErrorMessage } from "../utils/preparationFailureMessage";
 import { classifyPreparationFailure } from "../../shared/preparation-failure";
 import { formatCountdown } from "../../shared/duration";
 import { trackEvent } from "../analytics";
@@ -433,7 +433,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 			dispatch({ type: "updateTask", task: updated });
 			trackEvent("task_moved", { from_status: task.status, to_status: "custom", agent_name: agentTelemetryId(task.agentId) });
 		} catch (err) {
-			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
+			toast.error(t("task.failedMove", { error: startErrorMessage(err, t) }), { taskId: task.id });
 		}
 		setMoving(false);
 	}
@@ -470,7 +470,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 			});
 			dispatch({ type: "updateTask", task: updated });
 		} catch (err) {
-			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
+			toast.error(t("task.failedMove", { error: startErrorMessage(err, t) }), { taskId: task.id });
 			setCancellingPreparation(false);
 			return;
 		}

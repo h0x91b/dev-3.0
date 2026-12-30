@@ -16,7 +16,7 @@ import {
 import { createLogger } from "./logger";
 import { leftOutFoldersNotice } from "../shared/left-out-folders";
 import { CloneProgressParser } from "./clone-progress";
-import { markCurrentPreparationTree, reportCurrentPreparationStage } from "./preparation-runtime";
+import { currentPreparationCancelled, markCurrentPreparationTree, reportCurrentPreparationStage } from "./preparation-runtime";
 import { GIT_MISSING_ERROR } from "../shared/types";
 import { gitInstalled } from "./git-binary";
 import { spawn } from "./spawn";
@@ -1391,6 +1391,21 @@ async function runWithLockRetry(cmd: string[], cwd: string): Promise<GitRunResul
 	return result;
 }
 
+/** About half the time on 479,000 files, and the computer stays usable (decisions/2026/12/29/four-checkout-workers.md). */
+const PARALLEL_CHECKOUT = ["-c", "checkout.workers=4"];
+
+/** Options that make one git command write files in parallel; none when the user chose `checkout.workers` themselves. */
+async function checkoutWorkers(repo: string): Promise<string[]> {
+	return (await run(["git", "config", "--get", "checkout.workers"], repo)).ok ? [] : PARALLEL_CHECKOUT;
+}
+
+/** Not after a cancel, on a full disk, or when git refused before it wrote a file: one process would fail the same way. */
+function workersMayHaveFailed(result: GitRunResult, workers: string[]): boolean {
+	return !result.ok && workers.length > 0 && !currentPreparationCancelled()
+		&& !isTransientWorktreeAddFailure(result.stderr)
+		&& !/already exists|already checked out|already used by worktree|invalid reference|no space left/i.test(result.stderr);
+}
+
 /**
  * `git worktree add`, writing only what `rules` keep when the Worktree File Filter is on (null: every file).
  * Git's own `initializing` lock stays until the files are out, so a start cut off anywhere in between reads as the
@@ -1398,10 +1413,12 @@ async function runWithLockRetry(cmd: string[], cwd: string): Promise<GitRunResul
  * Throws once the worktree exists: the callers' fallbacks are for an `add` that created nothing.
  * See decisions/2026/12/29/file-filter-before-checkout.md.
  */
-async function addWorktree(args: string[], repo: string, wtPath: string, rules: SparseRules | null): Promise<GitRunResult> {
-	if (!rules) return run(args, repo);
-	const inWorktree = async (cmd: string[]) => {
-		const result = await runWithLockRetry(["git", "-C", wtPath, ...cmd], repo);
+async function addWorktree(args: string[], repo: string, wtPath: string, rules: SparseRules | null, workers: string[]): Promise<GitRunResult> {
+	if (!rules) return run(["git", ...workers, ...args.slice(1)], repo);
+	const inWorktree = async (cmd: string[], options: string[] = []) => {
+		let result = await runWithLockRetry(["git", "-C", wtPath, ...options, ...cmd], repo);
+		// In place: these commands start over by themselves.
+		if (workersMayHaveFailed(result, options)) result = await runWithLockRetry(["git", "-C", wtPath, ...cmd], repo);
 		if (!result.ok) throw new Error(`Failed to create worktree: git ${cmd[0]}: ${result.stderr}`);
 	};
 	const setFilter = () => inWorktree(["sparse-checkout", "set", rules.cone ? "--cone" : "--no-cone", "--", ...rules.patterns]);
@@ -1415,7 +1432,7 @@ async function addWorktree(args: string[], repo: string, wtPath: string, rules: 
 		return full;
 	}
 	await setFilter();
-	await inWorktree(["reset", "--hard", "--quiet", "--no-recurse-submodules"]);
+	await inWorktree(["reset", "--hard", "--quiet", "--no-recurse-submodules"], workers);
 	await inWorktree(["worktree", "unlock", wtPath]);
 	// `--no-checkout` skips the hook a plain `git worktree add` ends with; a new worktree is told by the null commit.
 	const head = await run(["git", "-C", wtPath, "rev-parse", "HEAD"], repo);
@@ -1469,19 +1486,20 @@ async function filterRulesFor(repo: string, branch: string, alternatives: string
  * the branch (and possibly half its config section), so every retry re-runs the
  * same reclaim the first attempt did. Other failures are returned untouched.
  */
-async function worktreeAddWithRetry(
+async function worktreeAddThroughContention(
 	args: string[],
 	project: Project,
 	wtPath: string,
 	createdBranch: string | undefined,
 	rules: SparseRules | null,
-): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+	workers: string[],
+): Promise<GitRunResult> {
 	const policy = worktreeAddRetry;
 	const startedAt = performance.now();
 	// Only a branch THIS call creates may be deleted between attempts; one that
 	// already existed (a kept leftover) is never touched here.
 	const branchPreexisted = createdBranch ? await localBranchExists(project.path, createdBranch) : false;
-	let result = await addWorktree(args, project.path, wtPath, rules);
+	let result = await addWorktree(args, project.path, wtPath, rules, workers);
 	let attempt = 1;
 	while (!result.ok && isTransientWorktreeAddFailure(result.stderr) && attempt < policy.attempts) {
 		const delayMs = gitLockRetryDelayMs(attempt - 1, policy);
@@ -1496,7 +1514,7 @@ async function worktreeAddWithRetry(
 			// fails with a permanent "already exists", so spend the attempt waiting.
 			if (await localBranchExists(project.path, createdBranch)) continue;
 		}
-		result = await addWorktree(args, project.path, wtPath, rules);
+		result = await addWorktree(args, project.path, wtPath, rules, workers);
 	}
 	if (!result.ok && isTransientWorktreeAddFailure(result.stderr) && attempt > 1) {
 		const elapsedS = ((performance.now() - startedAt) / 1000).toFixed(1);
@@ -1507,6 +1525,30 @@ async function worktreeAddWithRetry(
 		};
 	}
 	return result;
+}
+
+/** `git worktree add` with parallel file writing; a checkout that fails is cleaned up and run once more git's ordinary way. */
+async function worktreeAddWithRetry(
+	args: string[],
+	project: Project,
+	wtPath: string,
+	createdBranch: string | undefined,
+	rules: SparseRules | null,
+): Promise<GitRunResult> {
+	const workers = await checkoutWorkers(project.path);
+	const newBranch = args.includes("-b") ? args[args.indexOf("-b") + 1] : undefined;
+	const branchPreexisted = newBranch ? await localBranchExists(project.path, newBranch) : false;
+	const result = await worktreeAddThroughContention(args, project, wtPath, createdBranch, rules, workers);
+	// With the file filter on, `addWorktree` repeats its own checkout.
+	if (rules || !workersMayHaveFailed(result, workers)) return result;
+	log.warn("Worktree add with parallel checkout failed, running it once more without", { wtPath, stderr: result.stderr });
+	await reclaimStaleWorktreeDir(project.path, wtPath);
+	// Git did not say "already exists", so a branch that was not there before is the failed attempt's own.
+	if (newBranch && !branchPreexisted && await localBranchExists(project.path, newBranch)) {
+		const deleted = await run(["git", "branch", "-D", newBranch], project.path);
+		if (!deleted.ok) return result;
+	}
+	return worktreeAddThroughContention(args, project, wtPath, createdBranch, rules, []);
 }
 
 /** Suffix attempts for a fresh variant name before refusing — runaway growth becomes a refusal. */
@@ -2044,10 +2086,16 @@ export async function createOpsWorktree(
 	const remoteBase = `origin/${baseBranch}`;
 	const base = fetched && (await run(["git", "rev-parse", "--verify", "--quiet", remoteBase], repo)).ok ? remoteBase : baseBranch;
 	const leftover = await localBranchExists(repo, branch);
-	const args = leftover
-		? ["git", "worktree", "add", wtPath, branch]
-		: ["git", "worktree", "add", "-b", branch, wtPath, base];
-	const result = await addWorktree(args, repo, wtPath, await filterRulesFor(repo, leftover ? branch : base, [], options));
+	const onBranch = ["git", "worktree", "add", wtPath, branch];
+	const args = leftover ? onBranch : ["git", "worktree", "add", "-b", branch, wtPath, base];
+	const rules = await filterRulesFor(repo, leftover ? branch : base, [], options);
+	const workers = await checkoutWorkers(repo);
+	let result = await addWorktree(args, repo, wtPath, rules, workers);
+	if (!rules && workersMayHaveFailed(result, workers)) {
+		log.warn("Operations worktree with parallel checkout failed, running it once more without", { wtPath, stderr: result.stderr });
+		await reclaimStaleWorktreeDir(repo, wtPath);
+		result = await addWorktree(await localBranchExists(repo, branch) ? onBranch : args, repo, wtPath, rules, []);
+	}
 	if (!result.ok) {
 		const elsewhere = /already (?:checked out|used by worktree) at '([^']+)'/.exec(result.stderr)?.[1];
 		if (elsewhere) throw new Error(`Branch ${branch} is checked out at ${elsewhere}; switch it away and retry`);

@@ -10,11 +10,13 @@ export interface TaskLineage {
 	/** False until the first index arrives — nothing is "deleted" before that. */
 	loaded: boolean;
 	nodeById: ReadonlyMap<string, TaskLineageNode>;
+	/** Child id → parent id, finished tasks included. */
+	parentIdByChild: ReadonlyMap<string, string>;
 	/** Direct children keyed by the parent's {@link groupKey} — a variant group is one parent. */
 	childrenByGroup: ReadonlyMap<string, readonly TaskLineageNode[]>;
 }
 
-export const EMPTY_LINEAGE: TaskLineage = { loaded: false, nodeById: new Map(), childrenByGroup: new Map() };
+export const EMPTY_LINEAGE: TaskLineage = { loaded: false, nodeById: new Map(), parentIdByChild: new Map(), childrenByGroup: new Map() };
 
 /** A variant group's identity: every variant of one task shares project and seq. */
 export function groupKey(node: { projectId: string; seq: number }): string {
@@ -33,7 +35,8 @@ export function buildTaskLineage(index: TaskLineageIndex): TaskLineage {
 		if (list) list.push(child);
 		else childrenByGroup.set(key, [child]);
 	}
-	return { loaded: true, nodeById, childrenByGroup };
+	const parentIdByChild = new Map(index.edges.map(({ childId, parentId }) => [childId, parentId]));
+	return { loaded: true, nodeById, parentIdByChild, childrenByGroup };
 }
 
 /**
