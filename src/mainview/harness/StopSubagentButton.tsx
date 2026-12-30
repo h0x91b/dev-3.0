@@ -39,7 +39,7 @@ function StopButton({ stop, stopping, compact = false, word, label, hint, finish
 			data-testid={testId}
 		>
 			<HarnessIcon name="circle-stop" className="size-3.5 shrink-0" />
-			<span className={compact ? "hidden [@container(min-width:34rem)]:inline" : undefined}>{shown}</span>
+			<span className={compact ? "hidden [@container(min-width:36rem)]:inline" : undefined}>{shown}</span>
 		</button>
 	);
 }
@@ -72,12 +72,10 @@ export function StopCommandButton({ projectId, taskId, commandId, name, command,
 	);
 }
 
-/** Every subagent and every background command the panel lists. */
-export function StopAllButton({ projectId, taskId, subagents, commands, stopping }: ChatIds & { subagents: boolean; commands: boolean; stopping: boolean }) {
+/** Every subagent, or every background command, of the chat. */
+export function StopAllButton({ projectId, taskId, what, stopping }: ChatIds & { what: "subagents" | "commands"; stopping: boolean }) {
 	const t = useT();
-	const stop = async () => {
-		const reached = await Promise.all([...(subagents ? [api.request.stopHarnessSubagent({ projectId, taskId })] : []), ...(commands ? [api.request.stopHarnessCommand({ projectId, taskId })] : [])]);
-		return { stopped: reached.reduce((sum, { stopped }) => sum + stopped, 0) };
-	};
-	return <StopButton stop={stop} stopping={stopping} word={t(commands ? "harnessCommand.stopAll" : "harnessSubagent.stopAll")} finished={t("harnessCommand.allFinished")} testId="harness-subagent-stop-all" />;
+	const commands = what === "commands";
+	const stop = () => (commands ? api.request.stopHarnessCommand({ projectId, taskId }) : api.request.stopHarnessSubagent({ projectId, taskId }));
+	return <StopButton stop={stop} stopping={stopping} word={t(commands ? "harnessCommand.stopAll" : "harnessSubagent.stopAll")} finished={t("harnessCommand.allFinished")} testId={commands ? "harness-command-stop-all" : "harness-subagent-stop-all"} />;
 }

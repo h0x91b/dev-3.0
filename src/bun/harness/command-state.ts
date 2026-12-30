@@ -7,7 +7,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
 import { commandName } from "../../shared/background-command";
-import type { HarnessCommandPart, HarnessRunningCommand } from "../../shared/harness-conversation";
+import type { HarnessActiveCommand, HarnessCommandPart, HarnessFailedCommand, HarnessRunningCommand } from "../../shared/harness-conversation";
+import { visibleApprovalText } from "../../shared/visible-text";
 import type { CommandEndCause } from "./command-process";
 import { currentConversation, type LedgerRecord } from "./ledger";
 import { DEV3_INSTANCE, pidAlive } from "./lock";
@@ -220,6 +221,22 @@ export function runningNotice(commands: readonly HarnessRunningCommand[]): strin
 		return `${handle}, ${minutes(elapsedMs)}${output}: ${clipped(commandName({ title, command }), KNOWN_COMMAND_CHARS)}`;
 	});
 	return `[dev3] Still running in the background:\n${lines.join("\n")}\nHangs? background_command reads or stops it. A server? service: true ends these reminders.`;
+}
+
+/** Those that ended badly beside `active` and since the user last wrote: the count of what runs would drop without a word. */
+export function failedBeside(records: readonly LedgerRecord[], active: readonly HarnessActiveCommand[]): HarnessFailedCommand[] {
+	if (!active.length) return [];
+	const { commands } = commandState(records);
+	const running = new Set(active.map(({ commandId }) => commandId));
+	const oldest = commands.find(({ id }) => running.has(id))?.startedAt ?? "";
+	let since = oldest;
+	for (const record of records) if ((record.type === "run-start" || record.type === "steer") && record.said && record.at > since) since = record.at;
+	return commands.flatMap(({ id, command, title, end }) => {
+		if (!end || end.at <= since) return [];
+		const { cause, exitCode } = end.details;
+		if (cause === "stopped" || (cause === "exited" && exitCode === 0)) return [];
+		return [{ commandId: id, command: visibleApprovalText(command), ...(title ? { title } : {}), cause, ...(exitCode !== undefined ? { exitCode } : {}) }];
+	});
 }
 
 /** A command's end as the conversation shows it. */
