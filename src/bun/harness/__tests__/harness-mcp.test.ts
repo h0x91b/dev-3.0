@@ -157,6 +157,14 @@ describe("servers of the user's other apps", () => {
 		expect((await store.overview({ others: true })).servers[0].apps).toEqual(["claude-code"]);
 	});
 
+	it("does not call a server an older dev3 stored under another name gone from its app", async () => {
+		const store = make();
+		const old = { def: { name: "unreal-2", transport: "http", url: "http://127.0.0.1:7000/mcp", headers: {} }, enabled: false, source: { kind: "import", app: "claude-code", path: claude() } };
+		mkdirSync(join(dir, "dev3"), { recursive: true });
+		writeFileSync(store.path, JSON.stringify({ version: 1, servers: [old] }));
+		expect((await store.overview({ others: true })).servers[0]).toMatchObject({ name: "unreal-2", apps: ["claude-code"] });
+	});
+
 	it("refuses one click for a server typed in here or edited here, until the user reviewed it", async () => {
 		const store = make();
 		const typed = await store.save({ name: "typed", transport: "http", url: "https://mcp.example.com/mcp", headers: [] });

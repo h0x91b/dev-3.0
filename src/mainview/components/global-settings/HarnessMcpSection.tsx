@@ -192,7 +192,7 @@ function ServerRow({ t, server, check, remote, busy, onToggle, onReview, onTest,
 					<p className="text-fg-2 text-xs font-mono truncate mt-0.5" title={mcpTargetLine(server)}>
 						<span className={mcpTargetClass(server)}>{mcpTargetLine(server)}</span>
 					</p>
-					<p className="text-fg-3 text-xs truncate">{mcpSourceLine(server, t)}</p>
+					<p className="text-fg-3 text-xs text-pretty">{mcpSourceLine(server, t)}</p>
 				</div>
 				<div className="flex items-center gap-1.5">
 					{server.state === "changed" && !remote && !blocked && (
