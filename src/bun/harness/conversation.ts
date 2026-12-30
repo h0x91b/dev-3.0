@@ -3288,7 +3288,7 @@ export class HarnessConversations {
 		const decisions = (question.items ?? [{ question: question.question, options: question.options, ...(question.recommended !== undefined ? { recommended: question.options[question.recommended] } : {}) }]).map((item, index) => {
 			const chosen = item.options.indexOf(answer.answers[index]);
 			const advised = item.recommended === undefined ? -1 : item.options.indexOf(item.recommended);
-			return { question: item.question, options: chosen < 0 ? [...item.options, answer.answers[index]] : [...item.options], chosen: chosen < 0 ? item.options.length : chosen, ...(advised >= 0 ? { recommended: advised } : {}), why: answer.why, kinds: answer.kinds };
+			return { line: answer.lines[index], question: item.question, options: chosen < 0 ? [...item.options, answer.answers[index]] : [...item.options], chosen: chosen < 0 ? item.options.length : chosen, ...(advised >= 0 ? { recommended: advised } : {}), why: answer.why, kinds: answer.kinds };
 		});
 		const refused = decisions.map((decision) => this.refusedDecision(project, task, decision, about.project.id)).find(Boolean);
 		if (refused) return refuse(`${refused}. Use ask_user with taskQuestionId "${question.id}"`);

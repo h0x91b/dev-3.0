@@ -1,15 +1,15 @@
 /**
- * "While you were away", read from the ledger: the agent's news, its own decisions and late answers in topics.
+ * "While you were away" (the agent's news and late answers in topics) and "Decided for you", read from the ledger.
  * What was seen is kept by entry, so every device agrees and an entry that came meanwhile stays unseen.
- * decisions/2026/12/29/while-you-were-away.md
+ * decisions/2026/12/29/while-you-were-away.md, decisions/2026/12/30/decided-for-you-apart.md
  */
-import type { HarnessAway, HarnessAwayEntry } from "../../shared/harness-away";
+import { awayListOf, type AwayListName, type HarnessAway, type HarnessAwayEntry, type HarnessAwayList } from "../../shared/harness-away";
 import type { HarnessDiscussion } from "../../shared/harness-discussions";
 import { discussionThreads, topicResolver } from "./discussions";
 import type { LedgerRecord } from "./ledger";
 import { ownDecisions } from "./own-decisions";
 
-/** Sent with every view; the whole list is read when it is opened. */
+/** Of each list, sent with every view; the whole of it is read when it is opened. */
 const MAX_PUSHED = 30;
 const MAX_ANSWER_CHARS = 200;
 
@@ -65,9 +65,13 @@ export function awayEntries(records: readonly LedgerRecord[], discussions: reado
 export function awayView(records: readonly LedgerRecord[], discussions: readonly HarnessDiscussion[]): { away?: HarnessAway } {
 	const { entries } = awayEntries(records, discussions);
 	if (!entries.length) return {};
-	const unseen = entries.filter((entry) => !entry.seen);
+	const listed = (name: AwayListName): HarnessAwayList => {
+		const own = entries.filter((entry) => awayListOf(entry) === name);
+		const unseen = own.filter((entry) => !entry.seen);
+		return { unseen: unseen.slice(0, MAX_PUSHED), unseenCount: unseen.length, total: own.length };
+	};
 	const undoAsked = entries.filter((entry) => entry.kind === "decided" && entry.decision.undoAskedAt).length;
-	return { away: { unseen: unseen.slice(0, MAX_PUSHED), unseenCount: unseen.length, total: entries.length, undoAsked } };
+	return { away: { news: listed("news"), decided: { ...listed("decided"), undoAsked } } };
 }
 
 /** When the user last wrote or answered in this chat, from any device; null when never. */
