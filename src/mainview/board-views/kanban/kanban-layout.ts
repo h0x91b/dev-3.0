@@ -40,7 +40,8 @@ export function readKanbanLayout(raw: unknown): KanbanLayout {
 	if (record.columnWidths && typeof record.columnWidths === "object" && !Array.isArray(record.columnWidths)) {
 		const widths: Record<string, number> = {};
 		const base = result.defaultWidth ?? DEFAULT_COLUMN_WIDTH;
-		for (const [key, value] of Object.entries(record.columnWidths as Record<string, unknown>)) {
+		const entries = Object.entries(record.columnWidths as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
+		for (const [key, value] of entries) {
 			if (!key || !isFinitePositive(value)) continue;
 			const clamped = clampColumnWidth(value);
 			if (clamped !== base) widths[key] = clamped;

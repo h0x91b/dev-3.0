@@ -241,9 +241,9 @@ export function KanbanView(_props: { ctx: Context }) {
 					description={t(statusDescKey(slot.status))}
 					tasks={tasksByStatus.get(slot.status) || []}
 					isDraggedColumn={draggedColumnId === colId}
-					onColumnDragStart={isSpaceBoard ? undefined : () => handleColumnDragStart(colId)}
-					onColumnDragEnd={isSpaceBoard ? undefined : handleColumnDragEnd}
-					onColumnDrop={isSpaceBoard ? undefined : (side) => handleColumnDrop(slot.status, side)}
+					onColumnDragStart={full || isSpaceBoard ? undefined : () => handleColumnDragStart(colId)}
+					onColumnDragEnd={full || isSpaceBoard ? undefined : handleColumnDragEnd}
+					onColumnDrop={full || isSpaceBoard ? undefined : (side) => handleColumnDrop(slot.status, side)}
 					tip={tipColumnId === slot.status ? currentTip : undefined}
 					collapsed={full ? false : collapseState.isCollapsed(colId)}
 					onCollapseToggle={full ? undefined : () => collapseState.toggle(colId)}
@@ -274,9 +274,9 @@ export function KanbanView(_props: { ctx: Context }) {
 				customColumnId={laneId}
 				colorOverride={col.color}
 				isDraggedColumn={draggedColumnId === laneId}
-				onColumnDragStart={laneIsMerged ? undefined : () => handleColumnDragStart(laneId)}
-				onColumnDragEnd={laneIsMerged ? undefined : handleColumnDragEnd}
-				onColumnDrop={laneIsMerged ? undefined : (side) => handleColumnDrop(laneId, side)}
+				onColumnDragStart={full || laneIsMerged ? undefined : () => handleColumnDragStart(laneId)}
+				onColumnDragEnd={full || laneIsMerged ? undefined : handleColumnDragEnd}
+				onColumnDrop={full || laneIsMerged ? undefined : (side) => handleColumnDrop(laneId, side)}
 				collapsed={full ? false : collapseState.isCollapsed(laneId)}
 				onCollapseToggle={full ? undefined : () => collapseState.toggle(laneId)}
 				collapseDragHandlers={full ? undefined : collapseState.dragExpandHandlers(laneId)}

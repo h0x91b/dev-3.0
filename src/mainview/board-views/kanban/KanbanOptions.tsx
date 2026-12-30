@@ -120,7 +120,11 @@ export function KanbanOptions(_props: { ctx: Context }) {
 					)}
 				</div>
 				<div className="flex flex-col max-h-64 overflow-y-auto">
-					{lanes.map((slot) => {
+					{(() => {
+						const expandedCount = narrow
+							? lanes.filter((slot) => !collapseState.isUserCollapsed(laneKey(slot))).length
+							: lanes.length;
+						return lanes.map((slot) => {
 						const colId = laneKey(slot);
 						const label = slot.type === "builtin"
 							? customStatusLabels[slot.status] || t(statusKey(slot.status))
@@ -130,13 +134,15 @@ export function KanbanOptions(_props: { ctx: Context }) {
 							: slot.col.color ?? statusColors.todo;
 						const collapsed = narrow ? collapseState.isUserCollapsed(colId) : collapseState.isCollapsed(colId);
 						const overrideWidth = !narrow ? layout.columnWidths?.[colId] : undefined;
+						const lastVisibleOnNarrow = narrow && !collapsed && expandedCount <= 1;
 						return (
 							<div key={colId} className="flex items-center gap-1 rounded-md hover:bg-overlay-hover">
-								<label className="flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 px-1.5 text-sm text-fg-2">
+								<label className={`flex min-h-8 min-w-0 flex-1 items-center gap-2 px-1.5 text-sm text-fg-2 ${lastVisibleOnNarrow ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
 									<input
 										type="checkbox"
 										className="accent-accent"
 										checked={!collapsed}
+										disabled={lastVisibleOnNarrow}
 										onChange={() => collapseState.setCollapsed(colId, !collapsed)}
 										data-testid={`board-kanban-col-toggle-${colId}`}
 									/>
@@ -160,7 +166,8 @@ export function KanbanOptions(_props: { ctx: Context }) {
 								)}
 							</div>
 						);
-					})}
+						});
+					})()}
 				</div>
 			</div>
 		</div>

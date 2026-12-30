@@ -215,7 +215,7 @@ function KanbanColumn({
 	}
 
 	function handleCompactPointerLeave() {
-		if (isResizingRef.current) return;
+		if (isResizingRef.current || isDraggedColumn || _activeDragColumnId === myDragId) return;
 		if (compactDwellTimer.current) {
 			clearTimeout(compactDwellTimer.current);
 			compactDwellTimer.current = null;
@@ -282,9 +282,9 @@ function KanbanColumn({
 		onColumnDragStart();
 	}
 
-	function finishColumnDrag(e: React.DragEvent) {
+	function finishColumnDrag() {
 		if (!onColumnDragStart) return;
-		e.stopPropagation();
+		// Let dragend bubble to window so sibling columns clear drop indicators on cancelled drags.
 		_activeDragColumnId = null;
 		onColumnDragEnd?.();
 	}
@@ -434,6 +434,13 @@ function KanbanColumn({
 		return () => observer.disconnect();
 	}, []);
 
+	const hasResizeWrapper = !fullWidth && Boolean(onWidthCommit);
+	const showResizeHandle = !collapsed && hasResizeWrapper && !isCompactNarrow;
+
+	useEffect(() => {
+		if (!showResizeHandle) resizeCleanupRef.current?.();
+	}, [showResizeHandle]);
+
 	// Pinned footers (tip card, + New Task) sit directly under the scroll area;
 	// the hairline only appears while a card is actually clipped beneath them.
 	const footerSeam = `border-t pt-2.5 transition-colors duration-150 ${listClipped ? "border-edge" : "border-transparent"}`;
@@ -500,36 +507,36 @@ function KanbanColumn({
 					type="button"
 					onClick={(e) => { e.stopPropagation(); onCollapseToggle?.(); }}
 					aria-label={`${label} — ${t("kanban.expandColumn")}`}
-					className="flex-1 flex flex-col items-center w-full min-h-0 bg-transparent border-0 p-0 cursor-pointer outline-none"
+					className="flex-1 flex flex-col items-center w-full min-h-0 rounded-2xl bg-transparent border-0 p-0 cursor-pointer focus-visible:outline-offset-[-2px]"
 				>
 					{/* Color dot */}
-					<div className={`flex justify-center pb-2 ${onColumnDragStart ? "pt-2" : "pt-4"}`}>
-						<div
-							className="w-3 h-3 rounded-full flex-shrink-0"
+					<span className={`flex justify-center pb-2 ${onColumnDragStart ? "pt-2" : "pt-4"}`}>
+						<span
+							className="block w-3 h-3 rounded-full flex-shrink-0"
 							style={{ background: color }}
 						/>
-					</div>
+					</span>
 
 					{/* Task count badge — uses ink colour for text contrast */}
 					{tasks.length > 0 && (
-						<div className="flex justify-center pb-2">
+						<span className="flex justify-center pb-2">
 							<span
 								className="text-xs font-bold px-1.5 py-0.5 rounded-full"
 								style={{ color: inkColor, background: `${color}18` }}
 							>
 								{tasks.length}
 							</span>
-						</div>
+						</span>
 					)}
 
 					{/* Vertical label */}
-					<div className="flex-1 flex justify-center items-start pt-1 overflow-hidden">
+					<span className="flex-1 flex justify-center items-start pt-1 overflow-hidden">
 						<span
 							className="kanban-col-vertical-label text-fg-3 text-xs font-semibold whitespace-nowrap"
 						>
 							{label}
 						</span>
-					</div>
+					</span>
 				</button>
 
 				{/* New Task button (Todo column only) */}
@@ -552,8 +559,6 @@ function KanbanColumn({
 		);
 	}
 
-	const hasResizeWrapper = !fullWidth && Boolean(onWidthCommit);
-	const showResizeHandle = hasResizeWrapper && !isCompactNarrow;
 	const transitionClass = resizingWidth !== null
 		? "transition-[background-color,border-color,box-shadow,opacity]"
 		: "transition-[background-color,border-color,box-shadow,opacity,width]";
@@ -831,6 +836,7 @@ function KanbanColumn({
 					onPointerDown={handleResizePointerDown}
 					onDoubleClick={(e) => { e.stopPropagation(); onWidthCommit?.(null); }}
 					onKeyDown={(e) => {
+						if (e.altKey || e.ctrlKey || e.metaKey) return;
 						if (e.key === "ArrowLeft") {
 							e.preventDefault();
 							onWidthCommit?.(clampColumnWidth(effectiveWidth - COLUMN_WIDTH_STEP));

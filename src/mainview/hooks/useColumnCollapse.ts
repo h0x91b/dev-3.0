@@ -68,6 +68,11 @@ function saveUserCollapsed(projectId: string, userCollapsed: Set<string>) {
 
 // Keep sibling subscribers (e.g. KanbanView and KanbanOptions popover) in sync for the same board.
 const projectListeners = new Map<string, Set<(next: LoadedCollapseState) => void>>();
+const projectStates = new Map<string, LoadedCollapseState>();
+
+function readProjectState(projectId: string): LoadedCollapseState {
+	return projectStates.get(projectId) ?? loadCollapsed(projectId);
+}
 
 function subscribeProject(projectId: string, listener: (next: LoadedCollapseState) => void): () => void {
 	let listeners = projectListeners.get(projectId);
@@ -78,11 +83,17 @@ function subscribeProject(projectId: string, listener: (next: LoadedCollapseStat
 	listeners.add(listener);
 	return () => {
 		listeners.delete(listener);
-		if (listeners.size === 0) projectListeners.delete(projectId);
+		if (listeners.size === 0) {
+			projectListeners.delete(projectId);
+			projectStates.delete(projectId);
+		}
 	};
 }
 
 function notifyProject(projectId: string, next: LoadedCollapseState) {
+	if (projectListeners.has(projectId)) {
+		projectStates.set(projectId, next);
+	}
 	const listeners = projectListeners.get(projectId);
 	if (!listeners) return;
 	for (const listener of listeners) listener(next);
@@ -101,7 +112,7 @@ export interface ColumnCollapseState {
 }
 
 export function useColumnCollapse(projectId: string): ColumnCollapseState {
-	const [collapseState, setCollapseState] = useState<LoadedCollapseState>(() => loadCollapsed(projectId));
+	const [collapseState, setCollapseState] = useState<LoadedCollapseState>(() => readProjectState(projectId));
 	const [dragExpanded, setDragExpanded] = useState<Set<string>>(new Set());
 	const { collapsed, userCollapsed } = collapseState;
 
@@ -112,9 +123,12 @@ export function useColumnCollapse(projectId: string): ColumnCollapseState {
 
 	// Re-load when projectId changes, and stay in sync with sibling hooks on the same board
 	useEffect(() => {
-		setCollapseState(loadCollapsed(projectId));
+		const initial = readProjectState(projectId);
+		stateRef.current = initial;
+		setCollapseState(initial);
 		setDragExpanded(new Set());
 		return subscribeProject(projectId, (next) => {
+			stateRef.current = next;
 			setCollapseState(next);
 		});
 	}, [projectId]);
@@ -153,6 +167,7 @@ export function useColumnCollapse(projectId: string): ColumnCollapseState {
 			nextUserCollapsed.delete(columnId);
 		}
 		const next: LoadedCollapseState = { collapsed: nextCollapsed, userCollapsed: nextUserCollapsed };
+		stateRef.current = next;
 		saveCollapsed(projectId, nextCollapsed);
 		saveUserCollapsed(projectId, nextUserCollapsed);
 		notifyProject(projectId, next);
