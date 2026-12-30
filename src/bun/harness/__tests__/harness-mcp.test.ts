@@ -114,9 +114,9 @@ describe("servers of the user's other apps", () => {
 	const claude = () => join(dir, "claude.json");
 	const write = (mcpServers: object, projects: object = {}) => writeFileSync(claude(), JSON.stringify({ mcpServers, projects }));
 	const unreal = { type: "http", url: "http://127.0.0.1:8000/mcp" };
-	const make = () =>
+	const make = (path = claude()) =>
 		new McpStore(join(dir, "dev3"), { PATH: "/usr/bin" }, dir, () => [
-			{ app: "claude-code", path: claude(), format: "json", pick: (parsed) => (parsed as { mcpServers?: unknown }).mcpServers },
+			{ app: "claude-code", path, format: "json", pick: (parsed) => (parsed as { mcpServers?: unknown }).mcpServers },
 			{ app: "cursor", path: join(dir, "cursor.json"), format: "json", pick: (parsed) => (parsed as { mcpServers?: unknown }).mcpServers },
 		]);
 	const names = async (store: McpStore, chatServers?: Record<string, string>, foreignCode = false) => (await store.forTurn({ foreignCode, ...(chatServers ? { chatServers } : {}) })).servers.map((server) => server.name);
@@ -155,6 +155,15 @@ describe("servers of the user's other apps", () => {
 		// A file that does not read says nothing about what is in it.
 		writeFileSync(join(dir, "claude.json"), "{");
 		expect((await store.overview({ others: true })).servers[0].apps).toEqual(["claude-code"]);
+	});
+
+	it("does not call a server gone from its app when the app's settings moved and the entry there differs", async () => {
+		writeFileSync(join(dir, "cursor.json"), "{}");
+		const [found] = (await make().overview({ others: true })).servers;
+		await make().approveForChat(found);
+		const moved = join(dir, "moved.json");
+		writeFileSync(moved, JSON.stringify({ mcpServers: { unreal: { ...unreal, url: "http://127.0.0.1:9000/mcp" } } }));
+		expect((await make(moved).overview({ others: true })).servers[0]).toMatchObject({ name: "unreal", apps: ["claude-code"] });
 	});
 
 	it("does not call a server an older dev3 stored under another name gone from its app", async () => {

@@ -258,8 +258,8 @@ function catalog(file: McpServersFile, foreign: readonly ForeignEntry[], wasRead
 		const twins = [...alike(stored.def), ...alike(def)];
 		for (const entry of twins) claimed.add(entry);
 		const newer = follows && !replaced && !same ? theirs : undefined;
-		// Gone from its app. An older dev3 did not store the entry's own name, so there only an app with no servers left proves it.
-		const kept = source.kind === "import" && !own && wasRead(source.app) && ((source.name !== undefined && !source.edited) || !foreign.some((entry) => entry.app === source.app));
+		// Gone from its app: no entry of that name is left there, wherever its file is now. An older dev3 did not store the name, so there only an app with no servers left proves it.
+		const kept = source.kind === "import" && wasRead(source.app) && !foreign.some((entry) => entry.app === source.app && (source.name === undefined || source.edited || entry.name === source.name));
 		const apps = source.kind === "import" ? [...new Set([...(kept ? [] : [source.app]), ...appsOf(alike(def))])] : [];
 		return {
 			stored,
