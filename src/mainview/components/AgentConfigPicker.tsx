@@ -17,7 +17,7 @@ import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, type Dev3Sta
 import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { useAutoPreviews } from "../harness/auto-previews";
 import { effortLabelKey } from "../harness/effort-labels";
-import { autoModel, autoOffered, launchPick } from "../harness/launch-routes";
+import { autoModel, autoOffered, launchPick, listsKnown } from "../harness/launch-routes";
 import { modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, onlyOnApiKey, regionEntries, rowAcrossRegions, sameScope, usableRoutes } from "../harness/model-routes";
 import { launchModelOf, useDev3Launch } from "../harness/use-dev3-launch";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
@@ -216,7 +216,7 @@ interface AgentConfigPickerProps {
 	 *  here (spawn dialogs). When omitted the pill stays the global default
 	 *  switcher (Settings surfaces). */
 	onAccountChange?: (accountId: string | null | undefined) => void;
-	/** Settings surfaces: `accountId` is the saved dev3 default, and a pick saves a new one. A model change never moves it. */
+	/** Settings surfaces: `accountId` is the saved dev3 default, and a pick saves a new one. A model picked under All accounts saves the account that runs it. */
 	onDefaultAccountChange?: (accountId: string) => void;
 	/** What the "add another account" link in the account popover must do before
 	 *  Settings opens — a launch dialog closes itself. Omitted → no link. */
@@ -451,7 +451,7 @@ function AgentConfigPicker({
 			: null;
 	// dev3's Effort row: the levels of the picked model, as its account's worker lists them.
 	const effortLevels = isDev3 && onThinkingLevelChange && livePick
-		? ((isDev3 ? launch.models : liveModels)?.find((m) => m.selector === livePick.selector)?.thinkingLevels ?? []).filter(isHarnessThinkingLevel)
+		? (launch.models?.find((m) => m.selector === livePick.selector)?.thinkingLevels ?? []).filter(isHarnessThinkingLevel)
 		: [];
 	const wantsEffort = effortLevels.length > 1;
 	// What the row shows is what the launch sends (review 2680 S1). A shown row stores its value: a level the model
@@ -667,6 +667,8 @@ function AgentConfigPicker({
 	const openModels = () => setModelListOpens((count) => count + 1);
 	/** The account's models open at once, on the one the launch would now run: a changed model is never a surprise. */
 	function pickAccount(scope: ModelScope) {
+		// A favorite still waiting for the lists must not move the launch off the account picked here.
+		setPendingModel(null);
 		// Its own account again changes nothing, unless the model does not run there as it stands.
 		const stands = sameScope(scope, launch.scope) && (!!launch.route || !launch.ownModels);
 		const model = stands ? null : modelUnder(launch.lists, scope, launch.model);
@@ -680,8 +682,8 @@ function AgentConfigPicker({
 	function pickAuto() {
 		const own = launch.entry && autoModel(launch.entry);
 		const start = launch.entries.find(autoOffered);
-		// An account that has not answered may be the one that runs this model, so nothing replaces it yet.
-		const kept = own ?? (launch.settled ? null : launch.model);
+		// An account whose list is not known may be the one that runs this model, so nothing replaces it yet.
+		const kept = own ?? (listsKnown(launch.lists) ? null : launch.model);
 		runOn(AUTO_ACCOUNT_ID, dev3Preset, kept ?? (start ? autoModel(start) : null));
 		openModels();
 	}

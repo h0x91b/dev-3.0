@@ -69,6 +69,9 @@ export function launchRoute(entry: ModelEntry | null, current: LaunchAccount, mo
 	return mine.find((route) => route.option.provider === model?.provider) ?? mine.find((route) => route.billing === "subscription") ?? null;
 }
 
+/** Every signed-in account's list was read and confirmed: only then is a model missing from them all one nobody serves. */
+export const listsKnown = (lists: readonly AccountModelList[]): boolean => lists.every(({ account, status, models }) => !account.signedIn || (status === "ready" && !models?.some((option) => option.unconfirmed)));
+
 /** Why the launch cannot start as it stands. Null also while that is not known: unknown is not unavailable. */
 export type LaunchProblem = "checking" | "no-account" | "removed" | "signed-out" | "unpicked" | "not-served" | "other-payer" | "nobody-serves" | "auto-model" | "auto";
 
@@ -82,8 +85,7 @@ export function launchProblem(input: {
 }): LaunchProblem | null {
 	const { accounts, lists, entry, current, model, preview } = input;
 	if (!accounts.some((account) => account.signedIn)) return "no-account";
-	const settled = lists.every(({ account, status, models }) => !account.signedIn || (status === "ready" && !models?.some((option) => option.unconfirmed)));
-	const nobody = !!model && settled && !entry?.routes.some(isUsable);
+	const nobody = !!model && listsKnown(lists) && !entry?.routes.some(isUsable);
 	if (nobody) return "nobody-serves";
 	if (isAutoAccountId(current.stored)) return !model ? "auto-model" : preview && !preview.ok ? "auto" : null;
 	if (current.stored === UNPICKED_ACCOUNT_ID) return "unpicked";

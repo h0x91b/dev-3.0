@@ -259,7 +259,10 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 	const accounts = launch.accounts ?? [];
 	const { entry, current, lists, scope } = launch;
 	const auto = !asked && isAutoAccountId(current.stored);
-	const offersAuto = !asked && (auto || launch.entries.some(autoOffered));
+	// Auto can answer for the launch's own model, which a favorite left open; a pick under All accounts asks for an account.
+	const offersAuto = asked
+		? current.stored === UNPICKED_ACCOUNT_ID && asked.key === entry?.key && autoOffered(entry)
+		: auto || launch.entries.some(autoOffered);
 	// An account whose models are not known is named below instead; the launch's own always has its row.
 	const known = (accountId: string) => accountId === scope?.accountId || lists.some((list) => list.account.id === accountId && list.status === "ready");
 	const choices = asked ? [] : accountChoices(accounts).filter(({ account, scope: own }) => known(account.id) && ((account.signIns?.length ?? 0) < 2 || sameScope(own, scope) || servesModels(lists, own)));
@@ -286,7 +289,7 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 			<div className="min-h-0 max-h-[min(28rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
 				<div role="radiogroup" aria-labelledby={titleId} onKeyDownCapture={moveRadioFocus} className="space-y-1">
 					{offersAuto && (
-						<AccountRow testId="dev3-account-row-auto" checked={auto} focusable={focusAt === 0} identity={<AutoIdentity />} onPick={onAuto}>
+						<AccountRow testId="dev3-account-row-auto" checked={auto} focusable={!!asked || focusAt === 0} autoFocus={!asked && focusAt === 0} identity={<AutoIdentity />} onPick={onAuto}>
 							{entry && autoOffered(entry) && <span className="block text-fg-3 text-pretty">{autoText(t, launch, preview)}</span>}
 						</AccountRow>
 					)}
@@ -310,7 +313,7 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 								key={route.key}
 								testId="dev3-account-row"
 								checked={false}
-								focusable={index === 0}
+								focusable={index === 0 && !offersAuto}
 								autoFocus={false}
 								identity={<HarnessAccountIdentity account={account} signIns={signIn ? [signIn] : []} provider={option.provider} ordinal={accountOrdinal(accounts, account, option.provider)} />}
 								onPick={() => onAnswer(route)}

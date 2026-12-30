@@ -223,6 +223,20 @@ describe("Dev3AccountField", () => {
 		expect(variant).toMatchObject({ accountId: "auto", configId: opusConfig });
 	});
 
+	it.each([
+		["failed to load", () => Promise.reject(new Error("offline"))],
+		["could not be confirmed", () => Promise.resolve([{ ...OPUS, unconfirmed: true }])],
+	])("keeps the model when Auto is picked again after the list of the account that runs it %s", async (_, answer) => {
+		const user = userEvent.setup();
+		serveAccounts([codex, { ...codex, id: "codex-2" }, claude], "claude");
+		rpc.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => accountId === "claude" ? answer() : Promise.resolve(models.codex));
+		render(<Launch start={start({ accountId: "auto" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(3));
+		await act(async () => {});
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-auto"));
+		expect(variant).toMatchObject({ accountId: "auto", configId: opusConfig });
+	});
+
 	it("asks which account when each has the Bedrock model in another region", async () => {
 		const user = userEvent.setup();
 		const aws = (id: string, createdAt: number) => ({ id, label: id, createdAt, signIns: [signIn("amazon-bedrock", "api_key")] });
@@ -270,6 +284,28 @@ describe("Dev3AccountField", () => {
 			expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("Choose who pays for GPT-6.2.");
 			await user.click(within(await openPanel(user)).getByText("“Key”"));
 			expect(variant).toEqual({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai/gpt-6.2", accountId: "key", harnessThinkingLevel: "high" });
+		});
+
+		it("offers Auto among its accounts when two subscriptions have the model, and keeps that model", async () => {
+			const user = await click({ accountId: "claude" }, "dev3-ask-changes|model=openai-codex/gpt-6.2", [claude, codex, { ...codex, id: "codex-2" }]);
+			expect(variant.accountId).toBe("unpicked");
+			await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-auto"));
+			expect(variant).toMatchObject({ accountId: "auto", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
+		});
+
+		it("stays on the account picked by hand before the lists answered", async () => {
+			const user = userEvent.setup();
+			serveAccounts([claude, codex], "claude");
+			const answers: (() => void)[] = [];
+			rpc.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => new Promise((resolve) => { answers.push(() => resolve(models[accountId])); }));
+			render(<Launch start={start()} favorites={[favorite("dev3-ask-changes|model=openai-codex/gpt-6.2")]} />);
+			await waitFor(() => expect(answers).toHaveLength(2));
+			await user.click(screen.getByRole("button", { name: "Favorites" }));
+			await user.click(await screen.findByRole("menuitemradio", { name: /gpt-6\.2/i }));
+			await user.click(within(await openPanel(user)).getByText("second@example.test", { exact: false }));
+			expect(variant.accountId).toBe("claude");
+			await act(async () => answers.forEach((answer) => answer()));
+			expect(variant.accountId).toBe("claude");
 		});
 	});
 
