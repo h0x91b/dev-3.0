@@ -4,7 +4,7 @@
 
 ## Install
 
-AI access is not included: dev-3.0 runs a coding agent the user already has, signed in to their own account. Options without a plan: https://dev3.h0x91b.com/pricing/#no-ai-plan
+AI access is not included: the user signs in to Bobr, dev3's built-in agent (a chat), with an API key or a ChatGPT plan, or uses a coding-agent CLI they already have. Projects can be git repositories or plain folders. Options without a plan: https://dev3.h0x91b.com/pricing/#no-ai-plan
 
 - [Agent install instructions](https://dev3.h0x91b.com/ai-install.txt): a self-contained brief an AI coding agent can follow to install dev-3.0 on the user's machine
 - [Latest release](https://github.com/h0x91b/dev-3.0/releases/latest): DMG for macOS (Apple Silicon & Intel), an installer and a zip for Windows x64, CLI tarballs for macOS and Linux.
@@ -22,7 +22,7 @@ AI access is not included: dev-3.0 runs a coding agent the user already has, sig
 - [Integrations](https://dev3.h0x91b.com/integrations/): which coding agents dev-3.0 launches, what each supports, and what goes through your agent instead
 - [Pricing](https://dev3.h0x91b.com/pricing/): free and open source, no paid tier; agent subscriptions are billed by their own providers
 - [Your data](https://dev3.h0x91b.com/your-data/): what stays on the computer, what goes to the AI provider, telemetry and how to switch it off, remote access
-- [Your first task](https://dev3.h0x91b.com/first-task.html): screen-by-screen walkthrough of the guided first task, from an empty board to a merged and closed task
+- [Your first task](https://dev3.h0x91b.com/first-task.html): the first job in three steps (connect your AI, pick a folder, say what you want), then the guided code tour, from an empty board to a merged and closed task
 - [Agent support matrix](https://github.com/h0x91b/dev-3.0/blob/main/agent-support-matrix.md): feature compatibility across AI agents
 - [CLI exit codes](https://github.com/h0x91b/dev-3.0/blob/main/docs/cli-exit-codes.md): documented `dev3` CLI exit-code contract
 

@@ -25,14 +25,14 @@
 </p>
 
 <p align="center">
-  <a href="https://dev3.h0x91b.com/#watch">
-    <img src="docs/screenshots/promo-teaser.gif" width="820" alt="dev-3.0 in motion — one task becomes a branch, a worktree and a terminal">
+  <a href="https://dev3.h0x91b.com/">
+    <img src="docs/clips/hero.webp" width="900" alt="The dev-3.0 viewer with the second version of a short film, changed as two comments on it asked">
   </a>
 </p>
 
 <p align="center">
-  <a href="https://dev3.h0x91b.com/#watch"><strong>▶ Play in full quality</strong></a><br>
-  <sub>the whole 90 seconds, 1080p, with sound</sub>
+  <a href="https://dev3.h0x91b.com/#how-it-works"><strong>▶ See it work</strong></a><br>
+  <sub>nine short clips on the website</sub>
 </p>
 
 <p align="center">
@@ -53,8 +53,8 @@ Six steps. You write the first one and approve the last; the middle four happen 
 
 ### 1. Write a task, pick who does it
 
-You describe the work and choose the agent. Claude Code, Codex, Gemini, Cursor Agent, opencode
-— or several at once, each in its own pane of the same task.
+You describe the work and choose the agent: Bobr, dev3's built-in agent, or Claude
+Code, Codex, Gemini, Cursor Agent, opencode in a terminal, or several at once, each in its own pane of the same task.
 
 <p align="center">
   <img src="docs/screenshots/multi-agent-launch.jpg" width="820" alt="Agent picker on a task — Claude, Codex, Gemini, Oh My OpenCode, Cursor Agent">
@@ -65,7 +65,7 @@ You describe the work and choose the agent. Claude Code, Codex, Gemini, Cursor A
 A fresh **git worktree** off your base branch, a **tmux session** inside it, your per-project
 setup script, and — if you asked for them — free ports reserved for that task's dev server.
 Heavy directories like `node_modules` or `.venv` are copy-on-write cloned, so the sandbox costs
-near-zero disk and appears instantly.
+almost no disk space on a Mac, and on Linux file systems with copy-on-write.
 
 Each agent works in its own copy, so ten of them can run at once. If changes overlap, the agent
 sorts out the conflict and shows you the result.
@@ -292,9 +292,9 @@ different bet. Pick by your goal, not a feature checklist:
 
 ## Quick start
 
-**First, your AI.** dev-3.0 is free, but AI is not included: it runs the coding agent you already use, under your
-own account. Have one installed and signed in, such as Claude Code, Codex or GitHub Copilot CLI. Without one,
-dev-3.0 has nothing to run. [No AI plan yet?](https://dev3.h0x91b.com/pricing/#no-ai-plan)
+**First, your AI.** dev-3.0 is free, but AI is not included: it runs on your own account with an AI provider.
+Sign in to Bobr, dev3's built-in agent, or have a coding agent installed and signed in, such as
+Claude Code, Codex or GitHub Copilot CLI. Without either, dev-3.0 has nothing to run. [No AI plan yet?](https://dev3.h0x91b.com/pricing/#no-ai-plan)
 
 📖 **Tutorial — [Your first task, screen by screen](https://dev3.h0x91b.com/first-task.html).** The
 guided tour dev-3.0 runs on its own first launch, written out with screenshots: describe a task, watch
@@ -307,9 +307,9 @@ run:
 Install dev-3.0 by following the guide at https://dev3.h0x91b.com/ai-install.txt
 ```
 
-The agent reads the guide, detects your OS, and does the whole install itself.
+The agent reads the guide, detects your OS and installs dev-3.0. It tells you if something needs you.
 
-**macOS**, by hand:
+**macOS** 13 or newer, Apple Silicon, by hand (on an Intel Mac, use the [DMG](docs/install.md#manual-download)):
 
 ```sh
 brew tap h0x91b/dev3
@@ -328,7 +328,7 @@ brew tap h0x91b/dev3 && brew trust h0x91b/dev3 && brew install h0x91b/dev3/dev3
 dev3 remote
 ```
 
-For the desktop app, run `dev3 gui` instead.
+For the desktop app, run `dev3 gui` instead (needs glibc 2.38 or newer: Ubuntu 24.04+, Debian 13+).
 
 **Windows** — download
 [`dev3-setup.exe`](https://github.com/h0x91b/dev-3.0/releases/latest/download/dev3-setup.exe) and run it. Later you find
@@ -338,8 +338,8 @@ rough, and the build is unsigned at this time, so the first launch needs two cli
 SmartScreen warning.
 Details: **[Install guide](docs/install.md#windows)**.
 
-Then: add a project (point it at a git repo), press **⌘N**, describe a task, pick an agent, hit
-Run. That is the whole onboarding.
+Then open the app. It asks for three things: your AI, a folder (with or without git) and what you
+want done. No files at hand? It makes three sample ones. That is the whole onboarding.
 
 > Prefer a direct `.dmg`, a CLI tarball without Homebrew, a systemd service, or a build from
 > source? → **[Install guide](docs/install.md)**
@@ -348,7 +348,7 @@ Run. That is the whole onboarding.
 
 | | Runs today |
 |---|---|
-| **Agents** | Claude Code · Codex · GitHub Copilot CLI · Antigravity CLI · Gemini CLI · Cursor Agent · opencode · Pi · Oh My Pi · any CLI tool you configure |
+| **Agents** | Bobr (dev3's built-in agent) · Claude Code · Codex · GitHub Copilot CLI · Antigravity CLI · Gemini CLI · Cursor Agent · opencode · Pi · Oh My Pi · any CLI tool you configure |
 | **Desktop** | macOS — Apple Silicon and Intel. Linux x64 and arm64, through `dev3 gui`. Windows x64 — brand new and may still be rough; attached to every release, unsigned at this time |
 | **Headless** | Linux and macOS, x64 and arm64 (`dev3` CLI + browser UI) |
 
@@ -440,7 +440,7 @@ bunx vitest run <path>   # Renderer tests for a change (configs: AGENTS.md); CI 
 
 Built on [Electrobun](https://electrobun.dev) (native webview, no Chromium) and
 [Bun](https://bun.sh), with React 19 + Tailwind in front, [ghostty-web](https://github.com/coder/ghostty-web)
-for GPU-accelerated terminals, and tmux underneath.
+for the terminals, and tmux underneath on macOS and Linux.
 
 Contributions welcome — start with [CONTRIBUTING.md](CONTRIBUTING.md): setup, the rules PRs most
 often bounce on, and what review looks like here. [AGENTS.md](AGENTS.md) holds the house

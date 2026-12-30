@@ -16,7 +16,9 @@ On Windows there is no `uname` — if you are in PowerShell / `cmd`, follow sect
 
 ## 2a. macOS (Darwin)
 
-Requires Homebrew (https://brew.sh). If `brew` is missing, ask the user to install it first — do not pipe the Homebrew installer yourself without their explicit OK.
+Needs macOS 13 or newer. The Homebrew cask is for Apple Silicon only (`uname -m` prints `arm64`). On an Intel Mac (`x86_64`) do not use it: with the user's OK, download https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-macos-x64-dev-3.0.dmg and have them drag the app to Applications, with `git` installed.
+
+On Apple Silicon this requires Homebrew (https://brew.sh). If `brew` is missing, ask the user to install it first — do not pipe the Homebrew installer yourself without their explicit OK.
 
 ```sh
 brew tap h0x91b/dev3
@@ -34,7 +36,7 @@ open -a "dev-3.0"
 
 ## 2b. Linux
 
-Works on any box, including headless cloud VMs. Never run Homebrew as root — on a fresh VM create a regular user first (`useradd -m -s /bin/bash dev3 && su - dev3`). Glibc >= 2.28 required (Ubuntu 18.04+, Debian 10+, RHEL 8+).
+Works on x64 and arm64 machines with glibc, including headless cloud VMs (not on Alpine). Never run Homebrew as root — on a fresh VM create a regular user first (`useradd -m -s /bin/bash dev3 && su - dev3`). `dev3 remote` needs glibc 2.17 or newer. The desktop app (`dev3 gui`) needs glibc 2.38 or newer: Ubuntu 24.04+ or Debian 13+.
 
 With Homebrew (https://docs.brew.sh/Homebrew-on-Linux):
 
@@ -57,7 +59,7 @@ mkdir -p ~/.dev3 && tar -C ~/.dev3 -xzf /tmp/dev3.tar.gz
 
 Then hand off the same way — the user runs `~/.dev3/dev3 remote` themselves. For the tarball path, make sure `git` and `tmux` are installed via the system package manager (`cloudflared` is optional — without it `dev3 remote` falls back to LAN/SSH-forward URLs).
 
-For a desktop GUI on Linux instead of the browser UI: `dev3 gui` (lazily downloads the bundle on first run and prints the exact `apt`/`dnf`/`pacman` command if GTK/WebKit libs are missing).
+For a desktop GUI on Linux instead of the browser UI: `dev3 gui` (needs glibc 2.38 or newer, check with `ldd --version`; lazily downloads the bundle on first run and prints the exact `apt`/`dnf`/`pacman` command if GTK/WebKit libs are missing).
 
 ## 2c. Windows (x64)
 
@@ -81,6 +83,6 @@ On macOS also confirm the app launches. If `git`/`tmux` hang inside dev-3.0 task
 
 ## 4. First run (tell the user)
 
-1. Add a project — point dev-3.0 at any existing git repo.
-2. Create a task, describe the work, press **Save & Start** and pick an agent — it starts in an isolated worktree.
+1. Open the app and follow its three steps: connect an AI (or use an agent CLI that is already signed in), pick any folder with or without git, say what you want, press **Start**. With no files at hand, **Use three sample files** makes a small folder to try it on.
+2. Later jobs: press ⌘N (Ctrl+N on Linux and Windows), describe the work, press **Save & Start** and pick an agent. In a git repository each task starts in its own worktree.
 3. Press ⌘/ (Ctrl+/ on Linux and Windows) inside the app for all keyboard shortcuts.

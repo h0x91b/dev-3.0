@@ -70,7 +70,7 @@
         <div>
           <div class="eyebrow">DEV3 GUIDE · YOUR FIRST TASK</div>
           <h1>Your first task in dev-3.0</h1>
-          <div class="muted">The guided tour, screen by screen, from an empty board to a merged and closed task.</div>
+          <div class="muted">The first job in three steps, then the code tour, screen by screen.</div>
         </div>
       </div>
       <div class="actions">
@@ -86,7 +86,8 @@
 
     <nav class="section-nav print-hidden" aria-label="Report sections">
       <a href="#overview">Overview</a>
-      <a href="#walkthrough">Walkthrough</a>
+      <a href="#three-steps">Three steps</a>
+      <a href="#walkthrough">Code tour</a>
       <a href="#change">The change</a>
       <a href="#after">Afterwards</a>
     </nav>
@@ -95,24 +96,22 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">What this is</h2>
-          <div class="section-copy">One task, done for real, with nothing of yours involved</div>
+          <div class="section-copy">The first job in three steps, then one code task from start to finish</div>
         </div>
       </div>
       <div class="readahead">
-        <p><strong>You can do this tour instead of reading it.</strong> dev-3.0 runs exactly these
-        eleven steps live on its own, the first time you open it — a card rings the next button in the
-        real app and waits for you. Nothing here is a mock-up of that; it is a recording of one such
-        run.</p>
-        <p>So this page is for reading <em>ahead</em>: if you would rather see what using dev-3.0 feels
-        like before installing anything, this is that. If it is already installed, close the tab and
-        press <em>Try a sandbox repo</em> instead.</p>
+        <p><strong>A first job takes three steps:</strong> connect your AI, pick a folder, say what you
+        want. No git and no code needed. The next section shows it.</p>
+        <p><strong>Working with code?</strong> Below it is the code tour, eleven steps from an empty board
+        to a merged branch. The app runs the same tour live: press <em>Try a sample code project</em> on
+        the first screen, once your AI is connected. The pictures are a recording of one such run.</p>
       </div>
       <p class="prose">
-        dev-3.0 runs AI coding agents on git repositories. Every task gets its own branch, its own
-        folder and its own terminal, so several agents can work at the same time without touching
-        each other's files. That is easy to say and hard to picture, so the first run does it once
-        for you: dev-3.0 makes a small throwaway repository, fills in the first task, and a card
-        walks you through every button until the work is merged and the task is closed.
+        In a git repository every task gets its own branch and its own folder, so several agents can
+        work at the same time without touching each other's files. That is easy to say and hard to
+        picture, so the code tour does it once for you: dev-3.0 makes a small throwaway repository,
+        fills in the first task, and a card walks you through every button until the work is merged
+        and the task is closed.
       </p>
       <p class="prose">
         The card rings the one control you should press, holds back the rest of the screen so you
@@ -121,25 +120,48 @@
         sandbox board until you walk it to the end.
       </p>
       <div class="grid kpis">
-        <article class="card kpi"><div class="kpi-top"><span>Steps</span><span>◇</span></div><div class="kpi-value">11</div><div class="trend">from New Task to Complete task</div></article>
+        <article class="card kpi"><div class="kpi-top"><span>Steps in the code tour</span><span>◇</span></div><div class="kpi-value">11</div><div class="trend">from New Task to Complete task</div></article>
         <article class="card kpi"><div class="kpi-top"><span>Time in this run</span><span>◷</span></div><div class="kpi-value">~4 min</div><div class="trend">agent worked for 2m 43s of it</div></article>
         <article class="card kpi"><div class="kpi-top"><span>What you type</span><span>⌨</span></div><div class="kpi-value">Nothing</div><div class="trend">the prompt is filled in for you</div></article>
         <article class="card kpi"><div class="kpi-top"><span>Your own repos</span><span>◎</span></div><div class="kpi-value">Untouched</div><div class="trend">the sandbox is thrown away</div></article>
       </div>
     </section>
 
+    <section class="card section section-anchor" id="three-steps">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Your first job, in three steps</h2>
+          <div class="section-copy">What a new dev-3.0 shows when you open it</div>
+        </div>
+      </div>
+      <p class="prose"><strong>1. Connect your AI.</strong> dev-3.0 is free; the AI you already pay for does
+      the work. If a coding agent on this computer is already signed in, dev-3.0 finds it. No plan yet?
+      <a href="/pricing/#no-ai-plan">See the options</a>.</p>
+      <p class="prose"><strong>2. Pick a folder.</strong> Any folder works, with or without git. With nothing at
+      hand, choose <em>Use three sample files</em>: dev-3.0 makes a small folder with three offers and
+      fills in the job.</p>
+      <p class="prose"><strong>3. Say what you want,</strong> then press <em>Start</em>.</p>
+      <figure class="shot"><img src="first-task/img/three-steps.webp" width="1696" height="582" style="height:auto" alt="Steps two and three filled in: a folder with three sample files and the job, compare the three offers in one table and tell me what is missing"></figure>
+      <p class="prose">In a folder without git, Bobr, dev3's built-in agent, changes your files directly, and dev-3.0 keeps no
+      older version. Copy anything you may want back. A coding agent in a terminal follows its own rules. The
+      result comes back to the same chat:</p>
+      <figure class="shot"><img loading="lazy" src="first-task/img/finished-example.webp" width="1712" height="888" style="height:auto" alt="A finished example: three offers in a folder, the request, and the table that came back with what is missing"></figure>
+      <p class="prose">You can open this example in the app before you connect anything: under
+      <em>No AI plan yet?</em> press <em>See what you need</em>, then <em>See a finished job first</em>.</p>
+    </section>
+
     <section class="card section">
       <div class="section-head">
         <div>
-          <h2 class="section-title">Before you start</h2>
-          <div class="section-copy">Two things have to be true, and dev-3.0 checks both</div>
+          <h2 class="section-title">Before the code tour</h2>
+          <div class="section-copy">What the eleven steps below need</div>
         </div>
       </div>
       <table>
         <thead><tr><th>What</th><th>Why</th><th>If it is missing</th></tr></thead>
         <tbody>
-          <tr><td>An agent CLI on your machine</td><td>Something has to do the work — Claude Code, Codex, Gemini, Cursor Agent or opencode</td><td>The first-run strip says so and sends you to Settings instead of a sandbox</td></tr>
-          <tr><td>That CLI signed in</td><td>An installed-but-unauthenticated CLI starts, prints a login prompt into the terminal, and the task sits there dead</td><td>Same: Settings, not a task that would have died on a login prompt</td></tr>
+          <tr><td>An agent to do the work</td><td>Bobr, dev3's built-in agent, signed in, or a coding-agent CLI on your machine: Claude Code, Codex, Gemini, Cursor Agent or opencode</td><td>The first screen asks you to connect one, and offers the sample project after that</td></tr>
+          <tr><td>That agent signed in</td><td>An installed-but-unauthenticated CLI starts, prints a login prompt into the terminal, and the task sits there dead</td><td>The same: connect first, so the task cannot die on a login prompt</td></tr>
           <tr><td><code>node</code> on your PATH</td><td>The sandbox page is served by a nine-line <code>server.js</code>, so the dev-server step has something to run</td><td>Only that one step is dull; nothing hangs</td></tr>
         </tbody>
       </table>
@@ -151,12 +173,11 @@
 			<div class="section-head">
 				<div class="step-head">
 					<span class="step-num">Start</span>
-					<h2 class="section-title">Try a sandbox repo</h2>
+					<h2 class="section-title">Try a sample code project</h2>
 				</div>
 			</div>
-			<p class="prose">A fresh dev-3.0 has no projects, so the first screen offers one. Press <em>Try a sandbox repo</em> and dev-3.0 creates a tiny repository of its own — one page, one button, one dependency-free server — and opens its board.</p>
+			<p class="prose">Under the three steps the first screen asks <em>Working with code?</em> Press <em>Try a sample code project</em> there. dev-3.0 creates a tiny repository of its own (one page, one button, a server with no dependencies) and opens its board.</p>
 			<p class="prose">Nothing of yours is involved, and the whole thing is thrown away when you are done.</p>
-			<figure class="shot"><img src="first-task/img/00-first-run.jpg" alt="First-run screen with a Try a sandbox repo button"></figure>
 		</article>
 		<article class="card section">
 			<div class="section-head">
@@ -198,7 +219,7 @@
 					<h2 class="section-title">Who does the work</h2>
 				</div>
 			</div>
-			<p class="prose">Three separate choices: the <strong>harness</strong> (which agent CLI runs), the <strong>model</strong>, and the <strong>mode</strong> (how much freedom it gets). Add a second row and two agents solve the same task independently, so you can compare and keep one.</p>
+			<p class="prose">Three separate choices: the <strong>harness</strong> (which agent runs: Bobr, dev3's built-in agent, or a coding-agent CLI), the <strong>model</strong>, and the <strong>mode</strong> (how much freedom it gets). Add a second row and two agents solve the same task independently, so you can compare and keep one.</p>
 			<p class="prose">In the sandbox the mode is preselected to one that never stops to ask permission — a first-run user has no basis to judge <em>&ldquo;do you want to proceed?&rdquo;</em> from an agent CLI. Your own model stays whatever you normally use; only the permission mode changes, and only here.</p>
 			<figure class="shot"><img src="first-task/img/04-launch.jpg" alt="Launch dialog showing harness, model and mode"></figure>
 		</article>
@@ -220,7 +241,7 @@
 					<h2 class="section-title">The agent works here</h2>
 				</div>
 			</div>
-			<p class="prose">A real terminal, in a copy of the repository that only this task owns. It is a conversation, not a progress bar — you can type into it at any time.</p>
+			<p class="prose">This run used Claude Code, so the task is a real terminal, in a copy of the repository that only this task owns. With Bobr, dev3's built-in agent, you see a chat here instead. It is a conversation, not a progress bar — you can type into it at any time.</p>
 			<p class="prose">In this run the agent renamed its branch, gave the task a title and a label, read <code>index.html</code>, and screenshotted the page before touching anything.</p>
 			<figure class="shot"><img src="first-task/img/06-terminal.jpg" alt="The task screen with a live agent terminal"></figure>
 		</article>
@@ -343,11 +364,10 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Now do it for real</h2>
-          <div class="section-copy">The tour is waiting on the first screen — you do not have to remember any of this</div>
+          <div class="section-copy">The app shows you all of this, so you do not have to remember it</div>
         </div>
       </div>
-      <p class="prose">dev-3.0 is free and open source, and the sandbox above is what it offers you on
-      the first launch. On macOS: <code>brew tap h0x91b/dev3 &amp;&amp; brew trust h0x91b/dev3 &amp;&amp; brew install --cask dev3</code>.</p>
+      <p class="prose">dev-3.0 is free and open source, and the three steps above are its first screen. On macOS: <code>brew tap h0x91b/dev3 &amp;&amp; brew trust h0x91b/dev3 &amp;&amp; brew install --cask dev3</code>.</p>
       <p class="prose closing">
         <a href="https://github.com/h0x91b/dev-3.0/releases/latest">Download the latest release</a>
         <span class="muted">·</span>
