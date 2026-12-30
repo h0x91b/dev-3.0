@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -168,6 +168,9 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		for (const id of [FIRST, SECOND, THIRD]) await dev3.ask(id);
 		// The move never lands, so only the answer itself can keep a request from returning.
 		spies.moveTask.mockImplementation(async ({ taskId }: { taskId: string }) => task(taskId));
+		// An older file of the same task under another owner: the answer covers it too.
+		const own = storedFiles().find((name) => name.includes(FIRST))!;
+		copyFileSync(join(home, "completion-requests", own), join(home, "completion-requests", own.replace(/\d+-[0-9a-f]+\.json$/, "999999999-deadbeef.json")));
 		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: true });
 		dev3.resolveAgentRequest(dev3.pending(SECOND), { approved: false });
 		dev3.withdrawCompletionRequest(THIRD);
@@ -236,6 +239,31 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		await vi.waitFor(() => expect(task(FIRST).status).toBe("completed"));
 		expect(completedIds()).toEqual([FIRST]);
 		expect(task(SECOND).status).toBe("review-by-user");
+	});
+
+	it("takes the card out of Has Questions on a late decline, though another task's agent asked first", async () => {
+		addTask(FIRST);
+		addTask(SECOND);
+		const before = await startDev3();
+		await before.ask(FIRST, { sourceTaskId: SECOND });
+		await before.ask(FIRST, { sourceTaskId: FIRST });
+		await vi.waitFor(() => expect(task(FIRST).status).toBe("user-questions"));
+
+		const dev3 = await startDev3();
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: false });
+		await vi.waitFor(() => expect(task(FIRST).status).toBe("review-by-user"));
+	});
+
+	it("tries a failing approved move once, and tells the CLI that joined the restored request", async () => {
+		addTask(FIRST);
+		await (await startDev3()).ask(FIRST);
+		const dev3 = await startDev3();
+		const { response } = await dev3.ask(FIRST);
+		spies.moveTask.mockRejectedValue(new Error("the worktree is busy"));
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: true });
+
+		expect(await response).toMatchObject({ ok: false, error: expect.stringContaining("the worktree is busy") });
+		expect(completedIds()).toEqual([FIRST]);
 	});
 
 	it("does not bring back a request that new work withdrew while the board could not be read", async () => {

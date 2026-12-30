@@ -45,8 +45,7 @@ async function checkAgainstBoard(loaded: Loaded[]): Promise<void> {
 				dropped++;
 				continue;
 			}
-			const parked = record.parks && found.task.status === "user-questions";
-			const settled = settleRestoredCompletion(found.project, found.task, { requestId, decision }, parked);
+			const settled = settleRestoredCompletion(found.project, found.task, { requestId, decision });
 			// Handled here even when no chat waits for it; a chat that does gets the same failure.
 			settled.catch((error) => log.warn("Could not carry out the answer to a restored completion request", { taskId: taskId.slice(0, 8), error: String(error) }));
 			confirmRestoredRequest(requestId, settled);

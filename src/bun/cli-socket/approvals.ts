@@ -10,7 +10,7 @@ import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefa
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { noticeLaunchLimitPassed } from "../launch-limit-notice";
-import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
+import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, markAgentRequestParked, restoredSettlement, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest, type AgentRequestDecision } from "../agent-requests";
 import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
 import { harnessConversationKey } from "../../shared/harness-chats";
@@ -256,7 +256,7 @@ export async function requestDestructiveApproval(
 		...approvalBatchField(params),
 	};
 
-	let request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; newWork?: boolean; attachedRepo?: string | null }> };
+	let request: { requestId: string; decision: Promise<AgentRequestDecision> };
 	if (params.attachOnly === true) {
 		const joined = joinAgentRequest(kind, task.id);
 		if (!joined) return { attached: false, status: approvalStatusOf(kind, task) };
@@ -272,7 +272,7 @@ export async function requestDestructiveApproval(
 		// renderer that reloads before answering can be handed it again on connect.
 		request = createAgentRequest(kind, task.id, project.id, {
 			dialog,
-			...(kind === "complete" ? { persist: { run: taskResetConsent(task), parks: params.sourceTaskId === task.id && task.status === "in-progress" } } : {}),
+			...(kind === "complete" ? { persist: { run: taskResetConsent(task) } } : {}),
 		});
 		if (kind === "reset" && !resetConsentByRequestId.has(request.requestId)) {
 			resetConsentByRequestId.set(request.requestId, taskResetConsent(task));
@@ -295,9 +295,11 @@ export async function requestDestructiveApproval(
 
 	// Only the task's own agent is blocked by its ask; a peer's ask leaves it working.
 	const ownAgentAsks = params.sourceTaskId === task.id;
-	const parked = stillAsking && ownAgentAsks && params.attachOnly !== true && await parkWhileAsking(project, task);
+	const parkedHere = stillAsking && ownAgentAsks && params.attachOnly !== true && await parkWhileAsking(project, task);
+	if (parkedHere) markAgentRequestParked(request.requestId);
 
-	const settle = () => settleDestructiveRequest({ kind, params, project, task, request, parked });
+	// A restored request is already being settled: joining it must not carry the answer out again.
+	const settle = () => restoredSettlement(request.requestId) ?? settleDestructiveRequest({ kind, params, project, task, request, parkedHere });
 	if (!asker) return settle();
 	const ref = formatTaskRefFor(task.seq, project.id, asker.project.id);
 	await answerLater({ asker, kind, ref, own: asker.task.id === task.id, requestId: request.requestId, ...approvalBatchField(params), settle });
@@ -308,27 +310,27 @@ export async function requestDestructiveApproval(
 export function settleRestoredCompletion(
 	project: Project,
 	task: Task,
-	request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; newWork?: boolean; attachedRepo?: string | null }> },
-	parked: boolean,
+	request: { requestId: string; decision: Promise<AgentRequestDecision> },
 ) {
-	return settleDestructiveRequest({ kind: "complete", params: {}, project, task, request, parked });
+	return settleDestructiveRequest({ kind: "complete", params: {}, project, task, request, parkedHere: false });
 }
 
 /** Waits for the user's answer and carries it out. */
-async function settleDestructiveRequest({ kind, params, project, task, request, parked }: {
+async function settleDestructiveRequest({ kind, params, project, task, request, parkedHere }: {
 	kind: DestructiveApprovalKind;
 	params: Record<string, unknown>;
 	project: Project;
 	task: Task;
-	request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; newWork?: boolean; attachedRepo?: string | null }> };
-	parked: boolean;
+	request: { requestId: string; decision: Promise<AgentRequestDecision> };
+	/** This call moved the card, maybe only after the answer came, so the decision may not say it. */
+	parkedHere: boolean;
 }): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; keptBranches?: ResetKeptBranch[] }> {
 	const targetStatus = DESTRUCTIVE_APPROVAL_TARGET[kind];
-	const { approved, stale, newWork, attachedRepo } = await request.decision;
+	const { approved, stale, newWork, attachedRepo, parked } = await request.decision;
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
 		if (kind === "complete" && !stale) settleDeclinedMergeInBackground(project, task, request.requestId);
-		if (parked && (!stale || newWork)) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
+		if ((parkedHere || parked) && (!stale || newWork)) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
 		if (!stale) return { approved: false };
 		if (newWork) return { approved: false, stale: true, newWork: true };
 		// Voided: the task finished or vanished by another path. Its live status lets

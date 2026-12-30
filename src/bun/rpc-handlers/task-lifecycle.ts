@@ -1285,6 +1285,8 @@ async function listPendingCompletionRequests(): Promise<AgentCompletionRequest[]
 }
 
 async function respondToAgentCompletionRequest(params: { requestId: string; approved: boolean; attachedRepo?: string | null }): Promise<void> {
+	// A browser tab that outlived the restart can answer before the board check is done.
+	await completionRequestsRestored();
 	const known = resolveAgentRequest(params.requestId, { approved: params.approved, attachedRepo: params.attachedRepo ?? null }, "complete");
 	if (!known) {
 		log.debug("respondToAgentCompletionRequest: request expired or unknown", { requestId: params.requestId });

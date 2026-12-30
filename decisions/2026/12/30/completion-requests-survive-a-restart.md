@@ -10,7 +10,7 @@ The app log showed three requests pending for over an hour, an automatic update,
 
 ## Decision
 
-One file per `complete` request (`src/bun/completion-request-store.ts`), removed by `resolveAgentRequest`; `restoreCompletionRequests` (`src/bun/completion-request-restore.ts`) reloads them right after the CLI socket opens, in the same synchronous step, and keeps only those whose task still runs the same run; a completion ask, `listPendingCompletionRequests` and `resumeAwaitedApprovals` wait for that check. If the board cannot be read, the request stays unseen by lists and asks, yet new work still withdraws it. New work for a task, or the end of its run, removes the task's files whichever process owns them. Cancel, reset and launch requests are unchanged.
+One file per `complete` request (`src/bun/completion-request-store.ts`), removed by `resolveAgentRequest`; `restoreCompletionRequests` (`src/bun/completion-request-restore.ts`) reloads them right after the CLI socket opens, in the same synchronous step, and keeps only those whose task still runs the same run; a completion ask, `listPendingCompletionRequests` and `resumeAwaitedApprovals` wait for that check. If the board cannot be read, the request stays unseen by lists and asks, yet new work still withdraws it. An answer, new work or the end of the run removes every file of the task, whichever process owns it. Cancel, reset and launch requests are unchanged.
 
 ## Risks
 

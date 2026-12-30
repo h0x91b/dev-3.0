@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ApprovalBatch } from "../shared/approval-batch";
-import type { AgentLaunchChoice, AgentLaunchRequest, TaskDialogSubject, TaskStatus } from "../shared/types";
+import type { AgentLaunchChoice, AgentLaunchRequest, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
 import type { PendingApprovalSummary } from "../shared/agent-approval";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { forgetCompletionRequest, forgetCompletionRequestsOfTask, saveCompletionRequest, type StoredCompletionRequest } from "./completion-request-store";
@@ -29,6 +29,8 @@ export interface AgentRequestDecision {
 	newWork?: boolean;
 	/** Launch only: the time limit approved it while the user was around and saw no dialog, so a notice says so. */
 	limitPassed?: boolean;
+	/** The request moved the task to Has Questions, so a decline moves it back out. */
+	parked?: boolean;
 }
 
 /**
@@ -112,6 +114,10 @@ export interface PendingAgentRequest {
 	launchDraft?: AgentLaunchChoice;
 	/** Loaded from disk, never checked against the board: no list or ask sees it; new work and a run's end still end it. */
 	unconfirmed?: boolean;
+	/** The task went to Has Questions for this request, whichever caller it was asked by. */
+	parked?: boolean;
+	/** What is on disk for it; completion requests only. */
+	stored?: StoredCompletionRequest;
 }
 
 const pendingByRequestId = new Map<string, PendingAgentRequest>();
@@ -123,6 +129,7 @@ export interface RestoredSettlement {
 	stale?: boolean;
 	newWork?: boolean;
 	taskStatus?: TaskStatus | null;
+	task?: Task;
 }
 
 /** Restored requests that passed the check, kept after the answer: a chat rehydrated later still gets it. */
@@ -218,7 +225,7 @@ export function createAgentRequest(
 		/** Lets a renderer that connects later be handed this dialog. */
 		dialog?: AgentRequestDialog;
 		/** `complete` with a `dialog` only: the request is kept on disk, so it survives a restart. */
-		persist?: Pick<StoredCompletionRequest, "run" | "parks">;
+		persist?: Pick<StoredCompletionRequest, "run">;
 	} = {},
 ): { requestId: string; decision: Promise<AgentRequestDecision>; autoApproveAt: number | null } {
 	const key = dedupKey(kind, taskId);
@@ -259,7 +266,8 @@ export function createAgentRequest(
 	pendingByRequestId.set(requestId, entry);
 	requestIdByKey.set(key, requestId);
 	if (kind === "complete" && opts.dialog && opts.persist) {
-		saveCompletionRequest({ requestId, taskId, projectId, createdAt: entry.createdAt, dialog: opts.dialog, ...opts.persist });
+		entry.stored = { requestId, taskId, projectId, createdAt: entry.createdAt, dialog: opts.dialog, ...opts.persist, parked: false };
+		saveCompletionRequest(entry.stored);
 	}
 	if (kind === "launch") bindCallers(entry);
 
@@ -291,10 +299,20 @@ export function registerStoredCompletionRequest(record: StoredCompletionRequest)
 	});
 	pendingByRequestId.set(requestId, {
 		requestId, kind: "complete", taskId, projectId, createdAt, dialog, decision, resolve,
-		autoApproveAt: null, autoApproveMs: 0, startBy: null, startWithinMs: 0, unconfirmed: true,
+		autoApproveAt: null, autoApproveMs: 0, startBy: null, startWithinMs: 0, unconfirmed: true, parked: record.parked, stored: record,
 	});
 	requestIdByKey.set(key, requestId);
 	return decision;
+}
+
+/** The task went to Has Questions for this request. A no-op once it is answered. */
+export function markAgentRequestParked(requestId: string): void {
+	const entry = pendingByRequestId.get(requestId);
+	if (!entry) return;
+	entry.parked = true;
+	if (!entry.stored) return;
+	entry.stored = { ...entry.stored, parked: true };
+	saveCompletionRequest(entry.stored);
 }
 
 /** The request passed the check; it may have been withdrawn or answered in the meantime. */
@@ -734,6 +752,11 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 		log.debug("resolveAgentRequest: unknown requestId", { requestId });
 		return false;
 	}
+	// Not checked against the board, so nothing would carry out the answer: the request stays for the next start.
+	if (entry.unconfirmed && !decision.stale) {
+		log.warn("resolveAgentRequest: answer to an unchecked request ignored", { requestId });
+		return false;
+	}
 	if (expectedKind && entry.kind !== expectedKind) {
 		log.warn("resolveAgentRequest: answer for the wrong kind ignored", { requestId, kind: entry.kind, expectedKind });
 		return false;
@@ -750,12 +773,14 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 	if (entry.autoApproveTimer) clearTimeout(entry.autoApproveTimer);
 	clearTimeout(entry.withdrawTimer);
 	// Off disk before anyone hears the answer, so an answered request cannot come back.
-	if (entry.kind === "complete") forgetCompletionRequest(requestId, entry.taskId);
+	// The answer covers the task, older files of other owners too; a stale request says nothing about a newer one.
+	if (entry.kind === "complete" && decision.stale) forgetCompletionRequest(requestId, entry.taskId);
+	else if (entry.kind === "complete") forgetCompletionRequestsOfTask(entry.taskId);
 	// Set in the same tick as the answer, so no merge poll slips in before the check starts.
 	if (entry.kind === "complete" && !decision.approved && !decision.stale) {
 		declineSettlingByTask.set(entry.taskId, { requestId, until: Date.now() + DECLINE_MERGE_SETTLE_MAX_MS });
 	}
-	entry.resolve(decision);
+	entry.resolve(entry.parked ? { ...decision, parked: true } : decision);
 	// The dialog was broadcast to every connected client (windows + remote
 	// browsers); whoever answered first owns the decision, so tell the rest to
 	// close theirs instead of leaving a dialog nobody can act on any more.

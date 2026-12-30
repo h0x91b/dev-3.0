@@ -142,8 +142,9 @@ export async function resumeAwaitedApprovals(project: Project, task: Task): Prom
 	await completionRequestsRestored();
 	const lost: AwaitedApproval[] = [];
 	for (const each of task.awaitedApprovals ?? []) {
-		if (each.pid === process.pid || peerEndpointForPid(each.pid)) continue;
-		if (!(await waitAgain(project, task, each))) lost.push(each);
+		// A restored request first: a restarted container can get the same pid again.
+		if (await waitAgain(project, task, each)) continue;
+		if (each.pid !== process.pid && !peerEndpointForPid(each.pid)) lost.push(each);
 	}
 	for (const chatId of new Set(lost.map((each) => each.chatId))) {
 		const mine = lost.filter((each) => each.chatId === chatId);
