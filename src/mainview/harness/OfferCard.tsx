@@ -88,7 +88,7 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 		actedOn.current = action;
 		if (before === action || !hadFocus.current) return;
 		hadFocus.current = false;
-		status.current?.focus();
+		status.current?.focus({ preventScroll: true });
 	}, [action]);
 	// Cancel comes where Send was: the second half of a double click must not reach it.
 	const act = (run: () => Promise<void>) => {

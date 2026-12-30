@@ -3,6 +3,7 @@ import { type CSSProperties, memo, type ReactNode, type RefObject, useCallback, 
 import { flushSync } from "react-dom";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { discussionNeedsRetry, type HarnessDiscussion, type HarnessDiscussionAnchor, type HarnessDiscussionPart } from "../../shared/harness-discussions";
+import type { RevealResult } from "../../shared/harness-history";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { chatTextScaleStyle } from "./chat-text-size";
@@ -500,13 +501,17 @@ interface UseDiscussionsOptions {
 	textScale: number;
 	/** A completion offer floats over the chat's end. */
 	offer: boolean;
-	/** Keeps the reader's line where it is while a card opens in the text above or below it. */
-	hold: () => void;
+	/** Keeps the reader's line, and the view off the bottom, while they are in a discussion. True for a new hold. */
+	hold: (discussionId: string) => boolean;
+	/** Ends that for one card, or hands it over to `nextId`. */
+	release: (discussionId: string, nextId?: string) => void;
+	/** Ends it for every card that is no longer open: with none left the view follows again if it did before. */
+	keepHolds: (isOpen: (discussionId: string) => boolean) => void;
 	reload: () => Promise<void>;
 	/** Lets the view follow new text again when that left it at the bottom. */
 	settle: () => void;
 	/** Brings the quoted words on screen, loading their page when needed. */
-	reveal: (anchor: HarnessDiscussionAnchor) => Promise<unknown>;
+	reveal: (anchor: HarnessDiscussionAnchor) => Promise<RevealResult | undefined>;
 	announce: (text: string) => void;
 	composerInput: RefObject<HTMLTextAreaElement | null>;
 }
@@ -515,14 +520,17 @@ interface UseDiscussionsOptions {
  * Discussions beside a reply's text (bible §12.3): the user selects words in a reply, asks about them, and the agent
  * answers there. The host owns every thread; this places them and sends what the user writes.
  */
-export function useDiscussions({ projectId, taskId, discussions: known, messages, liveEntries, writable, loaded, scrollRef, textScale, offer, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; /** A new discussion is on its way: none can be started until it lands. */ sending: boolean; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[]; has: (discussionId: string) => boolean } {
+export function useDiscussions({ projectId, taskId, discussions: known, messages, liveEntries, writable, loaded, scrollRef, textScale, offer, hold, release, keepHolds, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; /** A new discussion is on its way: none can be started until it lands. */ sending: boolean; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[]; has: (discussionId: string) => boolean } {
 	const t = useT();
 	const discussions = known ?? NONE;
 	const draft = useSyncExternalStore(subscribeDrafts, () => newDiscussionOf(taskId)?.anchor ?? null);
 	/** A new discussion is on its way. Kept in the store: a chat shown again must not send the words twice. */
 	const sending = useSyncExternalStore(subscribeDrafts, () => cardBusy(taskId, NEW_DISCUSSION));
 	// The thread's card can come back before the request does, and then it stands for the draft.
-	const arrived = sending && discussions.some((each) => each.messages[0]?.id === newDiscussionOf(taskId)?.messageId);
+	const arrivedId = sending ? discussions.find((each) => each.messages[0]?.id === newDiscussionOf(taskId)?.messageId)?.id : undefined;
+	useLayoutEffect(() => {
+		if (arrivedId) release(NEW_DISCUSSION, arrivedId);
+	}, [arrivedId, release]);
 	const [revision, setRevision] = useState(0);
 	const [focus, setFocus] = useState<LayerProps["focus"]>(null);
 	// A live row that becomes the stored one changes this too: its words are then looked up in the new row.
@@ -530,20 +538,28 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	const list = useRef(discussions);
 	list.current = discussions;
 	const bring = useCallback((id: string, onlyIfStayed = false) => setFocus((current) => ({ id, onlyIfStayed, asked: (current?.asked ?? 0) + 1 })), []);
+	// Runs with the change laid out. A card can also go without its controls here: the agent, or the Topics tab, closes it.
+	useLayoutEffect(() => {
+		keepHolds((id) => {
+			if (id === NEW_DISCUSSION) return !!draft || sending;
+			return discussions.some((each) => each.id === id && discussionOpen(taskId, each));
+		});
+	}, [discussions, revision, draft, sending, taskId, keepHolds]);
 
 	const start = useCallback((range: Range, excerpt: string) => {
 		const stream = scrollRef.current?.querySelector(STREAM);
 		const anchor = stream && anchorOf(range, excerpt, stream);
 		if (!anchor) return;
-		hold();
+		hold(NEW_DISCUSSION);
 		// The words already typed stay when the user only picks another place for them.
 		keepNewDiscussion(taskId, { anchor, text: newDiscussionOf(taskId)?.text ?? "", messageId: crypto.randomUUID() });
 	}, [scrollRef, taskId, hold]);
 	const closeDraft = useCallback(() => {
-		hold();
 		keepNewDiscussion(taskId, null);
+		// A draft being sent keeps `sending` on, and its hold would pass to the saved thread.
+		release(NEW_DISCUSSION);
 		composerInput.current?.focus({ preventScroll: true });
-	}, [taskId, composerInput, hold]);
+	}, [taskId, composerInput, release]);
 	const sendDraft = useCallback(async (text: string) => {
 		const kept = newDiscussionOf(taskId);
 		if (!kept) return;
@@ -552,34 +568,40 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 			const { discussionId } = await sendingUnsent(openingKey(taskId), kept.text, (outgoing) => api.request.discussHarnessReply({ projectId, taskId, anchor: kept.anchor, text, messageId: kept.messageId, draft: outgoing }));
 			if (!list.current.some((each) => each.id === discussionId)) await reload();
 			if (newDiscussionOf(taskId) === kept) keepNewDiscussion(taskId, null);
+			release(NEW_DISCUSSION, discussionId);
 			bring(discussionId, true);
 		} finally {
 			setCardBusy(taskId, NEW_DISCUSSION, false);
 		}
-	}, [projectId, taskId, reload, bring]);
+	}, [projectId, taskId, reload, bring, release]);
 	const send = useCallback(async (discussionId: string, text: string) => {
 		const messageId = replyDraftOf(taskId, discussionId)?.messageId ?? crypto.randomUUID();
 		const words = replyDraftOf(taskId, discussionId)?.text ?? text;
 		await sendingUnsent(replyBoxKey(taskId, discussionId), words, (draft) => api.request.replyHarnessDiscussion({ projectId, taskId, discussionId, text, messageId, draft }));
 	}, [projectId, taskId]);
 	const open = useCallback((discussion: HarnessDiscussion, next: boolean) => {
-		hold();
+		if (next) hold(discussion.id);
 		keepDiscussionOpen(taskId, discussion, next);
 		setRevision((current) => current + 1);
 	}, [taskId, hold]);
 	const resolve = useCallback(async (discussion: HarnessDiscussion, resolved: boolean) => {
-		hold();
-		await api.request.resolveHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, resolved });
+		// Held before the request, so a "Latest" pressed meanwhile wins.
+		const added = !resolved && hold(discussion.id);
+		try {
+			await api.request.resolveHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, resolved });
+		} catch (error) {
+			if (added) release(discussion.id);
+			throw error;
+		}
 		announce(t(resolved ? "harness.discussionResolvedAnnounce" : "harness.discussionReopenedAnnounce"));
 		bring(discussion.id, true);
-	}, [projectId, taskId, announce, bring, hold, t]);
+	}, [projectId, taskId, announce, bring, hold, release, t]);
 	const remove = useCallback(async (discussionId: string) => {
-		hold();
 		await api.request.removeHarnessDiscussion({ projectId, taskId, discussionId });
 		forgetDiscussion(taskId, discussionId);
 		announce(t("harness.discussionRemovedAnnounce"));
 		if (focusStaysIn(document.querySelector(`section[data-discussion-id="${discussionId}"]`))) composerInput.current?.focus({ preventScroll: true });
-	}, [projectId, taskId, announce, composerInput, hold, t]);
+	}, [projectId, taskId, announce, composerInput, t]);
 	const retry = useCallback(async (discussionId: string, messageId: string) => {
 		await api.request.retryHarnessDiscussion({ projectId, taskId, discussionId, messageId });
 	}, [projectId, taskId]);
@@ -587,12 +609,15 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 		const discussion = list.current.find((each) => isThread(each, discussionId));
 		if (!discussion) return;
 		if (!discussion.anchor) return openTopic(taskId, discussion.id);
-		void reveal(discussion.anchor).then(() => {
+		void reveal(discussion.anchor).then((result) => {
+			if (result !== "shown") return;
+			// Its card scrolls into view by itself, which must not count as the reader reaching the end.
+			hold(discussion.id);
 			keepDiscussionOpen(taskId, discussion, true);
 			setRevision((current) => current + 1);
 			bring(discussion.id);
 		}, () => {});
-	}, [taskId, reveal, bring]);
+	}, [taskId, reveal, bring, hold]);
 
 	// An answer is said out loud once, wherever its thread is; what was there when the chat opened is not news.
 	const heard = useRef<Map<string, { answers: number; failed: boolean }> | null>(null);
@@ -612,7 +637,7 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	}, [discussions, loaded, announce, t]);
 
 	const layer = (
-		<DiscussionLayer projectId={projectId} taskId={taskId} discussions={discussions} shown={shown} draft={writable && !arrived ? draft : null} writable={writable} scrollRef={scrollRef} textScale={textScale} offer={offer} focus={focus} revision={revision} onShown={settle} onOpen={open} onDraftClose={closeDraft} onDraftSend={sendDraft} onSend={send} onResolve={resolve} onRemove={remove} onRetry={retry} />
+		<DiscussionLayer projectId={projectId} taskId={taskId} discussions={discussions} shown={shown} draft={writable && !arrivedId ? draft : null} writable={writable} scrollRef={scrollRef} textScale={textScale} offer={offer} focus={focus} revision={revision} onShown={settle} onOpen={open} onDraftClose={closeDraft} onDraftSend={sendDraft} onSend={send} onResolve={resolve} onRemove={remove} onRetry={retry} />
 	);
 	// Until the conversation is read, every thread counts as there.
 	const has = useCallback((id: string) => !known || known.some((each) => isThread(each, id)), [known]);

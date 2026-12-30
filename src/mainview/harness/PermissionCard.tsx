@@ -108,7 +108,7 @@ function Request({ item, handle, now, className }: { item: PermissionItemView; h
 		// The buttons go once one did its job: a keyboard user standing on one lands on the outcome, not on the page.
 		else if (hadFocus.current) {
 			hadFocus.current = false;
-			status.current?.focus();
+			status.current?.focus({ preventScroll: true });
 		}
 	}, [open]);
 	const minutes = Math.max(0, Math.floor((now - Date.parse(item.since)) / MINUTE_MS));

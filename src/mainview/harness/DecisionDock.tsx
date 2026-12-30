@@ -7,6 +7,7 @@ import type { TaskPriority } from "../../shared/types";
 import Tooltip from "../components/Tooltip";
 import PriorityBadge from "../components/PriorityBadge";
 import { FOLDED, FOLDS_ATTR, TAB_TEXT_ATTR, useNamesFit } from "./names-fit";
+import { leaveBottom } from "./transcript-scroll";
 import { useSteadyOrder } from "./useSteadyOrder";
 
 /** One decision the agent waits on: a parked batch (`approval`), who does its subagents' work (`subagents`), who pays (`payment`) or a question (`question:<id>`). */
@@ -93,8 +94,10 @@ export function showDecision(taskId: string, key: string | null = null): boolean
 /** Focuses the card itself, never one of its actions: a stray Space or Enter must not run a gated call or pick an answer. */
 export function focusDecisionCard(card: HTMLElement): void {
 	const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-	card.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+	// The focus first: after the jump it would speak for the jump's own scroll and end it.
 	focusCard(card);
+	leaveBottom(card);
+	card.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
 }
 
 /** The same, where the card already is. */
