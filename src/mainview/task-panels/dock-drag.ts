@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { taskPanelSide, type TaskDockSide } from "./dock-layout";
+import { outerOf, sideOf, taskPanelSlot, type DockSlot, type TaskDockSide } from "./dock-layout";
 
 /** A press that travels further than this is a drag, not a click. */
 const DRAG_THRESHOLD = 8;
@@ -17,11 +17,21 @@ export function holdCursor(cursor: string): () => void {
 	};
 }
 
-/** What a release would do: move the whole panel, move one tab across the chat, or put it beside another tab. */
+/** A rectangle relative to the workspace pane. */
+export interface DockDropBox {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+}
+
+/** What a release would do: move the whole panel, or move one tab into a column, beside another tab or across the chat. */
 export type DockDragTarget =
 	| { kind: "panel"; side: TaskDockSide }
 	| { kind: "across"; side: TaskDockSide }
-	| { kind: "reorder"; side: TaskDockSide; targetId: string; after: boolean; line: { left: number; top: number; height: number } };
+	| { kind: "join"; slot: DockSlot; box: DockDropBox }
+	| { kind: "split"; outer: boolean; box: DockDropBox }
+	| { kind: "reorder"; slot: DockSlot; targetId: string; after: boolean; line: { left: number; top: number; height: number } };
 
 export interface DockDragState {
 	/** The dragged tab, `null` while the whole panel is dragged. */
@@ -32,11 +42,16 @@ export interface DockDragState {
 }
 
 export interface DockDragOptions {
-	/** Both sides of the chat fit, so one tab can cross it. */
-	canCross: boolean;
-	/** One panel holds the tabs of both sides: a tab reorders only among those of its own. */
-	merged: boolean;
+	/** The column the drag starts in. */
+	slot: DockSlot;
+	/** The slot across the chat; null when a tab cannot cross, so the other side is out of reach. */
+	across: DockSlot | null;
+	canSplit: "yes" | "narrow" | null;
 	onDrop: (tabId: string | null, target: DockDragTarget) => void;
+}
+
+function over(rect: DOMRect, x: number, y: number, slack = 0): boolean {
+	return x >= rect.left && x <= rect.right && y >= rect.top - slack && y <= rect.bottom + slack;
 }
 
 /**
@@ -52,22 +67,43 @@ export function useDockDrag(columnRef: React.RefObject<HTMLElement | null>, opti
 
 	useEffect(() => () => stopRef.current?.(false), []);
 
-	function reorderAt(strip: HTMLElement, tabId: string, x: number): DockDragTarget | null {
-		const { merged, canCross } = latest.current;
-		const own = taskPanelSide(tabId);
-		const side = merged ? own : (strip.getAttribute("data-dock-strip") as TaskDockSide);
+	const reachable = (column: DockSlot) => !!latest.current.across || sideOf(column) === sideOf(latest.current.slot);
+
+	function boxIn(rect: { left: number; top: number; width: number; height: number }, bounds: DOMRect): DockDropBox {
+		return { left: rect.left - bounds.left, top: rect.top - bounds.top, width: rect.width, height: rect.height };
+	}
+
+	function join(column: Element, bounds: DOMRect): DockDragTarget {
+		return { kind: "join", slot: column.getAttribute("data-dock-home") as DockSlot, box: boxIn(column.getBoundingClientRect(), bounds) };
+	}
+
+	/** The outer or the inner third of the tab's own column: the half it would take for a column of its own. */
+	function splitAt(column: Element, x: number, bounds: DOMRect): DockDragTarget | null {
+		const rect = column.getBoundingClientRect();
+		const atLeft = x < rect.left + rect.width / 3;
+		if (!atLeft && x <= rect.right - rect.width / 3) return null;
+		const half = rect.width / 2;
+		const box = boxIn({ left: atLeft ? rect.left : rect.left + half, top: rect.top, width: half, height: rect.height }, bounds);
+		return { kind: "split", outer: atLeft === (sideOf(latest.current.slot) === "left"), box };
+	}
+
+	function reorderAt(pane: Element, strip: HTMLElement, tabId: string, x: number): DockDragTarget | null {
+		const column = strip.getAttribute("data-dock-strip") as DockSlot;
+		if (!reachable(column)) return null;
+		const own = column === latest.current.slot;
+		const slot = own ? taskPanelSlot(tabId) : (strip.getAttribute("data-dock-home") as DockSlot);
 		const others = Array.from(strip.querySelectorAll<HTMLElement>("[data-dock-tab]")).filter((tab) => {
 			const id = tab.getAttribute("data-dock-tab")!;
-			return id !== tabId && (!merged || taskPanelSide(id) === own);
+			return id !== tabId && taskPanelSlot(id) === slot;
 		});
-		if (others.length === 0) return canCross && side !== own ? { kind: "across", side } : null;
+		if (others.length === 0) return own ? null : join(strip.closest("[data-dock-column]")!, pane.getBoundingClientRect());
 		const before = others.find((tab) => {
 			const rect = tab.getBoundingClientRect();
 			return x < rect.left + rect.width / 2;
 		});
 		const beside = before ?? others[others.length - 1];
 		const rect = beside.getBoundingClientRect();
-		return { kind: "reorder", side, targetId: beside.getAttribute("data-dock-tab")!, after: !before, line: { left: (before ? rect.left : rect.right) - 1, top: rect.top, height: rect.height } };
+		return { kind: "reorder", slot, targetId: beside.getAttribute("data-dock-tab")!, after: !before, line: { left: (before ? rect.left : rect.right) - 1, top: rect.top, height: rect.height } };
 	}
 
 	function targetAt(tabId: string | null, x: number, y: number): DockDragTarget | null {
@@ -77,10 +113,21 @@ export function useDockDrag(columnRef: React.RefObject<HTMLElement | null>, opti
 		const half: TaskDockSide = x < bounds.left + bounds.width / 2 ? "left" : "right";
 		if (tabId === null) return { kind: "panel", side: half };
 		for (const strip of pane.querySelectorAll<HTMLElement>("[data-dock-strip]")) {
-			const rect = strip.getBoundingClientRect();
-			if (x >= rect.left && x <= rect.right && y >= rect.top - STRIP_SLACK && y <= rect.bottom + STRIP_SLACK) return reorderAt(strip, tabId, x);
+			if (over(strip.getBoundingClientRect(), x, y, STRIP_SLACK)) return reorderAt(pane, strip, tabId, x);
 		}
-		return latest.current.canCross && half !== taskPanelSide(tabId) ? { kind: "across", side: half } : null;
+		const { slot: own, across, canSplit } = latest.current;
+		const columns = Array.from(pane.querySelectorAll("[data-dock-column]"));
+		const columnAt = (slot: DockSlot) => columns.find((column) => column.getAttribute("data-dock-column") === slot);
+		const at = columns.find((column) => over(column.getBoundingClientRect(), x, y));
+		if (at) {
+			const slot = at.getAttribute("data-dock-column") as DockSlot;
+			if (slot === own) return canSplit === "yes" ? splitAt(at, x, bounds) : null;
+			return reachable(slot) ? join(at, bounds) : null;
+		}
+		// The chat: its other half takes the tab across.
+		if (!across || half === sideOf(own)) return null;
+		const there = columnAt(half) ?? columnAt(outerOf(half));
+		return there ? join(there, bounds) : { kind: "across", side: half };
 	}
 
 	function onPointerDown(event: React.PointerEvent<HTMLElement>) {

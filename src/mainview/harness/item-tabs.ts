@@ -1,5 +1,5 @@
 import { createContext, useSyncExternalStore } from "react";
-import { taskPanelSide } from "../task-panels/dock-layout";
+import { taskPanelSlot } from "../task-panels/dock-layout";
 import { closeTaskPanel, getTaskDock, getTaskDocks, isFrontTab, isTaskDockAway, isTaskDockDrawer, openTaskPanel, replaceTaskPanel, requestTaskDockTabFocus, setTaskDockDrawerReturn, subscribeTaskDocks, taskCanDock } from "../task-panels/dock-store";
 import type { SubagentCardProps } from "./SubagentCard";
 
@@ -148,7 +148,7 @@ export function useItemTabsAvailable(taskId: string): boolean {
 
 /** The item's tab is the front one of a side the user can see: its row shows as selected. */
 export function useItemInFront(taskId: string, panelId: string): boolean {
-	return useSyncExternalStore(subscribeTaskDocks, () => isFrontTab(taskId, panelId) && !isTaskDockAway(taskId, taskPanelSide(panelId)));
+	return useSyncExternalStore(subscribeTaskDocks, () => isFrontTab(taskId, panelId) && !isTaskDockAway(taskId, taskPanelSlot(panelId)));
 }
 
 export function useItemTabOpen(taskId: string, panelId: string): boolean {

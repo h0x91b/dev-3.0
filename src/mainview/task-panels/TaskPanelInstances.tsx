@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import { isTabShown, taskPanelSide } from "./dock-layout";
+import { isTabShown, taskPanelSlot } from "./dock-layout";
 import { closeTaskPanel, getTaskDocks, getTaskDockSeat, getTaskDockSeatsVersion, getTaskPanelSeat, isFrontTab, isTaskDockAway, subscribeTaskDocks } from "./dock-store";
 import { getTaskPanelsRegistry, type TaskPanelDef, type TaskPanelPresentation } from "./registry";
 import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
@@ -15,9 +15,9 @@ function presentationOf(taskId: string, panelId: string, floating: boolean, regi
 	if (floating) return { presentation: "floating", seat: null };
 	const anyBody = getTaskDockSeat(taskId);
 	// A dock the user hid (or a drawer left closed) waits like an offscreen one: no popup takes its place.
-	if (anyBody === undefined || !isTabShown(taskId, panelId) || isTaskDockAway(taskId, taskPanelSide(panelId))) return { presentation: "offscreen", seat: null };
+	if (anyBody === undefined || !isTabShown(taskId, panelId) || isTaskDockAway(taskId, taskPanelSlot(panelId))) return { presentation: "offscreen", seat: null };
 	const seat = getTaskPanelSeat(taskId, panelId);
-	// A side whose column is not drawn yet waits offscreen; no body at all is a pane without a dock.
+	// A panel whose column is not drawn yet waits offscreen; no body at all is a pane without a dock.
 	if (!seat) return { presentation: anyBody ? "offscreen" : "undocked", seat: null };
 	return { presentation: isFrontTab(taskId, panelId, registered) ? "docked" : "inactive", seat };
 }

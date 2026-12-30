@@ -6,21 +6,27 @@ import { isBuiltinItem } from "../plugins/slot-registry";
  * here; every other tab follows the default side, the one the whole panel was last moved to.
  */
 export type TaskDockSide = "left" | "right";
+/** One column of the dock. A side's inner column, next to the chat, goes by the side's own name. */
+export type DockSlot = TaskDockSide | "left-outer" | "right-outer";
 
 export interface TaskDockLayout {
 	/** Arrangeable panel ids in the user's order; one not listed stands where its `order` puts it. */
 	order: readonly string[];
 	/** The side of each tab moved on its own. */
 	sides: Readonly<Record<string, TaskDockSide>>;
+	/** Arrangeable panel ids in the outer column of their side. */
+	outer: readonly string[];
 	/** Panel ids hidden in every task. */
 	hidden: readonly string[];
 }
 
 export const SIDES: readonly TaskDockSide[] = ["left", "right"];
+/** In the order the columns stand on screen. */
+export const SLOTS: readonly DockSlot[] = ["left-outer", "left", "right", "right-outer"];
 const LAYOUT_KEY = "dev3-task-dock-layout";
 /** The default side. */
 const SIDE_KEY = "dev3-task-dock-side";
-const EMPTY: TaskDockLayout = { order: [], sides: {}, hidden: [] };
+const EMPTY: TaskDockLayout = { order: [], sides: {}, outer: [], hidden: [] };
 
 const listeners = new Set<() => void>();
 /** Hidden tabs a link opened, by dock key: they show in that task until hidden again. Never stored. */
@@ -39,6 +45,7 @@ function parseLayout(raw: string | null): TaskDockLayout {
 		return {
 			order: strings(parsed?.order),
 			sides: Object.fromEntries(sides.filter((entry): entry is [string, TaskDockSide] => entry[1] === "left" || entry[1] === "right")),
+			outer: strings(parsed?.outer),
 			hidden: strings(parsed?.hidden),
 		};
 	} catch {
@@ -87,6 +94,24 @@ export function otherSide(side: TaskDockSide): TaskDockSide {
 	return side === "left" ? "right" : "left";
 }
 
+export function sideOf(slot: DockSlot): TaskDockSide {
+	return slot === "left" || slot === "left-outer" ? "left" : "right";
+}
+
+export function outerOf(side: TaskDockSide): DockSlot {
+	return `${side}-outer`;
+}
+
+export function isOuter(slot: DockSlot): boolean {
+	return slot !== sideOf(slot);
+}
+
+/** The same column on the other side of the chat. */
+export function acrossOf(slot: DockSlot): DockSlot {
+	const side = otherSide(sideOf(slot));
+	return isOuter(slot) ? outerOf(side) : side;
+}
+
 export function getTaskDockSide(): TaskDockSide {
 	return defaultSide;
 }
@@ -107,6 +132,11 @@ export function useTaskDockSide(): TaskDockSide {
 
 export function taskPanelSide(panelId: string): TaskDockSide {
 	return layout.sides[panelId] ?? defaultSide;
+}
+
+export function taskPanelSlot(panelId: string): DockSlot {
+	const side = taskPanelSide(panelId);
+	return layout.outer.includes(panelId) ? outerOf(side) : side;
 }
 
 /** Panel ids hidden in every task, in the order they were hidden. */
@@ -144,24 +174,34 @@ export function restoreTab(panelId: string): void {
 	write((current) => ({ ...current, hidden: current.hidden.filter((id) => id !== panelId) }));
 }
 
-export function setTaskPanelSide(panelId: string, side: TaskDockSide): void {
-	write((current) => ({ ...current, sides: { ...current.sides, [panelId]: side } }));
+export function setTaskPanelSlot(panelId: string, slot: DockSlot): void {
+	write((current) => {
+		const outer = current.outer.filter((id) => id !== panelId);
+		return { ...current, sides: { ...current.sides, [panelId]: sideOf(slot) }, outer: isOuter(slot) ? [...outer, panelId] : outer };
+	});
+}
+
+/** Puts `panelId` in the outer or inner column of its side and `others` in the opposite one, in one write. */
+export function splitTabs(panelId: string, outer: boolean, others: readonly string[]): void {
+	write((current) => {
+		const kept = current.outer.filter((id) => id !== panelId && !others.includes(id));
+		return { ...current, outer: [...kept, ...(outer ? [panelId] : others)] };
+	});
 }
 
 /**
- * Moves everything on `from` across. `arrangeableIds` names every arrangeable panel, hidden ones too:
- * each gets its side written before the default side flips under the unwritten ones.
+ * Moves everything in `slots`, all of one side, across. `arrangeableIds` names every arrangeable panel, hidden
+ * ones too: each gets its side written before the default side flips under the unwritten ones.
  */
-export function moveWholeSide(from: TaskDockSide, arrangeableIds: readonly string[]): void {
-	const to = otherSide(from);
+export function moveDockSlots(slots: readonly DockSlot[], arrangeableIds: readonly string[]): void {
 	write((current) => {
 		const sides = arrangeableIds.map((id) => {
 			const side = current.sides[id] ?? defaultSide;
-			return [id, side === from ? to : side] as const;
+			return [id, slots.includes(current.outer.includes(id) ? outerOf(side) : side) ? otherSide(side) : side] as const;
 		});
 		return { ...current, sides: { ...current.sides, ...Object.fromEntries(sides) } };
 	});
-	if (defaultSide === from) setTaskDockSide(to);
+	if (slots.includes(defaultSide)) setTaskDockSide(otherSide(defaultSide));
 }
 
 type Ordered = { def: { id: string; order?: number; arrangeable?: boolean; foldable?: boolean } };

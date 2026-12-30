@@ -79,6 +79,9 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					title: (t) => t("taskOutput.title"),
 					component: OutputPanel,
 					openable: isDev3Variant,
+					arrangeable: true,
+					// It has its own Hide, and a failed server must stay findable.
+					hideable: false,
 					closable: (taskId) => taskServerStatus(taskId) === null,
 					status: { get: taskServerStatus, subscribe: subscribeTaskRuns, label: (t, status) => t(status === "failed" ? "taskOutput.serverFailed" : "taskOutput.serverRunning") },
 					autoWidth: 640,

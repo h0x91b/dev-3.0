@@ -2,9 +2,9 @@ import "../harness/conversation.css";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { Task } from "../../shared/types";
 import type { SlotEntry } from "../plugins/slot-registry";
-import { isTabShown, orderDockTabs, otherSide, SIDES, taskPanelSide, useTaskDockSide, type TaskDockSide } from "./dock-layout";
-import { dockedPanelIds, frontOf, getTaskDockSeatsVersion, isDockSideAway, isTaskDockDrawerOpen, isTaskDrawerAway, setTaskDockDrawerOpen, setTaskDockSeat, subscribeTaskDocks, useTaskDock, type TaskDockBodies } from "./dock-store";
-import { DEV3_DRAWER_BELOW, DEV3_DRAWER_BELOW_FREE, dockPairRoom, fitDockPair, fitDockWidth, inheritedDockWidth, maxDockWidth, MIN_WIDTH, setTaskDockWidths, SPLIT_MIN_WIDTH, useTaskDockWidth } from "./dock-widths";
+import { isOuter, isTabShown, orderDockTabs, otherSide, outerOf, sideOf, SIDES, SLOTS, taskPanelSlot, useTaskDockSide, type DockSlot, type TaskDockSide } from "./dock-layout";
+import { dockedPanelIds, frontOf, getTaskDockSeatsVersion, isDockSlotAway, isTaskDockDrawerOpen, isTaskDrawerAway, setTaskDockDrawerOpen, setTaskDockSeat, subscribeTaskDocks, useTaskDock, type TaskDockBodies } from "./dock-store";
+import { DEV3_DRAWER_BELOW, DEV3_DRAWER_BELOW_FREE, dockFits, dockRoom, fitDockColumns, fitDockWidth, HANDLE_WIDTH, inheritedDockWidth, maxDockWidth, MIN_WIDTH, RAIL_WIDTH, setTaskDockWidths, useTaskDockWidth } from "./dock-widths";
 import { DockColumn } from "./DockColumn";
 import { restorableTabs } from "./dock-menu";
 import { DockRail } from "./DockTabs";
@@ -25,10 +25,13 @@ interface TaskDockProps {
 	explorerWidth?: number;
 }
 
+/** The order the columns are rendered in: the main one never moves in the DOM, so its iframes keep running. */
+const COLUMN_KEYS = ["main", "other", "left-outer", "right-outer"] as const;
+
 /**
- * The task workspace's side dock: up to two columns, one on each side of the chat, or one holding
- * every tab where two do not fit. It renders no panel itself: it publishes the column bodies as the
- * task's seat, and `TaskPanelInstances` moves the open panels into them.
+ * The task workspace's side dock: up to two columns on each side of the chat, fewer where they do not
+ * fit. It renders no panel itself: it publishes the column bodies as the task's seat, and
+ * `TaskPanelInstances` moves the open panels into them.
  */
 export default function TaskDock({ taskId, covered, canDock, task, dev3 = false, paneWidth = 0, explorerWidth = 0 }: TaskDockProps) {
 	const dock = useTaskDock(taskId);
@@ -37,57 +40,87 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	useSyncExternalStore(subscribeTaskDocks, getTaskDockSeatsVersion);
 	const registry = getTaskPanelsRegistry();
 	const entries = useSyncExternalStore(registry.subscribe, registry.list);
-	const chosen = { left: useTaskDockWidth(taskId, "left"), right: useTaskDockWidth(taskId, "right") };
+	const chosen: Record<DockSlot, number | null> = {
+		"left-outer": useTaskDockWidth(taskId, "left-outer"),
+		left: useTaskDockWidth(taskId, "left"),
+		right: useTaskDockWidth(taskId, "right"),
+		"right-outer": useTaskDockWidth(taskId, "right-outer"),
+	};
 
 	const taken = dev3 ? explorerWidth : 0;
 	const drawer = dev3 && paneWidth > 0 && (paneWidth < DEV3_DRAWER_BELOW || paneWidth - taken < DEV3_DRAWER_BELOW_FREE);
 	const paneTotal = (paneWidth || window.innerWidth) - taken;
 	const free = (paneWidth || window.innerWidth) - explorerWidth;
-	const splitFits = !drawer && (paneWidth <= 0 || paneWidth - explorerWidth >= SPLIT_MIN_WIDTH);
+	const fits = (count: number) => paneWidth <= 0 || dockFits(paneWidth - explorerWidth, count);
 
 	const visible = dockedPanelIds(dock)
 		.map((id) => entries.find((entry) => entry.def.id === id))
 		.filter((entry): entry is SlotEntry<TaskPanelDef> => !!entry && isTabShown(taskId, entry.def.id));
-	const tabsOn = (side: TaskDockSide) => orderDockTabs(visible.filter((entry) => taskPanelSide(entry.def.id) === side));
-	const sides = SIDES.filter((side) => visible.some((entry) => taskPanelSide(entry.def.id) === side));
-	const merged = drawer || (sides.length === 2 && !splitFits);
-	// "main" stands on the default side and keeps its element when the whole panel moves; a merged
-	// panel whose tabs are all on one side stands there.
-	const planned = merged
-		? [{ key: "main", side: sides.length === 1 ? sides[0] : defaultSide, tabs: [...tabsOn("left"), ...tabsOn("right")] }]
-		: [{ key: "main", side: defaultSide, tabs: tabsOn(defaultSide) }, { key: "other", side: otherSide(defaultSide), tabs: tabsOn(otherSide(defaultSide)) }];
-	const sideAway = (side: TaskDockSide) => isDockSideAway(taskId, side);
-	const away = (side: TaskDockSide) => (drawer ? isTaskDrawerAway(taskId) : merged ? sides.every(sideAway) : sideAway(side));
-	const columns = planned
-		.filter((column) => column.tabs.length > 0)
-		.map((column) => ({
-			...column,
-			front: frontOf(taskId, (id) => column.tabs.some((tab) => tab.def.id === id)) ?? null,
-			shown: !covered && canDock && !away(column.side),
-		}));
+	const tabsIn = (slot: DockSlot) => orderDockTabs(visible.filter((entry) => taskPanelSlot(entry.def.id) === slot));
+	const inUse = SLOTS.filter((slot) => tabsIn(slot).length > 0);
+
+	// The column each slot is drawn in. A side with no movable tab next to the chat has one column here.
+	const columnFor: Record<DockSlot, DockSlot> = { "left-outer": "left-outer", left: "left", right: "right", "right-outer": "right-outer" };
+	const unmade = SIDES.filter((side) => inUse.includes(outerOf(side)) && !tabsIn(side).some((entry) => entry.def.arrangeable));
+	for (const side of unmade) columnFor[outerOf(side)] = side;
+	const drawnCount = () => new Set(inUse.map((slot) => columnFor[slot])).size;
+	// Too narrow: the left pair folds first, then the right one, then both sides.
+	const narrowed = new Set<TaskDockSide>();
+	for (const side of SIDES) {
+		const outer = outerOf(side);
+		if (drawer || fits(drawnCount()) || !inUse.includes(outer) || columnFor[outer] === side) continue;
+		columnFor[outer] = side;
+		narrowed.add(side);
+	}
+	const sidesInUse = SIDES.filter((side) => inUse.some((slot) => sideOf(slot) === side));
+	const merged = drawer || (sidesInUse.length === 2 && !fits(drawnCount()));
+	// One column for everything stands where its tabs are, else on the default side.
+	if (merged) for (const slot of SLOTS) columnFor[slot] = sidesInUse.length === 1 ? sidesInUse[0] : defaultSide;
+
+	// "main" is the inner column of the default side, or the one that holds everything.
+	const keyOf = (slot: DockSlot) => (merged || slot === defaultSide ? "main" : slot === otherSide(defaultSide) ? "other" : (slot as "left-outer" | "right-outer"));
+	const columns = [...new Set(inUse.map((slot) => columnFor[slot]))]
+		.map((slot) => {
+			const slots = inUse.filter((each) => columnFor[each] === slot);
+			const tabs = slots.flatMap(tabsIn);
+			return {
+				key: keyOf(slot),
+				slot,
+				slots,
+				tabs,
+				// The slot a tab dropped here gets.
+				home: !isOuter(slot) && unmade.includes(sideOf(slot)) ? outerOf(sideOf(slot)) : slot,
+				front: frontOf(taskId, (id) => tabs.some((tab) => tab.def.id === id)) ?? null,
+				shown: !covered && canDock && !(drawer ? isTaskDrawerAway(taskId) : slots.every((each) => isDockSlotAway(taskId, each))),
+			};
+		})
+		.sort((a, b) => COLUMN_KEYS.indexOf(a.key) - COLUMN_KEYS.indexOf(b.key));
 
 	// The auto width is the front tab's, in a dev3 task only; every width is fitted here and never rewritten.
 	// A width from before widths were per task stands where the one dock stood; 0 is the standard by choice.
-	const widthOf = (side: TaskDockSide, panelId: string | null) => {
-		const own = chosen[side] ?? (side === defaultSide ? inheritedDockWidth(dev3) : null);
+	const widthOf = (slot: DockSlot, panelId: string | null) => {
+		const own = chosen[slot] ?? (slot === defaultSide ? inheritedDockWidth(dev3) : null);
 		const auto = dev3 ? entries.find((entry) => entry.def.id === panelId)?.def.autoWidth : undefined;
 		return fitDockWidth(own || auto || null, paneTotal, dev3);
 	};
 	const open = columns.filter((column) => column.shown);
-	const wanted = open.map((column) => widthOf(column.side, column.front));
-	const widths = open.length === 2 ? fitDockPair(wanted[0], wanted[1], dockPairRoom(free)) : wanted;
+	const wanted = open.map((column) => widthOf(column.slot, column.front));
+	const widths = open.length > 1 ? fitDockColumns(wanted, dockRoom(free, open.length)) : wanted;
 
 	const [owner] = useState(() => ({}));
 	const [mainBody, setMainBody] = useState<HTMLDivElement | null>(null);
 	const [otherBody, setOtherBody] = useState<HTMLDivElement | null>(null);
-	const mergedSide = merged ? columns[0]?.side ?? defaultSide : null;
+	const [leftOuterBody, setLeftOuterBody] = useState<HTMLDivElement | null>(null);
+	const [rightOuterBody, setRightOuterBody] = useState<HTMLDivElement | null>(null);
+	const bodyOf = { main: mainBody, other: otherBody, "left-outer": leftOuterBody, "right-outer": rightOuterBody };
+	const setBodyOf = { main: setMainBody, other: setOtherBody, "left-outer": setLeftOuterBody, "right-outer": setRightOuterBody };
 	useLayoutEffect(() => {
 		const bodies: TaskDockBodies = {};
 		for (const column of columns) {
-			const body = column.key === "main" ? mainBody : otherBody;
-			if (column.shown && body) bodies[column.side] = body;
+			const body = bodyOf[column.key];
+			if (column.shown && body) bodies[column.slot] = body;
 		}
-		setTaskDockSeat(taskId, owner, covered ? undefined : bodies.left || bodies.right ? bodies : null, { dockable: canDock, drawer, merged: mergedSide });
+		setTaskDockSeat(taskId, owner, covered ? undefined : Object.keys(bodies).length > 0 ? bodies : null, { dockable: canDock, drawer, columns: columnFor });
 	});
 	useLayoutEffect(() => () => setTaskDockSeat(taskId, owner, undefined), [taskId, owner]);
 	// A pane that widens past the drawer leaves it closed, so narrowing again starts with the chat at full width.
@@ -99,37 +132,49 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 
 	if (covered || !canDock) return null;
 
-	const scope = { taskId, task, entries, canCross: splitFits };
+	const scope = { taskId, task, entries };
 	const restorable = restorableTabs(taskId, task, entries);
 	if (columns.length === 0) {
 		// Every tab is hidden: one rail stays, to bring one back.
 		if (restorable.length === 0) return null;
-		const rail = { ...scope, row: [], front: null, side: defaultSide, canCross: false };
-		return <DockRail dev3={dev3} taskId={taskId} side={defaultSide} merged hasOtherSide={false} drawer={drawer} panels={[]} menu={rail} />;
+		const rail = { ...scope, row: [], front: null, slot: defaultSide, slots: [], home: defaultSide, across: null, canSplit: null, neighbour: null };
+		return <DockRail dev3={dev3} taskId={taskId} slot={defaultSide} slots={[]} hasOthers={false} drawer={drawer} panels={[]} menu={rail} />;
 	}
 	const offersTabs = restorable.length > 0 || entries.some((entry) => !dock.open.includes(entry.def.id) && panelOpenable(entry.def, task, taskId));
 
 	return (
 		<>
 			{columns.map((column) => {
+				const side = sideOf(column.slot);
 				const index = open.indexOf(column);
-				const other = open.length === 2 && index !== -1 ? 1 - index : null;
-				const beside = other === null ? null : widths[other];
+				const others = widths.filter((_, at) => at !== index);
+				const beside = columns.find((each) => each !== column && sideOf(each.slot) === side);
+				// A second column: offered where this side has one that no lack of space folded, with a tab to leave behind.
+				const splittable = !drawer && !beside && column.slots.every((slot) => sideOf(slot) === side) && column.tabs.filter((tab) => tab.def.arrangeable).length > 1;
+				const canSplit = !splittable ? null : !narrowed.has(side) && fits(columns.length + 1) ? "yes" : "narrow";
+				// Where a tab lands across the chat: a column that is there, a shown one first, else the inner slot.
+				const there = otherSide(side);
+				const opposite = columns.filter((each) => sideOf(each.slot) === there);
+				const across = drawer || !fits(2) ? null : ((opposite.find((each) => each.shown) ?? opposite[0])?.home ?? there);
+				// What lies between an inner column and the pane's edge.
+				const outer = column.slot === side ? columns.find((each) => each.slot === outerOf(side)) : undefined;
+				const edge = !outer ? 0 : outer.shown ? widths[open.indexOf(outer)] + HANDLE_WIDTH : RAIL_WIDTH;
 				const resize = (width: number | null) => {
-					// A squeezed neighbour keeps what it shows, or the pair shrinks again and misses the handle.
-					const squeezed = width !== null && other !== null && widths[other] < wanted[other];
-					setTaskDockWidths(taskId, { [column.side]: width, ...(squeezed && { [open[other].side]: widths[other] }) });
+					const next: Partial<Record<DockSlot, number | null>> = { [column.slot]: width };
+					// A squeezed neighbour keeps what it shows, or all shrink again and miss the handle.
+					if (width !== null) for (const [at, each] of open.entries()) if (at !== index && widths[at] < wanted[at]) next[each.slot] = widths[at];
+					setTaskDockWidths(taskId, next);
 				};
 				const maxWidth = (total: number) => {
 					const max = maxDockWidth(total - taken, dev3);
-					return beside === null ? max : Math.max(MIN_WIDTH, Math.min(max, dockPairRoom(total - explorerWidth) - beside));
+					if (index === -1 || others.length === 0) return max;
+					const room = dockRoom(total - explorerWidth, open.length) - others.reduce((sum, width) => sum + width, 0);
+					return Math.max(MIN_WIDTH, Math.min(max, room));
 				};
 				const acrossWidth = (panelId: string) => {
-					const to = otherSide(column.side);
-					const there = open.findIndex((other) => other.side === to);
-					if (there !== -1) return widths[there];
-					const width = widthOf(to, panelId);
-					return column.tabs.length > 1 ? fitDockPair(widths[index], width, dockPairRoom(free))[1] : width;
+					const width = widthOf(there, panelId);
+					const rest = column.tabs.length > 1 ? widths : others;
+					return rest.length > 0 ? fitDockColumns([...rest, width], dockRoom(free, rest.length + 1))[rest.length] : width;
 				};
 				// A lone panel needs no strip unless it can be closed or moved, or the menu has a tab to offer.
 				const showStrip = dev3 || columns.length > 1 || offersTabs || column.tabs.length > 1 || column.tabs.some((tab) => tab.def.arrangeable || panelClosable(tab.def, taskId));
@@ -137,17 +182,17 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 					<DockColumn
 						key={column.key}
 						dev3={dev3}
-						scope={{ ...scope, row: column.tabs, front: column.front, side: column.side }}
+						scope={{ ...scope, row: column.tabs, front: column.front, slot: column.slot, slots: column.slots, home: column.home, across, canSplit, neighbour: beside?.home ?? null }}
 						shown={column.shown}
 						drawer={drawer}
-						merged={merged}
-						hasOtherSide={columns.length === 2}
+						hasOthers={columns.length > 1}
 						showStrip={showStrip}
 						width={widths[index] ?? 0}
+						edge={edge}
 						maxWidth={maxWidth}
 						onResize={resize}
 						acrossWidth={acrossWidth}
-						onBody={column.key === "main" ? setMainBody : setOtherBody}
+						onBody={setBodyOf[column.key]}
 					/>
 				);
 			})}

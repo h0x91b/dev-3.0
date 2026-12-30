@@ -534,7 +534,7 @@ Global Settings vocabulary is deliberate: a left-nav item is a **Settings catego
 | Toolbar visible actions | 4 | overflow after 4 |
 | Tabs | 6 | more-menu / subpage |
 | Task info panel | 4 bars (2×2), ≤ 4 visible per bar | one domain bar per control; a 5th built-in ⇒ its domain's own row; "More" = extension/user overflow (§5.1) |
-| Task dock tabs | 4 per side (+ `…` and Hide) | "More"; everything else in the `…` menu, also on right-click |
+| Task dock tabs | 4 per column, 2 columns per side (+ `…` and Hide) | "More"; everything else in the `…` menu, also on right-click |
 | Extension marker, card/sidebar row | 1 passive glyph (§5.6) | none; never an action |
 | Active Tasks sidebar row | 2 resting (lifecycle rail, priority) + 1 hide, hover or touch | demote to the row context menu; the row is a navigator, not a board |
 | Finished-task detail, extension items (§5.12) | 2 sections; 3 metadata rows | sections: one `More from extensions (N)` disclosure; rows: not drawn |

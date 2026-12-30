@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
-import { reorderTab, taskPanelSide } from "./dock-layout";
+import { isOuter, reorderTab, sideOf, taskPanelSlot } from "./dock-layout";
 import { holdCursor, useDockDrag, type DockDragTarget } from "./dock-drag";
-import { clearTaskDockFocus, DOCK_BODY_ATTR, DOCK_REGION_ATTR, DOCK_SIDE_ATTR, moveTaskDockPanel, moveTaskTabAcross, peekTaskDockFocus, setTaskDockDrawerOpen, tabDomId, takeTaskDockDrawerReturn } from "./dock-store";
+import { clearTaskDockFocus, columnOf, DOCK_BODY_ATTR, DOCK_REGION_ATTR, DOCK_SIDE_ATTR, moveTaskTab, peekTaskDockFocus, setTaskDockDrawerOpen, splitTaskTab, tabDomId, takeTaskDockDrawerReturn } from "./dock-store";
 import { MIN_WIDTH } from "./dock-widths";
-import { arrangeableIds, type DockMenuScope } from "./dock-menu";
-import { DockRail, DockTabs } from "./DockTabs";
+import { arrangeableIds, moveDockColumn, type DockMenuScope } from "./dock-menu";
+import { COLUMN_ORDER, DockRail, DockTabs } from "./DockTabs";
 import { panelTitle } from "./registry";
+
+/** Closer to the window's right edge the dragged tab's chip stands left of the pointer. */
+const DRAG_CHIP_ROOM = 160;
 
 interface ResizeSession {
 	pointerId: number;
@@ -23,33 +26,34 @@ interface ResizeSession {
 
 interface DockColumnProps {
 	dev3: boolean;
-	/** The column's tabs, front tab and side, and what its menu may do. */
+	/** The column, its tabs and front tab, and what its menu may do. */
 	scope: DockMenuScope;
 	/** False: the user hid it, so it draws its Show rail. */
 	shown: boolean;
 	drawer: boolean;
-	/** One panel holds the tabs of both sides. */
-	merged: boolean;
-	/** The other side has tabs too, so Hide and Show act on this one alone. */
-	hasOtherSide: boolean;
+	/** Another column is drawn, so Hide and Show act on this one alone. */
+	hasOthers: boolean;
 	showStrip: boolean;
 	width: number;
+	/** What lies between the column and the pane's edge. */
+	edge: number;
 	/** The widest the user can drag it in a pane `paneWidth` px wide. */
 	maxWidth: (paneWidth: number) => number;
 	/** A width the user chose with the handle; `null` gives the standard one back. */
 	onResize: (width: number | null) => void;
-	/** The width a tab's panel would get on the other side, for the drop zone. */
+	/** The width a tab's panel would get across the chat, for the drop zone. */
 	acrossWidth: (panelId: string) => number;
 	onBody: (element: HTMLDivElement | null) => void;
 }
 
 /**
- * One side of the task dock: a drag/keyboard-resizable column (moved with CSS `order`, so nothing
- * remounts) with a tab strip over one body element, or that side's Show rail while it is hidden.
+ * One column of the task dock: drag/keyboard-resizable (moved with CSS `order`, so nothing remounts),
+ * with a tab strip over one body element, or its Show rail while it is hidden.
  */
-export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, showStrip, width, maxWidth, onResize, acrossWidth, onBody }: DockColumnProps) {
+export function DockColumn({ dev3, scope, shown, drawer, hasOthers, showStrip, width, edge, maxWidth, onResize, acrossWidth, onBody }: DockColumnProps) {
 	const t = useT();
-	const { taskId, side, row, front, entries } = scope;
+	const { taskId, slot, row, front } = scope;
+	const side = sideOf(slot);
 	const left = side === "left";
 	const [resizing, setResizing] = useState(false);
 	const columnRef = useRef<HTMLDivElement>(null);
@@ -58,14 +62,19 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, s
 
 	function drop(tabId: string | null, target: DockDragTarget) {
 		if (target.kind === "panel") {
-			if (target.side !== side) moveTaskDockPanel(taskId, side, arrangeableIds(entries));
+			if (target.side !== side) moveDockColumn(scope);
 			return;
 		}
 		if (!tabId) return;
-		if (target.side !== taskPanelSide(tabId)) moveTaskTabAcross(taskId, tabId, target.side, row.map((tab) => tab.def.id));
-		if (target.kind === "reorder") reorderTab(arrangeableIds(entries), tabId, target.targetId, target.after);
+		const ids = row.map((tab) => tab.def.id);
+		if (target.kind === "split") splitTaskTab(taskId, tabId, target.outer, row.filter((tab) => tab.def.arrangeable).map((tab) => tab.def.id));
+		else if (target.kind === "across") moveTaskTab(taskId, tabId, scope.across ?? target.side, ids);
+		else {
+			if (target.slot !== taskPanelSlot(tabId)) moveTaskTab(taskId, tabId, target.slot, ids);
+			if (target.kind === "reorder") reorderTab(arrangeableIds(scope.entries), tabId, target.targetId, target.after);
+		}
 	}
-	const { drag, strip: dragProps } = useDockDrag(columnRef, { canCross: scope.canCross, merged, onDrop: drop });
+	const { drag, strip: dragProps } = useDockDrag(columnRef, { slot, across: scope.across, canSplit: scope.canSplit, onDrop: drop });
 
 	const clampWidth = useCallback((next: number) => {
 		const total = columnRef.current?.parentElement?.clientWidth || window.innerWidth;
@@ -115,9 +124,9 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, s
 		if (session.rafId !== null) return;
 		session.rafId = requestAnimationFrame(() => {
 			session.rafId = null;
-			if (ghostRef.current) ghostRef.current.style[side] = `${session.lastWidth}px`;
+			if (ghostRef.current) ghostRef.current.style[side] = `${session.lastWidth + edge}px`;
 		});
-	}, [clampWidth, left, side]);
+	}, [clampWidth, edge, left, side]);
 
 	useEffect(() => {
 		if (!resizing) return;
@@ -153,7 +162,7 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, s
 	useLayoutEffect(() => {
 		const want = peekTaskDockFocus();
 		if (want?.target !== "tab" || !shown || (want.taskId && want.taskId !== taskId)) return;
-		if (want.panelId ? !row.some((tab) => tab.def.id === want.panelId) : !merged && want.side && want.side !== side) return;
+		if (want.panelId ? !row.some((tab) => tab.def.id === want.panelId) : want.slot && columnOf(taskId, want.slot) !== slot) return;
 		clearTaskDockFocus();
 		const id = want.panelId ?? front;
 		const tab = id ? document.getElementById(tabDomId(taskId, id)) : null;
@@ -179,23 +188,34 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, s
 		};
 	}, [drawer, shown, taskId]);
 
-	if (!shown) return <DockRail dev3={dev3} taskId={taskId} side={side} merged={merged} hasOtherSide={hasOtherSide} drawer={drawer} panels={row.map((tab) => tab.def)} />;
+	if (!shown) return <DockRail dev3={dev3} taskId={taskId} slot={slot} slots={scope.slots} hasOthers={hasOthers} drawer={drawer} panels={row.map((tab) => tab.def)} />;
 
-	const tabPanelId = `task-dock-panel-${taskId}-${side}`;
-	const strip = showStrip && <DockTabs dev3={dev3} scope={scope} merged={merged} hasOtherSide={hasOtherSide} tabPanelId={tabPanelId} dragProps={dragProps} draggedId={drag?.tabId ?? null} />;
-	const zone = drag?.target && drag.target.kind !== "reorder" ? drag.target : null;
-	const zoneWidth = zone?.kind === "across" && drag?.tabId ? acrossWidth(drag.tabId) : columnRef.current?.offsetWidth || width;
+	const tabPanelId = `task-dock-panel-${taskId}-${slot}`;
+	const strip = showStrip && <DockTabs dev3={dev3} scope={scope} hasOthers={hasOthers} tabPanelId={tabPanelId} dragProps={dragProps} draggedId={drag?.tabId ?? null} />;
+	// What a release would cover: a column or half of one, else a band along a side of the pane.
+	const target = drag?.target;
+	let zone: { side: string; style: React.CSSProperties } | null = null;
+	if (target?.kind === "join") zone = { side: sideOf(target.slot), style: target.box };
+	else if (target?.kind === "split") zone = { side, style: target.box };
+	else if (target?.kind === "panel" || target?.kind === "across") {
+		const zoneWidth = target.kind === "across" && drag?.tabId ? acrossWidth(drag.tabId) : columnRef.current?.offsetWidth || width;
+		zone = { side: target.side, style: { top: 0, bottom: 0, width: zoneWidth, [target.side]: 0 } };
+	}
 	const draggedTab = drag?.tabId ? row.find((tab) => tab.def.id === drag.tabId) : undefined;
 	const dragShield = drag && (
 		<div data-testid="task-dock-drag-shield" aria-hidden="true" className="absolute inset-0 z-[60] cursor-grabbing">
-			{zone && <div data-testid="task-dock-drag-preview" data-side={zone.side} className="absolute top-0 bottom-0 bg-accent/10 ring-2 ring-inset ring-accent/60" style={zone.side === "left" ? { left: 0, width: zoneWidth } : { right: 0, width: zoneWidth }} />}
+			{zone && (
+				<div data-testid="task-dock-drag-preview" data-side={zone.side} className="absolute flex items-center justify-center bg-accent/10 p-3 text-center ring-2 ring-inset ring-accent/60" style={zone.style}>
+					{target?.kind === "split" && <span className="rounded-md bg-elevated px-2.5 py-1 text-xs font-medium text-fg shadow-lg">{t("taskDock.ownColumnDrop")}</span>}
+				</div>
+			)}
 		</div>
 	);
 	// Portaled: a glass column would clip and offset fixed children.
 	const dragMarks = draggedTab && drag && createPortal(
 		<div aria-hidden="true" className="pointer-events-none">
 			{drag.target?.kind === "reorder" && <div data-testid="task-dock-drop-line" className="fixed z-[10002] w-[2px] bg-accent" style={drag.target.line} />}
-			<div data-testid="task-dock-drag-chip" className="fixed z-[10002] rounded-md border border-edge glass-float px-2.5 py-1 text-xs font-medium text-fg shadow-lg" style={{ left: drag.x + 12, top: drag.y + 12 }}>
+			<div data-testid="task-dock-drag-chip" className="fixed z-[10002] rounded-md border border-edge glass-float px-2.5 py-1 text-xs font-medium text-fg shadow-lg" style={{ top: drag.y + 12, ...(drag.x > window.innerWidth - DRAG_CHIP_ROOM ? { right: window.innerWidth - drag.x + 12 } : { left: drag.x + 12 }) }}>
 				{panelTitle(draggedTab.def, t)}
 			</div>
 		</div>,
@@ -205,14 +225,15 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, s
 		<div
 			ref={onBody}
 			data-testid="task-dock-body"
-			{...{ [DOCK_BODY_ATTR]: taskId, [DOCK_SIDE_ATTR]: merged ? "" : side }}
+			{...{ [DOCK_BODY_ATTR]: taskId, [DOCK_SIDE_ATTR]: slot }}
 			role={showStrip ? "tabpanel" : undefined}
 			id={showStrip ? tabPanelId : undefined}
 			aria-labelledby={showStrip && front ? tabDomId(taskId, front) : undefined}
 			className="min-h-0 flex-1 flex flex-col"
 		/>
 	);
-	const regionProps = { [DOCK_REGION_ATTR]: merged ? "" : side };
+	const regionProps = { [DOCK_REGION_ATTR]: slot };
+	const columnProps = { ...regionProps, "data-dock-column": slot, "data-dock-home": scope.home };
 	if (drawer) {
 		return (
 			<>
@@ -224,7 +245,7 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, s
 					data-drawer=""
 					role="complementary"
 					aria-label={t("taskDock.tabs")}
-					{...regionProps}
+					{...columnProps}
 					onKeyDown={(event) => {
 						if (event.key !== "Escape" || event.defaultPrevented) return;
 						event.preventDefault();
@@ -247,12 +268,13 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, s
 			{dragMarks}
 			{resizing && (
 				<div data-testid="task-dock-resize-shield" aria-hidden="true" className="absolute inset-0 z-[60] cursor-col-resize">
-					<div ref={ghostRef} data-testid="task-dock-resize-ghost" className="absolute top-0 bottom-0 w-[2px] bg-accent" style={left ? { left: width } : { right: width }} />
+					<div ref={ghostRef} data-testid="task-dock-resize-ghost" className="absolute top-0 bottom-0 w-[2px] bg-accent" style={{ [side]: width + edge }} />
 				</div>
 			)}
 			<div
 				className={`group flex w-[7px] flex-shrink-0 touch-none cursor-col-resize items-center justify-center transition-colors hover:bg-accent/10 focus-visible:bg-accent/10 focus-visible:outline-none ${resizing ? "bg-accent/15" : ""}`}
-				style={left ? { order: -1 } : undefined}
+				// On the chat side of its column.
+				style={{ order: COLUMN_ORDER[slot] + (left ? 1 : -1) }}
 				onPointerDown={onResizeStart}
 				onPointerMove={onResizeMove}
 				onPointerUp={() => finishResize(true)}
@@ -269,7 +291,7 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, s
 				{...regionProps}
 				tabIndex={0}
 				aria-orientation="vertical"
-				aria-label={t(!hasOtherSide ? "taskDock.resize" : left ? "taskDock.resizeLeft" : "taskDock.resizeRight")}
+				aria-label={t(!hasOthers ? "taskDock.resize" : isOuter(slot) ? (left ? "taskDock.resizeLeftOuter" : "taskDock.resizeRightOuter") : left ? "taskDock.resizeLeft" : "taskDock.resizeRight")}
 				aria-valuemin={MIN_WIDTH}
 				aria-valuemax={Math.round(maxWidth(columnRef.current?.parentElement?.clientWidth || window.innerWidth))}
 				aria-valuenow={Math.round(width)}
@@ -279,9 +301,9 @@ export function DockColumn({ dev3, scope, shown, drawer, merged, hasOtherSide, s
 			<div
 				ref={columnRef}
 				data-testid="task-dock"
-				{...regionProps}
+				{...columnProps}
 				className="min-h-0 min-w-0 flex-shrink-0 overflow-hidden flex flex-col bg-glass-panel"
-				style={{ width, order: left ? -2 : undefined }}
+				style={{ width, order: COLUMN_ORDER[slot] }}
 			>
 				{strip}
 				{bodyElement}

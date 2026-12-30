@@ -1,6 +1,6 @@
 # The task dock is hidden per task
 
-Extended on 2026-12-29 by `decisions/2026/12/29/side-panel-tabs-on-both-sides.md`: Hide is per task and side, stored as `<task>:left` and `<task>:right`; a plain task id still means both.
+Extended on 2026-12-29 by `decisions/2026/12/29/side-panel-tabs-on-both-sides.md`: Hide is per task and column, stored as `<task>:left`, `<task>:right`, `<task>:left-outer` and `<task>:right-outer`; a plain task id still means both.
 
 ## Context
 

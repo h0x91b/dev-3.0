@@ -9,12 +9,15 @@ import { paletteShortcutKeys } from "../keymap";
 import { useKeymapVersion } from "../keymap-store";
 import { isMac, isRemote } from "../utils/platform";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import type { TaskDockSide } from "./dock-layout";
-import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_REGION_ATTR, isTaskDockDrawerUnseen, peekTaskDockFocus, requestTaskDockTabFocus, setTaskDockShown, subscribeTaskDocks, tabDomId } from "./dock-store";
+import { isOuter, sideOf, type DockSlot } from "./dock-layout";
+import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, columnOf, DOCK_REGION_ATTR, isTaskDockDrawerUnseen, peekTaskDockFocus, requestTaskDockTabFocus, setTaskDockShown, subscribeTaskDocks, tabDomId } from "./dock-store";
 import type { useDockDrag } from "./dock-drag";
 import { dockMenuEntries, returnMenuFocus, type DockMenuScope } from "./dock-menu";
 import { TOGGLE_DOCK_SHORTCUT } from "./side-panels-shortcut";
 import { panelBadgeCount, panelClosable, panelTitle, type TaskPanelBadge, type TaskPanelDef } from "./registry";
+
+/** Where each column, or its rail, stands around the chat (CSS `order`); a resize handle takes the step toward it. */
+export const COLUMN_ORDER: Readonly<Record<DockSlot, number>> = { "left-outer": -4, left: -2, right: 2, "right-outer": 4 };
 
 /** Bible §9: the dock shows four tabs, the rest wait in "More". */
 export const MAX_VISIBLE_TABS = 4;
@@ -47,19 +50,18 @@ interface OpenMenu {
 	byButton?: boolean;
 }
 
-export function DockTabs({ dev3, scope, merged, hasOtherSide, tabPanelId, dragProps, draggedId }: {
+export function DockTabs({ dev3, scope, hasOthers, tabPanelId, dragProps, draggedId }: {
 	dev3: boolean;
 	scope: DockMenuScope;
-	/** One panel holds the tabs of both sides. */
-	merged: boolean;
-	/** The other side has tabs too. */
-	hasOtherSide: boolean;
+	/** Another column is drawn. */
+	hasOthers: boolean;
 	tabPanelId: string;
 	dragProps: ReturnType<typeof useDockDrag>["strip"];
 	draggedId: string | null;
 }) {
 	const t = useT();
-	const { taskId, row: tabs, front: active, side } = scope;
+	const { taskId, row: tabs, front: active, slot, slots, home } = scope;
+	const left = sideOf(slot) === "left";
 	const { visible, more } = splitDockTabs(tabs, active);
 	usePanelStatuses(taskId, tabs.map((tab) => tab.def));
 	const stripRef = useRef<HTMLDivElement>(null);
@@ -111,10 +113,11 @@ export function DockTabs({ dev3, scope, merged, hasOtherSide, tabPanelId, dragPr
 				onPointerCancel={own(gesture.onPointerCancel)}
 				onClickCapture={own(dragProps.onClickCapture)}
 				data-testid="task-dock-strip"
-				data-dock-strip={side}
+				data-dock-strip={slot}
+				data-dock-home={home}
 				className="flex h-[37px] flex-shrink-0 select-none items-center gap-0.5 border-b border-edge px-1.5"
 			>
-				<div ref={stripRef} role="tablist" aria-label={t(!hasOtherSide ? "taskDock.tabs" : side === "left" ? "taskDock.tabsLeft" : "taskDock.tabsRight")} onKeyDown={onKeyDown} className="flex min-w-0 flex-1 items-center gap-0.5">
+				<div ref={stripRef} role="tablist" aria-label={t(!hasOthers ? "taskDock.tabs" : isOuter(slot) ? (left ? "taskDock.tabsLeftOuter" : "taskDock.tabsRightOuter") : left ? "taskDock.tabsLeft" : "taskDock.tabsRight")} onKeyDown={onKeyDown} className="flex min-w-0 flex-1 items-center gap-0.5">
 					{visible.map((tab) => {
 						const selected = tab.def.id === active;
 						const title = panelTitle(tab.def, t);
@@ -177,7 +180,7 @@ export function DockTabs({ dev3, scope, merged, hasOtherSide, tabPanelId, dragPr
 				>
 					<OverflowDotsIcon className="h-3.5 w-3.5" />
 				</button>
-				<HideDockButton dev3={dev3} taskId={taskId} side={side} merged={merged} hasOtherSide={hasOtherSide} />
+				<HideDockButton dev3={dev3} taskId={taskId} slots={slots} left={left} hasOthers={hasOthers} />
 			</div>
 			{menu && (
 				<ControlMenu
@@ -296,14 +299,13 @@ function withKeys(label: string, keys: string): string {
 	return keys ? `${label} (${keys})` : label;
 }
 
-function HideDockButton({ dev3, taskId, side, merged, hasOtherSide }: { dev3: boolean; taskId: string; side: TaskDockSide; merged: boolean; hasOtherSide: boolean }) {
+function HideDockButton({ dev3, taskId, slots, left, hasOthers }: { dev3: boolean; taskId: string; slots: readonly DockSlot[]; left: boolean; hasOthers: boolean }) {
 	const t = useT();
-	const left = side === "left";
 	const keys = useToggleKeys();
-	// ⌘\ hides both sides, so a button for one side does not name it.
-	const label = t(hasOtherSide ? "taskDock.hideSide" : "taskDock.hide");
+	// ⌘\ hides every column, so a button for one column does not name it.
+	const label = t(hasOthers ? "taskDock.hideSide" : "taskDock.hide");
 	return (
-		<button type="button" onClick={() => setTaskDockShown(taskId, false, { side: merged ? undefined : side, moveFocus: true })} aria-label={label} title={hasOtherSide ? label : withKeys(label, keys)} data-testid="task-dock-hide" data-dock-nodrag="" className={`${PANEL_TOGGLE_BUTTON} ${STRIP_BUTTON_GAP}`}>
+		<button type="button" onClick={() => setTaskDockShown(taskId, false, { slots, moveFocus: true })} aria-label={label} title={hasOthers ? label : withKeys(label, keys)} data-testid="task-dock-hide" data-dock-nodrag="" className={`${PANEL_TOGGLE_BUTTON} ${STRIP_BUTTON_GAP}`}>
 			{dev3 ? <HarnessIcon name={left ? "panel-left-close" : "panel-right-close"} className="size-3.5" /> : <PanelRightIcon open className={`h-3.5 w-3.5 ${left ? "-scale-x-100" : ""}`} />}
 		</button>
 	);
@@ -311,24 +313,25 @@ function HideDockButton({ dev3, taskId, side, merged, hasOtherSide }: { dev3: bo
 
 /**
  * The one way back besides the shortcut: a thin rail of its own, so it never covers terminal cells or the
- * chat's Copy buttons and tool rows, which run to the pane's edge. It shows its side again, or, with every
+ * chat's Copy buttons and tool rows, which run to the pane's edge. It shows its column again, or, with every
  * tab hidden in all tasks (`menu`), opens the menu that brings one back.
  */
-export function DockRail({ dev3, taskId, side, merged, hasOtherSide, drawer, panels, menu }: {
+export function DockRail({ dev3, taskId, slot, slots, hasOthers, drawer, panels, menu }: {
 	dev3: boolean;
 	taskId: string;
-	side: TaskDockSide;
-	/** The rail stands for both sides. */
-	merged: boolean;
-	/** The other side has tabs too. */
-	hasOtherSide: boolean;
+	/** The column the rail stands for. */
+	slot: DockSlot;
+	/** The slots it shows again. */
+	slots: readonly DockSlot[];
+	/** Another column is drawn. */
+	hasOthers: boolean;
 	drawer: boolean;
 	panels: readonly TaskPanelDef[];
 	menu?: DockMenuScope;
 }) {
 	const t = useT();
 	const keys = useToggleKeys();
-	const left = side === "left";
+	const left = sideOf(slot) === "left";
 	const { waiting, news } = useBadgeTotal(taskId, panels);
 	const stateful = usePanelStatuses(taskId, panels);
 	// An agent brought a panel to the front of the closed drawer: a diamond says so, the drawer stays shut.
@@ -337,22 +340,23 @@ export function DockRail({ dev3, taskId, side, merged, hasOtherSide, drawer, pan
 	const [menuAt, setMenuAt] = useState<{ top: number; left: number } | null>(null);
 	useLayoutEffect(() => {
 		const want = peekTaskDockFocus();
-		if (want?.target !== "show" || (!merged && want.side && want.side !== side)) return;
+		// The rail that stands in for every tab takes it from any column.
+		if (want?.target !== "show" || (!menu && want.slot && columnOf(taskId, want.slot) !== slot)) return;
 		clearTaskDockFocus();
 		buttonRef.current?.focus();
 	});
-	const show = t(hasOtherSide ? "taskDock.showSide" : "taskDock.show");
+	const show = t(hasOthers ? "taskDock.showSide" : "taskDock.show");
 	const name = menu
 		? t("taskDock.hiddenTabs")
 		: [unseen ? t("taskDock.showUnseen") : show, ...stateful.map((def) => def.status!.label(t, def.status!.get(taskId)!)), waiting > 0 && t.plural("taskDock.showWaiting", waiting), news].filter(Boolean).join(", ");
 	return (
-		<div data-testid="task-dock-rail" className={`flex w-9 flex-shrink-0 flex-col items-center border-edge pt-1.5 ${left ? "border-r" : "border-l"}`} style={left ? { order: -1 } : undefined}>
+		<div data-testid="task-dock-rail" className={`flex w-9 flex-shrink-0 flex-col items-center border-edge pt-1.5 ${left ? "border-r" : "border-l"}`} style={{ order: COLUMN_ORDER[slot] }}>
 			<button
 				ref={buttonRef}
 				type="button"
 				onClick={(event) => {
 					if (!menu) {
-						setTaskDockShown(taskId, true, { side: merged ? undefined : side, moveFocus: true });
+						setTaskDockShown(taskId, true, { slots, moveFocus: true });
 						return;
 					}
 					const rect = event.currentTarget.getBoundingClientRect();
@@ -361,9 +365,9 @@ export function DockRail({ dev3, taskId, side, merged, hasOtherSide, drawer, pan
 				aria-label={name}
 				aria-haspopup={menu ? "menu" : undefined}
 				aria-expanded={menu ? !!menuAt : drawer ? false : undefined}
-				title={menu ? name : hasOtherSide ? show : withKeys(show, keys)}
+				title={menu ? name : hasOthers ? show : withKeys(show, keys)}
 				data-testid="task-dock-show"
-				{...{ [DOCK_REGION_ATTR]: merged ? "" : side }}
+				{...{ [DOCK_REGION_ATTR]: slot }}
 				className={`${PANEL_TOGGLE_BUTTON} mt-1`}
 			>
 				{dev3 ? <HarnessIcon name={left ? "panel-left-open" : "panel-right-open"} className="size-3.5" /> : <PanelRightIcon className={`h-3.5 w-3.5 ${left ? "-scale-x-100" : ""}`} />}

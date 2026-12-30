@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { Dev3RunKind, Dev3RunView } from "../../shared/dev3-task-runs";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { useT, type TFunction } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { HarnessIcon } from "../harness/HarnessIcon";
-import { useTaskDockSide } from "./dock-layout";
+import { subscribeTaskDockLayout, taskPanelSide } from "./dock-layout";
 import { openTaskPanel, taskCanDock } from "./dock-store";
 import type { TaskPanelProps } from "./registry";
 import { RunLog } from "./run-log";
@@ -94,7 +94,7 @@ export function OutputPanel({ taskId, task, presentation }: TaskPanelProps) {
 	const t = useT();
 	const runs = useTaskRuns(taskId);
 	const picked = useSelectedRun(taskId);
-	const left = useTaskDockSide() === "left";
+	const left = useSyncExternalStore(subscribeTaskDockLayout, () => taskPanelSide(OUTPUT_PANEL_ID)) === "left";
 	const [stopping, setStopping] = useState(false);
 	const live = liveServers(runs);
 	const ports = useServerPorts(taskId, task?.projectId, live.filter((run) => run.running), presentation === "docked");

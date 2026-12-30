@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { SIDES, type TaskDockSide } from "./dock-layout";
+import { SLOTS, type DockSlot } from "./dock-layout";
 
 export const MIN_WIDTH = 360;
 /** A terminal task's dock until the user sizes it. */
@@ -13,9 +13,9 @@ export const DEV3_CHAT_MIN = 560;
 export const DEV3_DRAWER_BELOW = 1180;
 /** So does a wider pane when a pinned Explorer leaves less than this: a minimal dock beside a minimal chat. */
 export const DEV3_DRAWER_BELOW_FREE = MIN_WIDTH + DEV3_CHAT_MIN;
-const HANDLE_WIDTH = 7;
-/** Below this free width two sides do not fit: one panel holds every tab. */
-export const SPLIT_MIN_WIDTH = 2 * MIN_WIDTH + DEV3_CHAT_MIN + 2 * HANDLE_WIDTH;
+export const HANDLE_WIDTH = 7;
+/** A hidden column's Show rail (`w-9`). */
+export const RAIL_WIDTH = 36;
 const MAX_RATIO = 0.8;
 
 /** The widest a dock may be in a pane `total` px wide; a dev3 dock also leaves the chat `DEV3_CHAT_MIN`. */
@@ -32,22 +32,27 @@ export function fitDockWidth(chosen: number | null, total: number, dev3: boolean
 	return Math.min(maxDockWidth(total, dev3), Math.max(MIN_WIDTH, chosen ?? (dev3 ? DEV3_AUTO_WIDTH : DEFAULT_WIDTH)));
 }
 
-/** What both sides may take together in `free` px. */
-export function dockPairRoom(free: number): number {
-	return free - DEV3_CHAT_MIN - 2 * HANDLE_WIDTH;
+/** What `count` columns may take together in `free` px. */
+export function dockRoom(free: number, count: number): number {
+	return free - DEV3_CHAT_MIN - count * HANDLE_WIDTH;
 }
 
-/** Shrinks two sides into `room`, each by its share of what it has above the minimum. */
-export function fitDockPair(left: number, right: number, room: number): [number, number] {
-	const excess = left + right - room;
-	const spare = left + right - 2 * MIN_WIDTH;
-	if (excess <= 0 || spare <= 0) return [left, right];
-	const cut = Math.min(1, excess / spare);
-	return [Math.floor(left - (left - MIN_WIDTH) * cut), Math.floor(right - (right - MIN_WIDTH) * cut)];
+/** `count` columns fit beside the chat, each at its minimum. */
+export function dockFits(free: number, count: number): boolean {
+	return dockRoom(free, count) >= count * MIN_WIDTH;
 }
 
-/** The widths the user gave a task's dock, per side, shared by the task's chats. Newest task last. */
-type TaskWidths = Partial<Record<TaskDockSide, number>>;
+/** Shrinks columns into `room`, each by its share of what it has above the minimum. */
+export function fitDockColumns(widths: readonly number[], room: number): number[] {
+	const total = widths.reduce((sum, width) => sum + width, 0);
+	const spare = total - widths.length * MIN_WIDTH;
+	if (total <= room || spare <= 0) return [...widths];
+	const cut = Math.min(1, (total - room) / spare);
+	return widths.map((width) => Math.floor(width - (width - MIN_WIDTH) * cut));
+}
+
+/** The widths the user gave a task's dock, per column, shared by the task's chats. Newest task last. */
+type TaskWidths = Partial<Record<DockSlot, number>>;
 
 const WIDTHS_KEY = "dev3-task-dock-widths";
 const MAX_TASKS = 200;
@@ -94,20 +99,20 @@ export function inheritedDockWidth(dev3: boolean): number | null {
 	return dev3 ? inherited.dev3 : inherited.terminal;
 }
 
-function getTaskDockWidth(taskId: string, side: TaskDockSide): number | null {
-	const width = widths[harnessOwnerTaskId(taskId)]?.[side];
+function getTaskDockWidth(taskId: string, slot: DockSlot): number | null {
+	const width = widths[harnessOwnerTaskId(taskId)]?.[slot];
 	return typeof width === "number" && Number.isFinite(width) && width >= 0 ? width : null;
 }
 
 /** Only a resize by the user calls this; `null` stores 0: the standard width by choice, not an inherited one. */
-export function setTaskDockWidths(taskId: string, chosen: Partial<Record<TaskDockSide, number | null>>): void {
+export function setTaskDockWidths(taskId: string, chosen: Partial<Record<DockSlot, number | null>>): void {
 	const owner = harnessOwnerTaskId(taskId);
 	// Re-read, so this write keeps another window's choices for other tasks.
 	const all = readAll(widths);
 	const next: TaskWidths = { ...all[owner] };
-	for (const side of SIDES) {
-		const width = chosen[side];
-		if (width !== undefined) next[side] = width === null ? 0 : Math.round(width);
+	for (const slot of SLOTS) {
+		const width = chosen[slot];
+		if (width !== undefined) next[slot] = width === null ? 0 : Math.round(width);
 	}
 	delete all[owner];
 	all[owner] = next;
@@ -126,8 +131,8 @@ function subscribe(listener: () => void): () => void {
 	};
 }
 
-export function useTaskDockWidth(taskId: string, side: TaskDockSide): number | null {
-	return useSyncExternalStore(subscribe, () => getTaskDockWidth(taskId, side));
+export function useTaskDockWidth(taskId: string, slot: DockSlot): number | null {
+	return useSyncExternalStore(subscribe, () => getTaskDockWidth(taskId, slot));
 }
 
 export function resetTaskDockWidthsForTests(): void {

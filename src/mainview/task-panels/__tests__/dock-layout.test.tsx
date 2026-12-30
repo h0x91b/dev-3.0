@@ -1,28 +1,28 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Context } from "cordis";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { hideTab, setTaskPanelSide, taskPanelSide } from "../dock-layout";
-import { activateTaskPanel, getTaskDock, isTaskDockHidden, moveTaskDockPanel, openTaskPanel, resetTaskDocksForTests, setTaskDockHidden } from "../dock-store";
+import { hideTab, setTaskPanelSlot, taskPanelSide, taskPanelSlot } from "../dock-layout";
+import { activateTaskPanel, getTaskDock, isTaskDockHidden, moveTaskDockPanel, openTaskPanel, resetTaskDocksForTests, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
 
 const NAMES = ["a", "b", "c"];
 
-async function registerPanels() {
+async function registerPanels(names = NAMES, arrangeable = true) {
 	getAppRoot().plugin({
-		name: "test-dock-layout",
+		name: `test-dock-layout-${names.join("")}`,
 		inject: ["taskPanels"],
 		apply(ctx: Context) {
-			NAMES.forEach((name, order) => {
+			names.forEach((name, order) => {
 				const Probe = ({ taskId, presentation }: TaskPanelProps) => <div data-testid={`${name}-${taskId}`} data-presentation={presentation} />;
-				ctx.taskPanels.register({ id: `ext:${name}`, order: order + 1, title: () => name, component: Probe, closable: false, arrangeable: true, openable: () => true });
+				ctx.taskPanels.register({ id: `ext:${name}`, order: order + 1, title: () => name, component: Probe, closable: false, arrangeable, openable: () => true });
 			});
 		},
 	});
-	for (let tick = 0; tick < 50 && !getAppRoot().taskPanels.get("ext:c"); tick++) await Promise.resolve();
+	for (let tick = 0; tick < 50 && !getAppRoot().taskPanels.get(`ext:${names[names.length - 1]}`); tick++) await Promise.resolve();
 }
 
 function Screen({ taskId, dev3 = false, paneWidth }: { taskId: string; dev3?: boolean; paneWidth?: number }) {
@@ -46,6 +46,11 @@ const tab = (name: string) => screen.getByRole("tab", { name });
 const pick = (name: string) => fireEvent.click(screen.getByRole("menuitem", { name }));
 const presentation = (name: string, taskId: string) => screen.getByTestId(`${name}-${taskId}`).dataset.presentation;
 
+/** happy-dom lays nothing out: a drag test says where each part is. */
+function place(element: Element, left: number, width: number, height = 37) {
+	element.getBoundingClientRect = () => ({ left, right: left + width, width, top: 0, bottom: height, height }) as DOMRect;
+}
+
 beforeEach(async () => {
 	localStorage.clear();
 	await installTaskPanelBuiltins();
@@ -55,7 +60,7 @@ beforeEach(async () => {
 describe("dock layout", () => {
 	it("dock layout hides a front tab in every task, across a reload, and restores it at its side and place", async () => {
 		act(() => {
-			for (const name of NAMES) setTaskPanelSide(`ext:${name}`, "left");
+			for (const name of NAMES) setTaskPanelSlot(`ext:${name}`, "left");
 			openAll("t1");
 			activateTaskPanel("t1", "ext:b");
 		});
@@ -109,7 +114,7 @@ describe("dock layout", () => {
 
 	it("dock layout shows every tab in one panel where two do not fit, and keeps the saved sides", () => {
 		act(() => {
-			setTaskPanelSide("ext:c", "left");
+			setTaskPanelSlot("ext:c", "left");
 			openAll("t1");
 		});
 		const { rerender } = render(<Screen taskId="t1" paneWidth={1000} />);
@@ -186,8 +191,8 @@ describe("dock layout", () => {
 	it("dock layout takes a Hide along with the whole panel, in every task", () => {
 		openAll("t1");
 		openAll("t2");
-		setTaskDockHidden("t2", true, { side: "right" });
-		moveTaskDockPanel("t1", "right", NAMES.map((name) => `ext:${name}`));
+		setTaskDockHidden("t2", true, { slots: ["right"] });
+		moveTaskDockPanel("t1", ["right"], NAMES.map((name) => `ext:${name}`));
 		expect(isTaskDockHidden("t2", "left")).toBe(true);
 		expect(isTaskDockHidden("t2", "right")).toBe(false);
 		expect(isTaskDockHidden("t1", "left")).toBe(false);
@@ -196,11 +201,8 @@ describe("dock layout", () => {
 	it("dock layout saves the order after a tab is dragged along its strip", () => {
 		act(() => openAll("t1"));
 		render(<Screen taskId="t1" />);
-		const at = (element: Element, left: number, width: number) => {
-			element.getBoundingClientRect = () => ({ left, right: left + width, width, top: 0, bottom: 37, height: 37 }) as DOMRect;
-		};
-		at(screen.getByTestId("task-dock-strip"), 0, 300);
-		NAMES.forEach((name, index) => at(tab(name).parentElement!, index * 100, 100));
+		place(screen.getByTestId("task-dock-strip"), 0, 300);
+		NAMES.forEach((name, index) => place(tab(name).parentElement!, index * 100, 100));
 
 		const dragged = tab("c");
 		fireEvent.pointerDown(dragged, { button: 0, pointerId: 1, pointerType: "mouse", clientX: 250, clientY: 15 });
@@ -209,5 +211,87 @@ describe("dock layout", () => {
 		expect(tabNames()).toEqual(["c", "a", "b"]);
 		const { order } = JSON.parse(localStorage.getItem("dev3-task-dock-layout")!) as { order: string[] };
 		expect(order.filter((id) => id.startsWith("ext:"))).toEqual(["ext:c", "ext:a", "ext:b"]);
+	});
+
+	it("dock layout puts a tab in its own column from the menu, across a reload, and takes it back", async () => {
+		act(() => openAll("t1"));
+		render(<Screen taskId="t1" />);
+		fireEvent.contextMenu(tab("b"));
+		pick("Put in its own column");
+		expect(screen.getAllByTestId("task-dock")).toHaveLength(2);
+		expect([presentation("a", "t1"), presentation("b", "t1")]).toEqual(["docked", "docked"]);
+		vi.resetModules();
+		expect((await import("../dock-layout")).taskPanelSlot("ext:b")).toBe("right-outer");
+
+		fireEvent.contextMenu(tab("b"));
+		pick("Move to the next column");
+		expect(screen.getAllByTestId("task-dock")).toHaveLength(1);
+		expect(taskPanelSlot("ext:b")).toBe("right");
+	});
+
+	it("dock layout folds its columns as the pane narrows, the left pair first, and brings them back", async () => {
+		await registerPanels(["d"]);
+		const slots = { "ext:a": "left-outer", "ext:b": "left", "ext:c": "right", "ext:d": "right-outer" } as const;
+		act(() => {
+			for (const [id, slot] of Object.entries(slots)) {
+				setTaskPanelSlot(id, slot);
+				openTaskPanel("t1", id);
+			}
+		});
+		const drawn = () => screen.getAllByTestId("task-dock-strip").map((strip) => strip.dataset.dockStrip).sort();
+		const { rerender } = render(<Screen taskId="t1" paneWidth={2400} />);
+		expect(drawn()).toEqual(["left", "left-outer", "right", "right-outer"]);
+		rerender(<Screen taskId="t1" paneWidth={1800} />);
+		expect(drawn()).toEqual(["left", "right", "right-outer"]);
+		rerender(<Screen taskId="t1" paneWidth={1500} />);
+		expect(drawn()).toEqual(["left", "right"]);
+		rerender(<Screen taskId="t1" paneWidth={1000} />);
+		expect(drawn()).toEqual(["right"]);
+		rerender(<Screen taskId="t1" paneWidth={2400} />);
+		expect(drawn()).toEqual(["left", "left-outer", "right", "right-outer"]);
+		expect(Object.keys(slots).map(taskPanelSlot)).toEqual(Object.values(slots));
+	});
+
+	it("dock layout shows one column where a task has no movable tab next to the chat", async () => {
+		await registerPanels(["x"], false);
+		act(() => {
+			setTaskPanelSlot("ext:a", "right-outer");
+			openTaskPanel("t1", "ext:x");
+			openTaskPanel("t1", "ext:a");
+		});
+		render(<Screen taskId="t1" />);
+		expect(screen.getAllByTestId("task-dock")).toHaveLength(1);
+		expect(tabNames()).toEqual(["x", "a"]);
+	});
+
+	it("dock layout hides one column of a pair, and the shortcut twice brings both back", () => {
+		act(() => {
+			setTaskPanelSlot("ext:b", "right-outer");
+			openTaskPanel("t1", "ext:a");
+			openTaskPanel("t1", "ext:b");
+		});
+		render(<Screen taskId="t1" />);
+		const both = () => [presentation("a", "t1"), presentation("b", "t1")];
+		fireEvent.click(within(tab("b").closest<HTMLElement>('[data-testid="task-dock-strip"]')!).getByTestId("task-dock-hide"));
+		expect(both()).toEqual(["docked", "offscreen"]);
+		act(() => toggleTaskDockHiddenFor("t1"));
+		act(() => toggleTaskDockHiddenFor("t1"));
+		expect(both()).toEqual(["docked", "docked"]);
+	});
+
+	it("dock layout gives a tab its own column when it is dragged to the outer edge of its column", () => {
+		act(() => openAll("t1"));
+		render(<Screen taskId="t1" />);
+		const column = screen.getByTestId("task-dock");
+		place(column.parentElement!, 0, 1000, 800);
+		place(column, 400, 600, 800);
+		place(screen.getByTestId("task-dock-strip"), 400, 600);
+
+		const dragged = tab("c");
+		fireEvent.pointerDown(dragged, { button: 0, pointerId: 1, pointerType: "mouse", clientX: 600, clientY: 15 });
+		fireEvent.pointerMove(dragged, { pointerId: 1, clientX: 950, clientY: 400 });
+		fireEvent.pointerUp(dragged, { pointerId: 1 });
+		expect(taskPanelSlot("ext:c")).toBe("right-outer");
+		expect(screen.getAllByTestId("task-dock")).toHaveLength(2);
 	});
 });

@@ -5,7 +5,7 @@ import { I18nProvider } from "../../i18n";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { CONTEXT_PANEL_ID } from "../context-panel";
-import { setTaskPanelSide } from "../dock-layout";
+import { setTaskPanelSlot } from "../dock-layout";
 import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, getTaskDock, hideTaskTab, isTaskDockAway, openTaskPanel, setTaskDockSeat, toggleTaskDockHiddenFor } from "../dock-store";
 import { OUTPUT_PANEL_ID, showTaskRunOutput } from "../output-panel";
 import { SESSION_PANEL_ID } from "../session-panel";
@@ -111,7 +111,7 @@ describe("output panel", () => {
 
 	it("keeps a hidden log off screen when it is alone on its side, until a server fails", async () => {
 		act(() => {
-			setTaskPanelSide(SESSION_PANEL_ID, "left");
+			setTaskPanelSlot(SESSION_PANEL_ID, "left");
 			openTaskPanel("t1", SESSION_PANEL_ID);
 		});
 		render(<Screen />);

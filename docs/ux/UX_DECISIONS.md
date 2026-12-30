@@ -16,7 +16,7 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-29 — What an extension's button sends stands on the user's side of the chat under "Sent with ‹name›": the user acted, the words are not theirs. Rejected: a plain user row (hides whose words), a peer card (hides that the user pressed). Record `extension-buttons-answer-the-agent`.
 
-2026-12-29 — Session, Context and Topics each stand on either side of the chat, reorder and hide, one layout for all tasks, width per task. The tab row shows `…` and Hide; `…` and right-click open one menu. Rejected: `+` and Move buttons (the row changed height), Hide alone (nothing said the menu exists), a layout per task. `side-panel-tabs-on-both-sides`.
+2026-12-29 — Session, Context, Topics and Output each stand on either side of the chat, one layout for all tasks, width per task; up to two columns a side, made by the user only. The tab row shows `…` and Hide; `…` and right-click open one menu. Rejected: `+` and Move buttons (the row changed height), Hide alone (nothing said the menu exists), a layout per task. `side-panel-tabs-on-both-sides`.
 
 2026-12-28 — Hiding the task dock hides it in that task only, shared by its chats and terminal; a task with no choice shows it. Record `task-dock-visibility-per-task`.
 

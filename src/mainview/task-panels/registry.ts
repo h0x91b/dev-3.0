@@ -67,8 +67,10 @@ export interface TaskPanelDef extends SlotItem {
 	closable?: boolean | ((taskId: string) => boolean);
 	/** True when the dock's menu may open this panel for the task. Absent: only its own trigger opens it. */
 	openable?: (task: Task | undefined, conversationKey: string) => boolean;
-	/** The user can move the tab to either side of the chat on its own, reorder it and hide it. */
+	/** The user can move the tab to any column on its own and reorder it. */
 	arrangeable?: boolean;
+	/** False: an arrangeable tab the menu never hides in every task. */
+	hideable?: false;
 	/** A built-in tab that still folds into More when the strip is full, like an extension's (a conversation item). */
 	foldable?: boolean;
 	/** Also summed on the Show rail while the dock is hidden, so a hidden count is never lost. */

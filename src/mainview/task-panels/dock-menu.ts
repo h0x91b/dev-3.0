@@ -2,8 +2,8 @@ import type { Task } from "../../shared/types";
 import type { ControlMenuEntry } from "../components/ControlMenu";
 import type { TFunction } from "../i18n";
 import type { SlotEntry } from "../plugins/slot-registry";
-import { hiddenTabIds, isTabShown, otherSide, reorderTab, sortArrangeableTabs, taskPanelSide, type TaskDockSide } from "./dock-layout";
-import { getTaskDock, hideTaskTab, moveTaskDockPanel, moveTaskTabAcross, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, restoreTaskTab } from "./dock-store";
+import { hiddenTabIds, isTabShown, reorderTab, sideOf, sortArrangeableTabs, taskPanelSlot, type DockSlot } from "./dock-layout";
+import { getTaskDock, hideTaskTab, moveTaskDockPanel, moveTaskTab, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, restoreTaskTab, splitTaskTab } from "./dock-store";
 import { panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
 
 /** What the menu of one dock column, or of the rail that stands in for every tab, acts on. */
@@ -16,13 +16,27 @@ export interface DockMenuScope {
 	row: readonly SlotEntry<TaskPanelDef>[];
 	/** The row's front tab. */
 	front: string | null;
-	side: TaskDockSide;
-	/** Both sides of the chat fit, so one tab can cross it. */
-	canCross: boolean;
+	/** The column. */
+	slot: DockSlot;
+	/** The slots drawn in it. */
+	slots: readonly DockSlot[];
+	/** The slot a tab dropped on it gets. */
+	home: DockSlot;
+	/** The slot a tab moved across the chat takes; null when two sides do not fit. */
+	across: DockSlot | null;
+	/** A tab can take a column of its own on this side; "narrow": only the room for it is missing. */
+	canSplit: "yes" | "narrow" | null;
+	/** The `home` of the other column on this side, when it is drawn. */
+	neighbour: DockSlot | null;
 }
 
 export function arrangeableIds(entries: readonly SlotEntry<TaskPanelDef>[]): string[] {
 	return sortArrangeableTabs(entries.filter((entry) => entry.def.arrangeable)).map((entry) => entry.def.id);
+}
+
+/** Moves a column's tabs to the other side of the chat; one holding both sides moves those of its own. */
+export function moveDockColumn({ taskId, slot, slots, entries }: DockMenuScope): void {
+	moveTaskDockPanel(taskId, slots.filter((each) => sideOf(each) === sideOf(slot)), arrangeableIds(entries));
 }
 
 /** The hidden tabs this task can bring back. */
@@ -31,32 +45,33 @@ export function restorableTabs(taskId: string, task: Task | undefined, entries: 
 }
 
 /** The menu's rows for a tab, or for the blank part of the strip (`panelId` null), in groups split by a line. */
-export function dockMenuEntries(t: TFunction, { taskId, task, entries, row, front, side, canCross }: DockMenuScope, panelId: string | null): ControlMenuEntry[] {
+export function dockMenuEntries(t: TFunction, scope: DockMenuScope, panelId: string | null): ControlMenuEntry[] {
+	const { taskId, task, entries, row, front, slot, across, canSplit, neighbour } = scope;
 	const rowIds = row.map((entry) => entry.def.id);
 
 	const own: ControlMenuEntry[] = [];
 	const tab = panelId ? row.find((entry) => entry.def.id === panelId && entry.def.arrangeable) : undefined;
 	if (panelId && tab) {
-		const stands = taskPanelSide(panelId);
-		// Only tabs of one side trade places, also in a panel that holds both.
-		const peers = rowIds.filter((id, index) => row[index].def.arrangeable && taskPanelSide(id) === stands);
+		const stands = taskPanelSlot(panelId);
+		// Only tabs of one slot trade places, also in a column that holds several.
+		const peers = rowIds.filter((id, index) => row[index].def.arrangeable && taskPanelSlot(id) === stands);
 		const at = peers.indexOf(panelId);
-		const shift = (key: string, label: string, neighbour: string | undefined, after: boolean): ControlMenuEntry => ({
+		const shift = (key: string, label: string, peer: string | undefined, after: boolean): ControlMenuEntry => ({
 			key,
 			label,
-			disabled: !neighbour,
+			disabled: !peer,
 			onSelect: () => {
-				if (!neighbour) return;
-				reorderTab(arrangeableIds(entries), panelId, neighbour, after);
+				if (!peer) return;
+				reorderTab(arrangeableIds(entries), panelId, peer, after);
 				requestTaskDockTabFocus(taskId, panelId);
 			},
 		});
 		if (peers.length > 1) own.push(shift("earlier", t("taskDock.tabEarlier"), peers[at - 1], false), shift("later", t("taskDock.tabLater"), peers[at + 1], true));
-		if (canCross) {
-			const to = otherSide(stands);
-			own.push({ key: "across", label: t(to === "left" ? "taskDock.tabToLeft" : "taskDock.tabToRight"), onSelect: () => moveTaskTabAcross(taskId, panelId, to, rowIds) });
-		}
-		own.push({ key: "hide", label: t("taskDock.tabHide"), onSelect: () => hideTaskTab(taskId, panelId, rowIds) });
+		if (canSplit === "yes") own.push({ key: "split", label: t("taskDock.ownColumn"), onSelect: () => splitTaskTab(taskId, panelId, true, row.filter((entry) => entry.def.arrangeable).map((entry) => entry.def.id)) });
+		else if (canSplit === "narrow") own.push({ key: "split", label: t("taskDock.ownColumnNarrow"), disabled: true });
+		if (neighbour) own.push({ key: "next", label: t("taskDock.nextColumn"), onSelect: () => moveTaskTab(taskId, panelId, neighbour, rowIds) });
+		if (across) own.push({ key: "across", label: t(sideOf(across) === "left" ? "taskDock.tabToLeft" : "taskDock.tabToRight"), onSelect: () => moveTaskTab(taskId, panelId, across, rowIds) });
+		if (tab.def.hideable !== false) own.push({ key: "hide", label: t("taskDock.tabHide"), onSelect: () => hideTaskTab(taskId, panelId, rowIds) });
 		const title = panelTitle(tab.def, t);
 		for (const entry of own) entry.section = title;
 	}
@@ -80,10 +95,10 @@ export function dockMenuEntries(t: TFunction, { taskId, task, entries, row, fron
 	if (row.length > 0) {
 		whole.push({
 			key: "panel",
-			label: t(side === "left" ? "taskDock.moveRight" : "taskDock.moveLeft"),
+			label: t(sideOf(slot) === "left" ? "taskDock.moveRight" : "taskDock.moveLeft"),
 			onSelect: () => {
 				const focus = panelId ?? front;
-				moveTaskDockPanel(taskId, side, arrangeableIds(entries));
+				moveDockColumn(scope);
 				if (focus) requestTaskDockTabFocus(taskId, focus);
 			},
 		});
