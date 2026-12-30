@@ -157,8 +157,8 @@ function addWaiter(requestId: string, decision: Promise<unknown>, signal: AbortS
 	if (!waiters) {
 		waiters = new Set();
 		waiterSignalsByRequestId.set(requestId, waiters);
-		// After every waiter's continuation has read the set.
-		void decision.finally(() => setTimeout(() => waiterSignalsByRequestId.delete(requestId), 0));
+		// Kept past the answer: a card still moving to Has Questions, or a called-off completion, reads the set later.
+		void decision.finally(() => setTimeout(() => waiterSignalsByRequestId.delete(requestId), 60_000));
 	}
 	waiters.add(signal);
 }
@@ -342,10 +342,8 @@ async function settleDestructiveRequest({ kind, params, project, task, request }
 }): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; keptBranches?: ResetKeptBranch[] }> {
 	const targetStatus = DESTRUCTIVE_APPROVAL_TARGET[kind];
 	const { approved, stale, newWork, attachedRepo, parked, description } = await request.decision;
-	// Read now: the waiters are forgotten before a called-off move ends.
-	const askerWaiting = askerStillWaiting(request.requestId);
 	const unpark = async () => {
-		if (parked) await unparkAfterDecline(project, task, askerWaiting || await dev3TurnRuns(project, task));
+		if (parked) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
 	};
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
