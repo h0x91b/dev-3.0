@@ -45,7 +45,7 @@ import type { CoordinatorAutonomyView, DecisionKind } from "../coordinator-auton
 import type { TaskPriority } from "./task-priority";
 import type { AwsProfileList } from "../aws-profiles";
 import type { BedrockAccount } from "../bedrock-accounts";
-import type { AwsSignInState } from "../aws-sign-in";
+import type { AwsSignInState, AwsSignInTarget } from "../aws-sign-in";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessContextManifest } from "../harness-context";
@@ -1581,18 +1581,18 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; runId: string; model?: HarnessModelRef };
 				response: { retried: boolean };
 			};
-			/** The AWS sign-in a failed reply waits for; null when none runs. All three refuse a run that is not the chat's newest or failed otherwise. */
+			/** The AWS sign-in for the specified failed reply or subagent; null when none runs. */
 			getAwsSignIn: {
-				params: { taskId: string; projectId: string; runId: string };
+				params: AwsSignInTarget;
 				response: AwsSignInState | null;
 			};
 			/** `onHost`: the page opens on the computer dev3 runs on; otherwise a link and a code for any device. */
 			startAwsSignIn: {
-				params: { taskId: string; projectId: string; runId: string; onHost: boolean };
+				params: AwsSignInTarget & { onHost: boolean };
 				response: AwsSignInState | null;
 			};
 			cancelAwsSignIn: {
-				params: { taskId: string; projectId: string; runId: string };
+				params: AwsSignInTarget;
 				response: null;
 			};
 			/** The user's Stop trying on a reply dev3 would retry later. False once a try began. */

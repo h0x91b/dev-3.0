@@ -69,6 +69,76 @@ describe("signing in to AWS for chats whose session ended", () => {
 		expect(host.state("other", "run-c")).toMatchObject({ phase: "running" });
 	});
 
+	it("keeps siblings and the parent waiting independently, and resumes only the right session after cancel and device sign-in", async () => {
+		const resumed: string[] = [];
+		const { host, started } = signIns({ resume: async (target) => { resumed.push(target.subagent ? target.runId : `chat:${target.runId}`); return true; } });
+		const parent = chat("same-task");
+		const child = { ...parent, runId: "child-one", subagent: true as const };
+		const sibling = { ...child, runId: "child-two" };
+		await host.sessionEnded(parent, "other", false);
+		await host.sessionEnded(child, "role", false);
+		expect(started[1].command).toEqual(["/bin/aws", "sso", "login", "--profile", "bedrock"]);
+		host.cancel("role");
+		await host.sessionEnded(sibling, "bedrock", false);
+		expect(started).toHaveLength(2);
+		expect(started[1].killed).toBe(true);
+		await host.start(child, "role", false);
+		expect(started[2].command).toEqual(["/bin/aws", "sso", "login", "--profile", "bedrock", "--no-browser", "--use-device-code"]);
+		started[2].print(DEVICE);
+		await vi.waitFor(() => expect(host.state("bedrock", child.runId)).toMatchObject({ onHost: false, code: "ABCD-EFGH" }));
+		started[2].end(0);
+		await vi.waitFor(() => expect(resumed).toEqual(["child-one", "child-two"]));
+		expect([host.justSignedIn("role"), host.justSignedIn("other")]).toEqual([true, false]);
+		started[0].end(0);
+		await vi.waitFor(() => expect(resumed).toEqual(["child-one", "child-two", `chat:${parent.runId}`]));
+	});
+
+	it("ends a sign-in once the last one waiting for it was stopped, and not before", async () => {
+		const { host, started } = signIns();
+		const one = { ...chat("a"), runId: "one", subagent: true as const };
+		const two = { ...one, runId: "two" };
+		await host.sessionEnded(one, "bedrock", false);
+		await host.sessionEnded(two, "role", false);
+		host.forget(one);
+		expect(started[0].killed).toBe(false);
+		host.forget(two);
+		expect(started[0].killed).toBe(true);
+	});
+
+	it("tells an ended subagent that a sign-in worked, and never keeps a later one open for it", async () => {
+		const { host, started, resumed } = signIns();
+		const ended = { ...chat("a"), runId: "ended", subagent: true as const };
+		const live = { ...ended, runId: "live" };
+		const state = () => host.state("bedrock", ended.runId, endedAt);
+		const endedAt = Date.now();
+		await host.start(ended, "bedrock", true, true);
+		started[0].end(1);
+		await vi.waitFor(() => expect(state()).toEqual({ phase: "failed", error: "failed" }));
+		await host.start(live, "bedrock", true);
+		host.forget(live);
+		expect(started[1].killed).toBe(true);
+		// Its own running sign-in stays when somebody else's wait ends.
+		await host.start(ended, "bedrock", true, true);
+		await host.start(live, "bedrock", true);
+		host.forget(live);
+		expect(started[2].killed).toBe(false);
+		started[2].end(0);
+		await vi.waitFor(() => expect(state()).toEqual({ phase: "signed-in" }));
+		expect(host.state("bedrock", ended.runId, Date.now() + 1)).toBeNull();
+		expect(resumed).toEqual([]);
+		// The session ran out again hours later, with nobody there to open a page for.
+		const later = vi.spyOn(Date, "now").mockReturnValue(endedAt + 8 * 3_600_000);
+		await host.sessionEnded(live, "bedrock", true);
+		later.mockRestore();
+		expect(state()).toBeNull();
+		// A subagent that went on after a sign-in and failed at once is no late failure either.
+		await host.start(live, "bedrock", true);
+		started[3].end(0);
+		await vi.waitFor(() => expect(state()).toEqual({ phase: "signed-in" }));
+		await host.sessionEnded(live, "bedrock", true);
+		expect(state()).toBeNull();
+	});
+
 	it("opens no window by itself for a chat that failed again, for nobody at the computer, or where dev3 has no browser", async () => {
 		const { host, started } = signIns();
 		await host.sessionEnded(chat("a"), "bedrock", true);

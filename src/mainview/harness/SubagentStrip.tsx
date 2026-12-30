@@ -4,6 +4,7 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { plainRefs } from "../../shared/task-refs";
 import { TaskRefText } from "../components/TaskRefText";
 import { useT } from "../i18n";
+import { SubagentAwsSignIn } from "./AwsSignIn";
 import type { SharedRow } from "./ChatStack";
 import { CommandList, useCommandLine } from "./CommandList";
 import { useDockTabIcon } from "../task-panels/dock-store";
@@ -17,7 +18,7 @@ import { activeSubagentItem, SubagentDetail } from "./SubagentCard";
 import { RouteSummary, ROLE_NAME } from "./subagent-roles";
 import { SUBAGENT_STATE } from "./subagent-words";
 
-const STATE_TONE = { setup: "text-fg-3", choosing: "text-warning-strong", queued: "text-fg-3", running: "text-fg-2", approval: "text-warning-strong", stopping: "text-fg-3" } as const;
+const STATE_TONE = { setup: "text-fg-3", choosing: "text-warning-strong", queued: "text-fg-3", running: "text-fg-2", approval: "text-warning-strong", "aws-sign-in": "text-warning-strong", stopping: "text-fg-3" } as const;
 
 function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: HarnessActiveSubagent; projectId: string; taskId: string; open: boolean; onToggle: () => void }) {
 	const t = useT();
@@ -66,6 +67,9 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 				</button>
 				{!elsewhere && <StopSubagentButton projectId={projectId} taskId={taskId} subagentId={subagentId} label={label} stopping={state === "stopping"} compact />}
 			</div>
+			{state === "aws-sign-in" && !elsewhere && (
+				<div className="px-2 pb-2"><SubagentAwsSignIn projectId={projectId} taskId={taskId} runId={subagentId} /></div>
+			)}
 			{shown && (
 				<div className="flex min-w-0 flex-col gap-3 px-3 pb-3 pt-1 text-sm" data-testid="harness-active-body">
 					<SubagentDetail {...item} fill={false} />
@@ -110,7 +114,9 @@ export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAIL
 	const children = active.filter((child) => !child.elsewhere);
 	const toggle = (id: string) => () => setOpenId((current) => (current === id ? null : id));
 	const choosing = active.filter((child) => child.state === "choosing").length;
-	const atWork = [active.length > choosing && t.plural("harnessSubagent.activeCount", active.length - choosing), choosing > 0 && t.plural("harnessSubagent.choosingCount", choosing)].filter(Boolean).join(" · ");
+	const signingIn = active.filter((child) => child.state === "aws-sign-in").length;
+	const working = active.length - choosing - signingIn;
+	const atWork = [working > 0 && t.plural("harnessSubagent.activeCount", working), signingIn > 0 && t.plural("harnessSubagent.signingInCount", signingIn), choosing > 0 && t.plural("harnessSubagent.choosingCount", choosing)].filter(Boolean).join(" · ");
 	return (
 		<section
 			ref={root}

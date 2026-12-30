@@ -52,7 +52,7 @@ import { type AwsSignInDeps, AwsSignIns } from "../harness/aws-sign-in";
 import { spawn } from "../spawn";
 import { getUserIdleSeconds } from "../user-activity";
 import { which } from "../which";
-import type { AwsSignInState } from "../../shared/aws-sign-in";
+import type { AwsSignInState, AwsSignInTarget } from "../../shared/aws-sign-in";
 import { imageGenHost, readGeneratedOriginal } from "./harness-image-gen";
 import { harnessTerminalHost } from "../harness-terminal";
 import { harnessClaudeDir } from "../harness-task-env";
@@ -301,9 +301,11 @@ const defaultDeps: ConversationDeps = {
 		return task.worktreePath && !taskUsesWorktree({ kind, gitWorkflow }, task as Task) ? inPlainWords(approval, { path: task.worktreePath, name }) : approval;
 	},
 	workBeside: ({ taskId }, work) => noteBackgroundWork(taskId, work, getPushMessage()),
-	awsSessionEnded: (ids, { runId, accountId, again }) => {
-		awsSignIns.sessionEnded({ ...ids, runId }, accountId, again).catch((error) => log.warn("An AWS sign-in could not start by itself", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
+	awsSessionEnded: (ids, { accountId, again, ...target }) => {
+		awsSignIns.sessionEnded({ ...ids, ...target }, accountId, again).catch((error) => log.warn("An AWS sign-in could not start by itself", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
 	},
+	awsJustSignedIn: (accountId) => awsSignIns.justSignedIn(accountId),
+	forgetSubagentAwsSignIn: (ids, runId) => awsSignIns.forget({ ...ids, runId, subagent: true }),
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
 	// A chat's task keeps its owner's fields but the agent, so a chat speaks for it only as the primary one.
@@ -365,13 +367,15 @@ const awsSignIns = new AwsSignIns({
 	profile: (accountId) => {
 		const root = defaultHarnessAccountsRoot();
 		const signIn = readHarnessSignIns(root, accountId).find(({ provider }) => provider === BEDROCK_PROVIDER);
-		return { name: signIn?.awsProfile ?? "default", configFile: bedrockWorkerEnv(harnessAccountDir(root, accountId)).AWS_CONFIG_FILE };
+		return signIn ? { name: signIn.awsProfile ?? "default", configFile: bedrockWorkerEnv(harnessAccountDir(root, accountId)).AWS_CONFIG_FILE } : null;
 	},
 	findCli: () => which("aws"),
 	spawn: (command, env) => spawn(command, { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }) as unknown as ReturnType<AwsSignInDeps["spawn"]>,
-	resume: async ({ runId, ...ids }) => {
+	resume: async ({ runId, subagent, ...ids }, accountId) => {
 		const { project, task } = await harnessTask(ids);
-		return harnessTaskTakesMessages(task) && conversations.retry(project, task, runId);
+		if (!harnessTaskTakesMessages(task)) return false;
+		if (subagent === true) return conversations.resumeSubagentAwsSignIn(task, runId, accountId);
+		return conversations.retry(project, task, runId);
 	},
 	changed: () => getPushMessage()?.("awsSignInChanged", {}),
 	hasBrowser: () => process.env.DEV3_HEADLESS !== "1",
@@ -382,10 +386,10 @@ export function closeAwsSignIns(): void {
 	awsSignIns.closeAll();
 }
 
-/** The account whose AWS session ended the chat's newest reply, or null when `runId` is not that reply. */
-async function awsSignInChat(params: { projectId: string; taskId: string; runId: string }) {
+async function awsSignInTarget(params: AwsSignInTarget) {
 	const { project, task } = await harnessTask(params);
-	return { task, accountId: conversations.awsSignInAccount(project, task, params.runId) };
+	if (params.subagent === true) return { task, accountId: null, ...conversations.subagentAwsSignInAccount(project, task, params.runId) };
+	return { task, accountId: conversations.awsSignInAccount(project, task, params.runId), endedAt: undefined };
 }
 
 let deps: ConversationDeps = defaultDeps;
@@ -1136,19 +1140,18 @@ export const harnessConversationHandlers = {
 		if (!params.runId || !harnessTaskTakesMessages(task)) return { retried: false };
 		return { retried: await conversations.retry(project, task, params.runId, false, undefined, params.model) };
 	},
-	async getAwsSignIn(params: { projectId: string; taskId: string; runId: string }): Promise<AwsSignInState | null> {
-		const { accountId } = await awsSignInChat(params);
-		return accountId ? awsSignIns.state(accountId, params.runId) : null;
+	async getAwsSignIn(params: AwsSignInTarget): Promise<AwsSignInState | null> {
+		const { accountId, endedAt } = await awsSignInTarget(params);
+		return accountId ? awsSignIns.state(accountId, params.runId, endedAt) : null;
 	},
-	async startAwsSignIn(params: { projectId: string; taskId: string; runId: string; onHost: boolean }): Promise<AwsSignInState | null> {
-		const { task, accountId } = await awsSignInChat(params);
+	async startAwsSignIn({ onHost, ...target }: AwsSignInTarget & { onHost: boolean }): Promise<AwsSignInState | null> {
+		const { task, accountId, endedAt } = await awsSignInTarget(target);
 		if (!accountId || !harnessTaskTakesMessages(task)) return null;
-		const { projectId, taskId, runId } = params;
-		await awsSignIns.start({ projectId, taskId, runId }, accountId, params.onHost === true);
-		return awsSignIns.state(accountId, runId);
+		await awsSignIns.start(target, accountId, onHost === true, endedAt !== undefined);
+		return awsSignIns.state(accountId, target.runId, endedAt);
 	},
-	async cancelAwsSignIn(params: { projectId: string; taskId: string; runId: string }): Promise<null> {
-		const { accountId } = await awsSignInChat(params);
+	async cancelAwsSignIn(params: AwsSignInTarget): Promise<null> {
+		const { accountId } = await awsSignInTarget(params);
 		if (accountId) awsSignIns.cancel(accountId);
 		return null;
 	},

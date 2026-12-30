@@ -44,6 +44,10 @@ export interface RunningSubagent extends Omit<HeldSubagent, "format" | "route"> 
 	planned?: PlannedRestart;
 	/** Paused with its answer given, while commands of its own ran. */
 	waits?: true;
+	/** Only a successful AWS sign-in may send another request. */
+	awsSignIn?: true;
+	/** That sign-in succeeded, and the child has not gone back to work yet. */
+	signedIn?: true;
 	/** dev3 ended on purpose: that is no failure of the subagent's. */
 	quit?: true;
 }
@@ -66,7 +70,7 @@ function write(file: string, saved: RunningSubagent, sync: boolean): void {
 export function keepRunningSubagent(dir: string, child: Omit<RunningSubagent, "format" | "request"> & { request: HarnessTurnRequest }): void {
 	const file = runningFile(dir, child.request.sessionId);
 	mkdirSync(join(dir, SUBAGENT_DIR), { recursive: true });
-	write(file, { ...child, format: 1, request: storedRequest(child.request) }, !!child.planned || !!child.waits);
+	write(file, { ...child, format: 1, request: storedRequest(child.request) }, !!child.planned || !!child.waits || !!child.awsSignIn);
 	atWork.add(file);
 }
 
@@ -96,7 +100,7 @@ export function noteSubagentsQuit(): void {
 	for (const file of atWork) {
 		try {
 			const saved = JSON.parse(readFileSync(file, "utf8")) as RunningSubagent;
-			if (!saved.planned && !saved.waits) write(file, { ...saved, quit: true }, false);
+			if (!saved.planned && !saved.waits && !saved.awsSignIn) write(file, { ...saved, quit: true }, false);
 		} catch {
 			// Without the mark it counts as a loss, and still goes on.
 		}
