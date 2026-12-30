@@ -278,6 +278,26 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		await vi.waitFor(() => expect(completedIds()).toEqual([FIRST]));
 	});
 
+	it("does not let an ask about the new description join one about the old that registered in the meantime", async () => {
+		addTask(FIRST, { description: "rewrite the parser" });
+		addTask(SECOND);
+		const dev3 = await startDev3();
+		const data = await import("../data");
+		const tasks = () => [...board.tasks.values()] as Task[];
+		let older = "";
+		// The first read finds the task; the second looks up who asks, and the older ask registers during it.
+		vi.mocked(data.loadTasks).mockImplementationOnce(async () => tasks()).mockImplementationOnce(async () => {
+			older = dev3.createAgentRequest("complete", FIRST, "proj-1", { dialog: {} as never, persist: { run: {} as never, description: "fix the typo" } }).requestId;
+			return tasks();
+		});
+		const { response } = await dev3.ask(FIRST, { sourceTaskId: SECOND });
+		await vi.waitFor(() => expect(["", older]).not.toContain(dev3.pending(FIRST)));
+		expect(older).not.toBe("");
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: true });
+		expect((await response).data).toMatchObject({ approved: true });
+		expect(completedIds()).toEqual([FIRST]);
+	});
+
 	it("sends a waiting agent back to work when its yes came after the description changed", async () => {
 		addTask(FIRST, { description: "fix the typo" });
 		const dev3 = await startDev3();

@@ -52,15 +52,20 @@ export function approvalStatusOf(kind: DestructiveApprovalKind, task: Task): Age
 }
 
 /**
- * The task's status straight from disk: `null` when the task no longer exists,
+ * The task straight from disk: `null` when it no longer exists,
  * `undefined` when the board could not be read (then nothing is concluded).
  */
-async function liveTaskStatus(project: Project, taskId: string): Promise<TaskStatus | null | undefined> {
+async function liveTask(project: Project, taskId: string): Promise<Task | null | undefined> {
 	try {
-		return (await data.loadTasks(project)).find((t) => t.id === taskId)?.status ?? null;
+		return (await data.loadTasks(project)).find((t) => t.id === taskId) ?? null;
 	} catch {
 		return undefined;
 	}
+}
+
+async function liveTaskStatus(project: Project, taskId: string): Promise<TaskStatus | null | undefined> {
+	const live = await liveTask(project, taskId);
+	return live && live.status;
 }
 
 function runEnded(status: TaskStatus | null | undefined): boolean {
@@ -269,6 +274,11 @@ export async function requestDestructiveApproval(
 		}
 		if (!push) {
 			throw new Error("No app window is connected — cannot ask the user for approval");
+		}
+		if (kind === "complete") {
+			// Again, on the task as it is now: an ask about the older description may have registered during the lookups above.
+			const live = await liveTask(project, task.id);
+			if (live) endOutdatedCompletionRequest(live);
 		}
 		// Kept ON the request, not just pushed: the push is a one-shot event, so a
 		// renderer that reloads before answering can be handed it again on connect.
