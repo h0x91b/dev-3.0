@@ -214,6 +214,7 @@ describe("a child's question goes to its coordinator", () => {
 		// Passed on under another task's number: not into that task's one open topic.
 		const second = await now(turns.boss).topic({ action: "manage", toolCallId: "m2", title: "Prices", task: 25, text: "Looking.", next: "agent" });
 		const prices = /d-[0-9a-f]{8}/.exec(second.ok ? second.text : "")?.[0];
+		expect(prices).toBeDefined();
 		const font = await childAsks({ question: "Which font?" });
 		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(2));
 		const misnumbered = await put("b6", "Which font?", { taskQuestionId: font, task: 25 });
