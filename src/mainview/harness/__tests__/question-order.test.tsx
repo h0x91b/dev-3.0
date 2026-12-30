@@ -8,10 +8,10 @@ vi.mock("../../rpc", () => ({ api: { request: {} }, isElectrobun: false }));
 
 let news = false;
 const onOpen = vi.fn();
-const away = { key: "away" as const, label: "While you were away · 2", card: <p>the news</p>, onOpen };
+const away = { key: "away" as const, label: "While you were away", count: 2, card: <p>the news</p>, onOpen };
 const dock = (...questions: [string, TaskPriority][]) => (
 	<I18nProvider>
-		<DecisionDock taskId="t" aside={news ? away : null} decisions={questions.map(([key, priority]) => ({ key, label: key, priority, card: <p>{key} card</p> }))} onEmpty={() => {}} />
+		<DecisionDock taskId="t" asides={news ? [away] : []} decisions={questions.map(([key, priority]) => ({ key, label: key, priority, card: <p>{key} card</p> }))} onEmpty={() => {}} />
 	</I18nProvider>
 );
 const tabs = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
@@ -32,7 +32,6 @@ it("moves no tab under the pointer when a more serious question arrives, and tak
 it("never opens the news by itself, not even once nothing waits: opening it is what marks it seen", () => {
 	news = true;
 	const view = render(dock(["a", "P3"]));
-	expect(tabs()).toEqual(["P3a", "While you were away · 2"]);
 	view.rerender(dock());
 	expect(screen.queryByText("the news")).not.toBeVisible();
 	expect(onOpen).not.toHaveBeenCalled();
@@ -43,5 +42,9 @@ it("never opens the news by itself, not even once nothing waits: opening it is w
 	view.rerender(dock(["b", "P1"]));
 	window.dispatchEvent(new Event("focus"));
 	expect(screen.getByText("the news")).toBeVisible();
+	// Closed, the question they were asked is back in front.
+	fireEvent.click(screen.getByRole("button", { name: "While you were away, 2 new" }));
+	expect(screen.getByText("the news")).not.toBeVisible();
+	expect(screen.getByText("b card")).toBeVisible();
 	news = false;
 });

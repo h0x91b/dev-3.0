@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { HarnessAway, HarnessAwayEntry, HarnessAwayFacts } from "../../shared/harness-away";
+import { type AwayListName, awayListOf, type HarnessAwayEntry, type HarnessAwayFacts, type HarnessAwayList } from "../../shared/harness-away";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useT } from "../i18n";
 import { api } from "../rpc";
@@ -25,8 +25,8 @@ export interface AwayTab {
 	onOpen: (open: boolean) => void;
 }
 
-/** "While you were away" of one chat. Opening it is what marks its entries seen. `ready`: the conversation is loaded. */
-export function useAwayTab({ projectId, taskId, away, ready, onScreen }: { projectId: string; taskId: string; away: HarnessAway | undefined; ready: boolean; onScreen: boolean }): AwayTab {
+/** One of a chat's two lists. Opening it is what marks its entries seen. `ready`: the conversation is loaded. */
+export function useAwayTab({ list, projectId, taskId, away, ready, onScreen }: { list: AwayListName; projectId: string; taskId: string; away: HarnessAwayList | undefined; ready: boolean; onScreen: boolean }): AwayTab {
 	const t = useT();
 	const [opened, setOpened] = useState<OpenAway | null>(null);
 	const [passing, setPassing] = useState<ReadonlySet<string>>(new Set());
@@ -67,16 +67,17 @@ export function useAwayTab({ projectId, taskId, away, ready, onScreen }: { proje
 		setOpened({ fresh: first, all: null });
 		void (async () => {
 			try {
-				const { entries, facts } = await api.request.getHarnessAway({ projectId, taskId });
+				const { entries: both, facts } = await api.request.getHarnessAway({ projectId, taskId });
 				if (mine !== reading.current) return;
+				const entries = both.filter((entry) => awayListOf(entry) === list);
 				const fresh = entries.filter((entry) => !entry.seen);
-				setOpened({ fresh, all: entries, ...(facts ? { facts } : {}) });
+				setOpened({ fresh, all: entries, ...(facts && list === "news" ? { facts } : {}) });
 				await see(fresh.map((entry) => entry.id));
 			} catch (error) {
 				if (mine === reading.current) toast.error(t("away.readFailed", { error: String((error as Error)?.message ?? error) }), { taskId: harnessOwnerTaskId(taskId) });
 			}
 		})();
-	}, [projectId, taskId, see, t]);
+	}, [list, projectId, taskId, see, t]);
 
 	const unseen = (away?.unseen ?? []).filter((entry) => !passing.has(entry.id));
 	const hidden = (away?.unseen.length ?? 0) - unseen.length;

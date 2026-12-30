@@ -2,6 +2,8 @@
 
 Supersedes in part `decisions/2026/12/27/human-attention-is-the-scarcest-resource.md` ("Built: Decided for you": where the list stands and what clears it) and `decisions/2026/12/27/topics-by-meaning.md` (the line for a late answer above the message field).
 
+> Superseded in part by `decisions/2026/12/30/decided-for-you-apart.md`: decisions have a list of their own, and both are lasting buttons instead of a tab that goes away.
+
 ## Context
 
 The user came back after an hour in which a coordinator had handled some 30 tasks. Four of them mattered to him, and he could find them only by scrolling. Questions were in sight, and so were the coordinator's own decisions. Bad news, a claim taken back and a changed plan were not.
