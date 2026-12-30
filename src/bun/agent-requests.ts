@@ -523,15 +523,13 @@ export function setAgentRequestLaunchDraft(requestId: string, launch: AgentLaunc
 	if (setAgentRequestLaunchChoice(requestId, launch)) pendingByRequestId.get(requestId)!.launchDraft = launch;
 }
 
-/** Ends a request another dev3 withdrew, or about an older description: a fresh ask must not join it. */
-export function endOutdatedCompletionRequest(task: Pick<Task, "id" | "description">): void {
+/** The open request that another dev3 withdrew, or that is about another description than `task` has. */
+export function outdatedCompletionRequest(task: Pick<Task, "id" | "description">): string | null {
 	const pendingId = requestIdByKey.get(dedupKey("complete", task.id));
 	const entry = pendingId ? pendingByRequestId.get(pendingId) : undefined;
-	if (!entry) return;
+	if (!entry) return null;
 	const rewritten = entry.description !== undefined && entry.description !== task.description;
-	if (rewritten || (entry.stored && !isCompletionRequestStored(entry.stored))) {
-		resolveAgentRequest(entry.requestId, { approved: false, stale: true, newWork: true });
-	}
+	return rewritten || (entry.stored && !isCompletionRequestStored(entry.stored)) ? entry.requestId : null;
 }
 
 /** An approved completion whose move was called off: its recorded outcome must not say approved. */

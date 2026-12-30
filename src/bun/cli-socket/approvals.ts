@@ -10,7 +10,7 @@ import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefa
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { noticeLaunchLimitPassed } from "../launch-limit-notice";
-import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, endOutdatedCompletionRequest, getAgentRequestState, joinAgentRequest, markAgentRequestParked, recordCompletionCalledOff, restoredSettlement, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest, type AgentRequestDecision } from "../agent-requests";
+import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, markAgentRequestParked, outdatedCompletionRequest, recordCompletionCalledOff, resolveAgentRequest, restoredSettlement, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest, type AgentRequestDecision } from "../agent-requests";
 import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
 import { harnessConversationKey } from "../../shared/harness-chats";
@@ -208,8 +208,6 @@ export async function requestDestructiveApproval(
 	// Before the task is read: no ask joins or pushes a request not yet checked against the board.
 	if (kind === "complete") await completionRequestsRestored();
 	const { project, task } = await resolveTaskFromParams(params);
-	// Before the too-early check, which an open request skips.
-	if (kind === "complete" && params.attachOnly !== true) endOutdatedCompletionRequest(task);
 	// A clean To Do card, a draft, a completed/cancelled task: moving it to To Do
 	// destroys nothing, so it stays the ordinary move it always was — no dialog.
 	if (kind === "reset" && params.attachOnly !== true && !taskNeedsReset(task)) {
@@ -235,7 +233,7 @@ export async function requestDestructiveApproval(
 	}
 	const userAsked = kind === "complete" ? normalizeApprovalReason(params.userAsked) : null;
 	if (kind === "complete" && params.attachOnly !== true && params.sourceTaskId === task.id && !runEnded(task.status)
-		&& getAgentRequestState("complete", task.id).state !== "pending") {
+		&& (getAgentRequestState("complete", task.id).state !== "pending" || outdatedCompletionRequest(task))) {
 		await assertCompletionNotTooEarly(project, task, !!userAsked);
 	}
 	const push = getPushMessage();
@@ -276,9 +274,11 @@ export async function requestDestructiveApproval(
 			throw new Error("No app window is connected — cannot ask the user for approval");
 		}
 		if (kind === "complete") {
-			// Again, on the task as it is now: an ask about the older description may have registered during the lookups above.
+			// Judged on the task as it is now: it may have been rewritten, or asked about by another caller, during the lookups above.
 			const live = await liveTask(project, task.id);
-			if (live) endOutdatedCompletionRequest(live);
+			if (live && live.description !== task.description) return { approved: false, stale: true, newWork: true };
+			const outdated = live && outdatedCompletionRequest(live);
+			if (outdated) resolveAgentRequest(outdated, { approved: false, stale: true, newWork: true });
 		}
 		// Kept ON the request, not just pushed: the push is a one-shot event, so a
 		// renderer that reloads before answering can be handed it again on connect.

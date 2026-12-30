@@ -298,6 +298,25 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		expect(completedIds()).toEqual([FIRST]);
 	});
 
+	it("shows no dialog for an ask whose task was rewritten and asked about again while it was being looked up", async () => {
+		addTask(FIRST, { description: "fix the typo" });
+		addTask(SECOND);
+		const dev3 = await startDev3();
+		const data = await import("../data");
+		const { handleRequest } = await import("../cli-socket-server");
+		const tasks = () => [...board.tasks.values()] as Task[];
+		let newer = "";
+		vi.mocked(data.loadTasks).mockImplementationOnce(async () => tasks()).mockImplementationOnce(async () => {
+			change(FIRST, { description: "rewrite the parser" });
+			newer = dev3.createAgentRequest("complete", FIRST, "proj-1", { dialog: {} as never, persist: { run: {} as never, description: "rewrite the parser" } }).requestId;
+			return tasks();
+		});
+		const late = await handleRequest({ id: "r", method: "task.requestCompletion", params: { taskId: FIRST, projectId: "proj-1", sourceTaskId: SECOND } });
+		expect(late.data).toMatchObject({ approved: false, newWork: true });
+		expect(dev3.pending(FIRST)).toBe(newer);
+		expect(spies.push).not.toHaveBeenCalledWith("agentCompletionRequested", expect.anything());
+	});
+
 	it("sends a waiting agent back to work when its yes came after the description changed", async () => {
 		addTask(FIRST, { description: "fix the typo" });
 		const dev3 = await startDev3();
