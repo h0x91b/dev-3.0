@@ -260,9 +260,11 @@ export function openTaskPanelBehind(taskId: string, panelId: string): void {
 	setDock(taskId, { open: [...dock.open, panelId], recent: [...dock.recent, panelId], floating: dock.floating });
 }
 
-/** A merged panel whose front tab gives way to one of a hidden side would fold into the rail: that side shows again. */
-function keepMergedShown(taskId: string, next: string): void {
-	if (seats.get(taskId)?.merged && !isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { side: taskPanelSide(next), moveFocus: false });
+/** A merged panel left with tabs of a hidden side alone would fold into the rail with `next`: that side shows again. */
+function keepMergedShown(taskId: string, leaving: string, next: string): void {
+	if (!seats.get(taskId)?.merged || isTaskDockDrawer(taskId)) return;
+	const stays = dockedPanelIds(getTaskDock(taskId)).some((id) => id !== leaving && isTabShown(taskId, id) && !putAway(taskId, id) && !isTaskDockHidden(taskId, taskPanelSide(id)));
+	if (!stays) setTaskDockHidden(taskId, false, { side: taskPanelSide(next), moveFocus: false });
 }
 
 /**
@@ -280,7 +282,7 @@ export function sendTaskPanelBack(taskId: string, panelId: string): void {
 		else if (focusIsInDock()) pendingFocus = { target: "show", side: taskPanelSide(panelId) };
 	} else {
 		if (lastPick(taskId, shares) === panelId) remember(taskId, next);
-		keepMergedShown(taskId, next);
+		keepMergedShown(taskId, panelId, next);
 		if (focusIsInDock()) pendingFocus = { target: "tab", taskId, panelId: next };
 	}
 	// Also when alone: a log that later stops being put away must not take the front from a tab opened since.
@@ -346,7 +348,7 @@ export function hideTaskTab(taskId: string, panelId: string, row: readonly strin
 	const others = row.filter((id) => id !== panelId);
 	const next = frontOf(taskId, (id) => others.includes(id));
 	if (next && !putAway(taskId, next)) {
-		keepMergedShown(taskId, next);
+		keepMergedShown(taskId, panelId, next);
 		requestTaskDockTabFocus(taskId, next);
 		return;
 	}
