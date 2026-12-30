@@ -102,7 +102,6 @@ vi.mock("../git", () => ({
 	// A fresh fixture folder: the failure judge clears it.
 	assertWorkspaceReclaimable: vi.fn(async () => undefined),
 	createWorktree: vi.fn(),
-	applySparseCheckout: vi.fn(),
 	isGitRepo: vi.fn(),
 	getDefaultBranch: vi.fn(),
 	fetchOrigin: vi.fn().mockResolvedValue(true),
@@ -1470,7 +1469,7 @@ describe("handlers.createTask", () => {
 			expect.objectContaining({ id: task.id, status: "todo" }),
 			undefined,
 			undefined,
-			{ terminalAlive: expect.any(Function) },
+			{ terminalAlive: expect.any(Function), filterRulesAt: expect.any(Function) },
 		);
 		expect(pty.createSession).toHaveBeenCalled();
 	});
@@ -1945,7 +1944,7 @@ describe("virtual task lifecycle", () => {
 
 		const result = await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "vp1", newStatus: "in-progress" });
 
-		expect(git.createOpsWorktree).toHaveBeenCalledWith("/Users/me/repo", expect.objectContaining({ id: "task-1" }), "/tmp/test-dev3/ops/operations/task-1/work", "master");
+		expect(git.createOpsWorktree).toHaveBeenCalledWith("/Users/me/repo", expect.objectContaining({ id: "task-1" }), "/tmp/test-dev3/ops/operations/task-1/work", "master", { filterRulesAt: expect.any(Function) });
 		expect(mkdir).not.toHaveBeenCalledWith("/tmp/test-dev3/ops/operations/task-1/work", expect.anything());
 		expect(pty.createSession).toHaveBeenCalledWith("task-1", "vp1", "/tmp/test-dev3/ops/operations/task-1/work", expect.anything(), expect.anything(), expect.anything());
 		expect(result.worktreePath).toBe("/tmp/test-dev3/ops/operations/task-1/work");
@@ -2684,7 +2683,7 @@ describe("handlers.addAttempts", () => {
 				}),
 				"feature/login",
 				undefined,
-				{ terminalAlive: expect.any(Function) },
+				{ terminalAlive: expect.any(Function), filterRulesAt: expect.any(Function) },
 			);
 		});
 	});
@@ -6610,7 +6609,7 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 
 		const result = await handlers.moveTaskToCustomColumn({ taskId: "task-1", projectId: "proj-1", customColumnId: "col-aaa" });
 
-		expect(git.createWorktree).toHaveBeenCalledWith(project, task, undefined, undefined, { terminalAlive: expect.any(Function) });
+		expect(git.createWorktree).toHaveBeenCalledWith(project, task, undefined, undefined, { terminalAlive: expect.any(Function), filterRulesAt: expect.any(Function) });
 		expect(data.updateTask).toHaveBeenCalledWith(project, "task-1", expect.objectContaining({
 			status: "in-progress",
 			worktreePath: "/tmp/new-wt",

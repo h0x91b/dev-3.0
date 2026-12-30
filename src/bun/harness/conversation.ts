@@ -2579,7 +2579,7 @@ export class HarnessConversations {
 		const now = this.subagents.tell(chat, call.toolCallId, message);
 		if (now) return now;
 		const finished = this.subagents.finished(chat, message.to);
-		return "error" in finished ? refused(finished) : this.subagents.goOn(chat, request, call, message, finished, routes);
+		return "error" in finished ? refused(finished) : this.subagents.answered(chat, this.subagents.goOn(chat, request, call, message, finished, routes));
 	}
 
 	private subagentRoutes(project: StorageProject & { id: string }, task: ConversationTask, extensionSet: string): SubagentRoutes | null {

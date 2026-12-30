@@ -48,15 +48,18 @@ function effective<T>(val: T, key: keyof Dev3RepoConfig): T | undefined {
 /** Default values for settings fields when nothing is configured: the schema's `default`s. */
 const DEFAULTS: Dev3RepoConfig = configDefaults();
 
+function parseConfig<T>(content: string): T {
+	const parsed = JSON.parse(content) as unknown;
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return parsed as T;
+	// Files from an older schema are migrated in memory only; the next write persists it.
+	return migrateConfig(parsed as Record<string, unknown>).config as T;
+}
+
 /** Read and parse a JSON file, returning null if missing or corrupt. */
 function readJsonFile<T>(path: string): T | null {
 	try {
 		if (!existsSync(path)) return null;
-		const content = readFileSync(path, "utf-8");
-		const parsed = JSON.parse(content) as unknown;
-		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return parsed as T;
-		// Files from an older schema are migrated in memory only; the next write persists it.
-		return migrateConfig(parsed as Record<string, unknown>).config as T;
+		return parseConfig<T>(readFileSync(path, "utf-8"));
 	} catch (err) {
 		log.warn("Failed to read config file", { path, error: String(err) });
 		return null;
@@ -195,6 +198,15 @@ function layerValue(layer: ConfigLayer, key: keyof Dev3RepoConfig): unknown {
 	return effective(layer.config?.[key], key);
 }
 
+/** The first layer that sets the key, then the project object, then DEFAULTS. */
+function cascadeValue(project: Project, layers: ConfigLayer[], key: keyof Dev3RepoConfig): unknown {
+	for (const layer of layers) {
+		const value = layerValue(layer, key);
+		if (value !== undefined) return value;
+	}
+	return (project as any)[key] ?? DEFAULTS[key];
+}
+
 /**
  * Build the ordered raw config layers for one path (highest → lowest):
  * .dev3/config.local.json (personal, gitignored), then .dev3/config.json (committed).
@@ -229,12 +241,7 @@ async function applyConfigCascade(
 ): Promise<Project> {
 	const resolved = { ...project };
 	for (const key of DEV3_REPO_CONFIG_KEYS) {
-		let val: unknown;
-		for (const layer of layers) {
-			const v = layerValue(layer, key);
-			if (v !== undefined) { val = v; break; }
-		}
-		val = val ?? (project as any)[key] ?? DEFAULTS[key];
+		const val = cascadeValue(project, layers, key);
 		if (val !== undefined) (resolved as any)[key] = val;
 	}
 	// A config file may still name a preset that was removed from DEFAULT_AGENTS.
@@ -346,6 +353,40 @@ export async function resolveOperationalProjectConfig(
 	// what a launch reads. Compare-ref auto-detection uses the worktree dir.
 	const inWorktree = !!worktreePath && worktreePath !== project.path;
 	return applyConfigCascade(project, listConfigLayers(project, worktreePath, opts), inWorktree ? worktreePath! : project.path);
+}
+
+/**
+ * The Worktree File Filter's rules for a worktree of `commit`, or null when the worktree gets every file. The only
+ * place that turns the setting into git's rules.
+ * Same layers as {@link resolveOperationalProjectConfig}, with the worktree's own two files read from the commit,
+ * because this is asked before the worktree has any. `.dev3` is always kept: dev3 reads its scripts from there later.
+ */
+export async function worktreeFilterRules(
+	project: Project,
+	commit: string,
+	opts?: { foreignCode?: boolean },
+): Promise<git.SparseRules | null> {
+	const layers: ConfigLayer[] = [];
+	if (repoConfigEnabled(project)) {
+		const committed = await git.readFilesAtCommit(project.path, commit, [LOCAL_CONFIG_FILE, CONFIG_FILE]);
+		for (const file of [LOCAL_CONFIG_FILE, CONFIG_FILE]) {
+			const text = committed.get(file);
+			if (text === undefined) continue;
+			try {
+				layers.push({ config: parseConfig<Dev3RepoConfig>(text), trusted: opts?.foreignCode !== true });
+			} catch (err) {
+				log.warn("Failed to read config file from the commit", { file, commit, error: String(err) });
+			}
+		}
+		layers.push(...listConfigLayers(project));
+	}
+	if (!cascadeValue(project, layers, "sparseCheckoutEnabled")) return null;
+	const paths = cascadeValue(project, layers, "sparseCheckoutPaths");
+	const folders = (Array.isArray(paths) ? paths : [])
+		.filter((path): path is string => typeof path === "string")
+		.map((path) => path.trim().replace(/^(?:\.?\/)+|\/+$/g, ""))
+		.filter((path) => path && path !== ".");
+	return folders.length > 0 ? { cone: true, patterns: [...new Set([CONFIG_DIR, ...folders])] } : null;
 }
 
 /** Per-key-merged project env for a terminal or task session, re-read at launch

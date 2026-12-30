@@ -300,6 +300,19 @@ describe("a restarted subagent", () => {
 		expect(await routing.prepare(routed, spawn("3", "worker", { replaces }))).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
 	});
 
+	it("asks before a follow-up run is paid by the key of the last one, until the user keeps to it", async () => {
+		const { routing, routed, state } = setup();
+		bedrock(state, "aws");
+		for (const once of [true, undefined]) {
+			const waiting = routing.prepare(routed, spawn("2", "worker", { goesOn: paid }));
+			await settle();
+			expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", account: { why: { code: "key" }, options: [{ accountId: "aws", payment: "api" }] } }]);
+			await routing.answer("chat-a", [{ key: "account:amazon-bedrock", accountId: "aws", ...(once ? { once } : {}) }], "shared");
+			expect(await waiting).toMatchObject({ ok: true, route: { accountId: "aws", model: BEDROCK } });
+		}
+		expect(await routing.prepare(routed, spawn("3", "worker", { goesOn: paid }))).toMatchObject({ ok: true, route: { accountId: "aws" } });
+	});
+
 	it("asks to wait or pay again, and starts by itself, when the subscription the user keeps to is at its limit", async () => {
 		const { routing, routed, state } = setup({ shared: { worker: gpt } });
 		state.accounts.push(account("key", "openai", "api_key"));

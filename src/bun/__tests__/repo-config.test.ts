@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 // Mock paths + git so repo-config resolves against tmp dirs and a stubbed git
 const MOCK_DEV3_HOME = join(tmpdir(), `dev3-home-test-${process.pid}`);
 vi.mock("../paths", () => ({ DEV3_HOME: join(tmpdir(), `dev3-home-test-${process.pid}`) }));
-const { detectDefaultCompareRef, resolveConfiguredCompareRef } = vi.hoisted(() => ({
+const { detectDefaultCompareRef, resolveConfiguredCompareRef, readFilesAtCommit } = vi.hoisted(() => ({
+	readFilesAtCommit: vi.fn(async (_repo: string, _commit: string, _paths: string[]) => new Map<string, string>()),
 	detectDefaultCompareRef: vi.fn().mockResolvedValue("origin/main"),
 	resolveConfiguredCompareRef: vi.fn(async (_path: string, _base: string, configured: string) => configured),
 }));
@@ -14,10 +15,11 @@ const { detectDefaultCompareRef, resolveConfiguredCompareRef } = vi.hoisted(() =
 vi.mock("../git", () => ({
 	detectDefaultCompareRef,
 	resolveConfiguredCompareRef,
+	readFilesAtCommit,
 	projectSlug: (p: string) => p.replace(/^\//, "").replaceAll("/", "-"),
 }));
 
-import { loadRepoConfig, saveRepoConfig, saveRepoLocalConfig, ensureGitignore, getConfigSources, resolveConfigProvenance, resolveProjectConfig, resolveOperationalProjectConfig, migrateProjectConfig, resolveProjectEnv, saveConfigToWinningLayer } from "../repo-config";
+import { loadRepoConfig, saveRepoConfig, saveRepoLocalConfig, ensureGitignore, getConfigSources, resolveConfigProvenance, resolveProjectConfig, resolveOperationalProjectConfig, worktreeFilterRules, migrateProjectConfig, resolveProjectEnv, saveConfigToWinningLayer } from "../repo-config";
 import { effectiveClonePaths } from "../../shared/clone-paths";
 import type { Project, Dev3RepoConfig } from "../../shared/types";
 
@@ -328,6 +330,23 @@ describe("resolveOperationalProjectConfig — worktree + main cascade", () => {
 			const resolved = await resolveOperationalProjectConfig(makeProject({ env: undefined }), WT_DIR, { foreignCode: true });
 			expect(resolved.env).toEqual({ SHARED: "main", MAIN_ONLY: "main" });
 		});
+	});
+});
+
+describe("worktreeFilterRules — the file filter, asked before a worktree has files", () => {
+	it("takes the setting from the commit first, then from the main checkout, and null means every file", async () => {
+		const write = (config: object) => {
+			mkdirSync(join(TEST_DIR, ".dev3"), { recursive: true });
+			writeFileSync(join(TEST_DIR, ".dev3", "config.local.json"), JSON.stringify(config));
+		};
+		const filter = (path: string) => ({ sparseCheckoutEnabled: true, sparseCheckoutPaths: [path, " "] });
+		readFilesAtCommit.mockImplementation(async (_repo, commit) => new Map(commit === "configured" ? [[".dev3/config.json", JSON.stringify(filter("from-commit/"))]] : []));
+		write(filter("from-main"));
+
+		expect(await worktreeFilterRules(makeProject(), "configured")).toMatchObject({ patterns: [".dev3", "from-commit"] });
+		expect(await worktreeFilterRules(makeProject(), "bare")).toMatchObject({ patterns: [".dev3", "from-main"] });
+		write({});
+		expect(await worktreeFilterRules(makeProject(), "bare")).toBeNull();
 	});
 });
 

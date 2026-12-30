@@ -32,7 +32,6 @@ vi.mock("../../data", () => ({
 }));
 vi.mock("../../git", () => ({
 	createWorktree: vi.fn(async () => ({ worktreePath: "/tmp/wt", branchName: "feat/x" })),
-	applySparseCheckout: vi.fn(async () => undefined),
 	taskDir: vi.fn(() => "/managed/task"),
 	virtualWorkDir: vi.fn(() => "/managed/ops"),
 }));
@@ -174,15 +173,12 @@ describe("clone failures during task preparation", () => {
 });
 
 describe("a folder taken back from an earlier run", () => {
-	it("gets no clone and no sparse checkout, which would replace its paths, and the agent launches in it", async () => {
+	it("gets no clone, which would replace its paths, and the agent launches in it", async () => {
 		vi.mocked(git.createWorktree).mockResolvedValueOnce({ worktreePath: "/tmp/kept", branchName: "fix/kept", adopted: true });
-		const sparse = { ...project([".env", "node_modules"]), sparseCheckoutEnabled: true, sparseCheckoutPaths: ["src"] } as Project;
 
-		await executeLifecycleEffect(prepareEffect, context(sparse, task()));
+		await executeLifecycleEffect(prepareEffect, context(project([".env", "node_modules"]), task()));
 
-		expect(vi.mocked(git.createWorktree).mock.calls[0][4]).toEqual({ terminalAlive: expect.any(Function) });
 		expect(clonePaths).not.toHaveBeenCalled();
-		expect(git.applySparseCheckout).not.toHaveBeenCalled();
 		expect(vi.mocked(launchTaskPty).mock.calls[0][2]).toBe("/tmp/kept");
 	});
 });

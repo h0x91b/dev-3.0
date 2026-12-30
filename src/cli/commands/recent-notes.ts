@@ -3,6 +3,7 @@ import { renderRecentNotesContext } from "../../shared/recent-notes-context";
 import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
+import { leftOutFoldersHere } from "../left-out-folders";
 import { sendRequest } from "../socket-client";
 import { claudeHookPaneId } from "./claude-prompt";
 
@@ -81,6 +82,11 @@ function parseSessionStart(rawInput: string): SessionStartEvent | undefined {
 	}
 }
 
+/** What a new conversation is told about its task: the folders its worktree lacks, then the recent notes. */
+export function startContext(leftOut: string | null, notes: RecentNotesResult | null): string | null {
+	return [leftOut, notes?.kind === "block" ? notes.block : null].filter(Boolean).join("\n\n") || null;
+}
+
 export function sessionStartContextOutput(block: string): string {
 	return JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: block } });
 }
@@ -97,12 +103,14 @@ export async function handleClaudeSessionStart(
 ): Promise<void> {
 	const event = parseSessionStart(rawInput);
 	if (!event || !CLAUDE_CONTEXT_SOURCES.has(event.source)) return;
+	const leftOut = await leftOutFoldersHere();
 	const [result] = await Promise.all([
 		loadRecentNotesBlock(socketPath, context?.taskId, context?.projectId),
 		reportSessionStarted(event, socketPath, context),
 	]);
-	if (result.kind === "block") process.stdout.write(sessionStartContextOutput(result.block));
-	else if (result.kind === "unavailable") process.stderr.write(`dev3 SessionStart hook: ${result.reason}\n`);
+	const block = startContext(leftOut, result);
+	if (block) process.stdout.write(sessionStartContextOutput(block));
+	if (result.kind === "unavailable") process.stderr.write(`dev3 SessionStart hook: ${result.reason}\n`);
 }
 
 /**

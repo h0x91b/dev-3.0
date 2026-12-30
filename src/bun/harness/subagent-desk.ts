@@ -69,7 +69,7 @@ export interface SubagentRoutes {
 	/** `asks` hears that the user must choose first, and why, in words for the agent. */
 	prepare: (spawn: SubagentSpawn, signal: AbortSignal, asks: (why: string) => void) => Promise<PreparedSubagent>;
 	open: (route: SubagentRoute, role: HarnessSubagentRole, own?: OwnSubagentRef) => Promise<OpenedRoute>;
-	/** Whether a finished child's route still works; the error is for its agent, and nobody is asked. */
+	/** Whether a finished child's route still works; the error is for its agent, and nobody is asked yet. */
 	check: (route: SubagentRoute, role: HarnessSubagentRole) => Promise<{ ok: true } | { ok: false; error: string }>;
 	/** Its provider turned a child away, or its turn failed otherwise. */
 	failed: (route: SubagentRoute, end: SubagentFailedEnd) => void;
@@ -285,7 +285,7 @@ export class SubagentDesk {
 	async answered(chat: SubagentChat, reply: HarnessSubagentReply): Promise<HarnessSubagentReply> {
 		const child = reply.ok && this.of(chat.key).find((each) => each.id === reply.subagentId);
 		if (!child) return reply;
-		if (reply.state !== "held") {
+		if (reply.state !== "held" && child.state === "setup") {
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			await Promise.race([child.heard, new Promise<void>((resolve) => (timer = setTimeout(resolve, this.limits.firstWordMs)))]);
 			clearTimeout(timer);
@@ -387,15 +387,17 @@ export class SubagentDesk {
 	/** The child that ended under `handle`, or why it cannot go on, in words for the agent. */
 	finished(chat: SubagentChat, handle: string): FinishedSubagent | { error: string; ended?: true } {
 		const shown = handle.slice(0, 40);
-		const record = subagentState(readLedger(chat.dir)).children.filter((each) => each.handle === handle).pop();
+		const { children } = subagentState(readLedger(chat.dir));
+		const record = children.filter((each) => each.handle === handle).pop();
 		if (!record) return { error: `there is no subagent ${shown} in this conversation. Start a new one` };
 		if (!record.end) return { error: record.pid !== process.pid && subagentAlive(record) ? `another dev3 runs ${shown}: only that one can reach it` : `${shown} is not at work now: its result comes first` };
 		const cannot = (why: string) => ({ error: `${shown} cannot go on: ${why}. Start a new subagent with what it needs to know`, ended: true as const });
 		if (!findHarnessSessionFile(join(chat.dir, SUBAGENT_DIR), record.sessionId)) return cannot("it never began to work, or its stored session is gone");
-		if (!record.route) return cannot("an older dev3 ran it, and its account is not on record");
+		const route = lastRoute(children, record);
+		if (!route) return cannot("an older dev3 ran it, and its account is not on record");
 		const kind = record.own ? readStartedKind(chat.dir, record.sessionId) : undefined;
 		if (kind === null) return cannot("the user's instructions for it can no longer be read");
-		return { record, route: record.route, ...(kind ? { kind } : {}) };
+		return { record, route, ...(kind ? { kind } : {}) };
 	}
 
 	/** The agent's message to a child that ended: it goes on in its session, as a run of its own under the same name. */
@@ -407,23 +409,32 @@ export class SubagentDesk {
 		const request = routedRequest(subagentRequest(parent, "", params, call.parentSessionFile, kind && kindInstructions(kind)), route, [], routes.contextLimits(route.accountId));
 		return this.nextRun(chat, record, {
 			runId: parent.runId, toolCallId: call.toolCallId, task: message.task, taskTruncated: message.taskTruncated === true, wallMs: subagentWallMs(message.timeoutMinutes, this.limits), routes, approvals,
-			request: { ...request, approvals, liveConfirmMs: this.deps.liveConfirmMs() }, route,
+			request: { ...request, approvals, liveConfirmMs: this.deps.liveConfirmMs() }, route, unanswered: true,
 		}, record.sessionId);
 	}
 
-	/** Puts the next run of a child that ended in line. Its session is the one it has; everything else is a new child's. */
-	private nextRun(chat: SubagentChat, before: Pick<SubagentRecord, "handle" | "label" | "role" | "own">, facts: Pick<LiveChild, "runId" | "toolCallId" | "task" | "taskTruncated" | "wallMs" | "routes" | "approvals" | "request"> & { route: SubagentRoute }, sessionId: string): Extract<HarnessSubagentReply, { ok: true }> {
+	/**
+	 * Puts the next run of a child that ended in line. Its session is the one it has; everything else is a new child's.
+	 * One that was paid by key finds its route anew: the user's answer may have been for the last run only.
+	 */
+	private nextRun(chat: SubagentChat, before: Pick<SubagentRecord, "handle" | "label" | "role" | "own">, facts: Pick<LiveChild, "runId" | "toolCallId" | "task" | "taskTruncated" | "wallMs" | "routes" | "approvals" | "request"> & { route: SubagentRoute; unanswered?: true }, sessionId: string): Extract<HarnessSubagentReply, { ok: true }> {
 		const { handle, label, role, own } = before;
-		const { runId, toolCallId, route } = facts;
+		const { route, unanswered = false, ...rest } = facts;
+		const { runId, toolCallId } = rest;
+		const paid = route.payment === "api";
 		const id = `${runId}:sub:${this.nextSpawn(chat.dir, runId)}`;
 		const run = readLedger(chat.dir).filter((record) => record.type === "subagent-started" && record.sessionId === sessionId).length + 1;
 		const request: HarnessTurnRequest = { ...facts.request, runId: id, sessionId, subagent: { ...facts.request.subagent, role, continues: true } };
 		const lease = chat.lease();
 		try {
 			const at = new Date(this.deps.now()).toISOString();
-			const child = this.child({ ...facts, chat, id, handle, label, role, ...(own ? { own } : {}), run, startedAt: at, request, lease, spawn: { childId: id, label, role } });
+			const child = this.child({
+				...rest, ...(paid ? {} : { route }), chat, id, handle, label, role, ...(own ? { own } : {}), run, startedAt: at, request, lease,
+				spawn: { childId: id, label, role, ...(paid ? { goesOn: route, ...(own ? { own: { ...own, choice: null } } : {}) } : {}) },
+			});
+			child.unanswered = unanswered;
 			appendLedger(chat.dir, { type: "subagent-started", at, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), run, sessionId, pid: process.pid, instance: DEV3_INSTANCE });
-			appendLedger(chat.dir, { type: "subagent-routed", at, id, route });
+			if (!paid) appendLedger(chat.dir, { type: "subagent-routed", at, id, route });
 			this.chats.set(chat.key, [...this.of(chat.key), child]);
 			this.schedule(chat.key);
 			chat.changed();
@@ -455,8 +466,9 @@ export class SubagentDesk {
 		if (child.own?.id !== kind?.id || (!kind && child.role !== role)) return { error: `not started: ${handle} was a ${subagentRoleName(child)}, and what is left of it stays one` };
 		const next = children.find((each) => each.restartOf === child.id);
 		if (next) return { error: `not started: ${next.handle} already goes on with ${handle}` };
-		const moved = kind && !child.route?.asked?.includes("model") && !sameChoice(readStartedKind(chat.dir, child.sessionId)?.choice, kind.choice);
-		return { id: child.id, ...(child.route && !moved ? { route: child.route } : {}) };
+		const route = lastRoute(children, child);
+		const moved = kind && !route?.asked?.includes("model") && !sameChoice(readStartedKind(chat.dir, child.sessionId)?.choice, kind.choice);
+		return { id: child.id, ...(route && !moved ? { route } : {}) };
 	}
 
 	/** Settles who runs the child, asking the user when nobody was chosen, and only then lets it wait for a slot. */
@@ -1156,6 +1168,9 @@ export class SubagentDesk {
 const goesOnHere = (dir: string, { id, sessionId }: SubagentRecord) => isSubagentKept(dir, sessionId, id) || isSubagentHeld(dir, sessionId);
 /** What its parent reads of one that does not go on. */
 const cutOff = (why: string, work: SubagentWork) => `dev3 ended while it worked, and it did not go on: ${why}. ${workDone(work)}`;
+
+/** What it ran on last: a run that ended while the user was asked who pays has no route of its own. */
+const lastRoute = (children: readonly SubagentRecord[], { sessionId }: SubagentRecord) => children.filter((each) => each.sessionId === sessionId && each.route).pop()?.route;
 
 const sameChoice = (one: SubagentKind["choice"] = null, other: SubagentKind["choice"]) => one?.model.provider === other?.model.provider && one?.model.id === other?.model.id && one?.thinkingLevel === other?.thinkingLevel;
 /** The user's own switch, shared with the child's worker from here on. */

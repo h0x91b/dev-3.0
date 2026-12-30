@@ -26,7 +26,6 @@ vi.mock("../../data", () => ({
 }));
 vi.mock("../../git", () => ({
 	createWorktree: vi.fn(async () => ({ worktreePath: "/tmp/wt", branchName: "feat/x" })),
-	applySparseCheckout: vi.fn(async () => undefined),
 	taskDir: vi.fn(() => "/managed/task"),
 	virtualWorkDir: vi.fn(() => "/managed/ops"),
 }));

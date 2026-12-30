@@ -216,7 +216,7 @@ export const CONFIG_FIELDS = {
 	}),
 	sparseCheckoutEnabled: field({
 		type: bool(),
-		description: "Check out only sparseCheckoutPaths in task worktrees.",
+		description: "Write only sparseCheckoutPaths to disk in new task worktrees; the other folders stay in git.",
 		default: false,
 		example: true,
 		section: "worktree",
@@ -224,7 +224,7 @@ export const CONFIG_FIELDS = {
 	}),
 	sparseCheckoutPaths: field({
 		type: list(str()),
-		description: "Paths kept in task worktrees while sparseCheckoutEnabled is true.",
+		description: "Folders a new task worktree gets while sparseCheckoutEnabled is true. Files in the repository root and `.dev3` are always there.",
 		default: [],
 		example: ["packages/web", "shared"],
 		section: "worktree",

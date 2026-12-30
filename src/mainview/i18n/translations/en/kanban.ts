@@ -212,7 +212,6 @@ const kanban = {
 	"task.preparingStage.resolvingConfig": "Resolving project config",
 	"task.preparingStage.fetchingOrigin": "Fetching origin",
 	"task.preparingStage.creatingWorktree": "Creating worktree",
-	"task.preparingStage.applyingSparseCheckout": "Applying sparse checkout",
 	"task.preparingStage.cloningSharedPaths": "Cloning shared paths",
 	"task.preparingStage.runningSetup": "Running the setup script",
 	"task.setupOutputLabel": "Setup script output",
