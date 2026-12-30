@@ -21,6 +21,8 @@ export interface StoredCompletionRequest {
 	dialog: AgentRequestDialog;
 	/** The run the request is about: a later run of the task is not completed on it. */
 	run: TaskResetConsent;
+	/** The task description when the agent asked: a yes completes no later one. */
+	description: string;
 	/** The task went to Has Questions for this request, so a decline moves it back out. */
 	parked: boolean;
 }
@@ -133,7 +135,7 @@ function parseRecord(text: string, requestId: string, taskId: string, createdAt:
 	const { version, ...record } = JSON.parse(text) as StoredCompletionRequest & { version: number };
 	const complete = version === 1 && record.requestId === requestId
 		&& record.taskId === taskId && typeof record.projectId === "string" && record.createdAt === createdAt
-		&& typeof record.dialog?.taskTitle === "string" && !!record.dialog.subject
+		&& typeof record.dialog?.taskTitle === "string" && !!record.dialog.subject && typeof record.description === "string"
 		&& typeof record.run === "object" && record.run !== null && typeof record.parked === "boolean";
 	if (!complete) throw new Error("incomplete record");
 	return record;

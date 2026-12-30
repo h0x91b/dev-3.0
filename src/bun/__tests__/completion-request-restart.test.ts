@@ -52,6 +52,11 @@ vi.mock("../rpc-handlers", () => ({
 	isActive: vi.fn((status: string) => ["in-progress", "user-questions", "review-by-user", "review-by-ai"].includes(status)),
 	activateTask: vi.fn(),
 	moveTask: spies.moveTask,
+	moveTaskIf: vi.fn(async (move: { taskId: string }, guard: (task: Task) => boolean) => {
+		const current = board.tasks.get(move.taskId) as Task;
+		return guard(current) ? spies.moveTask(move) : current;
+	}),
+	noticeRefusedApproval: vi.fn(async () => {}),
 	runCleanupScript: vi.fn(),
 	emitTaskSound: vi.fn(),
 	pushAgentClosedTask: vi.fn(),
@@ -238,6 +243,38 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 
 		await startDev3();
 		expect((await dialogs()).map((each) => each.taskId)).toEqual([SECOND]);
+	});
+
+	it("does not complete a task whose description changed while dev3 was off", async () => {
+		for (const id of [FIRST, SECOND]) addTask(id, { status: "todo", worktreePath: null, description: "fix the typo" });
+		const before = await startDev3();
+		for (const id of [FIRST, SECOND]) await before.ask(id);
+		change(FIRST, { description: "rewrite the parser" });
+
+		const dev3 = await startDev3();
+		expect((await dialogs()).map((each) => each.taskId)).toEqual([SECOND]);
+		dev3.resolveAgentRequest(dev3.pending(SECOND), { approved: true });
+		await vi.waitFor(() => expect(task(SECOND).status).toBe("completed"));
+		expect(completedIds()).toEqual([SECOND]);
+	});
+
+	it("does not complete a task rewritten after the restore, and lets a fresh ask through", async () => {
+		addTask(FIRST, { status: "todo", worktreePath: null, description: "fix the typo" });
+		await (await startDev3()).ask(FIRST);
+		const dev3 = await startDev3();
+		const restored = dev3.pending(FIRST);
+		change(FIRST, { description: "rewrite the parser" });
+		dev3.resolveAgentRequest(restored, { approved: true });
+		await vi.waitFor(() => expect(dev3.getAgentRequestState("complete", FIRST)).toMatchObject({ requestId: restored, approved: false, newWork: true }));
+		expect(completedIds()).toEqual([]);
+
+		await dev3.ask(FIRST);
+		const reviewed = dev3.pending(FIRST);
+		change(FIRST, { description: "rewrite the parser and its tests" });
+		await dev3.ask(FIRST);
+		expect(dev3.pending(FIRST)).not.toBe(reviewed);
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: true });
+		await vi.waitFor(() => expect(completedIds()).toEqual([FIRST]));
 	});
 
 	it("does not show a request another dev3 withdrew while the board was being read", async () => {

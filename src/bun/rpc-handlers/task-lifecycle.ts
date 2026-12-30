@@ -454,7 +454,7 @@ export async function moveTask(params: MoveTaskParams): Promise<Task> {
 
 /**
  * A move that `guard` can still call off: on the task as read when its turn comes, behind the moves asked for before
- * it, and once more under the board's lock, right before the write.
+ * it, and once more under the board's lock, right before the column write or, for a finished status, before teardown.
  */
 export async function moveTaskIf(params: MoveTaskParams, guard: (task: Task) => boolean): Promise<Task> {
 	return dispatchGuardedLifecycleEvent(params.projectId, params.taskId, moveRequest(params), async (task) => guard(task), guard);
@@ -1299,8 +1299,8 @@ async function respondToAgentCompletionRequest(params: { requestId: string; appr
 	}
 }
 
-/** The user said yes to a request another dev3 had already outdated: say why the task stays open. */
-async function noticeRefusedApproval(requestId: string, { taskId, projectId }: { taskId: string; projectId: string }): Promise<void> {
+/** The user said yes to a request already outdated: say why the task stays open. */
+export async function noticeRefusedApproval(requestId: string, { taskId, projectId }: { taskId: string; projectId: string }): Promise<void> {
 	const outcome = getAgentRequestState("complete", taskId);
 	if (outcome.state !== "answered" || outcome.requestId !== requestId || !outcome.newWork) return;
 	const project = await data.getProject(projectId);
@@ -1309,7 +1309,7 @@ async function noticeRefusedApproval(requestId: string, { taskId, projectId }: {
 	pushCliToast({
 		taskId, projectId, taskSeq: task.seq, taskTitle: getTaskTitle(task), projectName: project.name, openAsCard: true, level: "info",
 		messageKey: "kanban.completionApprovalOutdated",
-		message: "Not completed: since the agent asked, this task got new work or an answer in another dev3.",
+		message: "Not completed: since the agent asked, this task's description changed, or it got new work or an answer in another dev3.",
 	});
 }
 

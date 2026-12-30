@@ -40,10 +40,16 @@ vi.mock("../rpc-handlers/shared", () => ({ log: { info: vi.fn(), warn: vi.fn(), 
 
 vi.mock("../rpc-handlers", () => {
 	const ACTIVE = ["in-progress", "user-questions", "review-by-user", "review-by-ai"];
+	const moveTask = vi.fn();
 	return {
 		isActive: vi.fn((status: string) => ACTIVE.includes(status)),
 		activateTask: vi.fn(),
-		moveTask: vi.fn(),
+		moveTask,
+		moveTaskIf: vi.fn(async (move: { taskId: string }, guard: (task: Task) => boolean) => {
+			const { loadTasks } = await import("../data");
+			const current = (await loadTasks({} as Project)).find((task) => task.id === move.taskId)!;
+			return guard(current) ? moveTask(move) : current;
+		}),
 		runCleanupScript: vi.fn(),
 		emitTaskSound: vi.fn(),
 		pushAgentClosedTask: vi.fn(),

@@ -48,7 +48,7 @@ export function approvalAnswerLine(kind: DestructiveApprovalKind, ref: string, o
 	const what = own ? "this task" : ref;
 	if (answer.error) return `The user approved, but ${what} could not be ${DONE[kind]}: ${answer.error}`;
 	if (answer.approved) return own ? null : `The user approved: ${ref} is ${DONE[kind]}.`;
-	if (answer.newWork) return `New work arrived for ${what}, so your request to ${VERB[kind]} it was withdrawn. Do that work first, then request it again.`;
+	if (answer.newWork) return `New work or a changed description arrived for ${what}, so your request to ${VERB[kind]} it was withdrawn. Do that work first, then request it again.`;
 	if (answer.stale) {
 		if (answer.taskStatus === DESTRUCTIVE_APPROVAL_TARGET[kind] && kind !== "reset") return own ? null : `${ref} is already ${DONE[kind]}: it got there another way.`;
 		return `The run of ${what} ended before the user answered, so your request to ${VERB[kind]} it did nothing. Check the task before asking again.`;

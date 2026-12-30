@@ -10,7 +10,7 @@ import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefa
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { noticeLaunchLimitPassed } from "../launch-limit-notice";
-import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, endOutdatedCompletionRequest, getAgentRequestState, joinAgentRequest, markAgentRequestParked, restoredSettlement, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest, type AgentRequestDecision } from "../agent-requests";
+import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, endOutdatedCompletionRequest, getAgentRequestState, joinAgentRequest, markAgentRequestParked, recordCompletionCalledOff, restoredSettlement, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest, type AgentRequestDecision } from "../agent-requests";
 import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
 import { harnessConversationKey } from "../../shared/harness-chats";
@@ -26,7 +26,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import { deliverLaunchHandoff } from "../agent-launch-handoff";
 import { settleHandoff } from "../cut-off-start-outcome";
 import type { StartRest } from "../../shared/pending-start";
-import { getPushMessage, launchTaskWithAgentChoice, moveTask, resetTaskToTodo } from "../rpc-handlers";
+import { getPushMessage, launchTaskWithAgentChoice, moveTask, moveTaskIf, noticeRefusedApproval, resetTaskToTodo } from "../rpc-handlers";
 import { loadSettings } from "../settings";
 import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "../worktree-leftover";
 import { loadBoardTasks, resolveAgentMessageSource, resolveTaskAcrossProjects, resolveTaskFromParams } from "./task-resolution";
@@ -201,7 +201,7 @@ export async function requestDestructiveApproval(
 	if (kind === "complete") await completionRequestsRestored();
 	const { project, task } = await resolveTaskFromParams(params);
 	// Before the too-early check, which an open request skips.
-	if (kind === "complete" && params.attachOnly !== true) endOutdatedCompletionRequest(task.id);
+	if (kind === "complete" && params.attachOnly !== true) endOutdatedCompletionRequest(task);
 	// A clean To Do card, a draft, a completed/cancelled task: moving it to To Do
 	// destroys nothing, so it stays the ordinary move it always was — no dialog.
 	if (kind === "reset" && params.attachOnly !== true && !taskNeedsReset(task)) {
@@ -271,7 +271,7 @@ export async function requestDestructiveApproval(
 		// renderer that reloads before answering can be handed it again on connect.
 		request = createAgentRequest(kind, task.id, project.id, {
 			dialog,
-			...(kind === "complete" ? { persist: { run: taskResetConsent(task) } } : {}),
+			...(kind === "complete" ? { persist: { run: taskResetConsent(task), description: task.description } } : {}),
 		});
 		if (kind === "reset" && !resetConsentByRequestId.has(request.requestId)) {
 			resetConsentByRequestId.set(request.requestId, taskResetConsent(task));
@@ -328,11 +328,14 @@ async function settleDestructiveRequest({ kind, params, project, task, request }
 	request: { requestId: string; decision: Promise<AgentRequestDecision> };
 }): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; keptBranches?: ResetKeptBranch[] }> {
 	const targetStatus = DESTRUCTIVE_APPROVAL_TARGET[kind];
-	const { approved, stale, newWork, attachedRepo, parked } = await request.decision;
+	const { approved, stale, newWork, attachedRepo, parked, description } = await request.decision;
+	const unparkWithdrawn = async () => {
+		if (parked) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
+	};
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
 		if (kind === "complete" && !stale) settleDeclinedMergeInBackground(project, task, request.requestId);
-		if (parked && (!stale || newWork)) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
+		if (!stale || newWork) await unparkWithdrawn();
 		if (!stale) return { approved: false };
 		if (newWork) return { approved: false, stale: true, newWork: true };
 		// Voided: the task finished or vanished by another path. Its live status lets
@@ -364,8 +367,20 @@ async function settleDestructiveRequest({ kind, params, project, task, request }
 	// status is a no-op in the lifecycle machine.
 	try {
 		// Rows of one bulk call are answered together: they share one chime.
-		const updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null, ...soundBatchField(params) });
-		return { approved: true, task: updated };
+		const move = { taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null, ...soundBatchField(params) };
+		let calledOff = false;
+		// A description rewritten since the ask is work the yes never saw. A finished task has nothing left to protect.
+		const updated = kind === "complete"
+			? await moveTaskIf(move, (fresh) => !(calledOff = fresh.status !== "completed" && description !== undefined && fresh.description !== description))
+			: await moveTask(move);
+		if (!calledOff) return { approved: true, task: updated };
+		// Recorded and read before any await, so approval.status never says approved and a fresh ask cannot swallow the notice.
+		if (recordCompletionCalledOff(task.id, request.requestId)) {
+			await noticeRefusedApproval(request.requestId, { taskId: task.id, projectId: project.id })
+				.catch((err) => log.warn("notice not shown", { error: String(err) }));
+		}
+		await unparkWithdrawn();
+		return { approved: false, stale: true, newWork: true };
 	} catch (err) {
 		// The lifecycle hands back only the message, so the leftover is read off disk.
 		if (task.worktreePath && taskUsesWorktree(project, task) && isHalfRemovedWorktree(task.worktreePath)) {

@@ -31,6 +31,8 @@ export interface AgentRequestDecision {
 	limitPassed?: boolean;
 	/** The request moved the task to Has Questions, so a decline moves it back out. */
 	parked?: boolean;
+	/** Complete only: the task description when the agent asked. */
+	description?: string;
 }
 
 /**
@@ -116,6 +118,8 @@ export interface PendingAgentRequest {
 	unconfirmed?: boolean;
 	/** The task went to Has Questions for this request, whichever caller it was asked by. */
 	parked?: boolean;
+	/** Completion only: the task description when the agent asked, saved or not. */
+	description?: string;
 	/** What is on disk for it; completion requests only. */
 	stored?: StoredCompletionRequest;
 }
@@ -225,7 +229,7 @@ export function createAgentRequest(
 		/** Lets a renderer that connects later be handed this dialog. */
 		dialog?: AgentRequestDialog;
 		/** `complete` with a `dialog` only: the request is kept on disk, so it survives a restart. */
-		persist?: Pick<StoredCompletionRequest, "run">;
+		persist?: Pick<StoredCompletionRequest, "run" | "description">;
 	} = {},
 ): { requestId: string; decision: Promise<AgentRequestDecision>; autoApproveAt: number | null } {
 	const key = dedupKey(kind, taskId);
@@ -262,6 +266,7 @@ export function createAgentRequest(
 		startWithinMs,
 		startBy: startWithinMs > 0 ? Date.now() + startWithinMs : null,
 		...(opts.dialog ? { dialog: opts.dialog } : {}),
+		...(opts.persist ? { description: opts.persist.description } : {}),
 	};
 	pendingByRequestId.set(requestId, entry);
 	requestIdByKey.set(key, requestId);
@@ -297,7 +302,7 @@ export function registerStoredCompletionRequest(record: StoredCompletionRequest)
 	});
 	pendingByRequestId.set(requestId, {
 		requestId, kind: "complete", taskId, projectId, createdAt, dialog, decision, resolve,
-		autoApproveAt: null, autoApproveMs: 0, startBy: null, startWithinMs: 0, unconfirmed: true, parked: record.parked, stored: record,
+		autoApproveAt: null, autoApproveMs: 0, startBy: null, startWithinMs: 0, unconfirmed: true, parked: record.parked, description: record.description, stored: record,
 	});
 	requestIdByKey.set(key, requestId);
 	return decision;
@@ -518,11 +523,23 @@ export function setAgentRequestLaunchDraft(requestId: string, launch: AgentLaunc
 	if (setAgentRequestLaunchChoice(requestId, launch)) pendingByRequestId.get(requestId)!.launchDraft = launch;
 }
 
-/** Ends the task's request if another dev3 withdrew it: a fresh ask is about newer work and must not join it. */
-export function endOutdatedCompletionRequest(taskId: string): void {
-	const pendingId = requestIdByKey.get(dedupKey("complete", taskId));
-	const stored = pendingId ? pendingByRequestId.get(pendingId)?.stored : undefined;
-	if (stored && !isCompletionRequestStored(stored)) resolveAgentRequest(stored.requestId, { approved: false, stale: true, newWork: true });
+/** Ends a request another dev3 withdrew, or about an older description: a fresh ask must not join it. */
+export function endOutdatedCompletionRequest(task: Pick<Task, "id" | "description">): void {
+	const pendingId = requestIdByKey.get(dedupKey("complete", task.id));
+	const entry = pendingId ? pendingByRequestId.get(pendingId) : undefined;
+	if (!entry) return;
+	const rewritten = entry.description !== undefined && entry.description !== task.description;
+	if (rewritten || (entry.stored && !isCompletionRequestStored(entry.stored))) {
+		resolveAgentRequest(entry.requestId, { approved: false, stale: true, newWork: true });
+	}
+}
+
+/** An approved completion whose move was called off. True for the first waiter only, who tells the user. */
+export function recordCompletionCalledOff(taskId: string, requestId: string): boolean {
+	const outcome = recentOutcomeByKey.get(dedupKey("complete", taskId));
+	if (outcome?.requestId !== requestId || !outcome.approved) return false;
+	Object.assign(outcome, { approved: false, stale: true, newWork: true });
+	return true;
 }
 
 /** The task a pending completion request is about; null once it is answered. */
@@ -795,7 +812,11 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 	if (entry.kind === "complete" && !decision.approved && !decision.stale) {
 		declineSettlingByTask.set(entry.taskId, { requestId, until: Date.now() + DECLINE_MERGE_SETTLE_MAX_MS });
 	}
-	entry.resolve(entry.parked ? { ...decision, parked: true } : decision);
+	entry.resolve({
+		...decision,
+		...(entry.parked ? { parked: true } : {}),
+		...(entry.description !== undefined ? { description: entry.description } : {}),
+	});
 	// The dialog was broadcast to every connected client (windows + remote
 	// browsers); whoever answered first owns the decision, so tell the rest to
 	// close theirs instead of leaving a dialog nobody can act on any more.
