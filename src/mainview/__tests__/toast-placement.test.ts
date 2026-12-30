@@ -18,8 +18,7 @@ describe("placeToast", () => {
 	it("covers neither the comment field nor the buttons of a viewer", () => {
 		const controls = [box(1100, 60, 260, 32), box(1050, 200, 330, 90, true), box(1050, 300, 330, 36), box(300, 780, 700, 60)];
 		const at = placeToast(size, desktop, controls, home);
-		expect(at).toMatchObject({ left: home.left });
-		expect(at!.top).toBeLessThan(400);
+		expect(at).toEqual({ left: home.left, top: 342 });
 		for (const control of controls) expect(covers(at!, size, control)).toBe(false);
 	});
 

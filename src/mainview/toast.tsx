@@ -851,7 +851,6 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 						ref={restRef}
 						className={popupOpen ? `flex flex-col gap-2.5 ${placement ? "fixed" : ""}` : "contents"}
 						style={{ order: toasts.length, ...(placement && { left: placement.left, top: placement.top }) }}
-						data-off-corner={placement ? "true" : undefined}
 					>
 						{restToasts.map(renderSlot)}
 						{clearAll}

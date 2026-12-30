@@ -97,13 +97,14 @@ describe("background toasts under a popup", () => {
 		await settle();
 		const nodes = () => [...document.querySelectorAll("[data-toast-id]")];
 		const before = nodes();
-		expect(screen.getByText("Comment sent").closest("[data-off-corner]")).toBeNull();
-		expect(screen.getByText("Could not add the comment").closest("[data-off-corner]")).not.toBeNull();
+		const placedAt = (text: string) => screen.getByText(text).closest("[data-toast-slot]")!.parentElement!.style.top;
+		expect(placedAt("Comment sent")).toBe("");
+		expect(placedAt("Could not add the comment")).toBe("296px");
 		expect(screen.getByRole("button", { name: /clear all/i })).toBe(clearAll);
 
 		rerender(<Host />);
 		await settle();
-		expect(document.querySelector("[data-off-corner]")).toBeNull();
+		expect(placedAt("Could not add the comment")).toBe("");
 		expect(nodes()).toHaveLength(3);
 		nodes().forEach((node, index) => expect(node).toBe(before[index]));
 	});
