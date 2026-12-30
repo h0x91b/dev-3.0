@@ -1,5 +1,7 @@
 # Background commands of a chat are one line
 
+> Extended the same day by [commands-share-the-buttons-row](commands-share-the-buttons-row.md): the shared row named below as not built is built.
+
 ## Context
 Above the message box of a dev3 Agent chat stand the question row, "While you were away" and "Decided for you", extension faults, subagents and background commands. Two commands and the two buttons took 178 px of a 900 px window, and 231 px of a phone. The user: this place is very valuable, one cannot simply take it.
 
