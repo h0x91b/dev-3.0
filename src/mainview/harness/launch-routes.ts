@@ -1,4 +1,5 @@
 import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
+import { hasSubscription } from "../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelRef } from "../../shared/harness-conversation";
 import type { HarnessAutoPreview } from "../../shared/harness-usage";
 import { directRoute, type ModelEntry, type ModelRoute, usableRoutes } from "./model-routes";
@@ -71,6 +72,9 @@ export function launchRoute(entry: ModelEntry | null, current: LaunchAccount, mo
 
 /** Every signed-in account's list was read and confirmed: only then is a model missing from them all one nobody serves. */
 export const listsKnown = (lists: readonly AccountModelList[]): boolean => lists.every(({ account, status, models }) => !account.signedIn || (status === "ready" && !models?.some((option) => option.unconfirmed)));
+
+/** A subscription signed in to this provider has a list nobody could read yet, so it may still run a model stored under it. */
+export const subscriptionUnread = (lists: readonly AccountModelList[], provider: string): boolean => lists.some((list) => !listsKnown([list]) && hasSubscription(list.account.signIns, provider));
 
 /** Why the launch cannot start as it stands. Null also while that is not known: unknown is not unavailable. */
 export type LaunchProblem = "checking" | "no-account" | "removed" | "signed-out" | "unpicked" | "not-served" | "other-payer" | "nobody-serves" | "auto-model" | "auto";

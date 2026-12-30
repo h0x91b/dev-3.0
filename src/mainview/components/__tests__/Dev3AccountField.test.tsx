@@ -259,6 +259,22 @@ describe("Dev3AccountField", () => {
 		expect(variant).toMatchObject({ accountId: "auto", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
 	});
 
+	it("never moves Auto to another provider's key while the lists of the stored one could not be read", async () => {
+		const user = userEvent.setup();
+		const codexConfig = "dev3-ask-changes|model=openai-codex/gpt-6.2";
+		serveAccounts([mixed, { ...mixed, id: "mixed-2" }, codex, { ...codex, id: "codex-2" }], "mixed");
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {
+			if (accountId.startsWith("codex")) throw new Error("offline");
+			return models.mixed;
+		});
+		render(<Launch start={start({ accountId: "auto", configId: codexConfig })} />);
+		await settled();
+		expect(variant.configId).toBe(codexConfig);
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-auto"));
+		await act(async () => {});
+		expect(variant).toMatchObject({ accountId: "auto", configId: codexConfig });
+	});
+
 	it("asks which account when each has the Bedrock model in another region", async () => {
 		const user = userEvent.setup();
 		const aws = (id: string, createdAt: number) => ({ id, label: id, createdAt, signIns: [signIn("amazon-bedrock", "api_key")] });

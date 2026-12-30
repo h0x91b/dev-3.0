@@ -17,7 +17,7 @@ import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, type Dev3Sta
 import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { useAutoPreviews } from "../harness/auto-previews";
 import { effortLabelKey } from "../harness/effort-labels";
-import { autoModel, autoOffered, launchPick, listsKnown, subscriptionRoutes } from "../harness/launch-routes";
+import { autoModel, autoOffered, launchPick, listsKnown, subscriptionRoutes, subscriptionUnread } from "../harness/launch-routes";
 import { modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, onlyOnApiKey, regionEntries, rowAcrossRegions, sameScope, usableRoutes } from "../harness/model-routes";
 import { launchModelOf, useDev3Launch } from "../harness/use-dev3-launch";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
@@ -515,14 +515,21 @@ function AgentConfigPicker({
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per target
 	}, [autoPickTarget]);
 	// The account decides the model's provider key: "openai" on an API key, "openai-codex" on ChatGPT.
-	// Under Auto it is the subscriptions' key, once every account answered and none of them has the stored one.
-	const servedAs = launch.route?.option
-		?? (isAutoAccountId(accountId) && launch.settled && launch.entry && !subscriptionRoutes(launch.entry).some(({ option }) => option.provider === launch.model?.provider) ? autoModel(launch.entry) : null);
-	const routedModel = servedAs && launch.model && servedAs.provider !== launch.model.provider ? servedAs : null;
+	const routedModel = launch.route && launch.model && launch.route.option.provider !== launch.model.provider ? launch.route.option : null;
 	useEffect(() => {
 		if (isDev3 && routedModel && livePick) onChange({ agentId, configId: liveModelConfigId(livePick.presetId, `${routedModel.provider}/${routedModel.id}`) });
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per account and model
 	}, [routedModel, configId]);
+	// Auto picked before the lists answered keeps the model as it was stored: once no subscription can have that key, it takes theirs.
+	const keptByAuto = useRef<string | null>(null);
+	useEffect(() => {
+		const { entry, lists, model } = launch;
+		if (!isDev3 || launching || !isAutoAccountId(accountId) || !entry || !model || !livePick || keptByAuto.current !== modelKey(model)) return;
+		if (subscriptionUnread(lists, model.provider) || subscriptionRoutes(entry).some(({ option }) => option.provider === model.provider)) return;
+		const key = autoModel(entry);
+		if (key) onChange({ agentId, configId: liveModelConfigId(livePick.presetId, `${key.provider}/${key.id}`) });
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- runs as the lists answer
+	}, [launch, accountId, launching]);
 	// The model the wait was for, once it can be told who serves it. Never while the launch is being sent.
 	useEffect(() => {
 		if (!pendingModel || launching) return;
@@ -683,10 +690,12 @@ function AgentConfigPicker({
 		openModels();
 	}
 	function pickAuto() {
-		const own = launch.entry && autoModel(launch.entry);
+		const unread = !!launch.model && subscriptionUnread(launch.lists, launch.model.provider);
+		const own = unread ? launch.model : launch.entry && autoModel(launch.entry);
 		const start = launch.entries.find(autoOffered);
 		// An account whose list is not known may be the one that runs this model, so nothing replaces it yet.
 		const instead = start && (listsKnown(launch.lists) || !launch.model) ? autoModel(start) : launch.model;
+		keptByAuto.current = launch.model && modelKey(launch.model);
 		runOn(AUTO_ACCOUNT_ID, dev3Preset, own ?? instead);
 		openModels();
 	}
