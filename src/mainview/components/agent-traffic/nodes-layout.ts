@@ -81,6 +81,12 @@ export interface SceneOptions {
 	 */
 	splitByCoordinator?: boolean;
 	/**
+	 * Full loaded message history (not cut to the selected time window) used to
+	 * assign workers without a coordinator parent to the first coordinator that
+	 * wrote to them. Falls back to `records` when omitted.
+	 */
+	historyRecords?: TrafficRecord[];
+	/**
 	 * Board column order, from [[kanbanOrder]]. Absent = plain seq order, which is
 	 * what a caller with no project list (and the layout's own unit tests) gets.
 	 */
@@ -160,13 +166,15 @@ function originParentKey(node: TrafficNode): string | null {
 
 /**
  * Splits a band with 2+ coordinators into one tree per coordinator (plus an
- * optional unassigned cluster). Lineage (`task.origin`) wins; message volume
- * breaks ties for pre-lineage or user-created tasks.
+ * optional unassigned cluster). A recorded coordinator parent (`task.origin`)
+ * wins; without one, a card goes to the first coordinator that wrote to it
+ * (coordinator -> card, from the window-independent history) and stays there
+ * regardless of later messages or volume.
  */
 function partitionTrees(
 	members: TrafficNode[],
 	allByKey: Map<string, TrafficNode>,
-	state: Map<string, PairState>,
+	historyRecords: TrafficRecord[],
 ): CoordinatorTree[] {
 	const coordinators = members.filter((node) => node.task?.taskType === "coordinator");
 	const normal = members.filter(isWorker);
@@ -178,17 +186,20 @@ function partitionTrees(
 
 	const coordIndex = new Map(coordinators.map((node, index) => [node.key, index]));
 	const memberKeys = new Set(members.map((node) => node.key));
-	const adj = new Map<string, Map<string, number>>();
-	for (const pair of state.values()) {
-		if (!memberKeys.has(pair.from) || !memberKeys.has(pair.to)) continue;
-		for (const [self, other] of [[pair.from, pair.to], [pair.to, pair.from]]) {
-			let map = adj.get(self);
-			if (!map) {
-				map = new Map();
-				adj.set(self, map);
-			}
-			map.set(other, (map.get(other) ?? 0) + pair.messages);
+	const incoming = new Map<string, { from: string; at: number }[]>();
+	for (const { row } of historyRecords) {
+		const from = fromKey(row);
+		if (!from) continue;
+		const to = toKey(row);
+		if (from === to || !memberKeys.has(from) || !memberKeys.has(to)) continue;
+		const parsed = Date.parse(row.at);
+		const at = Number.isFinite(parsed) ? parsed : Infinity;
+		let list = incoming.get(to);
+		if (!list) {
+			list = [];
+			incoming.set(to, list);
 		}
+		list.push({ from, at });
 	}
 
 	const assigned = new Map<string, number>();
@@ -208,25 +219,26 @@ function partitionTrees(
 		}
 	}
 
-	// 2. Direct messages to a coordinator in this band.
+	// 2. First coordinator that wrote to this card (coordinator -> card only).
 	for (const worker of normal) {
 		if (assigned.has(worker.key)) continue;
-		const neighbors = adj.get(worker.key);
-		if (!neighbors) continue;
+		const messagesToWorker = incoming.get(worker.key);
+		if (!messagesToWorker) continue;
 		let bestCoord = -1;
-		let bestWeight = -1;
-		for (const [other, weight] of neighbors) {
-			const index = coordIndex.get(other);
+		let earliest = Infinity;
+		for (const { from, at } of messagesToWorker) {
+			const index = coordIndex.get(from);
 			if (index === undefined) continue;
-			if (weight > bestWeight || (weight === bestWeight && index < bestCoord)) {
+			if (at < earliest || (at === earliest && (bestCoord === -1 || index < bestCoord))) {
 				bestCoord = index;
-				bestWeight = weight;
+				earliest = at;
 			}
 		}
 		if (bestCoord !== -1) assigned.set(worker.key, bestCoord);
 	}
 
-	// 3. Propagate through already-assigned workers (lineage or peer messages).
+	// 3. Propagate through already-assigned workers: recorded parent first,
+	//    then earliest incoming message from an assigned worker (sender -> card).
 	let changed = true;
 	while (changed) {
 		changed = false;
@@ -238,19 +250,16 @@ function partitionTrees(
 				changed = true;
 				continue;
 			}
-			const neighbors = adj.get(worker.key);
-			if (!neighbors) continue;
-			const weights = new Map<number, number>();
-			for (const [other, weight] of neighbors) {
-				const index = assigned.get(other);
-				if (index !== undefined) weights.set(index, (weights.get(index) ?? 0) + weight);
-			}
+			const messagesToWorker = incoming.get(worker.key);
+			if (!messagesToWorker) continue;
 			let bestCoord = -1;
-			let bestWeight = -1;
-			for (const [index, weight] of weights) {
-				if (weight > bestWeight || (weight === bestWeight && index < bestCoord)) {
+			let earliest = Infinity;
+			for (const { from, at } of messagesToWorker) {
+				const index = assigned.get(from);
+				if (index === undefined) continue;
+				if (at < earliest || (at === earliest && (bestCoord === -1 || index < bestCoord))) {
 					bestCoord = index;
-					bestWeight = weight;
+					earliest = at;
 				}
 			}
 			if (bestCoord !== -1) {
@@ -274,10 +283,10 @@ function partitionTrees(
 function measureBand(
 	members: TrafficNode[],
 	allByKey: Map<string, TrafficNode>,
-	state: Map<string, PairState>,
+	historyRecords: TrafficRecord[],
 	grouped: boolean,
 ): { rows: TreeRow[]; width: number } {
-	const trees = partitionTrees(members, allByKey, state);
+	const trees = partitionTrees(members, allByKey, historyRecords);
 	if (trees.length === 0) return { rows: [], width: 0 };
 
 	const singleTree = trees.length === 1;
@@ -325,8 +334,12 @@ function measureBand(
 }
 
 /**
- * Message volume never moves a card: the order is the board's column order (when
- * `options.board` is given) and then seq, so a busy task cannot climb the stage.
+ * Message volume never moves a card: inside each tree (or single grid) the order
+ * is the board's column order (when `options.board` is given) and then seq. When
+ * `splitByCoordinator` splits 2+ coordinators into separate trees, a card's tree
+ * comes from its recorded coordinator parent (`task.origin`) or, without one,
+ * the first coordinator that wrote to it in `options.historyRecords` — never
+ * from message counts, later traffic, or the selected time window.
  * The board column is read at the replay cursor, so scrubbing back does move a
  * card that has since been completed back to where it actually was.
  */
@@ -430,7 +443,8 @@ export function layoutTraffic(
 		};
 		let gridWidth = 0;
 		if (splitByCoordinator) {
-			const measuredBands = bands.map(members => measureBand(members, byKey, state, grouped));
+			const historyRecords = options.historyRecords ?? records;
+			const measuredBands = bands.map(members => measureBand(members, byKey, historyRecords, grouped));
 			gridWidth = Math.max(0, ...measuredBands.map(measured => measured.width));
 			for (const measured of measuredBands) {
 				for (const row of measured.rows) {
