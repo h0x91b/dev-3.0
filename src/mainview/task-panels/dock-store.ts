@@ -165,10 +165,18 @@ export function columnOf(taskId: string, slot: DockSlot): DockSlot {
 	return seats.get(taskId)?.columns[slot] ?? slot;
 }
 
-/** Every slot drawn in `slot`'s column, an empty one too: a Hide left on one of them would close it again. */
+/** Every slot drawn in `slot`'s column, an empty one too. */
 function columnSlots(taskId: string, slot: DockSlot): DockSlot[] {
 	const column = columnOf(taskId, slot);
 	return SLOTS.filter((each) => columnOf(taskId, each) === column);
+}
+
+/**
+ * What showing a tab of `slot` unhides: the slot and an empty one of its side in the same column, whose Hide would
+ * close it again. Another slot with tabs keeps its Hide for when the pane is wide enough to draw it apart.
+ */
+function slotsToShow(taskId: string, slot: DockSlot): DockSlot[] {
+	return columnSlots(taskId, slot).filter((each) => each === slot || (sideOf(each) === sideOf(slot) && tabsIn(taskId, each).length === 0));
 }
 
 /** Which ids share a panel with `panelId`: the visible ones drawn in its column. */
@@ -249,7 +257,7 @@ export function openTaskPanel(taskId: string, panelId: string, { activate = true
 	if (reveal && !floating) revealTab(taskId, panelId);
 	// Bringing a panel to the front is asking to see it: its column of a hidden dock shows again.
 	if (activate && !floating && isTabShown(taskId, panelId)) {
-		if (!isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { slots: columnSlots(taskId, taskPanelSlot(panelId)) });
+		if (!isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { slots: slotsToShow(taskId, taskPanelSlot(panelId)) });
 		else if (reveal) setTaskDockDrawerOpen(taskId, true);
 		else if (!openDrawers.has(taskId)) markDrawerUnseen(taskId);
 	}
@@ -289,7 +297,7 @@ function keepColumnShown(taskId: string, leaving: string, next: string): void {
 	if (isTaskDockDrawer(taskId)) return;
 	const shares = samePanel(taskId, next);
 	const stays = dockedPanelIds(getTaskDock(taskId)).some((id) => id !== leaving && shares(id) && !putAway(taskId, id) && !isTaskDockHidden(taskId, taskPanelSlot(id)));
-	if (!stays) setTaskDockHidden(taskId, false, { slots: columnSlots(taskId, taskPanelSlot(next)), moveFocus: false });
+	if (!stays) setTaskDockHidden(taskId, false, { slots: slotsToShow(taskId, taskPanelSlot(next)), moveFocus: false });
 }
 
 /**
@@ -343,7 +351,7 @@ export function activateTaskPanel(taskId: string, panelId: string, { remember: k
 	if (keep) remember(taskId, panelId);
 	picked(taskId, panelId);
 	// A pick from a hidden slot, listed behind the shown tabs, opens its column.
-	if (!isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { slots: columnSlots(taskId, taskPanelSlot(panelId)), moveFocus: false });
+	if (!isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { slots: slotsToShow(taskId, taskPanelSlot(panelId)), moveFocus: false });
 	if (dock.recent[0] !== panelId) setDock(taskId, { ...dock, recent: fronted(dock.recent, panelId) });
 }
 
@@ -363,7 +371,6 @@ function passFront(taskId: string, row: readonly string[], panelId: string): voi
 export function moveTaskTab(taskId: string, panelId: string, slot: DockSlot, row: readonly string[]): void {
 	passFront(taskId, row, panelId);
 	setTaskPanelSlot(panelId, slot);
-	setTaskDockHidden(taskId, false, { slots: columnSlots(taskId, slot), moveFocus: false });
 	requestTaskDockTabFocus(taskId, panelId);
 	activateTaskPanel(taskId, panelId);
 }
@@ -431,8 +438,10 @@ export function moveTaskDockPanel(taskId: string, slots: readonly DockSlot[], ar
 			const before = new Set(SLOTS.filter((slot) => hidesSlot(entries, owner, slot)));
 			storeSlots(entries, owner, (slot) => {
 				if (slots.includes(slot)) return false;
-				const from = moving.find((each) => acrossOf(each) === slot);
-				return from ? before.has(from) && (!inUse.includes(slot) || before.has(slot)) : before.has(slot);
+				const from = acrossOf(slot);
+				if (moving.includes(from)) return before.has(from) && (!inUse.includes(slot) || before.has(slot));
+				// An empty slot takes its Hide along too, or a tab opened there later would show a hidden panel.
+				return before.has(slots.includes(from) && !inUse.includes(slot) ? from : slot);
 			});
 		}
 	});

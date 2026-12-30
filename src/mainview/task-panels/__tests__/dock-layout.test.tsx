@@ -276,6 +276,30 @@ describe("dock layout", () => {
 		expect([presentation("a", "t1"), presentation("y", "t1")]).toEqual(["offscreen", "offscreen"]);
 	});
 
+	it("dock layout keeps the Hide of a folded slot when a visible tab beside it is picked", () => {
+		act(() => {
+			setTaskPanelSlot("ext:b", "left");
+			openTaskPanel("t1", "ext:a");
+			openTaskPanel("t1", "ext:b");
+			setTaskDockHidden("t1", true, { slots: ["left"] });
+		});
+		render(<Screen taskId="t1" paneWidth={1000} />);
+		expect(presentation("a", "t1")).toBe("docked");
+		fireEvent.click(tab("a"));
+		expect(isTaskDockHidden("t1", "left")).toBe(true);
+		fireEvent.click(tab("b"));
+		expect(isTaskDockHidden("t1", "left")).toBe(false);
+	});
+
+	it("dock layout takes the Hide of an empty slot along with the whole panel, in another task", () => {
+		setTaskPanelSlot("ext:a", "right-outer");
+		openTaskPanel("t1", "ext:a");
+		openTaskPanel("t2", "ext:a");
+		setTaskDockHidden("t2", true, { slots: ["right", "right-outer"] });
+		moveTaskDockPanel("t1", ["right", "right-outer"], NAMES.map((name) => `ext:${name}`));
+		expect([isTaskDockHidden("t2", "left"), isTaskDockHidden("t2", "left-outer")]).toEqual([true, true]);
+	});
+
 	it("dock layout moves the default side with a whole panel whose column there is empty next to the chat", () => {
 		act(() => {
 			setTaskPanelSlot("ext:a", "left");

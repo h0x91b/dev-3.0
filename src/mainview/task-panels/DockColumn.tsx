@@ -74,7 +74,8 @@ export function DockColumn({ dev3, scope, shown, drawer, hasOthers, showStrip, w
 			if (target.kind === "reorder") reorderTab(arrangeableIds(scope.entries), tabId, target.targetId, target.after);
 		}
 	}
-	const { drag, strip: dragProps } = useDockDrag(columnRef, { slot, across: scope.across, canSplit: scope.canSplit, onDrop: drop });
+	const moves = [...new Set(row.map((tab) => taskPanelSlot(tab.def.id)))].filter((each) => sideOf(each) === side);
+	const { drag, strip: dragProps } = useDockDrag(columnRef, { slot, moves, across: scope.across, canSplit: scope.canSplit, onDrop: drop });
 
 	const clampWidth = useCallback((next: number) => {
 		const total = columnRef.current?.parentElement?.clientWidth || window.innerWidth;

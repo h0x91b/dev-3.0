@@ -27,7 +27,7 @@ export interface DockDropBox {
 
 /** What a release would do: move the whole panel, or move one tab into a column, beside another tab or across the chat. */
 export type DockDragTarget =
-	/** `box`: the column the moved tabs land in, when one is drawn across. */
+	/** `box`: the columns the tabs land in, or the panel's own on its side; none when nothing is drawn there. */
 	| { kind: "panel"; side: TaskDockSide; box?: DockDropBox }
 	| { kind: "across"; side: TaskDockSide }
 	| { kind: "join"; slot: DockSlot; box: DockDropBox }
@@ -45,6 +45,8 @@ export interface DockDragState {
 export interface DockDragOptions {
 	/** The column the drag starts in. */
 	slot: DockSlot;
+	/** The slots of its side whose tabs go along when the whole panel moves. */
+	moves: readonly DockSlot[];
 	/** The slot across the chat; null when a tab cannot cross, so the other side is out of reach. */
 	across: DockSlot | null;
 	canSplit: "yes" | "narrow" | null;
@@ -113,9 +115,12 @@ export function useDockDrag(columnRef: React.RefObject<HTMLElement | null>, opti
 		const bounds = pane.getBoundingClientRect();
 		const half: TaskDockSide = x < bounds.left + bounds.width / 2 ? "left" : "right";
 		if (tabId === null) {
-			const own = latest.current.slot;
-			const there = half === sideOf(own) ? null : pane.querySelector(`[data-dock-column="${acrossOf(own)}"]`);
-			return { kind: "panel", side: half, box: there ? boxIn(there.getBoundingClientRect(), bounds) : undefined };
+			const { slot: own, moves } = latest.current;
+			const landing = half === sideOf(own) ? [columnRef.current!.getBoundingClientRect()] : moves.flatMap((slot) => Array.from(pane.querySelectorAll(`[data-dock-column="${acrossOf(slot)}"]`), (column) => column.getBoundingClientRect()));
+			if (landing.length === 0) return { kind: "panel", side: half };
+			const left = Math.min(...landing.map((rect) => rect.left));
+			const width = Math.max(...landing.map((rect) => rect.right)) - left;
+			return { kind: "panel", side: half, box: boxIn({ left, top: landing[0].top, width, height: landing[0].height }, bounds) };
 		}
 		for (const strip of pane.querySelectorAll<HTMLElement>("[data-dock-strip]")) {
 			if (over(strip.getBoundingClientRect(), x, y, STRIP_SLACK)) return reorderAt(pane, strip, tabId, x);
