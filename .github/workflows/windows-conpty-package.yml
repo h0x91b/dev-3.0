@@ -115,6 +115,13 @@ jobs:
         timeout-minutes: 5
         run: bun run test:agent-launch-args-e2e
 
+      # Worktrees are created with checkout.workers=4 (decisions/2026/12/29/four-checkout-workers.md).
+      # Real git on this runner: the parallel checkout, and the ordinary run after one that failed.
+      - name: Worktree creation with parallel checkout (${{ matrix.os }})
+        if: always()
+        timeout-minutes: 3
+        run: bunx vitest run --config vitest.config.bun.ts src/bun/__tests__/worktree-parallel-checkout.test.ts
+
       # Seq 1547: the git-operation panes (rebase, push, merge) were hand-written
       # `#!/bin/bash` launched through `/bin/bash`, so they were dead on Windows.
       # These scripts rewrite history and touch the remote, so "the pane opened"

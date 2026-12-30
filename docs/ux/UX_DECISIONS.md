@@ -12,6 +12,8 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-30 — "While you were away" and "Decided for you" are two lasting buttons at the end of the question row: names while they fit, else icons; pale once read. Rejected: one list, a row of their own, decisions in the message box, hiding routine decisions. Record `decided-for-you-apart`.
+
 2026-12-29 — "While you were away": one tab of the question bar for news, late topic answers and a coordinator's own decisions. Rejected: a line of its own, three open lines, a number on the card. Record `while-you-were-away`.
 
 2026-12-29 — What an extension's button sends stands on the user's side of the chat under "Sent with ‹name›": the user acted, the words are not theirs. Rejected: a plain user row (hides whose words), a peer card (hides that the user pressed). Record `extension-buttons-answer-the-agent`.

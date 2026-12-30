@@ -165,6 +165,8 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/bun/__tests__/git-op-script.test.ts",
 	"src/bun/__tests__/git-op-pane.bun-e2e.ts",
 	"src/bun/rpc-handlers/__tests__/git-op-pane-launch.test.ts",
+	// Worktree creation with parallel checkout. Criterion (1): git starts its workers differently on Windows.
+	"src/bun/__tests__/worktree-parallel-checkout.test.ts",
 	// The dev-server pane (Seq 1546, issue #1387). Same criterion (1): its wrapper is
 	// the user's own dev command surrounded by dev3's, and only a Windows run can tell
 	// the two dialects apart. `task-aux-panes.ts` is in for the marker that re-finds

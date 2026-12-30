@@ -99,7 +99,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 	const waitsOnUser = !!conversation && pendingDecisions(conversation) + cards.length + asked.length + failed.length > 0;
 	useCoordinatorQuestions();
 	const topics = coordinatorTopics(task, taskId);
-	// A coordinator's chat has "While you were away" for it.
+	// A coordinator's chat has its two lists for it.
 	const since = conversation && !conversation.composer.coordinator && <SinceSection projectId={task.projectId} taskId={taskId} conversation={conversation} files={files} />;
 
 	return (
@@ -112,7 +112,8 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} cards={cards} asked={asked} failed={failed} topics={topics} />
 				)}
 				{waitsOnUser && since}
-				{conversation?.away && <AwayHistory away={conversation.away} projectId={task.projectId} taskId={taskId} topics={topics} />}
+				{conversation?.away && <AwayHistory list="news" away={conversation.away} projectId={task.projectId} taskId={taskId} topics={topics} />}
+				{conversation?.away && <AwayHistory list="decided" away={conversation.away} projectId={task.projectId} taskId={taskId} topics={topics} />}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
 				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} accounts={conversation.composer.accounts} />}
 			</div>
