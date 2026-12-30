@@ -32,14 +32,17 @@ const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 /** `<requestId>.<taskId>.<createdAt>.<pid>-<instance>.json`; both ids are UUID-shaped, so no name points outside the folder. */
 const FILE_NAME = new RegExp(`^(${UUID})\\.(${UUID})\\.(\\d+)\\.(\\d+)-[0-9a-f]{8}\\.json$`, "i");
 
-export function saveCompletionRequest(record: StoredCompletionRequest): void {
+/** False when it could not be kept: such a request has no file to check. */
+export function saveCompletionRequest(record: StoredCompletionRequest): boolean {
 	const path = pathFor(record);
 	try {
 		mkdirSync(storeDir(), { recursive: true });
 		writeFileSync(`${path}.tmp`, JSON.stringify({ version: 1, ...record }), { mode: 0o600 });
 		renameSync(`${path}.tmp`, path);
+		return true;
 	} catch (error) {
 		log.warn("Could not keep a completion request; a restart would lose it", { requestId: record.requestId, error: String(error) });
+		return false;
 	}
 }
 
@@ -62,38 +65,71 @@ export function updateCompletionRequest(record: StoredCompletionRequest): void {
 /** False once another dev3 deleted or emptied this process's file. */
 export function isCompletionRequestStored(record: StoredCompletionRequest): boolean {
 	try {
-		return statSync(pathFor(record)).size > 0;
+		return statSync(pathFor(record)).size !== 0;
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code !== "ENOENT";
 	}
 }
 
-/** Deleting needs a writable folder, emptying only a writable file; an empty one is skipped at start as damaged. */
-function removeFile(path: string): void {
+/**
+ * Deleting needs a writable folder, emptying only a writable file; an empty one is skipped at start as damaged.
+ * False when neither worked.
+ */
+function removeFile(path: string): boolean {
 	try {
 		rmSync(path, { force: true });
 	} catch {
 		try {
 			if (existsSync(path)) writeFileSync(path, "");
-		} catch (error) {
-			log.warn("Could not remove a completion request; a restart may ask it again", { path, error: String(error) });
+		} catch {
+			return false;
 		}
 	}
+	return true;
+}
+
+/** False when a file of the task stays behind. */
+function removeFilesOfTask(taskId: string, upTo: number): boolean {
+	let removed = true;
+	try {
+		// Twice: a dev3 starting now may rename a file between the listing and its delete.
+		for (let pass = 0; pass < 2; pass++) {
+			removed = true;
+			for (const name of readdirSync(storeDir())) {
+				const [, , owner, createdAt] = FILE_NAME.exec(name) ?? [];
+				if (owner === taskId && Number(createdAt) <= upTo && !removeFile(join(storeDir(), name))) removed = false;
+			}
+		}
+		return removed;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+		if (retries.has(taskId)) return false;
+		// A listing alone starts no retry; one under way goes on.
+		log.warn("Could not list a task's completion requests; a restart may ask them again", { taskId: taskId.slice(0, 8), error: String(error) });
+		return true;
+	}
+}
+
+const RETRY_MS = 30_000;
+/** Tasks with a file still to be removed, each with the latest creation time its retry may touch. */
+const retries = new Map<string, number>();
+
+function retryLater(taskId: string): void {
+	setTimeout(() => {
+		if (removeFilesOfTask(taskId, retries.get(taskId)!)) retries.delete(taskId);
+		else retryLater(taskId);
+	}, RETRY_MS).unref?.();
 }
 
 /** Removes the task's requests created up to `upTo`, whichever dev3 owns them: they are outdated for all. */
 export function forgetCompletionRequestsOfTask(taskId: string, upTo = Number.POSITIVE_INFINITY): void {
-	try {
-		// Twice: a dev3 starting now may rename a file between the listing and its delete.
-		for (let pass = 0; pass < 2; pass++) {
-			for (const name of readdirSync(storeDir())) {
-				const [, , owner, createdAt] = FILE_NAME.exec(name) ?? [];
-				if (owner === taskId && Number(createdAt) <= upTo) removeFile(join(storeDir(), name));
-			}
-		}
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") log.warn("Could not list a task's completion requests; a restart may ask them again", { taskId: taskId.slice(0, 8), error: String(error) });
-	}
+	if (removeFilesOfTask(taskId, upTo)) return;
+	const waiting = retries.get(taskId);
+	// Never past now: a request asked after this failure is not the one to remove.
+	retries.set(taskId, Math.max(waiting ?? 0, Math.min(upTo, Date.now())));
+	if (waiting !== undefined) return;
+	log.warn("Could not remove a completion request; trying again until it works", { taskId: taskId.slice(0, 8) });
+	retryLater(taskId);
 }
 
 function parseRecord(text: string, requestId: string, taskId: string, createdAt: number): StoredCompletionRequest {

@@ -3,7 +3,7 @@ import type { ApprovalBatch } from "../shared/approval-batch";
 import type { AgentLaunchChoice, AgentLaunchRequest, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
 import type { PendingApprovalSummary } from "../shared/agent-approval";
 import type { ApprovalReason } from "../shared/approval-reason";
-import { forgetCompletionRequestsOfTask, saveCompletionRequest, type StoredCompletionRequest, updateCompletionRequest } from "./completion-request-store";
+import { forgetCompletionRequestsOfTask, isCompletionRequestStored, saveCompletionRequest, type StoredCompletionRequest, updateCompletionRequest } from "./completion-request-store";
 import { createLogger } from "./logger";
 import { forgetLastWord } from "./task-last-word";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
@@ -266,8 +266,9 @@ export function createAgentRequest(
 	pendingByRequestId.set(requestId, entry);
 	requestIdByKey.set(key, requestId);
 	if (kind === "complete" && opts.dialog && opts.persist) {
-		entry.stored = { requestId, taskId, projectId, createdAt: entry.createdAt, dialog: opts.dialog, ...opts.persist, parked: false };
-		saveCompletionRequest(entry.stored);
+		const record = { requestId, taskId, projectId, createdAt: entry.createdAt, dialog: opts.dialog, ...opts.persist, parked: false };
+		// Kept only when saved: a request with no file has nothing to check and stays approvable.
+		if (saveCompletionRequest(record)) entry.stored = record;
 	}
 	if (kind === "launch") bindCallers(entry);
 
@@ -517,6 +518,12 @@ export function setAgentRequestLaunchDraft(requestId: string, launch: AgentLaunc
 	if (setAgentRequestLaunchChoice(requestId, launch)) pendingByRequestId.get(requestId)!.launchDraft = launch;
 }
 
+/** The task a pending completion request is about; null once it is answered. */
+export function pendingCompletionTarget(requestId: string): { taskId: string; projectId: string } | null {
+	const entry = pendingByRequestId.get(requestId);
+	return entry?.kind === "complete" ? { taskId: entry.taskId, projectId: entry.projectId } : null;
+}
+
 /** The task a pending launch request is about; null once it is answered. */
 export function pendingLaunchTarget(requestId: string): { taskId: string; projectId: string } | null {
 	const entry = pendingByRequestId.get(requestId);
@@ -757,6 +764,11 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 	if (expectedKind && entry.kind !== expectedKind) {
 		log.warn("resolveAgentRequest: answer for the wrong kind ignored", { requestId, kind: entry.kind, expectedKind });
 		return false;
+	}
+	// Another dev3 withdrew it while this dialog stayed open: a late yes must complete nothing.
+	if (entry.kind === "complete" && decision.approved && entry.stored && !isCompletionRequestStored(entry.stored)) {
+		log.info("Approval refused — another dev3 withdrew this completion request", { taskId: entry.taskId.slice(0, 8), requestId });
+		decision = { approved: false, stale: true, newWork: true };
 	}
 	pendingByRequestId.delete(requestId);
 	requestIdByKey.delete(dedupKey(entry.kind, entry.taskId));

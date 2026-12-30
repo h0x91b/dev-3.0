@@ -9,7 +9,7 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { cardsForFinishedTasks, isFinishedTask, type FinishedTaskDetail } from "../../shared/finished-task-cards";
 import { terminalIsSecondary } from "../harness-sender";
 import { gitInstalled } from "../git-binary";
-import { GIT_MISSING_ERROR, ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
+import { GIT_MISSING_ERROR, ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, getTaskTitle, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, setLaunchAfterPreApproved, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
 import { resolveTaskAgentHooks } from "../agent-hooks-refresh";
@@ -18,10 +18,10 @@ import { loadTaskLineage } from "../task-lineage";
 import { epicForNewTask } from "../task-epics";
 import * as git from "../git";
 import * as github from "../github";
-import { type AgentRequestDialog, completionRequestsRestored, pendingAgentLaunchDialogs, holdAgentRequestAutoApprove as holdAutoApprove, listPendingAgentRequests, markAgentRequestShown as markShown, pendingLaunchTarget, resolveAgentRequest, setAgentRequestLaunchDraft } from "../agent-requests";
+import { type AgentRequestDialog, completionRequestsRestored, getAgentRequestState, pendingAgentLaunchDialogs, pendingCompletionTarget, holdAgentRequestAutoApprove as holdAutoApprove, listPendingAgentRequests, markAgentRequestShown as markShown, pendingLaunchTarget, resolveAgentRequest, setAgentRequestLaunchDraft } from "../agent-requests";
 import { loadSettingsSync, recordFavoriteUsages } from "../settings";
 import { emitTaskSound, takeResetBranchOutcome } from "../lifecycle/executor";
-import { getPushMessage, isActive, log, pushCliAttention } from "./shared";
+import { getPushMessage, isActive, log, pushCliAttention, pushCliToast } from "./shared";
 import { autoLaunchDeferral } from "../account-router";
 import { dispatchGuardedLifecycleEvent, dispatchLifecycleEvent, removeLifecycleActor } from "../lifecycle/service";
 import type { LifecycleEvent } from "../lifecycle/events";
@@ -1287,10 +1287,26 @@ async function listPendingCompletionRequests(): Promise<AgentCompletionRequest[]
 async function respondToAgentCompletionRequest(params: { requestId: string; approved: boolean; attachedRepo?: string | null }): Promise<void> {
 	// A browser tab that outlived the restart can answer before the board check is done.
 	await completionRequestsRestored();
+	const target = pendingCompletionTarget(params.requestId);
 	const known = resolveAgentRequest(params.requestId, { approved: params.approved, attachedRepo: params.attachedRepo ?? null }, "complete");
 	if (!known) {
 		log.debug("respondToAgentCompletionRequest: request expired or unknown", { requestId: params.requestId });
+	} else if (params.approved && target) {
+		await noticeRefusedApproval(params.requestId, target).catch((err) => log.warn("notice not shown", { error: String(err) }));
 	}
+}
+
+/** The user said yes to a request another dev3 had already outdated: say why the task stays open. */
+async function noticeRefusedApproval(requestId: string, { taskId, projectId }: { taskId: string; projectId: string }): Promise<void> {
+	const outcome = getAgentRequestState("complete", taskId);
+	if (outcome.state !== "answered" || outcome.requestId !== requestId || !outcome.newWork) return;
+	const project = await data.getProject(projectId);
+	const task = await data.getTask(project, taskId);
+	pushCliToast({
+		taskId, projectId, taskSeq: task.seq, taskTitle: getTaskTitle(task), projectName: project.name, openAsCard: true, level: "info",
+		messageKey: "kanban.completionApprovalOutdated",
+		message: "Not completed: since the agent asked, this task got new work or an answer in another dev3.",
+	});
 }
 
 /** Cancellation dialogs still waiting for an answer — replayed like the completion ones. */

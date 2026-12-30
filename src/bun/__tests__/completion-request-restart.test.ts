@@ -7,15 +7,22 @@ import type { Project, Task } from "../../shared/types";
 
 const board = vi.hoisted(() => ({ project: null as unknown, tasks: new Map<string, unknown>(), unreadable: false, whileChecking: () => {} }));
 const spies = vi.hoisted(() => ({ moveTask: vi.fn(), push: vi.fn(), told: vi.fn() }));
-const disk = vi.hoisted(() => ({ refusesDeletes: false }));
+const disk = vi.hoisted(() => ({ refusesDeletes: false, refusesWrites: false }));
 
 vi.mock("node:fs", async (original) => {
 	const real = await original<typeof import("node:fs")>();
+	const refuse = (refused: boolean, path: unknown) => {
+		if (refused && String(path).includes("completion-requests")) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+	};
 	const rmSync: typeof real.rmSync = (path, options) => {
-		if (disk.refusesDeletes && String(path).includes("completion-requests")) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+		refuse(disk.refusesDeletes, path);
 		real.rmSync(path, options);
 	};
-	return { ...real, rmSync, default: { ...real, rmSync } };
+	const writeFileSync: typeof real.writeFileSync = (path, data, options) => {
+		refuse(disk.refusesWrites, path);
+		real.writeFileSync(path, data, options);
+	};
+	return { ...real, rmSync, writeFileSync, default: { ...real, rmSync, writeFileSync } };
 });
 
 vi.mock("../data", () => ({
@@ -140,6 +147,7 @@ beforeEach(() => {
 	board.unreadable = false;
 	board.whileChecking = () => {};
 	disk.refusesDeletes = false;
+	disk.refusesWrites = false;
 	spies.moveTask.mockImplementation(async ({ taskId, newStatus }: { taskId: string; newStatus: Task["status"] }) => {
 		change(taskId, { status: newStatus });
 		return task(taskId);
@@ -148,6 +156,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	vi.unstubAllEnvs();
 	rmSync(home, { recursive: true, force: true });
 });
@@ -270,6 +279,38 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 
 		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: false });
 		expect(storedFiles()).toEqual([newer]);
+	});
+
+	it("completes nothing on a yes given after another dev3 withdrew the request", async () => {
+		addTask(FIRST);
+		await (await startDev3()).ask(FIRST);
+		const dev3 = await startDev3();
+		const { response } = await dev3.ask(FIRST);
+		deleteStoredFiles();
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: true });
+
+		expect((await response).data).toMatchObject({ approved: false, stale: true, newWork: true });
+		expect(completedIds()).toEqual([]);
+	});
+
+	it("removes an ended request once the disk works again, and leaves one asked in the meantime", async () => {
+		addTask(FIRST);
+		const dev3 = await startDev3();
+		await dev3.ask(FIRST);
+		vi.useFakeTimers();
+		disk.refusesDeletes = disk.refusesWrites = true;
+		dev3.withdrawCompletionRequest(FIRST);
+		disk.refusesDeletes = disk.refusesWrites = false;
+		vi.advanceTimersByTime(1);
+		await dev3.ask(FIRST);
+		const later = dev3.pending(FIRST);
+		expect(storedFiles()).toHaveLength(2);
+
+		vi.advanceTimersByTime(30_000);
+		vi.useRealTimers();
+		expect(storedFiles()).toEqual([expect.stringContaining(later)]);
+		await startDev3();
+		expect((await dialogs()).map((each) => each.requestId)).toEqual([later]);
 	});
 
 	it("carries out the late answer on exactly the task it was given for", async () => {
