@@ -97,7 +97,7 @@ import { EndCollector } from "./end-collector";
 import { commandNotice, commandPart, commandsStartedAfter, commandState, failedBeside, readCommandOutput, runningNotice } from "./command-state";
 import { ToolProgress } from "./tool-progress";
 import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
-import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
+import { type HarnessAskCall, type HarnessAskReply, NEW_TOPIC } from "./ask-user";
 import type { AnswerChoice, EarlierChoice } from "./question-answer";
 import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
 import { ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, heldText, joinedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads } from "./coordinated-questions";
@@ -111,7 +111,7 @@ import { questionEvent } from "./question-tally";
 import { forUser, handOverOwed, MAX_ANSWER_CHARS, noticeRefused, noticeText, type OpenQuestion, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
-import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, otherTask, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
+import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, openTopicsAbout, LISTED_TOPICS, otherTask, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { awayEntries, awayView, lastUserWords } from "./away";
 import { askedBefore, ownDecisions } from "./own-decisions";
@@ -3005,10 +3005,20 @@ export class HarnessConversations {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was asked" };
 		let topic: Parameters<QuestionDesk["ask"]>[4];
 		if (entry.topics) {
-			const named = call.topicId ? namedTopic(this.heard(task.id, readLedger(chat.dir)), call.topicId) : undefined;
-			if (call.topicId && !named) return { ok: false, error: `Not asked: there is no topic "${call.topicId.slice(0, 40)}". Omit topicId to start one` };
-			const clash = named && otherTask(named, call.task);
-			if (clash) return { ok: false, error: `Not asked: ${clash}: omit topicId to start another` };
+			const heard = this.heard(task.id, readLedger(chat.dir));
+			const wanted = call.topicId === NEW_TOPIC ? undefined : call.topicId;
+			const chosen = wanted ? namedTopic(heard, wanted) : undefined;
+			if (wanted && !chosen) return { ok: false, error: `Not asked: there is no topic "${wanted.slice(0, 40)}". Use "${NEW_TOPIC}" to start one` };
+			const clash = chosen && otherTask(chosen, call.task);
+			if (clash) return { ok: false, error: `Not asked: ${clash}: use topicId "${NEW_TOPIC}" to start another` };
+			// Another board's numbers are not this one's: such a question neither joins nor is refused.
+			const local = !about || about.from.projectId === project.id;
+			const found = !call.topicId && local && call.task ? openTopicsAbout(heard, call.task, project.id, this.discussionLive(task.id, chat.dir, heard)) : [];
+			const joined = found.length === 1 ? found[0].thread : undefined;
+			const named = chosen ?? joined;
+			const listed = found.slice(0, LISTED_TOPICS).map(({ thread, name }) => `${thread.id} "${name}"`).join(", ");
+			const more = found.length > LISTED_TOPICS ? ` and ${found.length - LISTED_TOPICS} more` : "";
+			const refusal = found.length > 1 ? `Not asked: task #${call.task} has ${found.length} open topics: ${listed}${more}. Name one as topicId, or use "${NEW_TOPIC}" for a separate matter` : undefined;
 			const open = () => {
 				const at = new Date().toISOString();
 				if (named) {
@@ -3020,7 +3030,7 @@ export class HarnessConversations {
 				appendLedger(chat.dir, { type: "topic-opened", at, id: opened, ...(call.task ? { taskSeq: call.task } : {}), runId, toolCallId: call.toolCallId });
 				return opened;
 			};
-			topic = { ...(named ? { id: named.id } : {}), task: named?.taskSeq ?? call.task, open };
+			topic = { ...(chosen ? { id: chosen.id } : {}), task: named?.taskSeq ?? call.task, open, ...(joined ? { joined: joined.id } : {}), ...(refusal ? { refusal } : {}) };
 		}
 		const { reply, asked, id } = this.desk.ask(chat, runId, call, loaded.pictures, topic, route);
 		if (asked === undefined) return reply;

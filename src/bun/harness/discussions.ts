@@ -105,7 +105,7 @@ const TOPIC_NAME_CHARS = 80;
 const NOTED_TOPICS = 8;
 const NOTED_FINISHED_TOPICS = 5;
 const NOTED_WORDS_CHARS = 160;
-const LISTED_TOPICS = 12;
+export const LISTED_TOPICS = 12;
 
 /** No run goes on: what a read outside a turn is judged by. */
 const IDLE: DiscussionLive = { runId: null, pending: new Set() };
@@ -1055,6 +1055,14 @@ function listedTopics(records: readonly LedgerRecord[], live: DiscussionLive) {
 /** The topics somebody's turn is in: what waits for the agent first, then newest first. */
 const openTopics = (topics: ReturnType<typeof listedTopics>) =>
 	topics.filter((topic) => topic.turn !== "none").reverse().sort((a, b) => Number(b.turn === "agent") - Number(a.turn === "agent"));
+
+/** The open topics about `task` on board `projectId`, for a question that names none. One that holds or held
+ * another board's question is never among them: its task number is not this board's. */
+export function openTopicsAbout(records: readonly LedgerRecord[], task: number, projectId: string, live: DiscussionLive) {
+	const { open, settled } = questionState(records);
+	const foreign = new Set([...open, ...settled].filter((question) => (sourceOfQuestion(records, question.id)?.projectId ?? projectId) !== projectId).map((question) => question.topicId));
+	return openTopics(listedTopics(records, live)).filter(({ thread }) => thread.taskSeq === task && !foreign.has(thread.id));
+}
 
 /** A short id the model can copy, unlike any this ledger used, or `taken`: a topic or discussion's, or a chat message's. */
 export function newDiscussionId(records: readonly LedgerRecord[], random: () => string, taken: readonly string[] = [], prefix: "d" | "w" = "d"): string {

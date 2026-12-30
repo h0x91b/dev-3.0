@@ -72,15 +72,16 @@ export class QuestionDesk {
 
 	/**
 	 * The question is stored before the reply, so the id the agent gets is always one the user can answer. `topic`, in a
-	 * coordinator's chat: the topic and task the call names, and the topic the stored question goes into.
+	 * coordinator's chat: the topic and task the call names, the topic the stored question goes into, `joined` when it took one itself, `refusal` when it cannot tell which.
 	 */
-	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = [], topic?: { id?: string; task?: number; open: () => string }, route: { coordinator?: Omit<QuestionHolder, "asked">; from?: QuestionSource } = {}): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
+	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = [], topic?: { id?: string; task?: number; open: () => string; joined?: string; refusal?: string }, route: { coordinator?: Omit<QuestionHolder, "asked">; from?: QuestionSource } = {}): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
 		const records = readLedger(chat.dir);
 		const { open } = questionState(records);
 		// The same words about another task, or in another named topic, are another question.
 		const sameSubject = (topicId = "") => !topic || ((!topic.id || topicId === topic.id) && threadOf(records, topicId)?.taskSeq === topic.task);
 		const same = open.find((each) => each.question === call.question && sameItems(each.items, call.items) && samePictures(records, each.id, pictures) && sameSubject(each.topicId));
 		if (same) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: same.id, repeated: true }) };
+		if (topic?.refusal) return { reply: Promise.resolve({ ok: false, error: topic.refusal }) };
 		if (open.length >= MAX_OPEN_QUESTIONS) {
 			return { reply: Promise.resolve({ ok: false, error: `Not asked: ${open.length} of your questions already wait for the user (${open.map((each) => each.id).join(", ")}). Go on with what does not depend on them, or withdraw one that is no longer needed.` }) };
 		}
@@ -91,7 +92,7 @@ export class QuestionDesk {
 		// Only for a question that is really asked: a repeated or refused one opens no topic.
 		const about = topic ? { topicId: topic.open(), ...(call.context ? { context: call.context } : {}), ...(call.consequences ? { consequences: call.consequences } : {}), ...(call.recommended !== undefined ? { recommended: call.recommended } : {}) } : {};
 		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}), ...(call.priority ? { priority: call.priority } : {}), ...(call.waits ? { waits: call.waits } : {}), ...(!topic && call.recommended !== undefined ? { recommended: call.recommended } : {}), ...route, ...about });
-		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id, ...(route.coordinator ? { coordinator: route.coordinator.seq } : {}) }), asked: call.question, id };
+		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id, ...(route.coordinator ? { coordinator: route.coordinator.seq } : {}), ...(topic?.joined ? { joined: topic.joined } : {}) }), asked: call.question, id };
 		const reply = new Promise<HarnessAskReply>((resolve) => this.waits.set(keyOf(chat.key, id), { runId, resolve }));
 		this.arm(chat, id, deadline);
 		return { reply, asked: call.question, id };

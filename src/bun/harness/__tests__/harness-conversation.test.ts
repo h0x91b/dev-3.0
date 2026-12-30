@@ -1999,9 +1999,48 @@ describe("a coordinator's topics", () => {
 		const taskOf = async () => (await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === first.topicId)?.taskSeq;
 		expect(await taskOf()).toBe(4);
 		const about = { action: "ask" as const, options: [], wait: false, context: "More.", topicId: first.topicId };
-		expect(await askTo({ ...about, toolCallId: "c2", question: "Which branch?", task: 7 })).toMatchObject({ ok: false, error: `Not asked: topic ${first.topicId} is about task #4: omit topicId to start another` });
+		expect(await askTo({ ...about, toolCallId: "c2", question: "Which branch?", task: 7 })).toMatchObject({ ok: false, error: `Not asked: topic ${first.topicId} is about task #4: use topicId "new" to start another` });
 		await askTo({ ...about, toolCallId: "c3", question: "Which day?" });
 		expect(await taskOf()).toBe(4);
+		release();
+		await ended(1);
+	});
+
+	it("puts a question that names no topic into its task's one open topic", async () => {
+		const { conversations } = coordinator();
+		await conversations.send(project, task, "work");
+		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", task: 4, text: "Started.", next: "agent" });
+		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const put = (toolCallId: string, question: string, over: { task?: number; topicId?: string } = {}) => askTo({ action: "ask", toolCallId, question, options: [], wait: false, context: "More.", task: 4, ...over });
+		const started = () => ledger().filter((record) => record.type === "topic-opened").length;
+		expect(await put("c1", "Open the PR?")).toMatchObject({ ok: true, joined: id });
+		const [first] = await asked(conversations);
+		expect(first.topicId).toBe(id);
+		expect(await put("c2", "Open the PR?")).toMatchObject({ questionId: first.id, repeated: true });
+		expect(started()).toBe(1);
+		await put("c3", "Merge it?", { task: 7 });
+		expect(await put("c4", "Which day?", { topicId: "new" })).not.toHaveProperty("joined");
+		expect(started()).toBe(3);
+		// Two open topics about the task: no telling which, so the agent names one.
+		const separate = (await asked(conversations)).find((question) => question.question === "Which day?")?.topicId as string;
+		const refused = await put("c5", "Which branch?");
+		expect(refused).toMatchObject({ ok: false, error: expect.stringContaining(id) });
+		expect(refused).toMatchObject({ error: expect.stringContaining(separate) });
+		expect(started()).toBe(3);
+		expect(await put("c6", "Open the PR?")).toMatchObject({ questionId: first.id, repeated: true });
+		await conversations.answer(project, task, first.id, { text: "Yes" });
+		expect((await conversations.conversation(project, task)).questions?.settled).toMatchObject([{ id: first.id, topicId: id }]);
+		release();
+		await ended(1);
+	});
+
+	it("opens a topic for a question whose task has only an archived or unassigned one", async () => {
+		const { conversations } = coordinator();
+		await conversations.send(project, task, "work");
+		await topicTo({ action: "manage", toolCallId: "t1", title: "Release", task: 4, text: "It is out.", next: "none" });
+		await topicTo({ action: "manage", toolCallId: "t2", title: "Prices", text: "Looking.", next: "agent" });
+		expect(await ask()).not.toHaveProperty("joined");
+		expect(ledger().filter((record) => record.type === "topic-opened")).toHaveLength(3);
 		release();
 		await ended(1);
 	});

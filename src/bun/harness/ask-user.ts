@@ -11,6 +11,8 @@ import { answeredBy, heldText } from "./coordinated-questions";
 import type { ExtensionFactory } from "./turn";
 
 export const ASK_USER_TOOL = "ask_user";
+/** A `topicId` that asks for a topic of its own. */
+export const NEW_TOPIC = "new";
 export const WITHDRAW_QUESTION_TOOL = "withdraw_question";
 export const MAX_ASK_USER_OPTIONS = 6;
 export const MIN_SHEET_ITEMS = 2;
@@ -46,7 +48,7 @@ export type HarnessAskCall =
 /** `notice` names the record the reply carries: once pi stored it in the tool's result, dev3 never sends it again. */
 export type HarnessAskReply =
 	/** `repeated`: the same question was already open, so nothing new was asked and nothing waits. */
-	| { ok: true; status: "pending"; questionId: string; repeated?: true; /** The coordinator that has it before the user. */ coordinator?: number }
+	| { ok: true; status: "pending"; questionId: string; repeated?: true; /** The coordinator that has it before the user. */ coordinator?: number; /** The open topic of its task it went to, which the call did not name. */ joined?: string }
 	| { ok: true; status: "answered"; questionId: string; notice: string; answer: string; by?: HarnessAnswerBy; /** The task's question it answers, while that task has not got it. */ heldFor?: string }
 	| { ok: true; status: "dismissed"; questionId: string; notice: string }
 	| { ok: true; status: "timeout"; questionId: string; notice: string; idleSeconds?: number }
@@ -73,7 +75,7 @@ function replyText(reply: Extract<HarnessAskReply, { ok: true }>, topics: boolea
 	if (reply.status === "timeout") return timeoutText(id, reply.idleSeconds);
 	if (reply.status === "withdrawn") return `Withdrawn: question ${id} is closed and the user sees your reason. No answer is coming; go on without one.`;
 	if (reply.coordinator) return `Asked: question ${id} went to your coordinator (seq:${reply.coordinator}), who answers it or asks the user; the user sees it on this task too. No answer yet, and silence is never permission or a refusal. Go on with everything that does not depend on it. The answer comes by itself as a message naming ${id}: do not write to the coordinator about it. When nothing independent is left, end your turn: the answer starts a new one.`;
-	const state = reply.repeated ? `Already asked: this question is open as ${id}` : `Asked: question ${id} is pending, shown to the user`;
+	const state = reply.repeated ? `Already asked: this question is open as ${id}` : `Asked: question ${id} is pending, shown to the user${reply.joined ? ` in ${reply.joined}, the task's open topic` : ""}`;
 	return `${state}. No answer yet, and silence is never permission or a refusal. Go on with everything that does not depend on it. The answer comes as a message naming ${id}; ${topics ? "the user's words elsewhere count only once you record them with settle_question" : "any other message is not the answer"}. When nothing independent is left, end your turn: the answer starts a new one.`;
 }
 
@@ -193,7 +195,7 @@ const PRIORITY_PARAMETERS = {
 	waits: { type: "string", maxLength: MAX_WAITS_CHARS, description: "Required for P0, P1 and P2: one line for the user on what waits or is expensive to undo" },
 } as const;
 const TOPIC_PARAMETERS = {
-	topicId: { type: "string", minLength: 1, description: "The topic (d-…) the question belongs to; omit to start one" },
+	topicId: { type: "string", minLength: 1, description: `The topic (d-…) the question belongs to. Omit: the task's one open topic, or a new one; with several open, name one. "${NEW_TOPIC}": a separate matter, in a topic of its own` },
 	task: { type: "integer", minimum: 0, description: "The number of the task it is about, on this board; the card opens it. 0 when it is about none" },
 	context: { type: "string", minLength: 1, maxLength: MAX_CONTEXT_CHARS, description: "The reader has just left another task and remembers nothing about this one. Two to five sentences: what the task is about, what was done, why a decision is needed now. Explain every name they may not know. No logs, file names or history that does not change the answer." },
 	consequences: { type: "array", items: { type: "string", maxLength: MAX_OPTION_CHARS }, maxItems: MAX_ASK_USER_OPTIONS, description: "What each option leads to, one line per option, in the same order" },

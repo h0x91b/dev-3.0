@@ -8,6 +8,7 @@ import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import type { HarnessTurnChange } from "../board";
 import { type ConversationDeps, HarnessConversations, turnQuestions } from "../conversation";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
+import { receivedQuestion } from "../coordinated-questions";
 import { appendLedger, readLedger } from "../ledger";
 import { markDev3HostThread } from "../lock";
 import type { HarnessTurnRequest } from "../protocol";
@@ -198,6 +199,27 @@ describe("a child's question goes to its coordinator", () => {
 		expect(now(told.boss)).toContain("Keep the old banner?");
 		expect(askedCards()).toEqual([]);
 		expect(records(child, "question-answered")).toHaveLength(2);
+	});
+
+	it("joins a passed-on question to its task's one open topic, never to another board's", async () => {
+		const conversations = await working();
+		const id = await held(conversations);
+		const opened = await now(turns.boss).topic({ action: "manage", toolCallId: "m1", title: "Banner", task: 24, text: "Started.", next: "agent" });
+		const banner = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const put = (toolCallId: string, question: string, over: { taskQuestionId?: string } = {}) => now(turns.boss).ask({ action: "ask", toolCallId, question, options: ["One", "Two"], wait: false, context: "The banner task asks.", task: 24, ...over });
+		expect(await put("b1", "Banner: one file or two?", { taskQuestionId: id })).toMatchObject({ joined: banner });
+		const [{ id: copy }] = await open(conversations, boss);
+		expect(await put("b2", "Which day?")).toMatchObject({ joined: banner });
+		// The same task number on another board: the question as if it came from there.
+		const other = await childAsks({ question: "Keep the old one?" });
+		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(2));
+		const bossDir = harnessTaskDataDir(dev3Home, project, boss.id);
+		const received = receivedQuestion(readLedger(bossDir), other)!;
+		appendLedger(bossDir, { ...received, type: "question-received", at: new Date().toISOString(), from: { ...received.from, projectId: "p2" } });
+		expect(await put("b3", "Keep the old banner?", { taskQuestionId: other })).not.toHaveProperty("joined");
+		expect(await put("b4", "Which color?")).toMatchObject({ joined: banner });
+		await conversations.answer(project, boss, copy, { option: 1 });
+		await vi.waitFor(() => expect(now(told.child)).toContain("The user answered this in the chat of your coordinator"));
 	});
 
 	it.each(["clear", "another task's question waits there", "the coordinator replied to them", "the coordinator is lost", "the task is deleted"])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer while they are unclear: %s", async (how) => {
