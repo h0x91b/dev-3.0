@@ -534,12 +534,10 @@ export function endOutdatedCompletionRequest(task: Pick<Task, "id" | "descriptio
 	}
 }
 
-/** An approved completion whose move was called off. True for the first waiter only, who tells the user. */
-export function recordCompletionCalledOff(taskId: string, requestId: string): boolean {
+/** An approved completion whose move was called off: its recorded outcome must not say approved. */
+export function recordCompletionCalledOff(taskId: string, requestId: string): void {
 	const outcome = recentOutcomeByKey.get(dedupKey("complete", taskId));
-	if (outcome?.requestId !== requestId || !outcome.approved) return false;
-	Object.assign(outcome, { approved: false, stale: true, newWork: true });
-	return true;
+	if (outcome?.requestId === requestId) Object.assign(outcome, { approved: false, stale: true, newWork: true });
 }
 
 /** The task a pending completion request is about; null once it is answered. */

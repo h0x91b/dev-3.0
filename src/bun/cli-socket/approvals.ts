@@ -141,6 +141,9 @@ function settleDeclinedMergeInBackground(project: Project, task: Task, requestId
 		});
 }
 
+/** Called-off completions the user was told about: every waiter of one request runs that path. */
+const calledOffNoticed = new Set<string>();
+
 /** Connections of every CLI waiting on a request: the original ask, retries, re-attaches. */
 const waiterSignalsByRequestId = new Map<string, Set<AbortSignal | undefined>>();
 
@@ -329,13 +332,15 @@ async function settleDestructiveRequest({ kind, params, project, task, request }
 }): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; keptBranches?: ResetKeptBranch[] }> {
 	const targetStatus = DESTRUCTIVE_APPROVAL_TARGET[kind];
 	const { approved, stale, newWork, attachedRepo, parked, description } = await request.decision;
-	const unparkWithdrawn = async () => {
-		if (parked) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
+	// Read now: the waiters are forgotten before a called-off move ends.
+	const askerWaiting = askerStillWaiting(request.requestId);
+	const unpark = async () => {
+		if (parked) await unparkAfterDecline(project, task, askerWaiting || await dev3TurnRuns(project, task));
 	};
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
 		if (kind === "complete" && !stale) settleDeclinedMergeInBackground(project, task, request.requestId);
-		if (!stale || newWork) await unparkWithdrawn();
+		if (!stale || newWork) await unpark();
 		if (!stale) return { approved: false };
 		if (newWork) return { approved: false, stale: true, newWork: true };
 		// Voided: the task finished or vanished by another path. Its live status lets
@@ -374,12 +379,14 @@ async function settleDestructiveRequest({ kind, params, project, task, request }
 			? await moveTaskIf(move, (fresh) => !(calledOff = fresh.status !== "completed" && description !== undefined && fresh.description !== description))
 			: await moveTask(move);
 		if (!calledOff) return { approved: true, task: updated };
-		// Recorded and read before any await, so approval.status never says approved and a fresh ask cannot swallow the notice.
-		if (recordCompletionCalledOff(task.id, request.requestId)) {
-			await noticeRefusedApproval(request.requestId, { taskId: task.id, projectId: project.id })
+		recordCompletionCalledOff(task.id, request.requestId);
+		if (!calledOffNoticed.has(request.requestId)) {
+			calledOffNoticed.add(request.requestId);
+			setTimeout(() => calledOffNoticed.delete(request.requestId), 60_000);
+			await noticeRefusedApproval({ taskId: task.id, projectId: project.id })
 				.catch((err) => log.warn("notice not shown", { error: String(err) }));
 		}
-		await unparkWithdrawn();
+		await unpark();
 		return { approved: false, stale: true, newWork: true };
 	} catch (err) {
 		// The lifecycle hands back only the message, so the leftover is read off disk.

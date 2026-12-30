@@ -1294,15 +1294,18 @@ async function respondToAgentCompletionRequest(params: { requestId: string; appr
 	const known = resolveAgentRequest(params.requestId, { approved: params.approved, attachedRepo: params.attachedRepo ?? null }, "complete");
 	if (!known) {
 		log.debug("respondToAgentCompletionRequest: request expired or unknown", { requestId: params.requestId });
-	} else if (params.approved && target) {
-		await noticeRefusedApproval(params.requestId, target).catch((err) => log.warn("notice not shown", { error: String(err) }));
+	} else if (params.approved && target && refusedAsOutdated(params.requestId, target.taskId)) {
+		await noticeRefusedApproval(target).catch((err) => log.warn("notice not shown", { error: String(err) }));
 	}
 }
 
-/** The user said yes to a request already outdated: say why the task stays open. */
-export async function noticeRefusedApproval(requestId: string, { taskId, projectId }: { taskId: string; projectId: string }): Promise<void> {
+function refusedAsOutdated(requestId: string, taskId: string): boolean {
 	const outcome = getAgentRequestState("complete", taskId);
-	if (outcome.state !== "answered" || outcome.requestId !== requestId || !outcome.newWork) return;
+	return outcome.state === "answered" && outcome.requestId === requestId && outcome.newWork === true;
+}
+
+/** The user said yes to a request already outdated: say why the task stays open. */
+export async function noticeRefusedApproval({ taskId, projectId }: { taskId: string; projectId: string }): Promise<void> {
 	const project = await data.getProject(projectId);
 	const task = await data.getTask(project, taskId);
 	if (TERMINAL_STATUSES.includes(task.status)) return;

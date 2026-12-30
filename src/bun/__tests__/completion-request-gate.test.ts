@@ -46,8 +46,7 @@ vi.mock("../rpc-handlers", () => {
 		activateTask: vi.fn(),
 		moveTask,
 		moveTaskIf: vi.fn(async (move: { taskId: string }, guard: (task: Task) => boolean) => {
-			const { loadTasks } = await import("../data");
-			const current = (await loadTasks({} as Project)).find((task) => task.id === move.taskId)!;
+			const current = (await data.loadTasks({} as Project)).find((task) => task.id === move.taskId)!;
 			return guard(current) ? moveTask(move) : current;
 		}),
 		runCleanupScript: vi.fn(),

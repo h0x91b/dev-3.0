@@ -56,7 +56,8 @@ vi.mock("../rpc-handlers", () => ({
 		const current = board.tasks.get(move.taskId) as Task;
 		return guard(current) ? spies.moveTask(move) : current;
 	}),
-	noticeRefusedApproval: vi.fn(async () => {}),
+	// Slower than a timer tick, like the real one: it reads the board.
+	noticeRefusedApproval: vi.fn(() => new Promise<void>((done) => setTimeout(done, 5))),
 	runCleanupScript: vi.fn(),
 	emitTaskSound: vi.fn(),
 	pushAgentClosedTask: vi.fn(),
@@ -275,6 +276,17 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		expect(dev3.pending(FIRST)).not.toBe(reviewed);
 		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: true });
 		await vi.waitFor(() => expect(completedIds()).toEqual([FIRST]));
+	});
+
+	it("sends a waiting agent back to work when its yes came after the description changed", async () => {
+		addTask(FIRST, { description: "fix the typo" });
+		const dev3 = await startDev3();
+		const { response } = await dev3.ask(FIRST, { sourceTaskId: FIRST });
+		await vi.waitFor(() => expect(task(FIRST).status).toBe("user-questions"));
+		change(FIRST, { description: "rewrite the parser" });
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: true });
+		expect((await response).data).toMatchObject({ approved: false, newWork: true });
+		expect(task(FIRST).status).toBe("in-progress");
 	});
 
 	it("does not show a request another dev3 withdrew while the board was being read", async () => {
