@@ -44,7 +44,7 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-26 — Subagent accounts: Auto by default, one kept account per provider in settings. The dock asks only when no subscription can work or a key would pay; each button says under its label what it does and for how long. Record `subagents-take-auto-by-default`.
 
-2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, "Same as this chat" is the default; the dock asks only for a model that reads images, once. `route-subagents-by-role`, `subagent-roles-inherit-the-session`.
+2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, "Same as this chat" is the default; the dock asks once for a model that reads images, and for an account or key. `route-subagents-by-role`, `subagent-roles-inherit-the-session`.
 
 2026-12-22 — Asleep, a dev3 chat shows a card and Send reads Wake and send. Record `user-send-wakes-a-hibernated-chat`.
 

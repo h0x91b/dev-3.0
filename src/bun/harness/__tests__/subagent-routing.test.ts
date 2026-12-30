@@ -150,16 +150,22 @@ describe("a role that runs on what its chat runs on", () => {
 		expect(await again).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "api" } });
 	});
 
-	it("asks before a follow-up or a restart pays by a key its chat has left", async () => {
-		for (const more of [(route: SubagentRoute) => ({ goesOn: route }), (route: SubagentRoute) => ({ session: gpt, replaces: { id: "0", route } })]) {
+	it.each([
+		["the chat's own key", KEY, true],
+		["another provider of the same account", { ...claude, accountId: "gpt", payment: "subscription" as const }, false],
+		["a subscription on the same account", { ...gpt, model: { ...TERRA, provider: "openai-codex" } }, false],
+		["another account", claude, false],
+		["nothing on record", undefined, false],
+	])("a follow-up and a restart pay by the key they ran on unasked only while the turn runs on it: %s", async (_, session, unasked) => {
+		const route: SubagentRoute = { ...KEY, accountLabel: "g", modelLabel: "Terra", from: "session" };
+		for (const more of [{ goesOn: route }, { replaces: { id: "0", route } }]) {
 			const made = setup();
-			made.state.accounts = [account("gpt", "openai", "api_key")];
-			const route: SubagentRoute = { ...KEY, accountLabel: "g", modelLabel: "Terra", from: "session" };
-			made.state.chatAccount = "gpt";
-			expect(await made.routing.prepare(made.routed, spawn("1", "worker", more(route)))).toMatchObject({ ok: true, route: { ...KEY, from: "session" } });
-			made.state.chatAccount = "claude";
-			void made.routing.prepare(made.routed, spawn("2", "worker", more(route)));
-			expect(await asks(made)).toMatchObject({ jobs: [{ id: "2" }] });
+			made.state.accounts = [{ ...account("gpt", "openai", "api_key"), signIns: [{ provider: "openai", type: "api_key" }, { provider: "anthropic", type: "oauth" }] }];
+			// The composer already shows another account: only what the turn runs on counts.
+			made.state.chatAccount = unasked ? "claude" : "gpt";
+			const work = made.routing.prepare(made.routed, spawn("1", "worker", { session, ...more }));
+			if (unasked) expect(await work).toMatchObject({ ok: true, route: { ...KEY, from: "session" } });
+			else expect((await asks(made)).account).toMatchObject({ why: { code: "key" }, options: [{ accountId: "gpt", payment: "api" }] });
 		}
 	});
 

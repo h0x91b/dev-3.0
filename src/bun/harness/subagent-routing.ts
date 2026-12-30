@@ -115,7 +115,7 @@ export interface SubagentSpawn {
 	queued?: SubagentRoute;
 	/** The failed subagent this one replaces, once the user pressed Restart on it. */
 	replaces?: { id: string; route?: SubagentRoute };
-	/** It ended on this paid route, and goes on in its session with a message: a new run, so a key paid once asks again. */
+	/** It ended on this paid route, and goes on in its session with a message: a new run, so a key paid once asks again, unless its chat is on that key. */
 	goesOn?: SubagentRoute;
 }
 
@@ -606,8 +606,9 @@ export class SubagentRouting {
 			const paidBefore = !queued && pinned.payment === "api";
 			// The role ran it, so a key saved with that role still pays. A "this time" answer or the user's own subagent has another origin.
 			const saved = paidBefore && found.choice !== "inherit" && found.from === pinned.from && modelRefName(found.choice.model) === modelRefName(pinned.model) ? found.choice : null;
-			// Its chat's key pays unasked only while the chat itself is on it.
-			const follows = pinned.from === "session" && (!paidBefore || (await chat.account()) === pinned.accountId);
+			// The key pays unasked only while the turn that calls it is itself on that key.
+			const on = spawn.session;
+			const follows = pinned.from === "session" && (!paidBefore || (on?.payment === "api" && on.accountId === pinned.accountId && on.model.provider === pinned.model.provider));
 			return { ...(follows ? { session: pinned } : {}), model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from === "session" && !follows ? "attempt" : pinned.from, pinned, ...(paidBefore ? { paidBefore } : {}), ...(saved ? { choice: saved } : {}), ...(also.length ? { asked: also } : {}) };
 		}
 		const kept = own?.choice;

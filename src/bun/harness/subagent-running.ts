@@ -11,6 +11,7 @@ import type { PlannedRestart } from "./ledger";
 import { syncFile } from "./planned-restart";
 import { type HarnessTurnRequest, SUBAGENT_DIR } from "./protocol";
 import { type HeldSubagent, storedRequest } from "./subagent-held";
+import type { SubagentSpawn } from "./subagent-routing";
 
 /** What a parent wrote to its subagent at work. */
 export interface SentMessage {
@@ -21,6 +22,8 @@ export interface SentMessage {
 	said: string;
 	text: string;
 	read: boolean;
+	/** What its parent ran on as it wrote. */
+	session?: SubagentSpawn["session"];
 }
 
 export interface RunningSubagent extends Omit<HeldSubagent, "format" | "route"> {
