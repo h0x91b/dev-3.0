@@ -9,24 +9,26 @@ export interface Box {
 }
 
 export interface Obstacle extends Box {
-	/** A field the user types into: the last thing a toast may cover. */
-	field: boolean;
+	/** `panel` is a confirmation dialog: its text says what the user is about to approve. */
+	kind: "control" | "field" | "panel";
 }
 
 /** Air kept between the toast, the window edge and every control. */
 const GAP_PX = 12;
 const STEP_PX = 8;
-const FIELD_WEIGHT = 8;
+/** A field is the last thing to cover; a panel's text only decides between spots that cover equal controls. */
+const COVER_WEIGHT = { control: 1, field: 8, panel: 1e-6 };
 
 const FIELD_SELECTOR = "textarea,select,input:not([type='hidden']),[contenteditable='true'],[role='textbox']";
 const CONTROL_SELECTOR = `${FIELD_SELECTOR},button,a[href],summary,[role='button'],[role='menuitem'],[role='option'],[role='tab'],[role='slider'],[role='switch']`;
 /** The still box around a toast card: the card itself slides in from outside the window. */
 const TOAST_SLOT_SELECTOR = "[data-toast-slot]";
+const PANEL_SELECTOR = "[data-confirm-panel]";
 
 function overlap(at: Box, obstacle: Obstacle): number {
 	const x = Math.min(at.left + at.width, obstacle.left + obstacle.width) - Math.max(at.left, obstacle.left);
 	const y = Math.min(at.top + at.height, obstacle.top + obstacle.height) - Math.max(at.top, obstacle.top);
-	return x > 0 && y > 0 ? x * y * (obstacle.field ? FIELD_WEIGHT : 1) : 0;
+	return x > 0 && y > 0 ? x * y * COVER_WEIGHT[obstacle.kind] : 0;
 }
 
 /**
@@ -72,10 +74,10 @@ export function placeToast(
 	return best;
 }
 
-/** Controls and toasts the user can reach now, bar what is inside `own`; a popup's backdrop hides the rest. */
+/** Controls, confirmations and toasts the user can reach now, bar what is inside `own`; a popup's backdrop hides the rest. */
 function reachableObstacles(own: HTMLElement): Obstacle[] {
 	const found: Obstacle[] = [];
-	for (const el of document.querySelectorAll(`${CONTROL_SELECTOR},${TOAST_SLOT_SELECTOR}`)) {
+	for (const el of document.querySelectorAll(`${CONTROL_SELECTOR},${PANEL_SELECTOR},${TOAST_SLOT_SELECTOR}`)) {
 		if (own.contains(el)) continue;
 		const rect = el.getBoundingClientRect();
 		const left = Math.max(0, rect.left);
@@ -88,7 +90,7 @@ function reachableObstacles(own: HTMLElement): Obstacle[] {
 				.find((node) => !own.contains(node));
 			if (hit && !el.contains(hit) && !hit.contains(el)) continue;
 		}
-		found.push({ left, top, width, height, field: el.matches(FIELD_SELECTOR) });
+		found.push({ left, top, width, height, kind: el.matches(PANEL_SELECTOR) ? "panel" : el.matches(FIELD_SELECTOR) ? "field" : "control" });
 	}
 	return found;
 }
