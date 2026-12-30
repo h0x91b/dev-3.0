@@ -231,7 +231,7 @@ export function createAgentRequest(
 		/** `complete` with a `dialog` only: the request is kept on disk, so it survives a restart. */
 		persist?: Pick<StoredCompletionRequest, "run" | "description">;
 	} = {},
-): { requestId: string; decision: Promise<AgentRequestDecision>; autoApproveAt: number | null } {
+): { requestId: string; decision: Promise<AgentRequestDecision>; autoApproveAt: number | null; dialog?: AgentRequestDialog } {
 	const key = dedupKey(kind, taskId);
 	const existingId = requestIdByKey.get(key);
 	if (existingId) {
@@ -246,7 +246,7 @@ export function createAgentRequest(
 			if (existing.callers) addCaller(existing.callers);
 			// A retry joins a running deadline instead of extending it — otherwise
 			// an agent that re-asks every few minutes would postpone the launch forever.
-			return { requestId: existingId, decision: existing.decision, autoApproveAt: existing.autoApproveAt };
+			return { requestId: existingId, decision: existing.decision, autoApproveAt: existing.autoApproveAt, dialog: existing.dialog };
 		}
 	}
 
@@ -285,7 +285,7 @@ export function createAgentRequest(
 	}
 
 	log.info("Created agent request", { kind, taskId: taskId.slice(0, 8), requestId, autoApproveAt });
-	return { requestId, decision, autoApproveAt };
+	return { requestId, decision, autoApproveAt, dialog: entry.dialog };
 }
 
 /**
@@ -757,12 +757,12 @@ function withdrawIfAbandoned(callers: LaunchCallers): void {
 export function joinAgentRequest(
 	kind: AgentRequestKind,
 	taskId: string,
-): { requestId: string; decision: Promise<AgentRequestDecision> } | null {
+): { requestId: string; decision: Promise<AgentRequestDecision>; dialog?: AgentRequestDialog } | null {
 	const pendingId = requestIdByKey.get(dedupKey(kind, taskId));
 	const entry = pendingId ? pendingByRequestId.get(pendingId) : undefined;
 	if (!entry || entry.unconfirmed) return null;
 	log.info("Re-attaching to agent request", { kind, taskId: taskId.slice(0, 8), requestId: entry.requestId });
-	return { requestId: entry.requestId, decision: entry.decision };
+	return { requestId: entry.requestId, decision: entry.decision, dialog: entry.dialog };
 }
 
 /**

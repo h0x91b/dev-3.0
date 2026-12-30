@@ -216,12 +216,13 @@ describe("task.requestCompletion", () => {
 
 		const first = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
 		await vi.waitFor(() => expect(pushFn).toHaveBeenCalledTimes(1));
-		const second = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
+		const second = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", reason: "Another reason" }));
 		await vi.waitFor(() => expect(pushFn).toHaveBeenCalledTimes(2));
 
 		const payload = pushFn.mock.calls[0][1] as { requestId: string };
 		const retryPayload = pushFn.mock.calls[1][1] as { requestId: string };
-		expect(retryPayload.requestId).toBe(payload.requestId);
+		// The text the answer is bound to, not the retry's own.
+		expect(retryPayload).toEqual(payload);
 		resolveAgentRequest(payload.requestId, { approved: false });
 
 		const [respA, respB] = await Promise.all([first, second]);

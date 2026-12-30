@@ -10,7 +10,7 @@ import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefa
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { noticeLaunchLimitPassed } from "../launch-limit-notice";
-import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, markAgentRequestParked, outdatedCompletionRequest, recordCompletionCalledOff, resolveAgentRequest, restoredSettlement, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest, type AgentRequestDecision } from "../agent-requests";
+import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, markAgentRequestParked, outdatedCompletionRequest, recordCompletionCalledOff, resolveAgentRequest, restoredSettlement, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest, type AgentRequestDecision, type AgentRequestDialog } from "../agent-requests";
 import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
 import { harnessConversationKey } from "../../shared/harness-chats";
@@ -146,8 +146,8 @@ function settleDeclinedMergeInBackground(project: Project, task: Task, requestId
 		});
 }
 
-/** Called-off completions the user was told about: every waiter of one request runs that path. */
-const calledOffNoticed = new Set<string>();
+/** Approved completions called off: final for every waiter of the request, and told to the user once. */
+const calledOffCompletions = new Set<string>();
 
 /** Connections of every CLI waiting on a request: the original ask, retries, re-attaches. */
 const waiterSignalsByRequestId = new Map<string, Set<AbortSignal | undefined>>();
@@ -261,7 +261,7 @@ export async function requestDestructiveApproval(
 		...approvalBatchField(params),
 	};
 
-	let request: { requestId: string; decision: Promise<AgentRequestDecision> };
+	let request: { requestId: string; decision: Promise<AgentRequestDecision>; dialog?: AgentRequestDialog };
 	if (params.attachOnly === true) {
 		const joined = joinAgentRequest(kind, task.id);
 		if (!joined) return { attached: false, status: approvalStatusOf(kind, task) };
@@ -300,10 +300,11 @@ export async function requestDestructiveApproval(
 	// Pushed on EVERY attempt, joined retries and re-attaches included. A retry
 	// used to push nothing, so once a client lost the original dialog the request
 	// became unreachable from the CLI side (h0x91b/dev-3.0#1669). Clients dedup by
-	// `requestId`, so a dialog already on screen is untouched.
+	// `requestId`, so a dialog already on screen is untouched. The request's own dialog,
+	// never this caller's: the answer is bound to the text it was asked with.
 	if (stillAsking) {
 		push?.(kind === "complete" ? "agentCompletionRequested" : kind === "reset" ? "agentResetRequested" : "agentCancellationRequested", {
-			requestId: request.requestId, taskId: task.id, projectId: project.id, ...dialog,
+			requestId: request.requestId, taskId: task.id, projectId: project.id, ...(request.dialog ?? dialog),
 		});
 	}
 
@@ -384,13 +385,14 @@ async function settleDestructiveRequest({ kind, params, project, task, request }
 		let calledOff = false;
 		// A description rewritten since the ask is work the yes never saw. A finished task has nothing left to protect.
 		const updated = kind === "complete"
-			? await moveTaskIf(move, (fresh) => !(calledOff = fresh.status !== "completed" && description !== undefined && fresh.description !== description))
+			? await moveTaskIf(move, (fresh) => !(calledOff = fresh.status !== "completed"
+				&& (calledOffCompletions.has(request.requestId) || (description !== undefined && fresh.description !== description))))
 			: await moveTask(move);
 		if (!calledOff) return { approved: true, task: updated };
 		recordCompletionCalledOff(task.id, request.requestId);
-		if (!calledOffNoticed.has(request.requestId)) {
-			calledOffNoticed.add(request.requestId);
-			setTimeout(() => calledOffNoticed.delete(request.requestId), 60_000);
+		if (!calledOffCompletions.has(request.requestId)) {
+			calledOffCompletions.add(request.requestId);
+			setTimeout(() => calledOffCompletions.delete(request.requestId), 60_000);
 			await noticeRefusedApproval({ taskId: task.id, projectId: project.id })
 				.catch((err) => log.warn("notice not shown", { error: String(err) }));
 		}
