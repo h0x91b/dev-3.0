@@ -570,8 +570,8 @@ export class CommandDesk {
 	active(key: string, dir: string, records = readLedger(dir)): HarnessActiveCommand[] {
 		const own = this.of(key);
 		const ids = new Set(own.map((each) => each.id));
-		const shown = ({ id, handle, toolCallId, command, title, startedAt }: LiveCommand | CommandRecord, state: HarnessActiveCommand["state"]): HarnessActiveCommand => ({
-			commandId: id, handle, toolCallId, command: visibleApprovalText(command), ...(title ? { title } : {}), state, elapsedMs: Math.max(0, this.deps.now() - Date.parse(startedAt)),
+		const shown = ({ id, handle, toolCallId, command, title, startedAt, released }: LiveCommand | CommandRecord, state: HarnessActiveCommand["state"]): HarnessActiveCommand => ({
+			commandId: id, handle, toolCallId, command: visibleApprovalText(command), ...(title ? { title } : {}), state, elapsedMs: Math.max(0, this.deps.now() - Date.parse(startedAt)), ...(released ? { stuck: true as const } : {}),
 		});
 		const elsewhere = commandState(records).commands.filter((each) => !ids.has(each.id) && each.pid !== process.pid && commandAlive(each));
 		return [...own.map((each) => shown(each, each.stop ? "stopping" : "running")), ...elsewhere.map((each) => ({ ...shown(each, "running"), elsewhere: true as const }))];

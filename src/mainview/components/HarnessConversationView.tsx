@@ -1948,7 +1948,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			/>
 			{/* Between what waits for the user and what merely runs. */}
 			<ExtensionFaults projectId={projectId} taskId={taskId} faults={readyConversation?.extensionFaults ?? NO_FAULTS} onGone={focusComposer} />
-			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
+			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} failed={commands?.failed} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
 			<HarnessComposer
 				handoffPending={handoff?.state === "preparing"}
 				handoffFailed={handoff?.state === "failed" || !!chat?.continuationError}

@@ -15,6 +15,8 @@ const MIN_SECTION_CHARS = 400;
 /** Changes past this share of the section say less than the section. */
 const MAX_CHANGED_SHARE = 0.7;
 const REMOVED_LINE_CHARS = 160;
+/** A session saved with a shortened file can still replay it between two complete sections. */
+const STORED_EXCERPT = "[64 KiB excerpt. All omitted instructions remain in force.";
 
 const FILE_OPEN = /^<(project_instructions|user_global_instructions) path="([^"]*)"[^>]*>$/;
 const FILE_CLOSE = /^<\/(project_instructions|user_global_instructions)>$/;
@@ -86,8 +88,15 @@ const nameOf = ({ file, name, text }: Part) => {
 /** What `after` changes in `before`, as the model reads it; null where the whole section says it better. */
 export function sectionChanges(section: string, before: string, after: string): string | null {
 	if (section === PROFILE_SECTION || after.length < MIN_SECTION_CHARS) return null;
+	// A heading beyond an excerpt is not necessarily a rule the user removed.
+	if (before.includes(STORED_EXCERPT) || after.includes(STORED_EXCERPT)) return null;
 	const was = sectionParts(section, before);
 	const is = sectionParts(section, after);
+	if (section === "project_context") {
+		// An upgrade can name the same file relative to the checkout. Never revoke its rules under the old path.
+		const paths = new Set(Array.from(is.values(), (part) => part.file));
+		for (const { file } of was.values()) if (file && !paths.has(file)) return null;
+	}
 	// Two parts of one name: the model could not tell which one is meant.
 	const named = new Map<string, Set<string>>();
 	for (const [key, part] of [...was, ...is]) named.set(nameOf(part), (named.get(nameOf(part)) ?? new Set()).add(key));

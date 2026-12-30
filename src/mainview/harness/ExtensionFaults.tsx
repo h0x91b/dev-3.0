@@ -114,7 +114,7 @@ export function ExtensionFaults({ projectId, taskId, faults, onGone }: { project
 	return (
 		<div
 			ref={root}
-			className={`${HARNESS_COLUMN} shrink-0 pb-1.5 pt-1`}
+			className={`${HARNESS_COLUMN} shrink-0 pt-1.5`}
 			onKeyDown={onKeyDown}
 			onFocus={() => { focused.current = true; }}
 			onBlur={() => { focused.current = false; }}

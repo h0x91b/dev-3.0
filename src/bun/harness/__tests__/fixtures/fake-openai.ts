@@ -43,7 +43,7 @@ export interface FakeRequestLog {
  * counted as pi estimates it (characters / 3.5) plus any `overcount:<n>` marker (what the provider counts above pi's
  * estimate), and a request whose input plus `max_tokens` passes the window is refused as a context overflow. A
  * prompt's `reply:<n>` asks for an n-token answer, cut at `max_tokens` with `length`; `jump:<k>` makes k parallel bash
- * calls of about 13k tokens of real output each. A summary request (no tools) answers with a short summary.
+ * calls that each exceed the output limit. A summary request (no tools) answers with a short summary.
  */
 export interface BoundaryCount {
 	window: number;
@@ -58,7 +58,7 @@ export interface BoundaryCount {
 const BOUNDARY_MODEL = /^boundary-(\d+)k$/;
 /** A Luna on the strict provider, with OpenAI's 272k window: dev3 sends it compaction summaries that fit. */
 export const BOUNDARY_LUNA = "gpt-6.20-luna";
-/** One `jump` call's output: 450 lines of 101 characters, under the bash tool's 50 KB / 2,000-line cut, about 13k tokens. */
+/** One `jump` call emits 450 lines of 101 characters; bash samples the output and links the full log. */
 export const BOUNDARY_JUMP_COMMAND = "for i in $(seq 1 450); do printf '%0100d\\n' 0; done";
 export const BOUNDARY_SUMMARY = "Summary: a boundary run; the padded history is summarized.";
 

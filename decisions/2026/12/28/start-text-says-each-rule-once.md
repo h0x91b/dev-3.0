@@ -1,3 +1,5 @@
+Partly superseded on 2026-12-29 by `decisions/2026/12/29/shared-agent-prompt-prefix.md`: the README path moved after cwd, the skill catalog omits locations for name-based loading, and the edit tool is optional.
+
 # The start text of a dev3 Agent says each rule once
 
 ## Context
