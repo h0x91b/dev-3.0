@@ -52,6 +52,8 @@ Litmus test when shipping a feature: *"does this produce something countable a d
 
 What a coordinator's user must know without reading the chat has one place, "While you were away", and what the coordinator settled has its own beside it, "Decided for you": never one list for both, never a further strip, badge or notification. Both buttons stay when read or empty, only paler (`decisions/2026/12/29/while-you-were-away.md`, `decisions/2026/12/30/decided-for-you-apart.md`).
 
+What stands between a chat and its message box is one height budget: 6px between rows, and what merely runs takes one line until the user opens it (`decisions/2026/12/30/one-line-for-background-commands.md`).
+
 Question priority, "Decided for you", the autonomy switches and a child's question going to its coordinator first are built. What is settled, proposed and rejected: `decisions/2026/12/27/human-attention-is-the-scarcest-resource.md`.
 
 ## 2. Product overview

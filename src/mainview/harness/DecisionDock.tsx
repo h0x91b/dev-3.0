@@ -297,7 +297,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 				aria-expanded={open}
 				aria-controls={`${id}-${aside.key}`}
 				aria-label={aside.count ? t("away.unread", { name: aside.label, count: String(aside.count) }) : aside.label}
-				className={`${FOCUS_RING} relative flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs transition-colors max-sm:h-[28px] [@media(pointer:coarse)]:h-[28px] after:absolute after:-inset-y-[9px] after:inset-x-0 after:content-[''] ${pale ? "border-edge/60 text-fg-3 hover:border-edge-active hover:text-fg" : `border-edge-active bg-raised text-fg ${aside.count ? "font-medium" : ""}`}`}
+				className={`${FOCUS_RING} relative flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs transition-colors max-sm:h-[28px] [@media(pointer:coarse)]:h-[28px] after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] max-sm:after:-inset-y-[9px] [@media(pointer:coarse)]:after:-inset-y-[9px] ${pale ? "border-edge/60 text-fg-3 hover:border-edge-active hover:text-fg" : `border-edge-active bg-raised text-fg ${aside.count ? "font-medium" : ""}`}`}
 				onClick={() => setPicked(open ? resting.current : aside.key)}
 				data-testid={`${aside.key}-chip`}
 			>
@@ -318,7 +318,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 			data-testid="harness-decision-dock"
 			data-chat-edge="line"
 			{...hold}
-			className={`${HARNESS_COLUMN} flex ${height} min-h-0 shrink-0 flex-col gap-2 pb-2 pt-3`}
+			className={`${HARNESS_COLUMN} flex ${height} min-h-0 shrink-0 flex-col gap-2 pt-1.5`}
 			onFocus={() => {
 				focusInside.current = true;
 			}}
@@ -356,7 +356,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 				{beside && <span className="min-w-0 flex-1 truncate text-end text-sm text-fg-2 max-sm:order-last max-sm:line-clamp-2 max-sm:basis-full max-sm:whitespace-normal max-sm:text-start" data-testid={`${beside.key}-newest`}>{beside.beside}</span>}
 				{asides.length > 0 && <div data-row-part="names" className="ms-auto flex shrink-0 items-center gap-1.5">{asides.map(asideButton)}</div>}
 			</div>
-			<div ref={scroller} onScroll={measure} data-covered={covered || undefined} className={`group/dock min-h-0 scroll-pb-[4.5rem] overflow-y-auto rounded-[16px] ${openAside && covered ? "[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]" : ""}`} data-testid="harness-dock-scroll">
+			<div ref={scroller} hidden={active === null} onScroll={measure} data-covered={covered || undefined} className={`group/dock min-h-0 scroll-pb-[4.5rem] overflow-y-auto rounded-[16px] ${openAside && covered ? "[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]" : ""}`} data-testid="harness-dock-scroll">
 			{decisions.map((decision, index) => (
 				<div
 					key={decision.key}

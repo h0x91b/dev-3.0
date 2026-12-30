@@ -148,6 +148,19 @@ export interface HarnessActiveCommand {
 	elapsedMs: number;
 	/** Another dev3 process runs it: only that one can stop it. */
 	elsewhere?: true;
+	/** Silent or running for so long that dev3 no longer waits for its end: it may hang. */
+	stuck?: true;
+}
+
+/** A background command that ended badly while others run on: the views name it until the user has seen it or written. */
+export interface HarnessFailedCommand {
+	commandId: string;
+	/** Clipped and made visible. */
+	command: string;
+	title?: string;
+	cause: "exited" | "timed-out" | "interrupted";
+	/** Only for one that exited. */
+	exitCode?: number;
 }
 
 /** What a chat with no turn running waits for: work whose end wakes the agent, so the task is not done. */
@@ -169,6 +182,8 @@ export interface HarnessBackgroundWork {
 export interface HarnessCommands {
 	active: HarnessActiveCommand[];
 	results: HarnessCommandPart[];
+	/** Oldest first; absent when there is none. */
+	failed?: HarnessFailedCommand[];
 }
 
 /** An ended background command, delivered to the agent as a message dev3 wrote. */

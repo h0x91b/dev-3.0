@@ -94,7 +94,7 @@ import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, typ
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandChat, CommandDesk, type CommandDeskDeps } from "./command-desk";
 import { EndCollector } from "./end-collector";
-import { commandNotice, commandPart, commandsStartedAfter, commandState, readCommandOutput, runningNotice } from "./command-state";
+import { commandNotice, commandPart, commandsStartedAfter, commandState, failedBeside, readCommandOutput, runningNotice } from "./command-state";
 import { ToolProgress } from "./tool-progress";
 import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
@@ -2757,8 +2757,11 @@ export class HarnessConversations {
 	}
 
 	private commandsView(taskId: string, dir: string, records: readonly LedgerRecord[]): HarnessCommands {
+		const active = this.commands.active(taskId, dir, records);
+		const failed = failedBeside(records, active);
 		return {
-			active: this.commands.active(taskId, dir, records),
+			active,
+			...(failed.length ? { failed } : {}),
 			results: [...this.handedParts(taskId).flatMap((part) => (part.kind === "command" ? [part] : [])), ...commandState(records).notices.map((command) => commandPart(dir, command))],
 		};
 	}
