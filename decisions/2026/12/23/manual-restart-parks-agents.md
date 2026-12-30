@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-30 by `decisions/2026/12/30/a-restart-names-the-commands-it-cuts.md`. A person's restart waits for background commands first, and the agents pause after them.
+
 Partially superseded on 2026-12-28 by `decisions/2026/12/28/automatic-restart-parks-agents.md`. An automatic update pauses the agents too, after ten minutes for commands and for fifteen minutes at most.
 
 Partially superseded on 2026-12-27 by `decisions/2026/12/27/subagents-go-on-after-a-restart.md`. Subagents at work pause at a batch too, and no longer hold the restart until their end.

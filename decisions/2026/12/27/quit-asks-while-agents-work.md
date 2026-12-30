@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-30 by `decisions/2026/12/30/a-restart-names-the-commands-it-cuts.md`. A quit that waits also waits for background commands, and one chat with only a service running asks nothing.
+
 Partially superseded on 2026-12-27 by `decisions/2026/12/27/subagents-go-on-after-a-restart.md`. A quit that waits no longer waits for whole subagents, and Quit Now loses none.
 
 # Quitting asks while agents work, and can wait for them

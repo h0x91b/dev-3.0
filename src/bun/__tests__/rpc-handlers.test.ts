@@ -3610,9 +3610,9 @@ describe("handlers.applyUpdate", () => {
 		setPushMessage(push);
 		const turnA = restartGate.admit("harness:p1:t1")!;
 		const turnB = restartGate.admit("harness:p2:t2")!;
-		expect(await handlers.applyUpdate()).toEqual({ restarting: false, waiting: 2, drafts: 0 });
+		expect(await handlers.applyUpdate()).toEqual({ restarting: false, waiting: 2, commands: 0, drafts: 0 });
 		// The countdown's own request joins it: still one restart.
-		expect(await handlers.applyUpdate({ automatic: true })).toEqual({ restarting: false, waiting: 2, drafts: 0 });
+		expect(await handlers.applyUpdate({ automatic: true })).toEqual({ restarting: false, waiting: 2, commands: 0, drafts: 0 });
 		expect(updater.applyUpdate).not.toHaveBeenCalled();
 		expect(await handlers.getRestartWait()).toMatchObject({ phase: "waiting", working: 2, source: "update" });
 		turnA.release();

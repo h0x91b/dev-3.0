@@ -53,10 +53,10 @@ import { copyHomeDataIntoProject, copyProjectDataToHome } from "../project-stora
 import { projectTasksFile, storesInProject } from "../../shared/project-storage";
 import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
-import { RESTART_TYPING_QUIET_MS, restartGate, restartWhenIdle } from "../restart-gate";
+import { commandIds, RESTART_TYPING_QUIET_MS, restartGate, restartWhenIdle } from "../restart-gate";
 import { msUntilClientsQuiet, pagesHoldingDrafts } from "../focus-tracker";
 import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, isDev3Variant } from "../../shared/dev3-agent";
-import type { RestartChat, RestartWaitState } from "../../shared/restart-wait";
+import type { RestartChat, RestartCommands, RestartWaitState } from "../../shared/restart-wait";
 import { dropQueuedAgentMessagePopups, extractConfigFromParams, getPushMessage, getSystemRequirements, log, resolveBinaryPath, setFocusMode } from "./shared";
 import { pushRestoreSummary } from "./restore-summary";
 import { binaryCandidatesOnPath, resolveGitPath, tmuxSearchPaths } from "./shared-pure";
@@ -753,14 +753,15 @@ async function downloadUpdate(): Promise<{ ok: boolean; error?: string }> {
 	return { ok: result.ok, error: result.error };
 }
 
-async function applyUpdate(params?: { automatic?: boolean; discardDrafts?: boolean } | void): Promise<{ restarting: boolean; message?: string; waiting?: number; drafts?: number }> {
+async function applyUpdate(params?: { automatic?: boolean; discardDrafts?: boolean; cutCommands?: unknown } | void): Promise<{ restarting: boolean; message?: string; waiting?: number; commands?: number; drafts?: number }> {
 	const automatic = !!(params && params.automatic);
 	// Only a person can agree to lose drafts: the countdown never carries it.
 	const discardDrafts = !automatic && !!(params && params.discardDrafts);
-	log.info("-> applyUpdate", { automatic, discardDrafts });
+	const cutCommands = automatic ? undefined : commandIds(params?.cutCommands);
+	log.info("-> applyUpdate", { automatic, discardDrafts, cutCommands: cutCommands?.length });
 	// Never while a dev3 Agent works, someone types or a chat holds unsent input (restart-gate.ts).
-	const outcome = await restartWhenIdle(automatic ? "update-auto" : "update", performUpdateRestart, restartGate, { discardDrafts });
-	if ("waiting" in outcome) return { restarting: false, waiting: outcome.waiting, drafts: outcome.drafts };
+	const outcome = await restartWhenIdle(automatic ? "update-auto" : "update", performUpdateRestart, restartGate, { discardDrafts, cutCommands });
+	if ("waiting" in outcome) return { restarting: false, waiting: outcome.waiting, commands: outcome.commands, drafts: outcome.drafts };
 	return outcome.result;
 }
 
@@ -787,6 +788,12 @@ async function performUpdateRestart(): Promise<{ restarting: boolean; message?: 
 		throw err;
 	}
 	return { restarting: true };
+}
+
+/** The background commands that would end with dev3 now. */
+async function getRestartCommands(): Promise<RestartCommands> {
+	const { restartCommands } = await import("./harness-conversation");
+	return restartCommands();
 }
 
 function getRestartWait(): RestartWaitState {
@@ -829,7 +836,7 @@ async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteAct
 	const headless = isHeadless();
 	const { isRemoteAccessActive } = await import("../remote-access-server");
 	const remoteActive = isRemoteAccessActive();
-	return { headless, remoteActive, workingTasks: await workingTerminalAgents(), chats: restartGate.chats() };
+	return { headless, remoteActive, workingTasks: await workingTerminalAgents(), chats: restartGate.agentsAtWork() };
 }
 
 /** Terminal agents at work in every project. dev3 Agent work is counted by the restart gate, never here. `besidesStarts`: leave out tasks still being prepared. */
@@ -1376,6 +1383,7 @@ export const settingsConfigHandlers = {
 	applyUpdate,
 	getUpdateRestartContext,
 	getRestartWait,
+	getRestartCommands,
 	discardDraftsAndRestart,
 	cancelPendingRestart,
 	saveLastRoute,

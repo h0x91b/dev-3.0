@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-30 by `decisions/2026/12/30/a-restart-names-the-commands-it-cuts.md`. A restart a person asked for waits for commands too, without a limit.
+
 Partially superseded on 2026-12-28 by `decisions/2026/12/28/automatic-restart-parks-agents.md`. Past the ten minutes the chats stay paused, whoever types or drafts, and a command that starts then lets nobody go on.
 
 Partially superseded on 2026-12-27 by `decisions/2026/12/27/subagents-go-on-after-a-restart.md`. A subagent no longer holds the restart until its result, and its own commands share the ten minutes.

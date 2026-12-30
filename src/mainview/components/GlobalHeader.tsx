@@ -30,6 +30,8 @@ import { subscribeFullscreen, isFullscreenActive, isFullscreenSupported, toggleF
 import { toast, usePinnedToastSlot } from "../toast";
 import { confirm } from "../confirm";
 import QuitWaitChip from "./QuitWaitChip";
+import RestartDialog from "./RestartDialog";
+import { CutCommands, useRestartCommands } from "./CutCommands";
 import RestartBlockerList from "./RestartBlockerList";
 import TmuxSessionManager from "./TmuxSessionManager";
 import InlineRename from "./InlineRename";
@@ -181,16 +183,18 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	// Only dev3's own short jobs are left: they are no chat and no task.
 	const waitingForOther = restartWait.phase === "waiting" && restartWait.working === 0 && restartWait.other > 0;
 	const { gaveWay } = restartWait;
+	/** Background commands hold the restart a person asked for, or an automatic one for ten minutes. */
+	const waitsForCommands = restartWait.phase === "waiting" && restartWait.commands > 0 && (!restartWait.automatic || restartWait.forCommands);
 	const waitingLabel = gaveWay
 		? t(gaveWay === "typing" ? "update.gaveWayTypingBody" : gaveWay === "drafts" ? "update.gaveWayDraftsBody" : "update.gaveWayWorkBody")
 		: waitingForDrafts > 0
 		? t.plural("update.waitingDraftsBody", waitingForDrafts)
-		: waitingForTyping ? t("update.waitingTypingBody") : waitingForOther ? t("update.waitingOtherBody") : restartWait.forCommands ? t("update.waitingCommandsBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
+		: waitingForTyping ? t("update.waitingTypingBody") : waitingForOther ? t("update.waitingOtherBody") : restartWait.commands > 0 && !restartWait.automatic ? t.plural(restartWait.turnsWait ? "restart.waitingPaused" : "restart.waiting", restartWait.commands) : restartWait.forCommands ? t("update.waitingCommandsBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
 	const waitingChip = gaveWay
 		? t("update.gaveWayChip")
 		: waitingForDrafts > 0
 		? t("update.waitingDraftsChip")
-		: waitingForTyping ? t("update.waitingTypingChip") : waitingForOther ? t("update.waitingOtherChip") : t.plural("update.waitingChip", waitingForAgents ?? 0);
+		: waitingForTyping ? t("update.waitingTypingChip") : waitingForOther ? t("update.waitingOtherChip") : waitsForCommands ? t.plural("restart.waitingChip", restartWait.commands) : t.plural("update.waitingChip", waitingForAgents ?? 0);
 	const highlightHelp = !helpDiscovered && !tourRunning && !suppressHelpCallout && HELP_ATTRACTOR_SCREENS.has(route.screen);
 	const privacy = useProjectPrivacy();
 	const { file: spacesFile } = useSpaces();
@@ -217,6 +221,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const overflowMenuRef = useRef<HTMLDivElement>(null);
 	const [showUpdateDropdown, setShowUpdateDropdown] = useState(false);
 	const [restarting, setRestarting] = useState(false);
+	/** The dialog that names the commands a restart would cut off. */
+	const [asksToCut, setAsksToCut] = useState(false);
+	const { value: heldBy } = useRestartCommands(showUpdateDropdown && waitsForCommands);
 	const [restartContext, setRestartContext] = useState<{ headless: boolean; remoteActive: boolean; workingTasks: number; chats?: RestartChat[] } | null>(null);
 	const mountedAtRef = useRef(Date.now());
 	const [showToast, setShowToast] = useState(false);
@@ -483,7 +490,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const restartRuns = restarting || restartWait.phase === "restarting";
 
 	// On a phone the header has no room for a sentence: the wait is a spinner with the number of chats, and the popover tells the rest.
-	const waitingChipText = isNarrow ? (waitingForAgents ? String(waitingForAgents) : null) : waitingChip;
+	const waitingChipText = isNarrow ? (waitsForCommands ? String(restartWait.commands) : waitingForAgents ? String(waitingForAgents) : null) : waitingChip;
 	const chipText = restartRuns ? busyLabel : waitingForAgents !== null ? waitingChipText : t("update.readyLabel");
 
 	// Closing the prompt by any route — X, Postpone, "see all changes" — postpones:
@@ -497,8 +504,21 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		}
 	}
 
-	async function handleRestart(automatic = false) {
-		if (restarting || (waitingForAgents !== null && (automatic || !restartWait.automatic))) return;
+	/** A click on Restart: a dialog first when it would cut off commands of the agents, else the restart. */
+	async function askToRestart() {
+		if (restarting || (waitingForAgents !== null && !restartWait.automatic)) return;
+		// Without an answer the restart itself still waits for whatever runs.
+		const running = await Promise.resolve(api.request.getRestartCommands?.()).catch(() => null);
+		if (!running?.commands.length) return handleRestart();
+		dismissToast();
+		setShowUpdateDropdown(false);
+		setAsksToCut(true);
+	}
+
+	/** `cutCommands`: restart now and cut off these commands, which the user saw named. */
+	async function handleRestart(automatic = false, cutCommands?: string[]) {
+		if (restarting || (waitingForAgents !== null && !cutCommands && (automatic || !restartWait.automatic))) return;
+		setAsksToCut(false);
 		setRestarting(true);
 		dismissToast();
 		setShowUpdateDropdown(false);
@@ -508,13 +528,14 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			// here so an update triggered right after a navigation still restores
 			// to the correct surface.
 			await api.request.saveLastRoute({ route: JSON.stringify(route) });
-			const outcome = await api.request.applyUpdate({ automatic });
+			const outcome = await api.request.applyUpdate(cutCommands ? { cutCommands } : { automatic });
 			// dev3 Agent chats are working: the host restarts once they finish, the chip follows it.
 			// The chip then follows the host's state: waiting, or the restart already under way.
 			if (outcome && typeof outcome.waiting === "number") {
 				setRestarting(false);
 				if (automatic) return;
 				if ((outcome.drafts ?? 0) > 0) await askToDiscardDrafts(outcome.drafts ?? 0);
+				else if ((outcome.commands ?? 0) > 0) toast.info(t.plural(cutCommands ? "restart.waitingPaused" : "restart.waiting", outcome.commands ?? 0), { source: "update" });
 				else if (outcome.waiting > 0) toast.info(t.plural("update.waitingBody", outcome.waiting), { source: "update" });
 				return;
 			}
@@ -1323,6 +1344,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 						</span>
 					</div>
 				)}
+				{asksToCut && <RestartDialog tasks={tasks} projects={projects} onWhenDone={() => void handleRestart()} onNow={(ids) => void handleRestart(false, ids)} onClose={() => setAsksToCut(false)} />}
 				{/* Update available indicator */}
 				<QuitWaitChip isNarrow={isNarrow} spinner={<UpdateSpinner />} tasks={tasks} projects={projects} currentProjectId={currentProjectId} navigate={navigate} />
 				{updateVersion && !quitWaits && (
@@ -1355,7 +1377,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									canTakeOver={restartWait.automatic}
 									blockers={
 										<RestartBlockerList
-											chats={waitingForAgents !== null ? restartWait.chats : restartContext?.chats ?? []}
+											chats={waitsForCommands ? [] : waitingForAgents !== null ? restartWait.chats : restartContext?.chats ?? []}
 											waiting={waitingForAgents !== null}
 											draftsHeld={waitingForDrafts}
 											tasks={tasks}
@@ -1368,7 +1390,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									onDiscardDrafts={() => void askToDiscardDrafts(waitingForDrafts)}
 									onCancelRestart={cancelRestart}
 									keepsRemoteLink={restartContext?.headless ?? false}
-									onRestart={() => void handleRestart()}
+									commands={waitsForCommands && heldBy && <CutCommands work={heldBy} tasks={tasks} projects={projects} dense />}
+									onCutCommands={waitsForCommands && !restartWait.automatic && heldBy ? () => void handleRestart(false, heldBy.commands.map(({ id }) => id)) : undefined}
+									onRestart={() => void askToRestart()}
 									onSeeAllChanges={() => {
 										setShowUpdateDropdown(false);
 										navigate({ screen: "changelog" });
@@ -1855,7 +1879,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 						)}
 						<div className="flex items-center gap-2 mt-2.5">
 							<button
-								onClick={() => void handleRestart()}
+								onClick={() => void askToRestart()}
 								className="px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover transition-colors"
 							>
 								{countdown !== null && countdown > 0 ? t("update.restartCountdown", { seconds: String(countdown) }) : t("update.restartBtn")}
