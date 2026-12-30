@@ -1,11 +1,12 @@
 /**
- * `grep` and `find` for a machine without `rg` and `fd`: pi runs its own only through them and downloads them when
- * missing, which `PI_OFFLINE` rightly stops. A read-only subagent has no shell, so without these it cannot search at all.
- * Text is searched by git, a process that can be stopped, so no pattern ever holds the thread of every chat.
- * decisions/2026/12/30/subagent-search-without-rg-and-fd.md
+ * `grep` and `find` for a read-only subagent, which has no shell, on a machine without the `rg` and `fd` pi runs them with.
+ * One walk decides what may be read; git searches the text, as a process that can be stopped. decisions/2026/12/30/subagent-search-without-rg-and-fd.md
  */
-import { open as openFile, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { Dirent } from "node:fs";
+import { lstat, open as openFile, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { devNull, homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import ignore, { type Ignore } from "ignore";
 import { ENV_UNSET } from "../../shared/agent-accounts";
 import { createLogger } from "../logger";
@@ -23,6 +24,16 @@ const MAX_BRACE_CHOICES = 1_000;
 /** As far as git itself looks for a zero byte. */
 const BINARY_PROBE_BYTES = 8_000;
 const MAX_ERROR_CHARS = 400;
+/** What is kept of one line of git's output: any path and more text than a result shows. The rest is read and dropped. */
+const MAX_LINE_BYTES = 8_192;
+const MAX_RULE_FILE_BYTES = 1_000_000;
+/** Entries or lines gone through before other work on the thread, a Stop included, gets its turn. */
+const ENTRIES_PER_TURN = 1_000;
+/** Paths one git process is handed, within what a command line may hold. */
+const PATHS_PER_GIT = 2_000;
+/** Git holds every file against every path it was given: from here on a folder is handed over whole. */
+const WIDE_FOLDER_FILES = 200;
+const PATH_CHARS_PER_GIT = process.platform === "win32" ? 24_000 : 200_000;
 const posix = (path: string) => path.split(sep).join("/");
 
 /** Git's answer must not depend on the caller's repository variables, and `\w` or ignoring case need a UTF-8 locale. */
@@ -31,19 +42,25 @@ const GIT_ENV = {
 	LC_ALL: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8",
 };
 
-function startGit(args: string[], cwd: string, signal?: AbortSignal) {
+/** A text search needs no repository, and in one git cannot open it would fail or look in the wrong folder. */
+const NO_REPOSITORY_ENV = { ...GIT_ENV, GIT_DIR: devNull };
+
+function startGit(args: string[], cwd: string, signal?: AbortSignal, env: Record<string, string> = GIT_ENV) {
 	// A repository's own config may name a program for git to run (fsmonitor): never for a search.
-	return spawn(["git", "-c", "core.fsmonitor=false", "-c", "grep.fullName=false", "--no-pager", ...args], { cwd, env: GIT_ENV, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, signal });
+	return spawn(["git", "-c", "core.fsmonitor=false", "-c", "grep.fullName=false", "--no-pager", ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, signal });
 }
 
-async function askGit(args: string[], cwd: string, signal?: AbortSignal): Promise<{ code: number; out: string }> {
-	const child = startGit(args, cwd, signal);
-	const [out, , code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-	return { code, out };
+async function askGit(args: string[], cwd: string, signal?: AbortSignal): Promise<{ code: number; out: string; said: string }> {
+	try {
+		const child = startGit(args, cwd, signal);
+		const [out, said, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+		return { code, out, said };
+	} catch (error) {
+		signal?.throwIfAborted();
+		log.warn("git did not start: a file search goes without the ignore file only git can name", { error: String(error) });
+		return { code: -1, out: "", said: "" };
+	}
 }
-
-/** A folder the repository ignores is searched whole when asked for by name, as `rg` and `fd` do. */
-const isIgnoredItself = async (dir: string, signal?: AbortSignal) => (await askGit(["check-ignore", "-q", "--no-index", "."], dir, signal)).code === 0;
 
 /** Every pattern a glob with braces stands for. `{ts}` is `ts`, as for `rg` and `fd`; what they refuse is an error here too. */
 function braceChoices(pi: Pick<PiModule, "Minimatch">, glob: string): string[] {
@@ -56,15 +73,14 @@ function braceChoices(pi: Pick<PiModule, "Minimatch">, glob: string): string[] {
 
 const cleanGlob = (glob: string) => (process.platform === "win32" ? glob.replaceAll("\\", "/") : glob).replace(/^(?:\.\/)+/, "");
 
-/** `rg`'s `--glob` as git pathspecs, which know no braces: without a slash a name at any depth, `!` leaves files and folders out. */
-function globPathspecs(pi: Pick<PiModule, "Minimatch">, glob: string): string[] {
+/** `rg`'s `--glob`: which files it keeps. Its patterns read like ignore rules, plus braces; `!` leaves files and folders out. */
+function globFilter(pi: Pick<PiModule, "Minimatch">, glob: string): (path: string, isDir: boolean) => boolean {
 	const without = glob.startsWith("!");
-	return braceChoices(pi, cleanGlob(without ? glob.slice(1) : glob)).flatMap((each) => {
-		const name = each.replace(/\/$/, "");
-		const path = name.includes("/") ? name.replace(/^\//, "") : `**/${name}`;
-		if (without) return [...(name === each ? [`:(exclude,glob)${path}`] : []), `:(exclude,glob)${path}/**`];
-		return [`:(glob)${path}${name === each ? "" : "/**"}`];
-	});
+	const choices = braceChoices(pi, cleanGlob(without ? glob.slice(1) : glob)).map((each) => each.replace(/^[#!]/, "\\$&"));
+	// A folder that is named hides all it holds, but finds only itself: `src/*` is no deeper file. `src/` means what is inside.
+	const inside = (each: string) => (each.endsWith("/") ? `${each.slice(0, -1).includes("/") ? "" : "**/"}${each}**` : each);
+	const [named] = rulesOf("", without ? choices.join("\n") : [...choices.map(inside), "!*/"].join("\n"));
+	return (path, isDir) => (without ? !verdict(named, path, isDir).ignored : isDir || verdict(named, path, false).ignored);
 }
 
 /**
@@ -75,7 +91,8 @@ function perlPattern(pattern: string, literal: boolean): string {
 	const refuse = (what: string) => { throw new Error(`The search goes line by line: a pattern cannot contain ${what}`); };
 	if (/[\r\n]/.test(pattern)) refuse("a line break");
 	if (literal) return pattern;
-	return pattern.replace(/\[\^?\]?(?:\\.|[^\]\\])*\]|\(\?<?[=!]|\\(.)/g, (all, escaped?: string) => {
+	const plain = pattern.replace(/\\(?:x0[aA]|x\{0*[aA]\}|012|cJ|R|(.))/g, (all, other?: string) => (other ? all : "\\n"));
+	return plain.replace(/\[\^?\]?(?:\\.|[^\]\\])*\]|\(\?<?[=!]|\\(.)/g, (all, escaped?: string) => {
 		if (escaped === "n" || (/^\[[^^]/.test(all) && /(?<!\\)(?:\\\\)*\\n/.test(all))) refuse("a line break");
 		if (all.startsWith("(?")) refuse("look-around");
 		return escaped === "<" ? "\\b(?=\\w)" : escaped === ">" ? "\\b(?<=\\w)" : escaped === "A" ? "^" : escaped === "z" ? "$" : all;
@@ -92,19 +109,66 @@ async function isBinary(file: string): Promise<boolean> {
 	}
 }
 
-/** Each full line of a stream; a line is joined once, however many chunks it spans. */
+/** Each line of a stream, cut at `MAX_LINE_BYTES`: a binary file can be one line of any length. */
 async function* linesOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-	const decoder = new TextDecoder();
-	let open = "";
+	let open: Buffer[] = [];
+	let kept = 0;
+	const keep = (part: Uint8Array) => {
+		if (kept >= MAX_LINE_BYTES || part.length === 0) return;
+		// A copy: a view would hold on to the whole chunk.
+		open.push(Buffer.from(part.subarray(0, MAX_LINE_BYTES - kept)));
+		kept += open[open.length - 1].length;
+	};
+	const close = () => {
+		const line = Buffer.concat(open).toString("utf8");
+		open = [];
+		kept = 0;
+		return line;
+	};
 	for await (const chunk of stream) {
-		const [first, ...rest] = decoder.decode(chunk, { stream: true }).split("\n");
-		open += first;
-		for (const next of rest) {
-			yield open;
-			open = next;
+		let from = 0;
+		for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, from)) {
+			keep(chunk.subarray(from, end));
+			yield close();
+			from = end + 1;
 		}
+		keep(chunk.subarray(from));
 	}
-	if (open) yield open;
+	if (kept) yield close();
+}
+
+/** The files below a folder that may be searched, in groups for one git process each: what it is told, and the only names it may answer with. */
+async function* fileGroups(pi: PiModule, dir: string, glob: string | undefined, report: (error: unknown) => void, signal?: AbortSignal): AsyncGenerator<{ specs: string[]; allowed: Set<string> }> {
+	let specs: string[] = [];
+	let allowed = new Set<string>();
+	let chars = 0;
+	let folder: string[] = [];
+	const closeFolder = () => {
+		const inFolder = dirname(folder[0]);
+		const prefix = inFolder === "." ? "" : `${inFolder.replace(/[\\*?[]/g, "[$&]")}/`;
+		for (const spec of folder.length > WIDE_FOLDER_FILES ? [`:(glob)${prefix}*`] : folder.map((name) => `:(literal)${name}`)) {
+			specs.push(spec);
+			chars += spec.length + 1;
+		}
+		for (const name of folder) allowed.add(name.normalize());
+		folder = [];
+	};
+	for await (const { path, isFile } of walk(pi, dir, ".rgignore", report, signal, glob ? globFilter(pi, glob) : undefined)) {
+		if (!isFile) continue;
+		if (/[\uFFFD\n]/.test(path)) {
+			report(`${JSON.stringify(path)}: git cannot be asked for this name`);
+			continue;
+		}
+		if (folder.length && dirname(folder[0]) !== dirname(path)) closeFolder();
+		folder.push(path);
+		if (specs.length < PATHS_PER_GIT && chars < PATH_CHARS_PER_GIT) continue;
+		yield { specs, allowed };
+		specs = [];
+		allowed = new Set();
+		chars = 0;
+	}
+	if (folder.length) closeFolder();
+	if (specs.length) yield { specs, allowed };
 }
 
 function gitGrep(pi: PiModule, cwd: string): GrepTool {
@@ -113,26 +177,15 @@ function gitGrep(pi: PiModule, cwd: string): GrepTool {
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			signal?.throwIfAborted();
 			const target = pi.resolveToCwd(params.path || ".", ctx?.cwd || cwd);
-			const isDir = await stat(target).then((found) => found.isDirectory(), () => { throw new Error(`Path not found: ${target}`); });
-			// Git does not follow links, so a file asked for by name is searched where it really is.
-			const file = isDir ? target : await realpath(target);
-			const dir = isDir ? target : dirname(file);
+			const found = await stat(target).catch(() => { throw new Error(`Path not found: ${target}`); });
+			const isDir = found.isDirectory();
+			if (!isDir && !found.isFile()) throw new Error(`Not a file or folder: ${target}`);
+			// Git does not follow links, so what is asked for by name is searched where it really is.
+			const file = await realpath(target);
+			const dir = isDir ? file : dirname(file);
 			const pattern = perlPattern(params.pattern, !!params.literal);
 			const limit = Math.max(1, Math.floor(params.limit ?? DEFAULT_MATCHES));
 			const context = params.context && params.context > 0 ? Math.min(Math.floor(params.context), 10_000) : 0;
-			const whole = !isDir || (await isIgnoredItself(dir, signal));
-			const child = startGit([
-				"grep", "--no-index", "--no-recurse-submodules", "--no-color", whole ? "--no-exclude-standard" : "--exclude-standard",
-				// `--column` prints a third field for a match and none for a context line: with `-z` nothing else tells them apart.
-				// `-a`: git's attributes call many text files binary (lockfiles, snapshots). Real ones are left out below.
-				"-a", "-n", "-z", "--column", params.literal ? "-F" : "-P",
-				...(params.ignoreCase ? ["-i"] : []),
-				...(context ? [`-C${context}`] : []),
-				"-e", pattern, "--",
-				...(!isDir ? [`:(literal)${basename(file)}`] : params.glob ? globPathspecs(pi, params.glob) : ["."]),
-			], dir, signal);
-			const errors = new Response(child.stderr).text();
-
 			const lines: string[] = [];
 			let bytes = 0;
 			let matches = 0;
@@ -140,38 +193,64 @@ function gitGrep(pi: PiModule, cwd: string): GrepTool {
 			let cut = false;
 			let last = { path: "", until: 0 };
 			let at = { path: "", binary: false };
-			for await (const raw of linesOf(child.stdout)) {
-				const found = /^([^\0]+)\0(\d+)\0(?:(\d+)\0)?/.exec(raw);
-				if (!found) continue;
-				const [head, name, number, column] = found;
-				// As `rg`: a binary file is left out of a folder, never of a search that names it.
-				if (isDir && at.path !== name) at = { path: name, binary: await isBinary(join(dir, name)).catch(() => false) };
-				if (at.binary) continue;
-				const path = isDir ? name : basename(target);
-				const full = matches >= limit;
-				const besideLast = path === last.path && Number(number) <= last.until;
-				if (full && column) more = true;
-				if (full && !besideLast) {
-					// Only another match proves that the limit left something out.
-					if (more) break;
-					continue;
+			let read = 0;
+			const problems: string[] = [];
+			const report = (error: unknown) => problems.push(error instanceof Error ? error.message : String(error));
+			const isFull = () => more || bytes - 1 > pi.DEFAULT_MAX_BYTES;
+			for await (const { specs, allowed } of isDir ? fileGroups(pi, dir, params.glob, report, signal) : [{ specs: [`:(literal)${basename(file)}`], allowed: null }]) {
+				const child = startGit([
+					// The walk has already applied every ignore rule: git must not add its own reading of them.
+					"grep", "--no-index", "--no-recurse-submodules", "--no-color", "--no-exclude-standard",
+					// `--column` prints a third field for a match and none for a context line: with `-z` nothing else tells them apart.
+					// `-a`: git's attributes call many text files binary (lockfiles, snapshots). Real ones are left out below.
+					"-a", "-n", "-z", "--column", params.literal ? "-F" : "-P",
+					...(params.ignoreCase ? ["-i"] : []),
+					...(context ? [`-C${context}`] : []),
+					"-e", pattern, "--",
+					...specs,
+				], dir, signal, NO_REPOSITORY_ENV);
+				const errors = new Response(child.stderr).text();
+				for await (const raw of linesOf(child.stdout)) {
+					if (++read % ENTRIES_PER_TURN === 0) await nextTurn();
+					const found = /^([^\0]+)\0(\d+)\0(?:(\d+)\0)?/.exec(raw);
+					if (!found) continue;
+					const [head, name, number, column] = found;
+					// As `rg`: a binary file is left out of a folder, never of a search that names it.
+					if (isDir && at.path !== name) {
+						const binary = !!allowed?.has(name.normalize()) && (await isBinary(join(dir, name)).catch((error: unknown) => (report(error), true)));
+						at = { path: name, binary };
+					}
+					// A folder handed over whole may hold a hidden file.
+					if (allowed && !allowed.has(name.normalize())) continue;
+					if (at.binary) continue;
+					const path = isDir ? name : basename(target);
+					const full = matches >= limit;
+					const besideLast = path === last.path && Number(number) <= last.until;
+					if (full && column) more = true;
+					if (full && !besideLast) {
+						// Only another match proves that the limit left something out.
+						if (more) break;
+						continue;
+					}
+					const { text, wasTruncated } = pi.truncateLine(raw.slice(head.length).replace(/\r$/, "").replaceAll("\0", "\uFFFD"));
+					cut ||= wasTruncated;
+					const isMatch = !!column && !full;
+					const line = isMatch ? `${path}:${number}: ${text}` : `${path}-${number}- ${text}`;
+					lines.push(line);
+					bytes += Buffer.byteLength(line) + 1;
+					if (isMatch && ++matches === limit) last = { path, until: Number(number) + context };
+					if (isFull()) break;
 				}
-				const { text, wasTruncated } = pi.truncateLine(raw.slice(head.length).replace(/\r$/, "").replaceAll("\0", "\uFFFD"));
-				cut ||= wasTruncated;
-				const isMatch = !!column && !full;
-				const line = isMatch ? `${path}:${number}: ${text}` : `${path}-${number}- ${text}`;
-				lines.push(line);
-				bytes += Buffer.byteLength(line) + 1;
-				if (isMatch && ++matches === limit) last = { path, until: Number(number) + context };
-				if (bytes - 1 > pi.DEFAULT_MAX_BYTES) break;
+				if (isFull()) child.kill();
+				const code = await child.exited;
+				signal?.throwIfAborted();
+				if (isFull()) break;
+				const said = (await errors).trim();
+				if (code !== 0 && code !== 1) throw new Error(said || `git grep exited with code ${code}`);
+				// Git tells of a file it could not read only here, and still ends as if nothing matched.
+				if (said) problems.push(said.replace(/\s*\n\s*/g, "; "));
 			}
-			const stoppedHere = more || bytes - 1 > pi.DEFAULT_MAX_BYTES;
-			if (stoppedHere) child.kill();
-			const code = await child.exited;
-			signal?.throwIfAborted();
-			if (!stoppedHere && code !== 0 && code !== 1) throw new Error((await errors).trim() || `git grep exited with code ${code}`);
-			// Git tells of a file it could not read only here, and still ends as if nothing matched.
-			const problem = stoppedHere ? "" : (await errors).trim().replace(/\s*\n\s*/g, "; ").slice(0, MAX_ERROR_CHARS);
+			const problem = isFull() ? "" : problems.join("; ").slice(0, MAX_ERROR_CHARS);
 			if (matches === 0) return { content: [{ type: "text", text: problem ? `No matches found in what could be searched\n\n[${problem}]` : "No matches found" }], details: undefined };
 
 			const truncation = pi.truncateHead(lines.join("\n"), { maxLines: Number.MAX_SAFE_INTEGER });
@@ -189,39 +268,152 @@ function gitGrep(pi: PiModule, cwd: string): GrepTool {
 	};
 }
 
+/** One file of ignore rules; its patterns are read from `dir`, and without one from wherever the asked path starts. */
 interface Rules {
 	dir: string;
 	rules: Ignore;
+	tested: number;
 }
 
-async function rulesIn(dir: string, file = join(dir, ".gitignore")): Promise<Rules[]> {
-	const text = await readFile(file, "utf8").catch(() => null);
-	return text === null ? [] : [{ dir, rules: ignore({ ignorecase: false }).add(text) }];
+/** The rules in force in a folder, outermost first. `rg` and `fd` ask their own file, then `.ignore`, and only then git's. */
+interface Scope {
+	own: Rules[];
+	search: Rules[];
+	git: Rules[];
+	inRepository: boolean;
 }
 
-/** The ignore files above `dir` in its repository, outermost first; none for a folder that is ignored itself. */
-async function rulesAbove(dir: string, signal?: AbortSignal): Promise<Rules[]> {
-	const { code, out } = await askGit(["rev-parse", "--show-cdup", "--git-path", "info/exclude"], dir, signal).catch((error: unknown) => {
-		log.warn("git did not start: a file search goes without the ignore rules above its folder", { error: String(error) });
-		return { code: -1, out: "" };
+type OwnRuleFile = ".rgignore" | ".fdignore";
+
+/** The package takes a lone `!` for "hide nothing" and finds nothing for `/**`, unlike git and `rg`. */
+const rulesOf = (dir: string, text: string): Rules[] => (text.trim() ? [{ dir, rules: ignore({ ignorecase: false }).add(text.replace(/^!\/?[ \t\r]*$/gm, "").replace(/^(!?)\/(?=\*\*)/gm, "$1")), tested: 0 }] : []);
+
+/** `.ignore` and its like belong to `rg` and `fd`, which know braces. A line whose braces make no sense stays as it is. */
+function withBraces(pi: Pick<PiModule, "Minimatch">, text: string): string {
+	return text.split(/\r?\n/).flatMap((line) => {
+		if (!line.includes("{") || line.startsWith("#")) return [line];
+		const not = line.startsWith("!") ? "!" : "";
+		try {
+			return braceChoices(pi, line.slice(not.length)).map((each) => not + each);
+		} catch (error) {
+			log.warn("an ignore rule with braces is read as plain text", { error: String(error) });
+			return [line];
+		}
+	}).join("\n");
+}
+
+/** What one file says of a path below its folder. */
+function verdict(from: Rules, path: string, isDir: boolean) {
+	// The package remembers every path it was asked about: a copy of the rules starts empty.
+	if (++from.tested > ENTRIES_PER_TURN) Object.assign(from, { rules: ignore({ ignorecase: false }).add(from.rules), tested: 0 });
+	return from.rules.test(`${from.dir ? posix(relative(from.dir, path)) : path}${isDir ? "/" : ""}`);
+}
+
+/** Null when there is no such file. One that is there but cannot be read is an error: its folder may hold what it hides. */
+async function readRules(file: string, look: typeof stat = lstat): Promise<string | null> {
+	const found = await look(file).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+		throw error;
 	});
-	if (code !== 0 || (await isIgnoredItself(dir, signal))) return [];
-	const [up, exclude] = out.split(/\r?\n/);
-	const root = resolve(dir, up);
-	// `core.worktree` may point anywhere: then nothing above this folder has a say.
-	if (relative(root, dir).split(sep)[0] === ".." || isAbsolute(relative(root, dir))) return [];
-	const found = await rulesIn(root, resolve(dir, exclude));
-	for (let at = root; at !== dir; at = join(at, relative(at, dir).split(sep)[0])) found.push(...(await rulesIn(at)));
-	return found;
+	// As git: a link may lead out of the tree, and a pipe would never end.
+	if (!found?.isFile()) return null;
+	if (found.size > MAX_RULE_FILE_BYTES) throw new Error(`Ignore rules too large to read: ${file}`);
+	return readFile(file, "utf8");
 }
 
-/** The innermost file with a say decides, as in git. */
-function isIgnored(path: string, isDir: boolean, rules: Rules[]): boolean {
-	for (const { dir, rules: own } of [...rules].reverse()) {
-		const { ignored, unignored } = own.test(`${posix(relative(dir, path))}${isDir ? "/" : ""}`);
-		if (ignored || unignored) return ignored;
+/** The user's own ignore rules, for every repository. The file may be a link: no repository put it there. */
+async function globalRules(dir: string, signal?: AbortSignal): Promise<string> {
+	const ask = (from: string) => askGit(["config", "--type=path", "--get", "core.excludesFile"], from, signal);
+	let answer = await ask(dir);
+	// 1 is "not set". Anything above may be a broken repository, which has no say in this.
+	if (answer.code > 1) answer = await ask(parse(dir).root);
+	if (answer.code > 1) throw new Error(answer.said.trim() || "git could not read its settings");
+	const file = answer.code === 0 ? resolve(dir, answer.out.replace(/\r?\n$/, "")) : join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", "ignore");
+	return (await readRules(file, stat)) ?? "";
+}
+
+/** `info/exclude` of the repository in `dir`, whose `.git` is a file in a worktree or a submodule. Read without git, which refuses some repositories. */
+async function excludeRules(dir: string): Promise<string> {
+	const link = /^gitdir: (.+?)\r?\n?$/.exec((await readRules(join(dir, SKIPPED_DIR), stat)) ?? "")?.[1];
+	const own = resolve(dir, link ?? SKIPPED_DIR);
+	const shared = (await readRules(join(own, "commondir"), stat))?.trim();
+	return (await readRules(join(shared ? resolve(own, shared) : own, "info", "exclude"), stat)) ?? "";
+}
+
+/** The first say wins, from the innermost file out, as in `rg` and `fd`. */
+function isIgnored(path: string, isDir: boolean, { own, search, git }: Scope): boolean {
+	for (const level of [own, search, git]) {
+		for (let at = level.length - 1; at >= 0; at--) {
+			const { ignored, unignored } = verdict(level[at], path, isDir);
+			if (ignored || unignored) return ignored;
+		}
 	}
 	return false;
+}
+
+/** The scope inside `dir`. `names` is what the folder holds; a folder above the search goes without. */
+async function enter(pi: PiModule, dir: string, above: Scope, ownFile: OwnRuleFile, everywhere: string, names?: ReadonlySet<string>): Promise<Scope> {
+	// We are inside, so a rule that hides the folder itself has been overruled. What it says of single files still counts.
+	const readmit = (from: Rules) => {
+		const path = posix(relative(from.dir, dir));
+		return path && verdict(from, dir, true).ignored ? { ...from, rules: ignore({ ignorecase: false }).add(from.rules).add(`!/${path.replace(/[\\*?[\] ]/g, "\\$&")}/`) } : from;
+	};
+	const read = async (name: string) => (!names || names.has(name) ? ((await readRules(join(dir, name))) ?? "") : "");
+	const isRepository = names ? names.has(SKIPPED_DIR) : await lstat(join(dir, SKIPPED_DIR)).then(() => true, () => false);
+	const inRepository = above.inRepository || isRepository;
+	return {
+		own: [...above.own.map(readmit), ...rulesOf(dir, withBraces(pi, await read(ownFile)))],
+		search: [...above.search.map(readmit), ...rulesOf(dir, withBraces(pi, await read(".ignore")))],
+		// A repository starts afresh, with none of the outer one's rules.
+		git: [
+			...(isRepository ? [...rulesOf(dir, everywhere), ...rulesOf(dir, await excludeRules(dir))] : above.git.map(readmit)),
+			...(inRepository || names ? rulesOf(dir, await read(".gitignore")) : []),
+		],
+		inRepository,
+	};
+}
+
+/** Everything below `root` that no rule hides, folder by folder. `report` hears of a folder that had to be left out. */
+async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (error: unknown) => void, signal?: AbortSignal, keeps: (path: string, isDir: boolean) => boolean = () => true): AsyncGenerator<{ path: string; isDir: boolean; isFile: boolean }> {
+	const everywhere = await globalRules(root, signal);
+	const outer: string[] = [];
+	for (let at = root; at !== dirname(at); at = dirname(at)) outer.unshift(dirname(at));
+	let scope: Scope = { own: [], search: [], git: [], inRepository: false };
+	for (const dir of outer) scope = await enter(pi, dir, scope, ownFile, everywhere);
+	if (!scope.inRepository) scope.git = rulesOf(root, everywhere);
+
+	let checked = 0;
+	const open = [{ dir: root, above: scope }];
+	for (let next = open.pop(); next; next = open.pop()) {
+		signal?.throwIfAborted();
+		const { dir, above } = next;
+		const inside: typeof open = [];
+		let entries: Dirent[];
+		let rules: Scope;
+		try {
+			entries = await readdir(dir, { withFileTypes: true });
+			rules = await enter(pi, dir, above, ownFile, everywhere, new Set(entries.map(({ name }) => name)));
+		} catch (error) {
+			signal?.throwIfAborted();
+			// One closed folder inside does not end the search.
+			if (dir === root) throw error;
+			report(error);
+			continue;
+		}
+		for (const entry of entries) {
+			if (++checked % ENTRIES_PER_TURN === 0) {
+				await nextTurn();
+				signal?.throwIfAborted();
+			}
+			const full = join(dir, entry.name);
+			const isDir = entry.isDirectory();
+			const path = posix(relative(root, full));
+			if (entry.name === SKIPPED_DIR || !keeps(path, isDir) || isIgnored(full, isDir, rules)) continue;
+			yield { path, isDir, isFile: entry.isFile() };
+			if (isDir) inside.push({ dir: full, above: rules });
+		}
+		for (const each of inside.reverse()) open.push(each);
+	}
 }
 
 /** `fd`'s matching, as pi's own Windows branch does it: a pattern with a slash is held against the path, any other against the name. */
@@ -233,35 +425,19 @@ function globMatcher(pi: Pick<PiModule, "Minimatch">, glob: string): (path: stri
 	return isAbsolute(pattern) ? (path, searched) => matches(posix(join(searched, path))) : (path) => matches(posix(path));
 }
 
-async function walk(pi: PiModule, glob: string, searched: string, limit: number, signal?: AbortSignal): Promise<string[]> {
+async function findNames(pi: PiModule, glob: string, searched: string, limit: number, signal?: AbortSignal): Promise<string[]> {
 	const root = await realpath(searched);
 	if (!(await stat(root)).isDirectory()) throw new Error(`Not a directory: ${searched}`);
 	const matches = globMatcher(pi, glob);
 	const found: string[] = [];
-	let closed: unknown;
-	const open = [{ dir: root, above: await rulesAbove(root, signal) }];
-	for (let next = open.pop(); next && found.length < limit; next = open.pop()) {
-		signal?.throwIfAborted();
-		const { dir, above } = next;
-		const entries = await readdir(dir, { withFileTypes: true }).catch((error: unknown) => {
-			// One closed folder inside does not end the search.
-			if (dir === root) throw error;
-			closed ??= error;
-			return [];
-		});
-		const rules = entries.some(({ name }) => name === ".gitignore") ? [...above, ...(await rulesIn(dir))] : above;
-		const inside: typeof open = [];
-		for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-			const path = join(dir, entry.name);
-			const isDir = entry.isDirectory();
-			if (entry.name === SKIPPED_DIR || isIgnored(path, isDir, rules)) continue;
-			if (found.length < limit && matches(relative(root, path), searched)) found.push(`${posix(relative(root, path))}${isDir ? "/" : ""}`);
-			if (isDir) inside.push({ dir: path, above: rules });
-		}
-		open.push(...inside.reverse());
+	const closed: unknown[] = [];
+	for await (const { path, isDir } of walk(pi, root, ".fdignore", (error) => closed.push(error), signal)) {
+		if (!matches(path, searched)) continue;
+		found.push(`${path}${isDir ? "/" : ""}`);
+		if (found.length >= limit) break;
 	}
-	if (closed && found.length === 0) throw closed;
-	if (closed) log.warn("a file search left out a folder it could not read", { error: String(closed) });
+	if (closed.length && found.length === 0) throw closed[0];
+	if (closed.length) log.warn("a file search left out a folder it could not read", { error: String(closed[0]) });
 	return found;
 }
 
@@ -272,7 +448,7 @@ function walkingFind(pi: PiModule, cwd: string): FindTool {
 			pi.createFindToolDefinition(cwd, {
 				operations: {
 					exists: (path) => stat(path).then(() => true, () => false),
-					glob: (pattern, path, { limit }) => walk(pi, pattern, path, limit, signal),
+					glob: (pattern, path, { limit }) => findNames(pi, pattern, path, limit, signal),
 				},
 			}).execute(id, params, signal, onUpdate, ctx),
 	};

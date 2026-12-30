@@ -2286,6 +2286,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		symlinkSync("notes.md", join(folder, "link.md"));
 		writeFileSync(join(folder, "locked.txt"), "needle7\n", { mode: 0o000 });
 		execFileSync("git", ["init", "-q", folder]);
+		// Git calls the root of `listed` ignored itself; the rules of `piped` are a pipe nobody writes to, beside a file for search tools only.
+		const [listed, piped] = [join(workDir, "listed"), join(workDir, "piped")];
+		for (const repo of [listed, piped]) {
+			execFileSync("git", ["init", "-q", repo]);
+			for (const name of [".env", "secret.ts", "ok.ts"]) writeFileSync(join(repo, name), "needle\n");
+		}
+		writeFileSync(join(listed, ".gitignore"), "*\n!*/\n!*.ts\nsecret.ts\n");
+		// So many files that git is handed the folder whole, the hidden one included.
+		mkdirSync(join(listed, "wide"));
+		for (let i = 0; i < 250; i++) writeFileSync(join(listed, "wide", `${i}.ts`), "");
+		writeFileSync(join(listed, "wide", "secret.ts"), "needle\n");
+		writeFileSync(join(piped, ".ignore"), ".*\nsecret.ts\n");
+		execFileSync("mkfifo", [join(piped, ".gitignore")]);
 		mkdirSync(bin);
 		writeFileSync(join(bin, "git"), `#!/bin/sh\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
 		const worker = spawnWorker({ PATH: bin });
@@ -2310,6 +2323,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			sameLetters: await search("find", { pattern: "case.{txt}" }),
 			path: await search("find", { pattern: "src/*.{ts,js}" }),
 			nothing: await search("find", { pattern: "*.py" }),
+			listed: [await search("grep", { pattern: "needle", path: listed }), await search("find", { pattern: "{.env,ok.ts,secret.ts}", path: listed })],
+			piped: [await search("grep", { pattern: "needle", path: piped }), await search("find", { pattern: "*", path: piped })],
 		};
 	},
 

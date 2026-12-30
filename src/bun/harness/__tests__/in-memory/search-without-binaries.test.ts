@@ -23,3 +23,9 @@ it("lets a scout search text and file names without rg and fd, and without an ap
 	expect(out.path.split("\n").sort()).toEqual(["src/b.js", "src/empty.ts"]);
 	expect(out.nothing).toBe("No files found matching pattern");
 });
+
+it("never shows a scout an ignored file it did not ask for, nor waits on a rule file that never ends", () => {
+	const out = output<Record<string, string[]>>("search-without-rg-and-fd");
+	expect(out.listed).toEqual(["ok.ts:1: needle", "ok.ts"]);
+	expect(out.piped).toEqual(["ok.ts:1: needle", "ok.ts"]);
+});
