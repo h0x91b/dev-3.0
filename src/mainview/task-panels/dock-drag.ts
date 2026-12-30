@@ -116,7 +116,7 @@ export function useDockDrag(columnRef: React.RefObject<HTMLElement | null>, opti
 		const half: TaskDockSide = x < bounds.left + bounds.width / 2 ? "left" : "right";
 		if (tabId === null) {
 			const { slot: own, moves } = latest.current;
-			const landing = half === sideOf(own) ? [columnRef.current!.getBoundingClientRect()] : moves.flatMap((slot) => Array.from(pane.querySelectorAll(`[data-dock-column="${acrossOf(slot)}"]`), (column) => column.getBoundingClientRect()));
+			const landing = half === sideOf(own) ? [columnRef.current!.getBoundingClientRect()] : moves.flatMap((slot) => Array.from(pane.querySelectorAll(`[data-dock-column][data-dock-home="${acrossOf(slot)}"]`), (column) => column.getBoundingClientRect()));
 			if (landing.length === 0) return { kind: "panel", side: half };
 			const left = Math.min(...landing.map((rect) => rect.left));
 			const width = Math.max(...landing.map((rect) => rect.right)) - left;
