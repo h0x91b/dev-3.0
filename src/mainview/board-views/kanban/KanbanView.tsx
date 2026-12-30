@@ -16,6 +16,7 @@ import type { BoardColumn } from "../board-service";
 import { useBoard } from "../react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import KanbanColumn from "./KanbanColumn";
+import { effectiveColumnWidth, useKanbanLayout, withColumnWidth } from "./kanban-layout";
 
 /** Which column a dragged card left, so columns can refuse or dim before the drop. */
 interface DragOrigin {
@@ -47,6 +48,7 @@ export function KanbanView(_props: { ctx: Context }) {
 	const currentTip = !isSpaceBoard && board.projects()[0]?.gitWorkflow === false ? null : tip;
 	// Keyed by the board subject: a space board keeps its own collapse memory.
 	const collapseState = useColumnCollapse(isSpaceBoard ? `space-${board.scope.id}` : board.scope.id);
+	const [layout, setLayout] = useKanbanLayout(board);
 
 	const [dragOrigin, setDragOrigin] = useState<DragOrigin | null>(null);
 	const [movingTaskIds, setMovingTaskIds] = useState<Set<string>>(new Set());
@@ -234,11 +236,16 @@ export function KanbanView(_props: { ctx: Context }) {
 					label={customStatusLabels[slot.status] || t(statusKey(slot.status))}
 					description={t(statusDescKey(slot.status))}
 					tasks={tasksByStatus.get(slot.status) || []}
+					isDraggedColumn={draggedColumnId === colId}
+					onColumnDragStart={isSpaceBoard ? undefined : () => handleColumnDragStart(colId)}
+					onColumnDragEnd={isSpaceBoard ? undefined : handleColumnDragEnd}
 					onColumnDrop={isSpaceBoard ? undefined : (side) => handleColumnDrop(slot.status, side)}
 					tip={tipColumnId === slot.status ? currentTip : undefined}
 					collapsed={full ? false : collapseState.isCollapsed(colId)}
 					onCollapseToggle={full ? undefined : () => collapseState.toggle(colId)}
 					collapseDragHandlers={full ? undefined : collapseState.dragExpandHandlers(colId)}
+					width={full ? undefined : effectiveColumnWidth(layout, colId)}
+					onWidthCommit={full ? undefined : (nextWidth) => setLayout(withColumnWidth(layout, colId, nextWidth))}
 					onRenameColumn={isSpaceBoard ? undefined : (name) => void board.renameColumn(slot.status, name)}
 					fullWidth={full}
 					{...commonProps}
@@ -266,6 +273,11 @@ export function KanbanView(_props: { ctx: Context }) {
 				onColumnDragStart={laneIsMerged ? undefined : () => handleColumnDragStart(laneId)}
 				onColumnDragEnd={laneIsMerged ? undefined : handleColumnDragEnd}
 				onColumnDrop={laneIsMerged ? undefined : (side) => handleColumnDrop(laneId, side)}
+				collapsed={full ? false : collapseState.isCollapsed(laneId)}
+				onCollapseToggle={full ? undefined : () => collapseState.toggle(laneId)}
+				collapseDragHandlers={full ? undefined : collapseState.dragExpandHandlers(laneId)}
+				width={full ? undefined : effectiveColumnWidth(layout, laneId)}
+				onWidthCommit={full ? undefined : (nextWidth) => setLayout(withColumnWidth(layout, laneId, nextWidth))}
 				onRenameColumn={laneIsMerged ? undefined : (name) => void board.renameCustomColumn(laneId, name ?? "")}
 				onDeleteColumn={laneIsMerged ? undefined : () => void board.deleteCustomColumn(laneId)}
 				autoStartEditing={autoEditColumnId === laneId}

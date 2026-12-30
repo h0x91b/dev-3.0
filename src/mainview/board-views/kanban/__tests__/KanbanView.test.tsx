@@ -200,6 +200,36 @@ describe("column ordering", () => {
 		const todoIdx = newOrder.indexOf("todo");
 		expect(alphaIdx).toBeLessThan(todoIdx);
 	});
+
+	it("dragging a collapsed built-in column reorders columnOrder", async () => {
+		const dispatch = vi.fn();
+		await renderBoardWith({ dispatch });
+		// Cancelled starts collapsed by default; drag it before To Do
+		const cancelledCol = getColumnEl("Cancelled");
+		expect(cancelledCol).toHaveAttribute("data-collapsed-column");
+		startColumnDrag(cancelledCol);
+		const todoCol = getColumnEl("To Do");
+		dispatchDrag(todoCol, "dragover", { clientX: -1 });
+		dispatchDrag(todoCol, "drop");
+		dispatchDrag(cancelledCol, "dragend");
+
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		const updateProjectCalls = dispatch.mock.calls.filter((call: any[]) => call[0]?.type === "updateProject");
+		expect(updateProjectCalls.length).toBeGreaterThan(0);
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		const newOrder = (updateProjectCalls[updateProjectCalls.length - 1] as any[])[0].project.columnOrder as string[];
+		expect(newOrder.indexOf("cancelled")).toBeLessThan(newOrder.indexOf("todo"));
+	});
+
+	it("collapses and re-expands a custom column", async () => {
+		await renderBoardWith({ project: { ...project, customColumns: [customColA] } });
+		const alphaCol = getColumnEl("Alpha");
+		await userEvent.click(within(alphaCol).getByLabelText("Collapse column"));
+		expect(getColumnEl("Alpha")).toHaveAttribute("data-collapsed-column");
+
+		await userEvent.click(getColumnEl("Alpha"));
+		expect(getColumnEl("Alpha")).not.toHaveAttribute("data-collapsed-column");
+	});
 });
 
 describe("dangling customColumnId render fallback", () => {

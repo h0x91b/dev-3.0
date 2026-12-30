@@ -1,5 +1,6 @@
 import type { Context, Fiber } from "cordis";
 import { KANBAN_VIEW_ID } from "../../../shared/board-view-state";
+import { KanbanOptions } from "./KanbanOptions";
 import { KanbanView } from "./KanbanView";
 
 export { KanbanView };
@@ -14,6 +15,7 @@ export function installKanbanView(ctx: Context): Fiber {
 				id: KANBAN_VIEW_ID,
 				label: "boardView.kanban",
 				component: KanbanView,
+				Options: KanbanOptions,
 				supportsNarrow: true,
 			});
 		},
