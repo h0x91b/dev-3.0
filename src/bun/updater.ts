@@ -1,4 +1,5 @@
 import { dirname, resolve } from "node:path";
+import { telemetryOptOutSync } from "./analytics-identity";
 import { findBundleReplaceObstacle } from "./bundle-replace-check";
 import { Updater } from "./electrobun-platform";
 import { createLogger } from "./logger";
@@ -572,9 +573,10 @@ export function startAutoCheck(
 			}
 
 			const channel = await getChannel();
+			if (telemetryOptOutSync()) return;
 			const result = await checkForUpdateWithChannel(channel);
 
-			if (!result.updateAvailable) return;
+			if (!result.updateAvailable || telemetryOptOutSync()) return;
 
 			// Already downloaded and waiting for a restart: never re-download it
 			// (issue #1072), but keep reminding the user on a slower cadence so

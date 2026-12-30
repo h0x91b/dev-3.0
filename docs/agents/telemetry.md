@@ -23,6 +23,10 @@ Read before adding or changing a telemetry channel, event, property, vendor SDK 
 
 **Adding anything?** State which of the two rules is at risk and how the change meets it, and cover it with a test that fails when the protection is removed. A comment claiming a field is masked is not evidence.
 
+## Local checks
+
+Source (empty channel) and `dev` builds are silent unless started with `DEV3_TELEMETRY=on`, which never overrides an opt-out. Stable and Canary also stay silent in QA scopes, with a temporary HOME or when launched by the built-in agent. For **every packaged check** set `DEV3_TELEMETRY=off` on the launched process: other agents may look like an ordinary task terminal, and a private HOME outside the temp directory may be permanent.
+
 ## Destinations the user configured
 
 The rules cover egress whose destination dev-3.0 chooses. Data sent to a notification hook, webhook or push subscription that the *user* set up is their own data going where they asked. Two conditions keep that from being a loophole:

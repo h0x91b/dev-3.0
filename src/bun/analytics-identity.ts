@@ -9,9 +9,21 @@
  * See decisions/2026/08/08/first-posthog-feature-flag.md.
  */
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { resolve, sep } from "node:path";
+import { resolveUserHome } from "../shared/user-home";
 import type { TelemetryOptOutSource } from "../shared/telemetry-consent";
-import { resolveTelemetryOptOut } from "../shared/telemetry-consent";
+import { isDevBuild, resolveTelemetryOptOut } from "../shared/telemetry-consent";
+import { BUILD_CHANNEL } from "../shared/build-info.generated";
+import { isQaScope } from "../shared/qa-scope";
 import { loadSettings, loadSettingsSync, saveSettings } from "./settings";
+
+// A custom data directory alone is not a test. Look for HOME under a temporary root.
+function temporaryHome(): boolean {
+	const home = resolve(resolveUserHome());
+	const roots = process.platform === "win32" ? [tmpdir()] : [tmpdir(), "/tmp", "/var/tmp", "/private/tmp"];
+	return roots.some((root) => home.startsWith(resolve(root) + sep));
+}
 
 /** Read without minting: callers that only render the HTML shell. */
 export function analyticsDistinctIdSync(): string | null {
@@ -25,7 +37,7 @@ export function analyticsDistinctIdSync(): string | null {
  * the only place the answer can arrive early enough to matter.
  */
 export function telemetryOptOutSync(): TelemetryOptOutSource | null {
-	return resolveTelemetryOptOut(process.env, loadSettingsSync());
+	return resolveTelemetryOptOut(process.env, loadSettingsSync(), BUILD_CHANNEL, isQaScope() || temporaryHome());
 }
 
 /**
@@ -48,7 +60,9 @@ export function telemetryBootstrapScript(): string {
 	// Empty until an id exists (first launch), which lands the renderer on its own
 	// posthog-js id — the very id it then reports back as the seed.
 	const id = analyticsDistinctIdSync();
-	return id ? `window.__DEV3_DISTINCT_ID__=${JSON.stringify(id)};` : "";
+	// Only a deliberate dev opt-in may lift the page's no-host fallback.
+	const consent = isDevBuild(BUILD_CHANNEL) ? "window.__DEV3_TELEMETRY_OPT_OUT__=null;" : "";
+	return consent + (id ? `window.__DEV3_DISTINCT_ID__=${JSON.stringify(id)};` : "");
 }
 
 /**
@@ -69,6 +83,7 @@ export async function resolveAnalyticsDistinctId(
 	seed?: string,
 	opts: { authoritative?: boolean } = {},
 ): Promise<string> {
+	if (telemetryOptOutSync()) return "";
 	const settings = await loadSettings();
 	const stored = settings.analyticsDistinctId;
 	const trimmed = seed?.trim();

@@ -1,5 +1,6 @@
 import type { TelemetryOptOutSource } from "../shared/telemetry-consent";
-import { TELEMETRY_OFF_VALUES } from "../shared/telemetry-consent";
+import { isDevBuild, TELEMETRY_OFF_VALUES } from "../shared/telemetry-consent";
+import { BUILD_CHANNEL } from "../shared/build-info.generated";
 
 /**
  * Three independent ways to switch every telemetry channel off, any one of which
@@ -20,7 +21,7 @@ import { TELEMETRY_OFF_VALUES } from "../shared/telemetry-consent";
  */
 declare global {
 	interface Window {
-		__DEV3_TELEMETRY_OPT_OUT__?: TelemetryOptOutSource;
+		__DEV3_TELEMETRY_OPT_OUT__?: TelemetryOptOutSource | null;
 	}
 }
 
@@ -40,7 +41,9 @@ function compiledOut(): boolean {
 export function telemetryOptOutSource(): TelemetryOptOutSource | null {
 	if (compiledOut()) return "env";
 	if (runtimeOptOut) return "setting";
-	return (typeof window !== "undefined" && window.__DEV3_TELEMETRY_OPT_OUT__) || null;
+	const verdict = typeof window !== "undefined" ? window.__DEV3_TELEMETRY_OPT_OUT__ : undefined;
+	if (verdict !== undefined) return verdict;
+	return isDevBuild(BUILD_CHANNEL) ? "dev" : null;
 }
 
 export function telemetryEnabled(): boolean {

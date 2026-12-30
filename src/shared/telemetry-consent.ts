@@ -5,7 +5,12 @@
  * HTML shell, because posthog-js initializes at module import — an RPC round trip
  * would land after the first events were already on the wire.
  */
-export type TelemetryOptOutSource = "env" | "do-not-track" | "setting";
+export type TelemetryOptOutSource = "env" | "do-not-track" | "setting" | "dev" | "qa";
+
+// Source builds have no baked channel. Only releases pass --channel to generate-build-info.
+export function isDevBuild(channel: string): boolean {
+	return channel === "" || channel === "dev";
+}
 
 /**
  * Spellings that mean "off" for `DEV3_TELEMETRY`. Forgiving on purpose: someone
@@ -38,16 +43,22 @@ export function doNotTrackOptsOut(value: string | undefined): boolean {
 /**
  * The single opt-out verdict, or null when telemetry may run.
  *
- * Order is reporting order, not precedence — any one of the three is enough to
- * turn everything off. The environment is checked first so a machine-wide
- * variable is what the UI names, even when the toggle also happens to be set.
+ * Report launch locks before the stored choice: a toggle cannot undo them.
+ * Explicit opt-in only lifts the dev default, never a user's opt-out.
  */
 export function resolveTelemetryOptOut(
 	env: Readonly<Record<string, string | undefined>>,
 	settings: { telemetryDisabled?: boolean },
+	channel: string,
+	qa: boolean,
 ): TelemetryOptOutSource | null {
 	if (envOptsOut(env.DEV3_TELEMETRY)) return "env";
 	if (doNotTrackOptsOut(env.DO_NOT_TRACK)) return "do-not-track";
+	if (isDevBuild(channel)) {
+		if (env.DEV3_TELEMETRY !== "on") return "dev";
+	} else if (qa || env.DEV3_AGENT_PROOF || env.DEV3_CHAT_PROOF) {
+		return "qa";
+	}
 	if (settings.telemetryDisabled === true) return "setting";
 	return null;
 }

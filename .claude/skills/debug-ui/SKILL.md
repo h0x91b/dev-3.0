@@ -40,6 +40,9 @@ branch's unreleased dev3 skills into the user's real HOME, for all their agents*
 launch is the real program on the real account. Setting `CLAUDE_CONFIG_DIR` does not help: an app
 started from a dev3 pane drops it.
 
+Dev builds are silent by default. For any packaged app check, including a throwaway HOME,
+set `DEV3_TELEMETRY=off` on the process that starts dev3. A task terminal alone does not identify QA.
+
 Never start a real agent program for QA, in a scope or outside one. In a scope dev3 refuses to.
 
 ## The whole flow
@@ -196,7 +199,7 @@ at them, but a script that names `/Users/<you>/.claude` in full can still open i
   user's screen that no dev-server owns, so nothing can `status` or `stop` it for you.
 - **No `DEV3_PORT0`?** (portCount 0, or an older worktree where it was never allocated) — run
   your own fixed-port server instead:
-  `dev3 remote --no-detach --no-tunnel --static-code $CODE --port 47823` → `:47823/?token=$CODE`.
+  `DEV3_TELEMETRY=off dev3 remote --no-detach --no-tunnel --static-code $CODE --port 47823` → `:47823/?token=$CODE`.
 - **UI video:** Record in real time with a hardware encoder at no more than twice the final clip’s width and height.
   Never assemble video from screenshots. Get the user’s approval before a longer or heavier capture.
 - **Every screenshot in streamer mode — no exceptions by default.** The app shows the
