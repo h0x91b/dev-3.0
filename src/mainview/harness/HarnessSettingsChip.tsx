@@ -368,14 +368,14 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	);
 	const accountSection = <><div className="popover-title" id={`${panelId}-account`}>{t("harness.account")}</div>{accountButton}</>;
 	const switchedNote = switched && (
-									<div role="status" className="px-2.5 pb-1 pt-0.5 text-xs text-fg-2 text-pretty" data-testid="harness-account-switched">
-										{switched.effort
-											? switched.effort.to
-												? t("harness.accountEffortClamped", { from: t(effortLabelKey(switched.effort.from)), to: t(effortLabelKey(switched.effort.to)) })
-												: t("harness.accountEffortNone", { from: t(effortLabelKey(switched.effort.from)) })
-											: withAccount(t("harness.accountSwitched", { account: ACCOUNT_SLOT }), <HarnessAccountName account={switched.route.account} provider={switched.route.option.provider} ordinal={accountOrdinal(accounts, switched.route.account, switched.route.option.provider)} />)}
-									</div>
-								);
+		<div role="status" className="px-2.5 pb-1 pt-0.5 text-xs text-fg-2 text-pretty" data-testid="harness-account-switched">
+			{switched.effort
+				? switched.effort.to
+					? t("harness.accountEffortClamped", { from: t(effortLabelKey(switched.effort.from)), to: t(effortLabelKey(switched.effort.to)) })
+					: t("harness.accountEffortNone", { from: t(effortLabelKey(switched.effort.from)) })
+				: withAccount(t("harness.accountSwitched", { account: ACCOUNT_SLOT }), <HarnessAccountName account={switched.route.account} provider={switched.route.option.provider} ordinal={accountOrdinal(accounts, switched.route.account, switched.route.option.provider)} />)}
+		</div>
+	);
 	const inForce = <HarnessIcon name="check-check" className="ms-auto size-3 shrink-0 text-accent" />;
 	const limitsModel = next?.context && contextBudgets && onContextBudget ? { ...next, context: next.context } : null;
 	const openLimits = () => {
