@@ -284,15 +284,12 @@ export function createAgentRequest(
 
 /**
  * Puts a stored completion request back under its own id, unlisted until {@link confirmRestoredRequest}.
- * Null when the task already has one: the stored one is then forgotten.
+ * Null when the task already has one: newest come first, and the end of that one removes this older file too.
  */
 export function registerStoredCompletionRequest(record: StoredCompletionRequest): Promise<AgentRequestDecision> | null {
 	const { requestId, taskId, projectId, createdAt, dialog } = record;
 	const key = dedupKey("complete", taskId);
-	if (requestIdByKey.has(key)) {
-		forgetCompletionRequestsOfTask(taskId, createdAt);
-		return null;
-	}
+	if (requestIdByKey.has(key)) return null;
 	let resolve!: (decision: AgentRequestDecision) => void;
 	const decision = new Promise<AgentRequestDecision>((r) => {
 		resolve = r;

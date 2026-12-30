@@ -276,8 +276,10 @@ export async function requestDestructiveApproval(
 		}
 		await voidIfRunEndedMeanwhile(kind, project, task);
 	}
+	const provenAsker = params.attachOnly !== true ? await detachedAsker(params) : null;
+	// Read after the last await: the answer or new work can end a joined request meanwhile.
 	const stillAsking = isPendingRequest(kind, task.id, request.requestId);
-	const asker = stillAsking && params.attachOnly !== true ? await detachedAsker(params) : null;
+	const asker = stillAsking ? provenAsker : null;
 	if (stillAsking && !asker) addWaiter(request.requestId, request.decision, signal);
 
 	// Pushed on EVERY attempt, joined retries and re-attaches included. A retry
