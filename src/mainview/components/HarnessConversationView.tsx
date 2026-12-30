@@ -29,7 +29,7 @@ import { registerCardReveal, useSeenCards, useWaitingCards } from "../harness/wa
 import { useWaitingCardReveal } from "../harness/useWaitingCardReveal";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, taskApprovalDecision, AWAY_TAB, HELD_TAB, type DockedAside, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, taskApprovalDecision, AWAY_TAB, DECIDED_TAB, HELD_TAB, type DockedAside, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { useRestartWait } from "../hooks/useRestartWait";
@@ -77,8 +77,9 @@ import { DiscussionTrace, flat, ThreadLine, useDiscussions } from "../harness/Di
 import { openTopic, registerTopicReveal, useCoordinatorQuestions } from "../harness/topic-store";
 import { OpenableTopics, RecordedAnswerNote } from "../harness/RecordedAnswerNote";
 import { forUser } from "../harness/decision-count";
-import { useAwayTab } from "../harness/away";
-import { AwayCard, awayLine } from "../harness/AwayList";
+import type { AwayListName } from "../../shared/harness-away";
+import { type AwayTab, useAwayTab } from "../harness/away";
+import { AWAY_TITLES, AwayCard, awayLine } from "../harness/AwayList";
 import { AnsweredBy } from "../harness/QuestionHolder";
 import { questionTopicKey } from "../harness/topics";
 import { TopicsWaiting, useTopicsWaiting } from "../harness/TopicsWaiting";
@@ -1162,7 +1163,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		if (!chatSession) return;
 		await paging.nav.reveal({ sessionId: chatSession, entryId: anchor.entryId }, { target: () => { const stream = view.current?.stream(); return (stream && anchorRanges(anchor, stream)[0]) ?? null; } });
 	}, [chatSession, paging.nav]);
-	// The Topics tab and "While you were away" scroll this chat to where a matter began, and mark the message for a moment.
+	// The Topics tab and a coordinator's two lists scroll this chat to where a matter began, and mark the message for a moment.
 	useEffect(() => {
 		if (!chatSession) return;
 		return registerTopicReveal(taskId, async (entryId) => {
@@ -1180,7 +1181,10 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		loaded: state.status === "ready",
 		settle: settleView, reveal: revealAnchor, announce: setAnnouncement,
 	});
-	const awayTab = useAwayTab({ projectId, taskId, away: state.status === "ready" ? state.conversation.away : undefined, ready: state.status === "ready", onScreen: shown !== false });
+	const bothLists = state.status === "ready" ? state.conversation.away : undefined;
+	const listTab = { projectId, taskId, ready: state.status === "ready", onScreen: shown !== false };
+	const newsTab = useAwayTab({ ...listTab, list: "news", away: bothLists?.news });
+	const decidedTab = useAwayTab({ ...listTab, list: "decided", away: bothLists?.decided });
 	const waitingTopics = useTopicsWaiting(taskId);
 	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput, onDiscuss: discussions.start, discussSending: discussions.sending });
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
@@ -1631,23 +1635,25 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	];
 	const heldQuestions = docksQuestions ? openQuestions.filter((question) => question.coordinator) : [];
 	const topicsWait = topics && !readOnly && !docksQuestions ? waitingTopics : 0;
-	const aside: DockedAside | null = !readOnly && (awayTab.count > 0 || awayTab.opened)
-		? {
-			key: AWAY_TAB,
-			label: awayTab.count > 0 ? t("away.count", { count: String(awayTab.count) }) : t("away.title"),
-			count: awayTab.count,
-			...(awayTab.unseen[0] ? { beside: visibleApprovalText(awayLine(awayTab.unseen[0])) } : {}),
-			onOpen: awayTab.onOpen,
-			card: <AwayCard opened={awayTab.opened ?? { fresh: awayTab.unseen, all: null }} projectId={projectId} taskId={taskId} topics={topics} />,
-		}
-		: heldQuestions.length
-			? {
-				key: HELD_TAB,
-				label: t("harness.questionHeldCount", { count: String(heldQuestions.length) }),
-				holds: heldQuestions.map((question) => questionDecision(question.id)),
-				card: <div className="flex flex-col gap-2">{heldQuestions.map((question) => <QuestionCard key={question.id} question={question} onAnswer={answerQuestion} onDismiss={dismissQuestion} running={running !== null} projectId={projectId} taskId={taskId} />)}</div>,
-			}
-			: null;
+	const listAside = (key: typeof AWAY_TAB | typeof DECIDED_TAB, list: AwayListName, tab: AwayTab): DockedAside => ({
+		key,
+		label: t(AWAY_TITLES[list]),
+		count: tab.count,
+		alarm: tab.unseen.some((entry) => entry.kind === "bad"),
+		...(tab.unseen[0] ? { beside: visibleApprovalText(awayLine(tab.unseen[0])) } : {}),
+		onOpen: tab.onOpen,
+		card: <AwayCard key={tab.opened ? "open" : "shut"} list={list} opened={tab.opened ?? { fresh: tab.unseen, all: null }} never={!bothLists?.[list].total} projectId={projectId} taskId={taskId} topics={topics} />,
+	});
+	// A coordinator's two stay for good, read or empty: closing one never puts its entries out of reach.
+	const asides: DockedAside[] = readOnly ? [] : [
+		...(heldQuestions.length ? [{
+			key: HELD_TAB,
+			label: t("harness.questionHeldCount", { count: String(heldQuestions.length) }),
+			holds: heldQuestions.map((question) => questionDecision(question.id)),
+			card: <div className="flex flex-col gap-2">{heldQuestions.map((question) => <QuestionCard key={question.id} question={question} onAnswer={answerQuestion} onDismiss={dismissQuestion} running={running !== null} projectId={projectId} taskId={taskId} />)}</div>,
+		} satisfies DockedAside] : []),
+		...(composer.coordinator || bothLists ? [listAside(AWAY_TAB, "news", newsTab), listAside(DECIDED_TAB, "decided", decidedTab)] : []),
+	];
 
 	// In reading order: each row's gutter depends on the rows above it.
 	const timeOf = gutterTimes();
@@ -1936,7 +1942,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				taskId={taskId}
 				decisions={decisions}
 				away={awayCards.length > 0 ? { count: awayCards.length, urgent: awayCards[0].kind === "permission", line: <WaitingLine key="away" cards={awayCards} newest={newestCard} projectId={projectId} taskId={taskId} onShow={showWaitingCard} onGone={focusComposer} /> } : null}
-				aside={aside}
+				asides={asides}
 				lead={topicsWait > 0 && <TopicsWaiting taskId={taskId} count={topicsWait} />}
 				onEmpty={focusComposer}
 			/>

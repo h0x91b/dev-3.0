@@ -1,4 +1,4 @@
-/** "While you were away" in a coordinator's chat: the few things the user must know, in one list. */
+/** A coordinator's chat keeps two lists for its user: "While you were away", the few things to know, and "Decided for you". */
 import type { HarnessOwnDecision } from "./harness-conversation";
 
 /** What the agent marks, the most serious first. */
@@ -6,6 +6,8 @@ export const AWAY_NEWS_KINDS = ["bad", "wrong", "plan", "notice"] as const;
 export type AwayNewsKind = (typeof AWAY_NEWS_KINDS)[number];
 
 export const MAX_NEWS_CHARS = 160;
+/** One decision, as the one line its list shows. */
+export const MAX_DECISION_LINE_CHARS = 80;
 /** How much news of the agent's may wait for the user at once: one more has to take the place of another. */
 export const MAX_UNSEEN_NEWS = 5;
 
@@ -22,16 +24,23 @@ export type HarnessAwayEntry =
 	| (EntryBase & { kind: "decided"; decision: HarnessOwnDecision });
 export type HarnessAwayKind = HarnessAwayEntry["kind"];
 
-/** In this order the list groups them. */
+/** In this order the news stands. */
 export const AWAY_KINDS: readonly HarnessAwayKind[] = [...AWAY_NEWS_KINDS, "answer", "decided"];
 
-export interface HarnessAway {
+export type AwayListName = "news" | "decided";
+export const awayListOf = (entry: HarnessAwayEntry): AwayListName => (entry.kind === "decided" ? "decided" : "news");
+
+export interface HarnessAwayList {
 	/** Newest first, at most thirty of `unseenCount`. */
 	unseen: HarnessAwayEntry[];
 	unseenCount: number;
 	/** With those seen. */
 	total: number;
-	undoAsked: number;
+}
+
+export interface HarnessAway {
+	news: HarnessAwayList;
+	decided: HarnessAwayList & { undoAsked: number };
 }
 
 /** What dev3 counts itself since the user last wrote or answered here: this coordinator's own tasks. */

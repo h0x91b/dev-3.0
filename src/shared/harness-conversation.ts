@@ -735,6 +735,8 @@ export interface HarnessQuestions {
 export interface HarnessOwnDecision {
 	id: string;
 	at: string;
+	/** What was decided, in one line; absent in what an older dev3 kept. */
+	line?: string;
 	question: string;
 	options: string[];
 	/** Indexes into `options`. */
@@ -1139,7 +1141,7 @@ export interface HarnessConversation {
 	questions: HarnessQuestions;
 	/** The discussions beside its replies; absent from an older host. */
 	discussions?: HarnessDiscussion[];
-	/** "While you were away"; absent in a chat that never had an entry. */
+	/** "While you were away" and "Decided for you"; absent in a chat that never had an entry. */
 	away?: HarnessAway;
 	/** How many of a coordinator's topics are finished, all of them; `discussions` carries only the newest. */
 	finishedTopics?: number;
@@ -1238,7 +1240,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "questions"; questions: HarnessQuestions }
 		/** The discussions changed: this replaces what the view has. */
 		| { kind: "discussions"; discussions: HarnessDiscussion[]; finishedTopics?: number }
-		/** "While you were away" changed: this replaces what the view has. */
+		/** One of those two lists changed: this replaces what the view has. */
 		| { kind: "away"; away: HarnessAway | undefined }
 		/** An answer in a discussion as it is written: `text` continues what the view has at `from`. */
 		| ({ kind: "discussion-preview"; from: number } & HarnessDiscussionPreview)
