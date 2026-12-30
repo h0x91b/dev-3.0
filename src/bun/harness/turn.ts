@@ -88,6 +88,7 @@ import { type HarnessTerminalCall, type HarnessTerminalReply, terminalExtension 
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, hostBash } from "./background-bash";
+import { sampledBash } from "./bash-output";
 import { decisionExtension } from "./decision-tool";
 import { newsExtension } from "./news-tool";
 import { taskQuestionExtension } from "./task-question-tool";
@@ -1171,7 +1172,7 @@ export function startHarnessTurn(
 			sessionManager,
 			settingsManager,
 			thinkingLevel: thinkingLevelFor(request.thinkingLevel, settingsManager, model ?? undefined, pi.DEFAULT_THINKING_LEVEL) as ThinkingLevelOption,
-			customTools: [aborts.wrap(bash as never) as typeof bash],
+			customTools: [aborts.wrap(sampledBash(bash) as never) as typeof bash],
 			...(request.subagent && READ_ONLY_ROLES.has(request.subagent.role) ? { tools: [...READ_ONLY_TOOLS] } : {}),
 		});
 		onSession?.(created.session);

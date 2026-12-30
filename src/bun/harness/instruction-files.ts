@@ -8,6 +8,17 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 /** One file's worth of instructions is never this big; a larger one is skipped, not truncated. */
 export const MAX_INSTRUCTION_FILE_BYTES = 512 * 1024;
+const AGENTS_PROMPT_BYTES = 64 * 1024;
+const TRUNCATED = "\n[64 KiB limit: text omitted. Check relevant rules in this file by search or range.]";
+
+function agentsPrompt(content: string): string {
+	if (Buffer.byteLength(content) <= AGENTS_PROMPT_BYTES) return content;
+	const prefix = Buffer.alloc(AGENTS_PROMPT_BYTES - Buffer.byteLength(TRUNCATED));
+	// Buffer.write never splits a UTF-8 character.
+	const end = prefix.write(content);
+	const lastLine = prefix.lastIndexOf(10, end - 1);
+	return prefix.toString("utf8", 0, lastLine > end - 1024 ? lastLine : end) + TRUNCATED;
+}
 export const USER_GLOBAL_INSTRUCTIONS_TAG = "user_global_instructions";
 /** pi's per-directory candidates, in its order (`loadContextFileFromDir`). */
 export const CONTEXT_FILE_CANDIDATES = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"] as const;
@@ -77,7 +88,7 @@ export function readUserGlobalInstructions(home: string): InstructionRead {
 	const content = read.content.replace(DEV3_AGENTS_MD_BLOCK, "");
 	const cut = content !== read.content;
 	if (!content.trim()) return { ok: false, path: read.path, reason: cut ? "dev3-block-only" : "empty" };
-	return { ...read, content, ...(cut ? { cutDev3Block: true as const } : {}) };
+	return { ...read, content: agentsPrompt(content), ...(cut ? { cutDev3Block: true as const } : {}) };
 }
 
 /**
@@ -183,7 +194,8 @@ export function harnessContextFiles<T extends { path: string; content: string }>
 			continue;
 		}
 		seen.add(realPath);
-		kept.push(chosen);
+		const content = /^AGENTS(?:\.override)?\.md$/i.test(basename(chosen.path)) ? agentsPrompt(chosen.content) : chosen.content;
+		kept.push(content === chosen.content ? chosen : { ...chosen, content });
 	}
 	return kept;
 }

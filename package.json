@@ -159,6 +159,7 @@
 		"vitest": "4.1.6"
 	},
 	"patchedDependencies": {
+		"@earendil-works/pi-coding-agent@1.7.0": "patches/pi-bash-output.patch",
 		"electrobun@1.18.1": "patches/electrobun@1.18.1.patch"
 	}
 }

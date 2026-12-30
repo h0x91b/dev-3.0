@@ -57,6 +57,21 @@ describe("readUserGlobalInstructions", () => {
 describe("harnessContextFiles", () => {
 	const file = (path: string) => ({ path, content: `content of ${path}` });
 
+	it("bounds UTF-8 instructions without losing the file or splitting a character", () => {
+		const path = join(root, "AGENTS.md");
+		const limit = 64 * 1024;
+		const exact = "x".repeat(limit);
+		const policy = { cwd: root, home, foreignCode: false };
+		expect(harnessContextFiles([{ path, content: exact }], policy)[0].content).toBe(exact);
+		const oversized = "keep\n" + "🙂".repeat(limit / 4) + "TAIL";
+		write(join(home, ".agents", "AGENTS.md"), oversized);
+		const global = readUserGlobalInstructions(home);
+		const [project] = harnessContextFiles([{ path, content: oversized }], policy);
+		expect(global.ok && global.content).toBe(project.content);
+		expect(Buffer.byteLength(project.content)).toBeLessThanOrEqual(limit);
+		expect(project.content).toMatch(/^keep\n🙂+\n\[.+\]$/u);
+	});
+
 	it("drops only the checkout's own files for foreign code", () => {
 		const files = [file("/acct/agent/AGENTS.md"), file("/home/u/AGENTS.md"), file("/wt/task/AGENTS.md"), file("/wt/task-sibling/AGENTS.md")];
 		const skipped: [string, string][] = [];

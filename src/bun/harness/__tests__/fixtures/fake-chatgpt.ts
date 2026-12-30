@@ -2,7 +2,7 @@
  * The OpenAI API as a ChatGPT sign-in sees it, on 127.0.0.1: the account's model list (`GET /models`, Codex-shaped) and
  * `POST /responses` with a server-side input limit the test sets per model. Input is counted as pi estimates it
  * (characters / 3.5) plus every `overcount:<n>` marker, so a short prompt can stand for a large measured context.
- * `jump:<n>` makes n parallel bash calls of about 13k tokens each. A summary request does
+ * `jump:<n>` makes n parallel bash calls that each exceed the output limit. A summary request does
  * not count the markers in the text it summarizes.
  */
 
