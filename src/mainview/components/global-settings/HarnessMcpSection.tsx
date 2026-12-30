@@ -92,7 +92,7 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 				<p className="text-fg-3 text-sm mb-3">{t("harness.mcp.desc")}</p>
 				<div className="space-y-3">
 					{servers.length === 0 ? (
-						<p className="text-fg-3 text-sm" data-testid="harness-mcp-empty">{overview ? t("harness.mcp.empty") : null}</p>
+						<p className="text-fg-3 text-sm" data-testid="harness-mcp-empty">{overview ? t(remote ? "contextPanel.mcp.none" : "harness.mcp.empty") : null}</p>
 					) : (
 						<ul className="divide-y divide-edge/50 rounded-xl border border-edge" data-testid="harness-mcp-servers">
 							{servers.map((server) => (

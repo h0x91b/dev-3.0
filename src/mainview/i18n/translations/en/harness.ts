@@ -1281,6 +1281,7 @@ const harness = {
 	"harness.mcp.state.on": "On",
 	"harness.mcp.state.changed": "Changed",
 	"harness.mcp.sourceManual": "Added here",
+	"harness.mcp.sourceKept": "Kept by dev3, no longer in {app}",
 	"harness.mcp.enableAria": `Use {name} in every ${OWN_AGENT_NAME} chat`,
 	"harness.mcp.review": "Review",
 	"harness.mcp.changedDetail": `Its settings changed after you turned it on. ${OWN_AGENT_NAME} chats leave it out until you review it.`,

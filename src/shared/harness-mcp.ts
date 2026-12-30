@@ -71,7 +71,7 @@ export interface HarnessMcpServerView {
 	/** The consent it stands under now, for every chat or for the chats that loaded it; absent: none. */
 	approval?: string;
 	source: HarnessMcpSource;
-	/** Every app that has this very server; empty for one added here. */
+	/** Every app that has this very server; empty for one added here or gone from the app it came from. */
 	apps: HarnessMcpImportApp[];
 	/** Not in dev3's list yet: names the entry of the other app's file. Loading it or turning it on adds it. */
 	found?: string;

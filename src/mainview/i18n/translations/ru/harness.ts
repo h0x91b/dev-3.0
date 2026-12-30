@@ -1405,6 +1405,7 @@ const harness = {
 	"harness.mcp.state.on": "Вкл.",
 	"harness.mcp.state.changed": "Изменён",
 	"harness.mcp.sourceManual": "Добавлен здесь",
+	"harness.mcp.sourceKept": "Сохранён в dev3, в {app} его больше нет",
 	"harness.mcp.enableAria": `Использовать {name} в каждом чате ${OWN_AGENT_NAME}`,
 	"harness.mcp.review": "Проверить",
 	"harness.mcp.changedDetail": `Его настройки изменились после включения. Чаты ${OWN_AGENT_NAME} не используют его, пока вы их не проверите.`,

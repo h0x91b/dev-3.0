@@ -95,7 +95,7 @@ export class McpStore {
 	async overview({ others }: { others: boolean }): Promise<HarnessMcpOverview> {
 		const [file, foreign] = await Promise.all([this.read(), others ? readForeign(this.sources()) : NO_FOREIGN]);
 		const files = [...new Map(foreign.entries.map(({ app, path }) => [path, { app, path: shortenHome(path, this.home) }])).values()];
-		return { servers: catalog(file, foreign.entries).map((row) => row.view), baseEnv: mcpBaseEnvNames(), ...(files.length ? { files } : {}), ...(foreign.unreadable.length ? { unreadable: foreign.unreadable } : {}) };
+		return { servers: catalog(file, foreign.entries, (app) => others && !foreign.unreadable.includes(app)).map((row) => row.view), baseEnv: mcpBaseEnvNames(), ...(files.length ? { files } : {}), ...(foreign.unreadable.length ? { unreadable: foreign.unreadable } : {}) };
 	}
 
 	/** Adds or edits a server. An edit keeps the user's earlier approval only when the definition is byte-identical. */
@@ -240,7 +240,7 @@ interface CatalogRow {
 }
 
 /** dev3's list with the other apps' servers in it: one that two apps have, or that dev3 has already, shows once. */
-function catalog(file: McpServersFile, foreign: readonly ForeignEntry[]): CatalogRow[] {
+function catalog(file: McpServersFile, foreign: readonly ForeignEntry[], wasRead: (app: HarnessMcpImportApp) => boolean = () => false): CatalogRow[] {
 	const claimed = new Set<ForeignEntry>();
 	const alike = (def: HarnessMcpServerDef) => foreign.filter((entry) => entry.def && bodyHash(entry.def) === bodyHash(def));
 	const appsOf = (entries: readonly ForeignEntry[]) => [...new Set(entries.map((entry) => entry.app))];
@@ -258,7 +258,9 @@ function catalog(file: McpServersFile, foreign: readonly ForeignEntry[]): Catalo
 		const twins = [...alike(stored.def), ...alike(def)];
 		for (const entry of twins) claimed.add(entry);
 		const newer = follows && !replaced && !same ? theirs : undefined;
-		const apps = source.kind === "import" ? [...new Set([source.app, ...appsOf(alike(def))])] : [];
+		// Gone from the app it came from: only dev3 still has it.
+		const kept = source.kind === "import" && !own && wasRead(source.app);
+		const apps = source.kind === "import" ? [...new Set([...(kept ? [] : [source.app]), ...appsOf(alike(def))])] : [];
 		return {
 			stored,
 			def,

@@ -148,6 +148,13 @@ describe("servers of the user's other apps", () => {
 		expect(await names(store)).toEqual(["unreal"]);
 		await store.disable("unreal");
 		expect(await names(store, chat)).toEqual([]);
+		// Gone from both apps, the copy dev3 kept no longer counts as theirs.
+		write({});
+		writeFileSync(join(dir, "cursor.json"), "{}");
+		expect((await store.overview({ others: true })).servers.map(({ name, apps }) => ({ name, apps }))).toEqual([{ name: "unreal", apps: [] }]);
+		// A file that does not read says nothing about what is in it.
+		writeFileSync(join(dir, "claude.json"), "{");
+		expect((await store.overview({ others: true })).servers[0].apps).toEqual(["claude-code"]);
 	});
 
 	it("refuses one click for a server typed in here or edited here, until the user reviewed it", async () => {
