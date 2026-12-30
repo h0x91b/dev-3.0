@@ -129,6 +129,22 @@ describe("a limit another provider can take over", () => {
 		expect(sent()).toEqual([[answer], [{ ...answer, keep: "shared" }]]);
 	});
 
+	it("offers the efforts of the account that pays, and drops one the next account lacks", async () => {
+		request.listHarnessAccounts.mockResolvedValue({ accounts: [account("a1", "One", "anthropic"), account("a4", "Two", "anthropic")], defaultId: "a1" });
+		request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => [{ ...model("anthropic", "opus", "Opus"), thinkingLevels: accountId === "a1" ? ["low", "high"] : ["low"] }]);
+		card([limited()]);
+		await pickOpus();
+		const options = async (field: string) => {
+			await userEvent.click(screen.getByRole("combobox", { name: field }));
+			return screen.findAllByRole("option");
+		};
+		await userEvent.click((await options("Effort"))[2]);
+		await userEvent.click((await options("Account that pays"))[1]);
+		await userEvent.click(screen.getByTestId("subagent-move-start"));
+		expect(sent()).toEqual([[{ key: "account:openai", pick: OPUS, accountId: "a4", payment: "subscription", jobs: ["c1"] }]]);
+		expect(await options("Effort")).toHaveLength(2);
+	});
+
 	it("names the key that pays, not the spent plan beside it, and never turns a plan's button into the key's", async () => {
 		request.listHarnessAccounts.mockResolvedValue({ accounts: [{ ...account("b", "Both", "openai-codex"), signIns: [{ provider: "openai-codex", type: "oauth", email: "plan@example.test" }, { provider: "openai", type: "api_key" }] }], defaultId: "b" });
 		request.listHarnessModels.mockResolvedValue([model("openai-codex", "terra", "Terra"), model("openai", "terra", "Terra")]);

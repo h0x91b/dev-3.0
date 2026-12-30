@@ -241,6 +241,9 @@ export interface SubagentAccountQuestion {
 	waits: boolean;
 }
 
+/** Why an answer changed nothing. `keeping`: only keeping the model fails, so it starts once that is not asked for. */
+export type SubagentSetupProblem = RouteProblem & { keeping?: true };
+
 /** One answer of the sheet; with neither a pick nor an account it cancels that item's jobs only. */
 export interface SubagentSetupAnswer {
 	key: string;

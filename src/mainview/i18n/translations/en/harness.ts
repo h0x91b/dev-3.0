@@ -1391,6 +1391,7 @@ const harness = {
 	"subagentRoles.keepEffectChat": "{roles}: this model from now on, in this chat.",
 	"subagentRoles.keepAccount": "The account is for this time only.",
 	"subagentRoles.keepKey": "dev3 asks before it pays again.",
+	"subagentRoles.keepBlocked": "The account your subagents keep to cannot run this model. Untick the box to start without keeping it.",
 	"subagentRoles.onlyChat": "Only in this chat",
 	"subagentRoles.scopeShared": `dev3 remembers this for every chat. Change it in Settings → Agents → ${OWN_AGENT_NAME} → Subagents.`,
 	"subagentRoles.scopeChat": "Other chats stay as they are.",

@@ -1,6 +1,6 @@
 import { type ReactNode, useId, useRef, useState } from "react";
 import { harnessProviderName } from "../../shared/harness-accounts";
-import type { RouteProblem, SubagentAccountQuestion, SubagentRolePick, SubagentSetupAnswer, SubagentSetupItem, UsableModel } from "../../shared/harness-subagent-roles";
+import type { RouteProblem, SubagentAccountQuestion, SubagentRolePick, SubagentSetupAnswer, SubagentSetupItem, SubagentSetupProblem, UsableModel } from "../../shared/harness-subagent-roles";
 import { TaskRefText } from "../components/TaskRefText";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useT } from "../i18n";
@@ -18,7 +18,6 @@ import { useDev3Launch } from "./use-dev3-launch";
 
 const ITEM = "flex min-w-0 flex-col gap-2 border-t border-edge pt-3 first:border-t-0 first:pt-0";
 
-
 /**
  * Subagents that cannot start until the user decides: which model looks at images when the chat's cannot, one choice
  * however many wait on it, or which account may run them when Auto has none left. Cancel ends the wait of that item's subagents and nothing else. A
@@ -31,7 +30,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	const launch = useDev3Launch(true, { configId: null });
 	const providers = settings && settings !== "failed" ? settings.providers : undefined;
 	const [picks, setPicks] = useState<Record<string, SubagentRolePick | null>>({});
-	const [problems, setProblems] = useState<Record<string, RouteProblem>>({});
+	const [problems, setProblems] = useState<Record<string, SubagentSetupProblem>>({});
 	const [kept, setKept] = useState<Record<string, boolean>>({});
 	const [onlyChat, setOnlyChat] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -83,7 +82,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	};
 	const problem = (item: SubagentSetupItem) => problems[item.key] && (
 		<p role="alert" className="text-xs text-danger text-pretty" data-testid="subagent-setup-problem">
-			<RouteProblemText problem={problems[item.key]} />
+			<RouteProblemText problem={problems[item.key]} />{problems[item.key].keeping && ` ${t("subagentRoles.keepBlocked")}`}
 		</p>
 	);
 

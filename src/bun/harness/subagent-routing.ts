@@ -38,6 +38,7 @@ import {
 	type SubagentRoute,
 	type SubagentSetupAnswer,
 	type SubagentSetupItem,
+	type SubagentSetupProblem,
 	type UsableModel,
 } from "../../shared/harness-subagent-roles";
 import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harness-usage";
@@ -427,7 +428,7 @@ export class SubagentRouting {
 	 * choice is kept; an account is kept for every chat, and what is picked for one start nowhere. Every answer is checked
 	 * before any is saved: with a problem in one, nothing changes and the sheet stays.
 	 */
-	async answer(chatId: string, answers: readonly SubagentSetupAnswer[], scope: SubagentRoleScope): Promise<{ problems: Record<string, RouteProblem> }> {
+	async answer(chatId: string, answers: readonly SubagentSetupAnswer[], scope: SubagentRoleScope): Promise<{ problems: Record<string, SubagentSetupProblem> }> {
 		const entry = this.setups.get(chatId);
 		if (!entry) return { problems: {} };
 		const open = answers.flatMap((answer) => {
@@ -437,7 +438,7 @@ export class SubagentRouting {
 		for (const { item } of open) item.answering = true;
 		try {
 			const outcomes: { item: Setup; outcome: Outcome; only?: Waiting[] }[] = [];
-			const problems: Record<string, RouteProblem> = {};
+			const problems: Record<string, SubagentSetupProblem> = {};
 			const accounts: SubagentAccounts = {};
 			const kept: Record<SubagentRoleScope, SubagentRoleChoices> = { shared: {}, chat: {} };
 			for (const { item, answer } of open) {
@@ -506,7 +507,7 @@ export class SubagentRouting {
 	}
 
 	/** A model for what waits for a limit, on the account named for this start; checked with its limits, as nothing asks again after it. */
-	private async move(waiting: readonly Waiting[], pick: SubagentRolePick, { accountId, payment = "subscription", keep }: SubagentSetupAnswer & { accountId: string }): Promise<{ picked: SubagentRoleChoice; kept?: SubagentRoleChoice; to: SubagentAccountOption } | { problem: RouteProblem }> {
+	private async move(waiting: readonly Waiting[], pick: SubagentRolePick, { accountId, payment = "subscription", keep }: SubagentSetupAnswer & { accountId: string }): Promise<{ picked: SubagentRoleChoice; kept?: SubagentRoleChoice; to: SubagentAccountOption } | { problem: SubagentSetupProblem }> {
 		const needsImages = readsImages(waiting);
 		const found = await this.on(accountId, { ...pick, needsImages }, payment);
 		if ("problem" in found) return found;
@@ -516,7 +517,7 @@ export class SubagentRouting {
 			const picked = { accountId: UNPICKED_ACCOUNT_ID, ...pickOf(pick), modelLabel: found.option.name, payment: found.payment, byProvider: true as const };
 			return { picked, ...(kept ? { kept } : {}), to: { accountId: found.account.id, label: found.account.label, payment: found.payment } };
 		} catch (error) {
-			if (error instanceof RolePickError) return { problem: error.problem };
+			if (error instanceof RolePickError) return { problem: { ...error.problem, keeping: true } };
 			throw error;
 		}
 	}

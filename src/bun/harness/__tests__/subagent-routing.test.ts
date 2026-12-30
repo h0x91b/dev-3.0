@@ -720,7 +720,7 @@ describe("a restarted subagent", () => {
 		const accountId = ids[ids.length - 1];
 		await routing.answer("chat-a", [{ key: "account:amazon-bedrock", accountId, once: true }], "shared");
 		expect(await waiting).toMatchObject({ ok: true, route: { accountId, model: BEDROCK, payment: "api", from: "attempt" } });
-		expect([state.shared.worker, state.chosen]).toMatchObject([{ model: TERRA }, {}]);
+		expect([state.shared.worker?.model, state.chosen]).toEqual([TERRA, {}]);
 	});
 
 	it("asks again before the account paid for one start pays for the next restart, until the user keeps to it", async () => {
@@ -830,7 +830,7 @@ describe("a subagent whose provider is at its limit", () => {
 		const { routing, routed, state, chat, work } = await limited({ shared: { worker: gpt }, chat: { worker: gpt } });
 		await routing.answer("chat-a", [{ ...onBedrock, accountId: "aws", payment: "api", keep: "chat" }], "shared");
 		expect(await work).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
-		expect([state.shared.worker, chat.choices.worker, state.chosen]).toMatchObject([gpt, { model: BEDROCK }, {}]);
+		expect([state.shared.worker, chat.choices.worker?.model, state.chosen]).toEqual([gpt, BEDROCK, {}]);
 		void routing.prepare(routed, spawn("2", "worker"));
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", account: { why: { code: "key" } } }]));
 	});
@@ -841,6 +841,17 @@ describe("a subagent whose provider is at its limit", () => {
 		expect(await routing.answer("chat-a", [{ key: "account:openai", pick: opus, accountId: "claude", payment: "subscription" }], "shared")).toMatchObject({ problems: { "account:openai": { code: "api-key" } } });
 		await routing.answer("chat-a", [{ key: "account:openai" }], "shared");
 		expect(await work).toMatchObject({ ok: false, code: "cancelled" });
+	});
+
+	it("says that keeping the model is what fails, when the account subagents keep to lacks it", async () => {
+		const { routing, state, work } = await limited();
+		state.accounts.push(account("other", "anthropic"));
+		state.chosen.anthropic = { accountId: "other", payment: "subscription", pinned: true };
+		const answer = { key: "account:openai", pick: opus, accountId: "claude", payment: "subscription" as const };
+		expect(await routing.answer("chat-a", [{ ...answer, keep: "shared" }], "shared")).toMatchObject({ problems: { "account:openai": { code: "model", accountId: "other", keeping: true } } });
+		expect(state.shared).toEqual({ worker: gpt });
+		await routing.answer("chat-a", [answer], "shared");
+		expect(await work).toMatchObject({ ok: true, route: { accountId: "claude" } });
 	});
 
 	it("keeps the pick for a restarted one's role only when told to", async () => {
@@ -938,5 +949,4 @@ describe("a subagent whose provider is at its limit", () => {
 		expect(chat.choices.worker).toMatchObject({ model: OPUS });
 		expect(routing.setup("chat-a")).toMatchObject([{ jobs: [{ id: "3" }], keeps: { roles: ["worker"], scope: "chat" } }]);
 	});
-
 });

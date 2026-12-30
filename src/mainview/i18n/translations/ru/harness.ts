@@ -1525,6 +1525,7 @@ const harness = {
 	"subagentRoles.keepEffectChat": "{roles}: теперь эта модель, в этом чате.",
 	"subagentRoles.keepAccount": "Аккаунт выбран только в этот раз.",
 	"subagentRoles.keepKey": "Перед следующей оплатой dev3 спросит снова.",
+	"subagentRoles.keepBlocked": "Аккаунт, закреплённый за сабагентами, не может запустить эту модель. Снимите галочку, чтобы запустить, не сохраняя её.",
 	"subagentRoles.onlyChat": "Только в этом чате",
 	"subagentRoles.scopeShared": `dev3 запомнит выбор для всех чатов. Изменить: Настройки → Агенты → ${OWN_AGENT_NAME} → Сабагенты.`,
 	"subagentRoles.scopeChat": "Другие чаты не изменятся.",
