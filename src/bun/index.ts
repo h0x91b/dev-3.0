@@ -412,9 +412,9 @@ applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== f
 // ── CLI socket server ──
 // Unix domain socket on POSIX, loopback-only TCP plus an endpoint record on
 // Windows (see src/bun/cli-listener.ts).
-// Before the socket opens: an early message must find the request it withdraws.
-restoreCompletionRequests();
 const cliSocketPath = startSocketServer();
+// Same synchronous step: another dev3 sees this one alive, and no call is handled before the requests are back.
+restoreCompletionRequests();
 log.info("CLI socket server ready", { path: cliSocketPath });
 
 // User-state safety snapshots: hourly copies (72 kept) of every file in the

@@ -77,6 +77,8 @@ vi.mock("node:fs", () => ({
 	readdirSync: vi.fn(() => []),
 	unlinkSync: vi.fn(),
 	mkdirSync: vi.fn(),
+	renameSync: vi.fn(),
+	rmSync: vi.fn(),
 	// Consumed by the tmux module (config writes + shim sanitation) pulled in
 	// through rpc-handlers/tmux-pty.
 	writeFileSync: vi.fn(),
@@ -101,7 +103,7 @@ vi.mock("../lifecycle/activities", () => ({
 import * as data from "../data";
 import { moveTask, getPushMessage, pushAgentClosedTask } from "../rpc-handlers";
 import { listPendingAgentRequests, resolveAgentRequest, withdrawCompletionRequest, _resetAgentRequestsForTests } from "../agent-requests";
-import { announceLostApprovals } from "../cli-socket/approval-answers";
+import { resumeAwaitedApprovals } from "../cli-socket/approval-answers";
 import { dev3AgentProofEnv } from "../harness-sender";
 import { sendMessageImmediately } from "../scheduled-message-scheduler";
 
@@ -281,8 +283,8 @@ describe("task.requestCompletion from a dev3 Agent chat", () => {
 		// Nothing came back from disk: the new process holds no request.
 		_resetAgentRequestsForTests();
 		current = { ...current, awaitedApprovals: current.awaitedApprovals!.map((each) => ({ ...each, pid: 999_999_999 })) };
-		await announceLostApprovals(makeProject(), current);
-		await announceLostApprovals(makeProject(), current);
+		await resumeAwaitedApprovals(makeProject(), current);
+		await resumeAwaitedApprovals(makeProject(), current);
 		expect(told()).toEqual([expect.stringContaining("the request is gone")]);
 	});
 });

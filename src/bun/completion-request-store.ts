@@ -2,7 +2,7 @@
  * Unanswered completion requests on disk, so a restart, usually an automatic update, does not drop them. One file per
  * request, named after the owning process; another dev3 takes it over only when that one is dead, by a rename.
  */
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TaskResetConsent } from "../shared/types";
 import type { AgentRequestDialog } from "./agent-requests";
@@ -21,18 +21,18 @@ export interface StoredCompletionRequest {
 	dialog: AgentRequestDialog;
 	/** The run the request is about: a later run of the task is not completed on it. */
 	run: TaskResetConsent;
-	/** The task's own agent asked, so it is the one a decline sends back to work. */
-	ownAgentAsks: boolean;
+	/** The ask itself moved the task to Has Questions, so a decline moves it back out. */
+	parks: boolean;
 }
 
 const storeDir = () => join(DEV3_HOME, "completion-requests");
-const ownerName = () => `${process.pid}-${DEV3_INSTANCE.slice(0, 8)}`;
-const pathFor = (requestId: string) => join(storeDir(), `${requestId}.${ownerName()}.json`);
-/** `<requestId>.<pid>-<instance>.json`; the id is UUID-shaped, so no name points outside the folder. */
-const FILE_NAME = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.(\d+)-[0-9a-f]{8}\.json$/i;
+const pathFor = (requestId: string, taskId: string) => join(storeDir(), `${requestId}.${taskId}.${process.pid}-${DEV3_INSTANCE.slice(0, 8)}.json`);
+const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+/** `<requestId>.<taskId>.<pid>-<instance>.json`; both ids are UUID-shaped, so no name points outside the folder. */
+const FILE_NAME = new RegExp(`^(${UUID})\\.(${UUID})\\.(\\d+)-[0-9a-f]{8}\\.json$`, "i");
 
 export function saveCompletionRequest(record: StoredCompletionRequest): void {
-	const path = pathFor(record.requestId);
+	const path = pathFor(record.requestId, record.taskId);
 	try {
 		mkdirSync(storeDir(), { recursive: true });
 		writeFileSync(`${path}.tmp`, JSON.stringify({ version: 1, ...record }), { mode: 0o600 });
@@ -42,25 +42,45 @@ export function saveCompletionRequest(record: StoredCompletionRequest): void {
 	}
 }
 
-export function forgetCompletionRequest(requestId: string): void {
+/** Deleting needs a writable folder, emptying only a writable file; an empty one is skipped at start as damaged. */
+function removeFile(path: string): void {
 	try {
-		rmSync(pathFor(requestId), { force: true });
-	} catch (error) {
-		log.warn("Could not remove a completion request; a restart may ask it again", { requestId, error: String(error) });
+		rmSync(path, { force: true });
+	} catch {
+		try {
+			if (existsSync(path)) writeFileSync(path, "");
+		} catch (error) {
+			log.warn("Could not remove a completion request; a restart may ask it again", { path, error: String(error) });
+		}
 	}
 }
 
-function parseRecord(text: string, requestId: string): StoredCompletionRequest {
+export function forgetCompletionRequest(requestId: string, taskId: string): void {
+	removeFile(pathFor(requestId, taskId));
+}
+
+/** New work or the run's end outdates the task's request for every dev3, so every owner's file goes. */
+export function forgetCompletionRequestsOfTask(taskId: string): void {
+	try {
+		for (const name of readdirSync(storeDir())) {
+			if (FILE_NAME.exec(name)?.[2] === taskId) removeFile(join(storeDir(), name));
+		}
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") log.warn("Could not list a task's completion requests; a restart may ask them again", { taskId: taskId.slice(0, 8), error: String(error) });
+	}
+}
+
+function parseRecord(text: string, requestId: string, taskId: string): StoredCompletionRequest {
 	const { version, ...record } = JSON.parse(text) as StoredCompletionRequest & { version: number };
 	const complete = version === 1 && record.requestId === requestId
-		&& typeof record.taskId === "string" && typeof record.projectId === "string" && typeof record.createdAt === "number"
-		&& typeof record.dialog?.taskTitle === "string" && typeof record.dialog.subject === "object"
-		&& typeof record.run === "object" && record.run !== null && typeof record.ownAgentAsks === "boolean";
+		&& record.taskId === taskId && typeof record.projectId === "string" && typeof record.createdAt === "number"
+		&& typeof record.dialog?.taskTitle === "string" && !!record.dialog.subject
+		&& typeof record.run === "object" && record.run !== null && typeof record.parks === "boolean";
 	if (!complete) throw new Error("incomplete record");
 	return record;
 }
 
-/** The stored requests this process now owns; a live dev3 keeps its own. */
+/** The stored requests this process now owns, newest first; a live dev3 keeps its own. */
 export function adoptCompletionRequests(): StoredCompletionRequest[] {
 	let names: string[];
 	try {
@@ -71,16 +91,16 @@ export function adoptCompletionRequests(): StoredCompletionRequest[] {
 	}
 	const owned: StoredCompletionRequest[] = [];
 	for (const name of names) {
-		const [, requestId, pid] = FILE_NAME.exec(name) ?? [];
+		const [, requestId, taskId, pid] = FILE_NAME.exec(name) ?? [];
 		if (!requestId || (Number(pid) !== process.pid && peerEndpointForPid(Number(pid)))) continue;
 		try {
 			const path = join(storeDir(), name);
-			const record = parseRecord(readFileSync(path, "utf8"), requestId);
-			renameSync(path, pathFor(requestId));
+			const record = parseRecord(readFileSync(path, "utf8"), requestId, taskId);
+			renameSync(path, pathFor(requestId, taskId));
 			owned.push(record);
 		} catch (error) {
 			log.warn("A stored completion request could not be loaded; its file stays", { name, error: String(error) });
 		}
 	}
-	return owned;
+	return owned.sort((a, b) => b.createdAt - a.createdAt);
 }

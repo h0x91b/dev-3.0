@@ -86,6 +86,8 @@ vi.mock("node:fs", () => ({
 	readdirSync: vi.fn(() => []),
 	unlinkSync: vi.fn(),
 	mkdirSync: vi.fn(),
+	renameSync: vi.fn(),
+	rmSync: vi.fn(),
 	// Consumed by the tmux module (config writes + shim sanitation) pulled in
 	// through rpc-handlers/tmux-pty.
 	writeFileSync: vi.fn(),

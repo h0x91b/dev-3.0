@@ -1,11 +1,21 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 
-const board = vi.hoisted(() => ({ project: null as unknown, tasks: new Map<string, unknown>() }));
+const board = vi.hoisted(() => ({ project: null as unknown, tasks: new Map<string, unknown>(), unreadable: false }));
 const spies = vi.hoisted(() => ({ moveTask: vi.fn(), push: vi.fn(), told: vi.fn() }));
+const disk = vi.hoisted(() => ({ refusesDeletes: false }));
+
+vi.mock("node:fs", async (original) => {
+	const real = await original<typeof import("node:fs")>();
+	const rmSync: typeof real.rmSync = (path, options) => {
+		if (disk.refusesDeletes && String(path).includes("completion-requests")) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+		real.rmSync(path, options);
+	};
+	return { ...real, rmSync, default: { ...real, rmSync } };
+});
 
 vi.mock("../data", () => ({
 	getProject: vi.fn(async () => board.project),
@@ -14,6 +24,7 @@ vi.mock("../data", () => ({
 	loadTasks: vi.fn(async () => [...board.tasks.values()]),
 	getTask: vi.fn(async (_project: unknown, id: string) => board.tasks.get(id)),
 	findTaskStrict: vi.fn(async (_projectId: string, id: string) => {
+		if (board.unreadable) throw new Error("tasks.json cannot be read");
 		const task = board.tasks.get(id);
 		return task ? { project: board.project, task } : null;
 	}),
@@ -120,6 +131,8 @@ beforeEach(() => {
 		defaultBaseBranch: "main", createdAt: new Date().toISOString(),
 	} satisfies Project;
 	board.tasks.clear();
+	board.unreadable = false;
+	disk.refusesDeletes = false;
 	spies.moveTask.mockImplementation(async ({ taskId, newStatus }: { taskId: string; newStatus: Task["status"] }) => {
 		change(taskId, { status: newStatus });
 		return task(taskId);
@@ -164,6 +177,19 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		expect(storedFiles()).toEqual([]);
 	});
 
+	it("does not bring back an answered or withdrawn request whose file could not be deleted", async () => {
+		for (const id of [FIRST, SECOND, THIRD]) addTask(id);
+		const dev3 = await startDev3();
+		for (const id of [FIRST, SECOND, THIRD]) await dev3.ask(id);
+		disk.refusesDeletes = true;
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: false });
+		dev3.withdrawCompletionRequest(SECOND);
+
+		await startDev3();
+		expect((await dialogs()).map((each) => each.taskId)).toEqual([THIRD]);
+		expect(storedFiles()).toHaveLength(3);
+	});
+
 	it("does not offer to close a run the request was not about, and one damaged file costs only itself", async () => {
 		for (const id of [FIRST, SECOND, THIRD, FOURTH]) addTask(id);
 		const dev3 = await startDev3();
@@ -171,13 +197,28 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		change(FIRST, { status: "completed" });
 		board.tasks.delete(SECOND);
 		change(THIRD, { lifecycleStartedAt: "2026-02-02T00:00:00.000Z" });
-		const damaged = "55555555-5555-4555-8555-555555555555.999999999-deadbeef.json";
+		const damaged = "55555555-5555-4555-8555-555555555555.66666666-6666-4666-8666-666666666666.999999999-deadbeef.json";
 		writeFileSync(join(home, "completion-requests", damaged), "{");
 
 		await startDev3();
 		expect((await dialogs()).map((each) => each.taskId)).toEqual([FOURTH]);
 		expect(storedFiles()).toHaveLength(2);
 		expect(storedFiles()).toContain(damaged);
+	});
+
+	it("does not bring back another dev3's request for a task that got new work here", async () => {
+		for (const id of [FIRST, SECOND]) addTask(id);
+		const other = await startDev3();
+		for (const id of [FIRST, SECOND]) await other.ask(id);
+		const names = storedFiles();
+		for (const name of names) renameSync(join(home, "completion-requests", name), join(home, name));
+		const dev3 = await startDev3();
+		// Appears under another owner after this start, so it was never loaded here.
+		for (const name of names) renameSync(join(home, name), join(home, "completion-requests", name.replace(/\d+-[0-9a-f]+\.json$/, "999999999-deadbeef.json")));
+		dev3.withdrawCompletionRequest(FIRST);
+
+		await startDev3();
+		expect((await dialogs()).map((each) => each.taskId)).toEqual([SECOND]);
 	});
 
 	it("carries out the late answer on exactly the task it was given for", async () => {
@@ -197,18 +238,37 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		expect(task(SECOND).status).toBe("review-by-user");
 	});
 
-	it("does not tell a dev3 conversation its restored request is gone, and still hands it the answer", async () => {
+	it("does not bring back a request that new work withdrew while the board could not be read", async () => {
+		addTask(FIRST);
+		await (await startDev3()).ask(FIRST);
+
+		board.unreadable = true;
+		const dev3 = await startDev3();
+		board.unreadable = false;
+		expect(await dialogs()).toEqual([]);
+		expect(storedFiles()).toHaveLength(1);
+		dev3.withdrawCompletionRequest(FIRST);
+
+		await startDev3();
+		expect(await dialogs()).toEqual([]);
+		expect(storedFiles()).toEqual([]);
+	});
+
+	/** A dev3 conversation asked, and the process it asked is dead. */
+	async function chatAsksThenDev3Dies() {
 		addTask(FIRST, { agentId: "builtin-dev3", status: "review-by-user" });
 		const before = await startDev3();
 		const { dev3AgentProofEnv } = await import("../harness-sender");
 		const { response } = await before.ask(FIRST, { sourceTaskId: FIRST, detach: true, sourceDev3Proof: dev3AgentProofEnv(FIRST).DEV3_AGENT_PROOF });
 		expect((await response).data).toEqual({ pending: true });
-		// The process that asked is dead.
 		change(FIRST, { awaitedApprovals: task(FIRST).awaitedApprovals!.map((each) => ({ ...each, pid: 999_999_999 })) });
+	}
 
+	it("does not tell a dev3 conversation its restored request is gone, and still hands it the answer", async () => {
+		await chatAsksThenDev3Dies();
 		const dev3 = await startDev3();
-		const { announceLostApprovals } = await import("../cli-socket/approval-answers");
-		await announceLostApprovals(board.project as Project, task(FIRST));
+		const { resumeAwaitedApprovals } = await import("../cli-socket/approval-answers");
+		await resumeAwaitedApprovals(board.project as Project, task(FIRST));
 		expect(spies.told).not.toHaveBeenCalled();
 		expect(task(FIRST).awaitedApprovals).toEqual([expect.objectContaining({ pid: process.pid })]);
 
@@ -216,5 +276,15 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		await vi.waitFor(() => expect(spies.told).toHaveBeenCalledTimes(1));
 		expect(spies.told.mock.calls[0]![1]).toContain("declined to complete this task");
 		await vi.waitFor(() => expect(task(FIRST).awaitedApprovals).toBeNull());
+	});
+
+	it("hands a dev3 conversation the decline given before it was rehydrated, not word that the request is gone", async () => {
+		await chatAsksThenDev3Dies();
+		const dev3 = await startDev3();
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: false });
+		const { resumeAwaitedApprovals } = await import("../cli-socket/approval-answers");
+		await resumeAwaitedApprovals(board.project as Project, task(FIRST));
+		await vi.waitFor(() => expect(task(FIRST).awaitedApprovals).toBeNull());
+		expect(spies.told.mock.calls.map(([, text]) => text)).toEqual([expect.stringContaining("declined to complete this task")]);
 	});
 });

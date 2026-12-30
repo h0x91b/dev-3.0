@@ -6,9 +6,8 @@
 import type { ApprovalBatch } from "../../shared/approval-batch";
 import { DESTRUCTIVE_APPROVAL_TARGET, type AwaitedApproval, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import { chatAgentHandle } from "../../shared/agent-handle";
-import { formatTaskRefFor } from "../../shared/task-refs";
 import type { Project, Task, TaskStatus } from "../../shared/types";
-import { completionRequestsRestored, joinAgentRequest, listPendingAgentRequests } from "../agent-requests";
+import { completionRequestsRestored, restoredSettlement } from "../agent-requests";
 import * as data from "../data";
 import { hasChat, provenDev3Agent, sendingChatId } from "../harness-sender";
 import { peerEndpointForPid } from "../native-pane-owner";
@@ -90,17 +89,18 @@ async function tell(asker: ApprovalAsker, lines: string[], subject: string): Pro
 export async function answerLater(opts: {
 	asker: ApprovalAsker;
 	kind: DestructiveApprovalKind;
-	target: { project: Project; task: Task };
+	/** The target as the asker names it. */
+	ref: string;
+	/** The target is the asker's own task. */
+	own: boolean;
 	requestId: string;
 	batch?: ApprovalBatch;
 	settle: () => Promise<ApprovalAnswer>;
 }): Promise<void> {
-	const { asker, kind, target, requestId, batch } = opts;
+	const { asker, kind, ref, own, requestId, batch } = opts;
 	const key = [requestId, asker.task.id, asker.chatId ?? ""].join("|");
 	if (waiting.has(key)) return;
 	waiting.add(key);
-	const own = asker.task.id === target.task.id;
-	const ref = formatTaskRefFor(target.task.seq, target.project.id, asker.project.id);
 	const group = batch ? batches.get(batch.id) ?? { open: 0, lines: [] } : { open: 0, lines: [] };
 	group.open++;
 	if (batch) batches.set(batch.id, group);
@@ -128,24 +128,17 @@ export async function answerLater(opts: {
 	})().catch((error) => log.error("The answer to an approval request did not reach the conversation that asked", { taskId: asker.task.id.slice(0, 8), kind, error: String(error) }));
 }
 
-/** A completion request that came back with this start is waited for again; false for any other. */
-async function waitAgain(project: Project, task: Task, { requestId, kind, own, chatId }: AwaitedApproval): Promise<boolean> {
-	if (kind !== "complete") return false;
-	const restored = listPendingAgentRequests("complete").find((each) => each.requestId === requestId);
-	const request = restored && joinAgentRequest("complete", restored.taskId);
-	if (!restored || !request) return false;
-	const targetProject = await data.getProject(restored.projectId);
-	const target = { project: targetProject, task: await data.getTask(targetProject, restored.taskId) };
-	const { settleRestoredCompletion } = await import("./approvals");
-	await answerLater({
-		asker: { project, task, ...(chatId ? { chatId } : {}) }, kind, target, requestId,
-		settle: () => settleRestoredCompletion(target.project, target.task, request, own),
-	});
+/** A completion request that came back with this start is waited for again, answered or not; false for any other. */
+async function waitAgain(project: Project, task: Task, { requestId, kind, ref, own, chatId }: AwaitedApproval): Promise<boolean> {
+	const settled = kind === "complete" ? restoredSettlement(requestId) : undefined;
+	if (!settled) return false;
+	// The restore's own settlement: the answer is carried out once, however many wait for it.
+	await answerLater({ asker: { project, task, ...(chatId ? { chatId } : {}) }, kind, ref, own, requestId, settle: () => settled });
 	return true;
 }
 
 /** At boot: a request asked before the restart is waited for again if it came back, else it is gone for good. */
-export async function announceLostApprovals(project: Project, task: Task): Promise<void> {
+export async function resumeAwaitedApprovals(project: Project, task: Task): Promise<void> {
 	await completionRequestsRestored();
 	const lost: AwaitedApproval[] = [];
 	for (const each of task.awaitedApprovals ?? []) {

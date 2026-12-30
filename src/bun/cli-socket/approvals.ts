@@ -3,13 +3,14 @@ import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, 
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchTimes, coordinatorJobLaunchTimes, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, inUsersFolder, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
+import { formatTaskRefFor } from "../../shared/task-refs";
 import { coordinatorDev3Default, coordinatorStartDefault, dev3Start } from "../../shared/coordinator-launch";
 import { withoutHiddenLogin } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { noticeLaunchLimitPassed } from "../launch-limit-notice";
-import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
+import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
 import { harnessConversationKey } from "../../shared/harness-chats";
@@ -199,6 +200,8 @@ export async function requestDestructiveApproval(
 	params: Record<string, unknown>,
 	signal?: AbortSignal,
 ): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; plainMove?: boolean; keptBranches?: ResetKeptBranch[] } | AgentApprovalNotAttached | AgentApprovalPending> {
+	// Before the task is read: no ask joins or pushes a request not yet checked against the board.
+	if (kind === "complete") await completionRequestsRestored();
 	const { project, task } = await resolveTaskFromParams(params);
 	// A clean To Do card, a draft, a completed/cancelled task: moving it to To Do
 	// destroys nothing, so it stays the ordinary move it always was — no dialog.
@@ -269,7 +272,7 @@ export async function requestDestructiveApproval(
 		// renderer that reloads before answering can be handed it again on connect.
 		request = createAgentRequest(kind, task.id, project.id, {
 			dialog,
-			...(kind === "complete" ? { persist: { run: taskResetConsent(task), ownAgentAsks: params.sourceTaskId === task.id } } : {}),
+			...(kind === "complete" ? { persist: { run: taskResetConsent(task), parks: params.sourceTaskId === task.id && task.status === "in-progress" } } : {}),
 		});
 		if (kind === "reset" && !resetConsentByRequestId.has(request.requestId)) {
 			resetConsentByRequestId.set(request.requestId, taskResetConsent(task));
@@ -296,7 +299,8 @@ export async function requestDestructiveApproval(
 
 	const settle = () => settleDestructiveRequest({ kind, params, project, task, request, parked });
 	if (!asker) return settle();
-	await answerLater({ asker, kind, target: { project, task }, requestId: request.requestId, ...approvalBatchField(params), settle });
+	const ref = formatTaskRefFor(task.seq, project.id, asker.project.id);
+	await answerLater({ asker, kind, ref, own: asker.task.id === task.id, requestId: request.requestId, ...approvalBatchField(params), settle });
 	return { pending: true };
 }
 
@@ -305,10 +309,9 @@ export function settleRestoredCompletion(
 	project: Project,
 	task: Task,
 	request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; newWork?: boolean; attachedRepo?: string | null }> },
-	ownAgentAsks: boolean,
+	parked: boolean,
 ) {
-	const params = ownAgentAsks ? { sourceTaskId: task.id } : {};
-	return settleDestructiveRequest({ kind: "complete", params, project, task, request, parked: ownAgentAsks && task.status === "user-questions" });
+	return settleDestructiveRequest({ kind: "complete", params: {}, project, task, request, parked });
 }
 
 /** Waits for the user's answer and carries it out. */

@@ -1,10 +1,10 @@
 /**
- * Brings back the completion requests nobody answered before this start. Loading is synchronous and runs before the
- * CLI socket opens, so work that arrives early can withdraw or void them; the board check follows.
+ * Brings back the completion requests nobody answered before this start. Loading is synchronous and follows the CLI
+ * socket opening in one step, so work that arrives early can withdraw or void them; the board check comes after.
  */
 import { taskResetConsentMatches } from "../shared/types";
 import {
-	type AgentRequestDecision, confirmRestoredRequest, dropRestoredRequest, registerStoredCompletionRequest, resolveAgentRequest,
+	type AgentRequestDecision, confirmRestoredRequest, registerStoredCompletionRequest, resolveAgentRequest,
 	setCompletionRequestsRestoring,
 } from "./agent-requests";
 import { settleRestoredCompletion } from "./cli-socket/approvals";
@@ -45,12 +45,14 @@ async function checkAgainstBoard(loaded: Loaded[]): Promise<void> {
 				dropped++;
 				continue;
 			}
-			void settleRestoredCompletion(found.project, found.task, { requestId, decision }, record.ownAgentAsks)
-				.catch((error) => log.warn("Could not carry out the answer to a restored completion request", { taskId: taskId.slice(0, 8), error: String(error) }));
-			confirmRestoredRequest(requestId);
+			const parked = record.parks && found.task.status === "user-questions";
+			const settled = settleRestoredCompletion(found.project, found.task, { requestId, decision }, parked);
+			// Handled here even when no chat waits for it; a chat that does gets the same failure.
+			settled.catch((error) => log.warn("Could not carry out the answer to a restored completion request", { taskId: taskId.slice(0, 8), error: String(error) }));
+			confirmRestoredRequest(requestId, settled);
 			restored++;
 		} catch (error) {
-			dropRestoredRequest(requestId);
+			// It stays registered, unconfirmed: new work can still withdraw it and remove its file.
 			kept++;
 			log.warn("Could not check a completion request; it stays on disk for the next start", { taskId: taskId.slice(0, 8), error: String(error) });
 		}

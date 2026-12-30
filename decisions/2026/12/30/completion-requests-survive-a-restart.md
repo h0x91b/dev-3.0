@@ -10,11 +10,11 @@ The app log showed three requests pending for over an hour, an automatic update,
 
 ## Decision
 
-One file per `complete` request (`src/bun/completion-request-store.ts`), removed by `resolveAgentRequest`; `restoreCompletionRequests` (`src/bun/completion-request-restore.ts`) reloads them before the CLI socket opens and keeps only those whose task still runs the same run. Loaded requests are not listed until that check passed, and `listPendingCompletionRequests` and `announceLostApprovals` wait for it. Cancel, reset and launch requests are unchanged.
+One file per `complete` request (`src/bun/completion-request-store.ts`), removed by `resolveAgentRequest`; `restoreCompletionRequests` (`src/bun/completion-request-restore.ts`) reloads them right after the CLI socket opens, in the same synchronous step, and keeps only those whose task still runs the same run; a completion ask, `listPendingCompletionRequests` and `resumeAwaitedApprovals` wait for that check. If the board cannot be read, the request stays unseen by lists and asks, yet new work still withdraws it. New work for a task, or the end of its run, removes the task's files whichever process owns them. Cancel, reset and launch requests are unchanged.
 
 ## Risks
 
-Work typed into a surviving terminal while dev3 is down is not seen, and an older build ignores the files. A request owned by one of two running dev3 processes is adopted only at a start after its owner died. A crash between the answer and the finished move loses the approval, as before.
+Work typed into a surviving terminal while dev3 is down is not seen, and an older build ignores the files. Of two running dev3 processes only the owner shows a request, and its open dialog stays answerable after work arrives through the other one, as before; another takes the request over at its own start, once the owner or its socket is gone. A file that cannot be deleted is emptied instead, and only when neither works can an ended request come back at a later start, once the storage works again. A crash between the answer and the finished move loses the approval, as before.
 
 ## Alternatives considered
 

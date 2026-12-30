@@ -308,9 +308,9 @@ applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== f
 // ── CLI socket server (required — CLI tool talks to the app over this) ──
 // Unlike the GUI entry, headless mode has no other control surface: `dev3 remote
 // status/url/stop` reach this process only over this transport.
-// Before the socket opens: an early message must find the request it withdraws.
-restoreCompletionRequests();
 const cliSocketPath = startSocketServer();
+// Same synchronous step: another dev3 sees this one alive, and no call is handled before the requests are back.
+restoreCompletionRequests();
 log.info("CLI socket server ready", { path: cliSocketPath });
 
 // Exclude the worktrees root from OS backups (Time Machine) once at startup.
