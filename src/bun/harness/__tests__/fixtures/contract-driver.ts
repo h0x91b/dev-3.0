@@ -12,9 +12,9 @@
  */
 import "./exit-with-parent";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { spawn as spawnChild } from "node:child_process";
+import { execFileSync, spawn as spawnChild } from "node:child_process";
 import { dirname, join, resolve, sep } from "node:path";
 import type { Task } from "../../../../shared/types";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
@@ -2272,6 +2272,45 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 		await worker.terminate();
 		return { between: betweenOut, early: earlyOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
+	},
+
+	/** A read-only subagent, which has no shell, on a machine that has git but neither `rg` nor `fd`. */
+	async "search-without-rg-and-fd"() {
+		const bin = join(workDir, "only-git");
+		const folder = join(workDir, "searched");
+		const files = { ".gitignore": "built/\n", "src/deep/a.ts": "one\nconst needle1 = 1;\nthree\n", "src/b.js": "needle2\n", "src/empty.ts": "", "built/c.ts": "needle3\n", "notes.md": "needle4\n", ".gitattributes": "*.lock -diff\n", "marked/x.lock": "needle5\n", "marked/y.bin": "\0needle6\n", "Case.txt": "", "sub/.gitignore": "case.txt\n", "sub/Case.txt": "" };
+		for (const [name, content] of Object.entries(files)) {
+			mkdirSync(dirname(join(folder, name)), { recursive: true });
+			writeFileSync(join(folder, name), content);
+		}
+		symlinkSync("notes.md", join(folder, "link.md"));
+		writeFileSync(join(folder, "locked.txt"), "needle7\n", { mode: 0o000 });
+		execFileSync("git", ["init", "-q", folder]);
+		mkdirSync(bin);
+		writeFileSync(join(bin, "git"), `#!/bin/sh\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
+		const worker = spawnWorker({ PATH: bin });
+		const search = async (tool: "grep" | "find", args: object) => {
+			const { outcome, lastText } = await worker.runTurn(request({ cwd: folder, prompt: `${tool} ${JSON.stringify(args)}`, model: { provider: "fake", id: "fake-search" }, approvals: true, subagent: { role: "scout" } as never }), () => {});
+			return outcome === "settled" ? lastText : outcome;
+		};
+		return {
+			text: await search("grep", { pattern: "needle\\d", glob: "src/**/*.{ts,js}" }),
+			context: await search("grep", { pattern: "needle", path: "src/deep", context: 1 }),
+			limited: await search("grep", { pattern: "needle", limit: 1 }),
+			ignoredByName: await search("grep", { pattern: "needle", path: "built" }),
+			badPattern: await search("grep", { pattern: "needle(" }),
+			marked: await search("grep", { pattern: "needle", path: "marked" }),
+			markedByName: await search("grep", { pattern: "needle", path: "marked/y.bin" }),
+			linked: await search("grep", { pattern: "\\A\\<needle4\\>\\z", path: "link.md" }),
+			locked: await search("grep", { pattern: "needle", path: "locked.txt" }),
+			lineBreak: await search("grep", { pattern: "one\\nconst" }),
+			lookAhead: await search("grep", { pattern: "one(?!x)" }),
+			without: await search("grep", { pattern: "needle\\d", glob: "!{src,marked}" }),
+			names: await search("find", { pattern: "*.ts" }),
+			sameLetters: await search("find", { pattern: "case.{txt}" }),
+			path: await search("find", { pattern: "src/*.{ts,js}" }),
+			nothing: await search("find", { pattern: "*.py" }),
+		};
 	},
 
 	/** The task's terminal: `read_terminal` exists only in a turn that carries it, comes back after one without, and waits for no approval. */

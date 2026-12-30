@@ -61,6 +61,7 @@ import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { claudeUserDir, readClaudeProjectInstructions, readClaudeUserInstructions, scopedRuleText } from "./claude-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions, type TrustedExtensionRef } from "./trusted-extensions";
+import { missingSearchTools } from "./file-search";
 import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension, subagentSessionOf } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
@@ -1176,6 +1177,9 @@ export function startHarnessTurn(
 		}
 		const bashOptions = { spawnHook: <C extends { env: NodeJS.ProcessEnv }>(context: C) => ({ ...context, env: { ...bashEnv(context.env, request), ...(asksBeforeCommands() ? { [VENT_REMINDER_ENV]: "off" } : {}) } }) };
 		const bash = commands ? hostBash(pi, request.cwd, bashOptions, commands, { background: !request.subagent, asks: asksBeforeCommands }) : pi.createBashTool(request.cwd, bashOptions);
+		const isReviewer = request.subagent?.role === "reviewer";
+		const searches = isReviewer || (request.subagent !== undefined && READ_ONLY_ROLES.has(request.subagent.role));
+		const extensionTools = new Set(resourceLoader.getExtensions().extensions.flatMap((each) => [...each.tools.keys()]));
 		const created = await pi.createAgentSession({
 			cwd: request.cwd,
 			agentDir,
@@ -1185,9 +1189,8 @@ export function startHarnessTurn(
 			sessionManager,
 			settingsManager,
 			thinkingLevel: thinkingLevelFor(request.thinkingLevel, settingsManager, model ?? undefined, pi.DEFAULT_THINKING_LEVEL) as ThinkingLevelOption,
-			customTools: [aborts.wrap(sampledBash(bash) as never) as typeof bash],
-			...(request.subagent?.role === "reviewer" ? { tools: [...READ_ONLY_TOOLS, "bash"] }
-				: request.subagent && READ_ONLY_ROLES.has(request.subagent.role) ? { tools: [...READ_ONLY_TOOLS] } : {}),
+			customTools: [aborts.wrap(sampledBash(bash) as never) as typeof bash, ...((searches ? missingSearchTools(pi, request.cwd, extensionTools) : []) as never[])],
+			...(searches ? { tools: [...READ_ONLY_TOOLS, ...(isReviewer ? ["bash"] : [])] } : {}),
 		});
 		onSession?.(created.session);
 		if (finished) {

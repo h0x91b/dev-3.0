@@ -101,6 +101,7 @@
 		"linkedom": "0.18.15",
 		"marked": "^18.0.6",
 		"mermaid": "11.16.0",
+		"minimatch": "11.0.3",
 		"parse5": "7.3.0",
 		"posthog-js": "1.407.2",
 		"qrcode": "^1.5.4",
