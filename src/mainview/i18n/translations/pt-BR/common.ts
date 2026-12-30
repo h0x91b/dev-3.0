@@ -104,7 +104,7 @@ const common = {
 	"agentLaunch.loadRetry": "Tentar de novo",
 	"agentLaunch.resumeConversation": "Conversa {id}",
 	"agentLaunch.resumeLatest": "Sem id de conversa salvo: o agente abre a mais recente",
-	"agentLaunch.resumeNotStarted": "Sem id de conversa salvo: não será iniciado",
+	"agentLaunch.resumeNotStarted": "Sem id de conversa salvo: talvez não seja iniciado",
 	"agentLaunch.resumeStartAgain": "Começar de novo (o agente nunca iniciou)",
 	"agentLaunch.resume": "Retomar",
 	"agentLaunch.resuming": "Retomando…",

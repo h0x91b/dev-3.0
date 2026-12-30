@@ -430,7 +430,7 @@ async function parkExtraPanes(project: Project, task: Task, panes: readonly Pane
 	}
 }
 
-/** Removes saved extras with no conversation to come back to: a parked entry without one could never be started. */
+/** Removes saved extras with no conversation to come back to. */
 async function dropExtraPanes(project: Project, task: Task, panes: readonly PaneSessionEntry[], indices: readonly number[]): Promise<void> {
 	try {
 		await rewriteSavedPanes(project, task, indices.map((index) => ({ index, saved: panes[index], ids: [panes[index].sessionId], exactId: true, apply: () => null })));
@@ -867,7 +867,7 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
  * conversation a second time. Pane ids are reused after a tmux server restart, so the pane must run an agent script of the task.
  */
 export async function assertNoMovedAgentPane(task: Task): Promise<void> {
-	// Nothing starts the terminal agents of a dev3 Agent task again: they only assist.
+	// Nothing starts the terminal agents of a Bobr task again: they only assist.
 	if (taskTerminalBackendIdentity(task) !== "tmux" || isDev3Variant(task)) return;
 	const recorded = new Set((task.sessionState?.panes ?? []).flatMap((pane) => (pane.paneId && !pane.parked && !pane.columnAgent ? [pane.paneId] : [])));
 	if (!recorded.size) return;
@@ -937,10 +937,11 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 		throw new ResumeUnavailableError("no-saved-session", `Cannot resume: task ${params.taskId} has no stored pane sessions`);
 	}
 	if (lost) task.sessionState = { panes };
-	// Every Codex pane is chosen from one snapshot; a pane that cannot be chosen safely
+	// Every Codex pane is chosen from one snapshot; one that cannot be chosen safely, unless an extra without an id,
 	// refuses the whole resume. The choice is claimed only after every other refusal below.
 	const panesBeforeChoices = [...panes];
-	const codexChoices = await chooseTaskCodexConversations(resolvedProject, task, panes, "explicit-resume", { persist: false });
+	const undecidedExtras = new Set<number>();
+	const codexChoices = await chooseTaskCodexConversations(resolvedProject, task, panes, "explicit-resume", { persist: false, undecidedExtras });
 	const codexHomes = new Map<number, string>();
 	for (const [index, choice] of codexChoices) {
 		panes[index] = { ...panes[index], sessionId: choice.sessionId };
@@ -962,7 +963,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 		log.warn("Main agent never started — relaunching fresh instead of resuming", { taskId: task.id.slice(0, 8), sessionId: task.launchFailure?.sessionId });
 		targets[0] = { sessionId: null, mode: "fresh-session" };
 	}
-	// Never started: every extra on native (main pane only). On tmux, one with no saved id ("latest" may be another pane's,
+	// Never started: every extra on native (main pane only). On tmux, one with no known id ("latest" may be another pane's,
 	// and a CLI that cannot resume would only start over), one whose saved conversation was not found, and a parked one that
 	// could only start over: it is kept for its own conversation.
 	const skippedExtras = targets.flatMap((target, i) => (i > 0 && (backend !== "tmux" || !panes[i].sessionId || target.mode === "agent-latest" || (panes[i].parked && (target.mode === "fresh-session" || target.mode === "fresh"))) ? [i] : []));
@@ -1084,7 +1085,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	if (switchesAccount(main, 0)) await data.updateTask(project, task.id, { accountId: accountOverride });
 	reports[0].status = "resumed";
 	if (mainFreshSessionId) reports[0].sessionId = mainFreshSessionId;
-	const dropped = backend === "tmux" ? skippedExtras.filter((i) => !panes[i].sessionId) : [];
+	const dropped = backend === "tmux" ? skippedExtras.filter((i) => !panes[i].sessionId && !undecidedExtras.has(i)) : [];
 	// Matched on the ids stored now: a replaced terminal stored its own.
 	if (dropped.length) await dropExtraPanes(project, task, task.sessionState?.panes ?? panes, dropped);
 	const restored = await restoreExtraPanes({ project, resolvedProject, task, worktreePath: task.worktreePath, panes, targets, codexHomes, reports, accountOverride, switchesAccount, skip: new Set(skippedExtras) });
@@ -1094,6 +1095,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 			log.warn("Extra agent not resumed: it has no conversation to resume", { taskId: task.id.slice(0, 8), paneIndex: i });
 			reports[i].detail = dropped.includes(i)
 				? "It has no conversation to resume, so it was not started and is no longer saved."
+				: undecidedExtras.has(i) ? "More than one agent could own the Codex conversation found, so it was not started. It stays saved."
 				: "Its saved conversation could not be reopened, so it was not started. It stays saved.";
 		}
 		await notifyFewerExtras(project, task, { total: panes.length - 1, restored, dropped: dropped.length, stuck: null });

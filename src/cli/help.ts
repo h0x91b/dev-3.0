@@ -156,7 +156,7 @@ const COMMANDS: CommandHelp[] = [
 					"fresh-session = nothing of that pane's survives and every transcript is another pane's,",
 					"so it opens a new empty conversation instead of duplicating one; an extra with no saved id, or saved with no pane, is not started then).",
 					`A main pane, or on tmux an extra that had a pane and a saved conversation id, whose agent CLI cannot resume would start over; that always exits ${CLI_EXIT_CODE_RESUME_UNAVAILABLE}.`,
-					"An extra pane with no saved conversation id is never started, whatever its CLI, and is dropped.",
+					"An extra pane with no saved conversation id is dropped, not started, unless it runs Codex and dev3 finds its conversation.",
 					"The native backend restores only the main pane; extra panes are reported as skipped.",
 					"A hibernated task is woken, same as Wake & resume.",
 					`--allow-agent-latest  Resume a main pane with no saved conversation id anyway: its harness picks`,

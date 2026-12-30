@@ -233,6 +233,23 @@ it("Resume starts no extra without a conversation id, so two panes never open on
 	expect(pushCliAttention).toHaveBeenCalledTimes(1);
 });
 
+it("Resume starts a Codex extra whose conversation was found without a saved id, and keeps one it cannot tell apart", async () => {
+	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
+	const unnamed: PaneSessionEntry = { ...codexExtra, sessionId: null };
+	const panes = [claudeMain, unnamed, { ...unnamed, configId: "other-preset" }];
+	saved = panes;
+	vi.mocked(chooseTaskCodexConversations).mockImplementationOnce(async (_project, _task, _panes, _intent, options) => {
+		options.undecidedExtras?.add(2);
+		return new Map([[1, { sessionId: S2, codexHome: "/home/.codex" }]]);
+	});
+	vi.mocked(findTaskAcrossProjects).mockResolvedValue({ task: { ...task, sessionState: { panes } }, project } as never);
+
+	await resumeTaskSession("t1");
+
+	expect(launchedSessionIds()).toEqual([S2]);
+	expect(savedPanes().map((pane) => pane.configId)).toEqual([claudeMain.configId, codexExtra.configId, "other-preset"]);
+});
+
 it("Resume parks an extra it could not start, so a later pane exit keeps its conversation", async () => {
 	const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
 	const legacy: PaneSessionEntry = { main: false, agentCmd: "agy", agentId: null, configId: null, sessionId: "s-legacy" };
@@ -319,7 +336,7 @@ it("refuses to open a conversation twice while its pane runs in another tmux ses
 	await expect(resumeTaskSession("t1")).resolves.toMatchObject({ kind: "resumed" });
 	pane2("mine", "bash /tmp/spawn-1.sh", true);
 	await expect(resumeTaskSession("t1"), "a dead pane kept on screen").resolves.toMatchObject({ kind: "resumed" });
-	// A dev3 Agent task never starts its terminal agents again.
+	// A Bobr task never starts its terminal agents again.
 	pane2("mine", "bash /tmp/spawn-1.sh");
 	await expect(assertNoMovedAgentPane({ ...task, agentId: "builtin-dev3", sessionState: { panes } })).resolves.toBeUndefined();
 	// In its own session it was never moved; after a tmux server restart the id may be another task's agent or this task's dev server.

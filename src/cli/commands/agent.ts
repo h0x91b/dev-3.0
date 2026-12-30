@@ -305,7 +305,7 @@ export function reportResumeOutcome(result: CliResumeOutcome, json: boolean): vo
 		case "unavailable": {
 			const panes = (result.panes ?? []).map((pane) => describePane(pane).trim());
 			const hint = result.reason === "session-id-unknown"
-				? [...panes, "Pass --allow-agent-latest to let the main agent resume its harness's own latest conversation anyway. Extra agents without a conversation id are not started."].join("\n")
+				? [...panes, "Pass --allow-agent-latest to let the main agent resume its harness's own latest conversation anyway. Extra agents without a known conversation are not started."].join("\n")
 				: panes.length ? panes.join("\n") : undefined;
 			return exitError(`Cannot resume task ${formatTaskRef(result.seq)}: ${result.message}`, hint, CLI_EXIT_CODE_RESUME_UNAVAILABLE);
 		}
