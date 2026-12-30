@@ -43,7 +43,6 @@ vi.mock("../scheduled-message-scheduler", async (original) => ({
 	...(await original<typeof import("../scheduled-message-scheduler")>()),
 	sendMessageImmediately: spies.told,
 }));
-vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 vi.mock("../git", () => ({ createWorktree: vi.fn(), removeWorktree: vi.fn() }));
 vi.mock("../pty-server", () => ({ destroySession: vi.fn() }));
 vi.mock("../rpc-handlers/tmux-pty", () => ({
@@ -56,7 +55,6 @@ vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn
 vi.mock("../socket-backpressure", () => ({ flushAndEnd: vi.fn(), drainSocket: vi.fn(), pendingWrites: new Map() }));
 vi.mock("../settings", () => ({
 	loadSettings: vi.fn(() => ({ updateChannel: "stable", taskSortOrder: "oldest-first" })),
-	loadSettingsSync: vi.fn(() => ({})),
 	saveSettings: vi.fn(),
 	recordFavoriteUsages: vi.fn(),
 }));
@@ -108,9 +106,9 @@ async function startDev3() {
 
 /** What a page that connects is handed. */
 async function dialogs() {
-	const { taskLifecycleHandlers } = await import("../rpc-handlers/task-lifecycle");
-	const list = await taskLifecycleHandlers.listPendingCompletionRequests();
-	return list.sort((a, b) => a.taskId.localeCompare(b.taskId));
+	const { completionRequestsRestored, listPendingAgentRequests } = await import("../agent-requests");
+	await completionRequestsRestored();
+	return listPendingAgentRequests("complete").sort((a, b) => a.taskId.localeCompare(b.taskId));
 }
 
 beforeEach(() => {
