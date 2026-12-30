@@ -53,7 +53,7 @@ export function Elapsed({ command }: { command: HarnessActiveCommand }) {
 	return <time className="tabular-nums" data-testid="harness-command-elapsed">{formatDuration(Math.max(0, now - began), locale, { whole: true })}</time>;
 }
 
-export function ActiveCommandRow({ command, projectId, taskId, open, onToggle }: { command: HarnessActiveCommand; projectId: string; taskId: string; open: boolean; onToggle: () => void }) {
+export function ActiveCommandRow({ command, projectId, taskId, lean, open, onToggle }: { command: HarnessActiveCommand; projectId: string; taskId: string; /** One line at any width: what it is gives way to its name. */ lean: boolean; open: boolean; onToggle: () => void }) {
 	const t = useT();
 	const { commandId, command: text, title, state, elsewhere } = command;
 	const itemId = commandItemId(commandId);
@@ -78,14 +78,14 @@ export function ActiveCommandRow({ command, projectId, taskId, open, onToggle }:
 		<li className={`flex min-w-0 flex-col rounded-lg ${inFront || shown ? "bg-accent/10" : ""}`} data-active-row="" data-testid="harness-active-command" data-command-id={commandId} data-state={state}>
 			<div className="flex min-h-7 min-w-0 items-center gap-2 px-2 max-sm:min-h-[44px] max-sm:gap-[12px] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:gap-[12px]">
 				<SubagentStateMark state={state} />
-				<div className="flex min-w-0 flex-1 flex-col [@container(min-width:36rem)]:flex-row [@container(min-width:36rem)]:items-center [@container(min-width:36rem)]:gap-2">
-					<span className={`min-w-0 truncate text-xs text-fg ${title ? "font-semibold" : "font-mono"} [@container(min-width:36rem)]:order-2 [@container(min-width:36rem)]:flex-1`} title={text} data-testid="harness-command-text">{name}</span>
-					<span className="flex min-w-0 items-center gap-1.5 text-micro text-fg-2 [@container(min-width:36rem)]:contents">
-						<span className="flex shrink-0 items-center gap-1 [@container(min-width:36rem)]:order-1 [@container(min-width:36rem)]:rounded-full [@container(min-width:36rem)]:bg-fg/10 [@container(min-width:36rem)]:px-2 [@container(min-width:36rem)]:py-px [@container(min-width:36rem)]:font-semibold">
+				<div className={`flex min-w-0 flex-1 ${lean ? "items-center gap-2" : "flex-col [@container(min-width:36rem)]:flex-row [@container(min-width:36rem)]:items-center [@container(min-width:36rem)]:gap-2"}`}>
+					<span className={`min-w-0 truncate text-xs text-fg ${title ? "font-semibold" : "font-mono"} ${lean ? "flex-1" : ""} [@container(min-width:36rem)]:order-2 [@container(min-width:36rem)]:flex-1`} title={text} data-testid="harness-command-text">{name}</span>
+					<span className={`flex items-center gap-1.5 text-fg-2 ${lean ? "shrink-0 text-xs" : "min-w-0 text-micro"} [@container(min-width:36rem)]:contents`}>
+						<span className={`${lean ? "hidden [@container(min-width:36rem)]:flex" : "flex"} shrink-0 items-center gap-1 [@container(min-width:36rem)]:order-1 [@container(min-width:36rem)]:rounded-full [@container(min-width:36rem)]:bg-fg/10 [@container(min-width:36rem)]:px-2 [@container(min-width:36rem)]:py-px [@container(min-width:36rem)]:font-semibold`}>
 							<HarnessIcon name="terminal" className="size-3 shrink-0" />
 							{t("harnessCommand.badge")}
 						</span>
-						<span aria-hidden="true" className="text-fg-muted [@container(min-width:36rem)]:hidden">·</span>
+						{!lean && <span aria-hidden="true" className="text-fg-muted [@container(min-width:36rem)]:hidden">·</span>}
 						<span className="min-w-0 truncate text-fg-2 [@container(min-width:36rem)]:order-3 [@container(min-width:36rem)]:shrink-0 [@container(min-width:36rem)]:text-xs" data-testid="harness-command-state">
 							{elsewhere ? t("harnessSubagent.elsewhere") : state === "stopping" ? t("harnessSubagent.stopping") : <>{command.stuck && <span className="text-warning-strong">{t("harnessCommand.stuck")} · </span>}<Elapsed command={command} /></>}
 						</span>

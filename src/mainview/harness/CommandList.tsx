@@ -21,25 +21,30 @@ function FailedCommandRow({ command }: { command: HarnessFailedCommand }) {
 	);
 }
 
-/**
- * The chat's running background commands, on one line whatever their number: a lone one with its own buttons, several
- * behind a line that names the one that needs a look, else the newest. A press opens the list, which stays as the user
- * left it. A failed one is named until they opened the list, and leaves it once they write (`failed`).
- */
-export function CommandList({ commands, failed, projectId, taskId, openId, onToggle }: { commands: readonly HarnessActiveCommand[]; failed: readonly HarnessFailedCommand[]; projectId: string; taskId: string; openId: string | null; onToggle: (id: string) => () => void }) {
-	const t = useT();
-	const listId = useId();
-	const endWords = useCommandEndWords();
+/** What of the chat's commands the user has opened and seen. `listed`: they stand in an open list. */
+export function useCommandLine(taskId: string, commands: readonly HarnessActiveCommand[], failed: readonly HarnessFailedCommand[]) {
 	const { open, seen, setOpen, see } = useCommandListMemory(taskId);
 	const unseen = failed.filter(({ commandId }) => !seen.includes(commandId));
 	const several = commands.length > 1 || unseen.length > 0 || (open && failed.length > 0);
-	const listed = several && open;
+	return { open, unseen, several, listed: several && open, setOpen, see };
+}
+
+/**
+ * The chat's running background commands, on one line whatever their number: a lone one with its own buttons, several
+ * behind a line that names the one that needs a look, else the newest. A press opens the list, which stays as the user
+ * left it. `lean`: it shares its row. A failed one is named until they opened the list, and leaves it once they write (`failed`).
+ */
+export function CommandList({ commands, failed, projectId, taskId, lean, openId, onToggle }: { commands: readonly HarnessActiveCommand[]; failed: readonly HarnessFailedCommand[]; projectId: string; taskId: string; lean: boolean; openId: string | null; onToggle: (id: string) => () => void }) {
+	const t = useT();
+	const listId = useId();
+	const endWords = useCommandEndWords();
+	const { open, unseen, several, listed, setOpen, see } = useCommandLine(taskId, commands, failed);
 	const failedIds = failed.map(({ commandId }) => commandId).join("\n");
 	useEffect(() => {
 		if (listed && failedIds) see(failedIds.split("\n"));
 	}, [listed, failedIds, see]);
 	const rows = commands.map((each) => (
-		<ActiveCommandRow key={each.commandId} command={each} projectId={projectId} taskId={taskId} open={openId === each.commandId} onToggle={onToggle(each.commandId)} />
+		<ActiveCommandRow key={each.commandId} command={each} projectId={projectId} taskId={taskId} lean={lean} open={openId === each.commandId} onToggle={onToggle(each.commandId)} />
 	));
 	if (!several) return <ul className="flex min-h-0 shrink-0 flex-col" data-testid="harness-command-rows">{rows}</ul>;
 
@@ -75,7 +80,7 @@ export function CommandList({ commands, failed, projectId, taskId, openId, onTog
 							<span className={`min-w-0 flex-1 truncate text-fg ${front.title ? "font-semibold" : "font-mono"}`} data-testid="harness-command-front">{commandName(front)}</span>
 							<span className="shrink-0 text-fg-2" data-testid="harness-command-front-state">
 								{trouble && <span className={bad ? "font-medium text-danger" : "text-warning-strong"}>{trouble}</span>}
-								{!bad && <>{trouble && " · "}{named.state === "stopping" ? t("harnessSubagent.stopping") : <Elapsed command={named} />}</>}
+								{!bad && <span className={trouble ? "hidden [@container(min-width:30rem)]:inline" : ""}>{trouble && " · "}{named.state === "stopping" ? t("harnessSubagent.stopping") : <Elapsed command={named} />}</span>}
 							</span>
 						</>
 					)}
