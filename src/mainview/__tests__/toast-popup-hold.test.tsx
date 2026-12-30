@@ -109,6 +109,34 @@ describe("background toasts under a popup", () => {
 		nodes().forEach((node, index) => expect(node).toBe(before[index]));
 	});
 
+	it("keeps a toast off a confirmation dialog, and off its heading when the dialog fills the window", async () => {
+		let rects = { panel: new DOMRect(312, 80, 700, 300), heading: new DOMRect(336, 104, 400, 28), button: new DOMRect(900, 330, 90, 32) };
+		vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+			if (this.matches("[data-confirm-panel]")) return rects.panel;
+			if (this.matches("h2")) return rects.heading;
+			if (this.matches("[data-confirm-panel] button")) return rects.button;
+			return new DOMRect(592, 100, 416, 0);
+		});
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(72);
+		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(416);
+		document.elementsFromPoint = () => [];
+		rtlRender(
+			<Host>
+				<div role="dialog" aria-modal="true" data-confirm-panel><h2>Delete worktree?</h2><button>Delete</button></div>
+			</Host>,
+		);
+		act(() => toast.success("Worktree kept"));
+		await settle();
+		const placed = () => screen.getByText("Worktree kept").closest("[data-toast-slot]")!.parentElement!.style;
+		expect(placed().top).toBe("386px");
+
+		// An anchored confirmation moves by inline style alone: no rerender and no resize follows.
+		rects = { panel: new DOMRect(0, 0, 1024, 768), heading: new DOMRect(24, 24, 976, 28), button: new DOMRect(462, 700, 100, 32) };
+		act(() => { document.querySelector<HTMLElement>("[data-confirm-panel]")!.style.top = "0px"; });
+		await settle();
+		expect([placed().left, placed().top]).toEqual(["596px", "684px"]);
+	});
+
 	it("does not let one popup handing over to the next leak a toast in between", async () => {
 		const { rerender } = rtlRender(<Host>{modal}</Host>);
 		news("Task finished");

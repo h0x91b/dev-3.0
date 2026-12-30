@@ -24,6 +24,8 @@ const CONTROL_SELECTOR = `${FIELD_SELECTOR},button,a[href],summary,[role='button
 /** The still box around a toast card: the card itself slides in from outside the window. */
 const TOAST_SLOT_SELECTOR = "[data-toast-slot]";
 const PANEL_SELECTOR = "[data-confirm-panel]";
+/** A confirmation's heading names what is approved: a control, even when the panel fills the window. */
+const PANEL_HEADING_SELECTOR = "[data-confirm-panel] h2";
 
 function overlap(at: Box, obstacle: Obstacle): number {
 	const x = Math.min(at.left + at.width, obstacle.left + obstacle.width) - Math.max(at.left, obstacle.left);
@@ -74,10 +76,10 @@ export function placeToast(
 	return best;
 }
 
-/** Controls, confirmations and toasts the user can reach now, bar what is inside `own`; a popup's backdrop hides the rest. */
+/** Controls, confirmations, their headings and toasts the user can reach now, bar what is inside `own`; a popup's backdrop hides the rest. */
 function reachableObstacles(own: HTMLElement): Obstacle[] {
 	const found: Obstacle[] = [];
-	for (const el of document.querySelectorAll(`${CONTROL_SELECTOR},${PANEL_SELECTOR},${TOAST_SLOT_SELECTOR}`)) {
+	for (const el of document.querySelectorAll(`${CONTROL_SELECTOR},${PANEL_SELECTOR},${PANEL_HEADING_SELECTOR},${TOAST_SLOT_SELECTOR}`)) {
 		if (own.contains(el)) continue;
 		const rect = el.getBoundingClientRect();
 		const left = Math.max(0, rect.left);
@@ -87,7 +89,7 @@ function reachableObstacles(own: HTMLElement): Obstacle[] {
 		if (width <= 0 || height <= 0) continue;
 		if (!el.matches(TOAST_SLOT_SELECTOR)) {
 			const hit = document.elementsFromPoint(left + width / 2, top + height / 2)
-				.find((node) => !own.contains(node));
+				.find((node) => !own.contains(node) && !node.closest(TOAST_SLOT_SELECTOR));
 			if (hit && !el.contains(hit) && !hit.contains(el)) continue;
 		}
 		found.push({ left, top, width, height, kind: el.matches(PANEL_SELECTOR) ? "panel" : el.matches(FIELD_SELECTOR) ? "field" : "control" });

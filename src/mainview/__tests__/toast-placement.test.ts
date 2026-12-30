@@ -26,13 +26,8 @@ describe("placeToast", () => {
 		expect(placeToast(size, desktop, [box(1000, 150, 440, 750)], home)).toEqual({ left: 512, top: 816 });
 	});
 
-	it("goes below a confirmation instead of over its heading, right under the pager", () => {
-		const phone = { width: 375, height: 420 };
-		const pager = box(255, 105, 82, 32);
-		const buttons = box(170, 270, 167, 38);
-		const at = (panel: Obstacle) => placeToast({ width: 351, height: 60 }, phone, [panel, pager, buttons], { left: 12, top: 76 });
-		expect(at(box(16, 80, 343, 253, "panel"))).toEqual({ left: 12, top: 339 });
-		const full = at(box(16, 16, 343, 388, "panel"))!;
-		for (const control of [pager, buttons]) expect(covers(full, { width: 351, height: 60 }, control)).toBe(false);
+	it("covers a confirmation's text rather than a button when nothing is free", () => {
+		const taken = [box(0, 0, 375, 340, "panel"), box(150, 380, 60, 20)];
+		expect(placeToast({ width: 351, height: 60 }, { width: 375, height: 420 }, taken, { left: 12, top: 76 })).toEqual({ left: 12, top: 308 });
 	});
 });
