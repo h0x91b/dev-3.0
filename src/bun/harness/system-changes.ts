@@ -6,6 +6,7 @@
  * branch gives the same bytes and the cached prefix holds. Whatever cannot be told apart safely goes whole.
  */
 import { type CountedMessage, messageKey } from "./context-tokens";
+import { AGENTS_OMITTED } from "./instruction-files";
 import { PROFILE_SECTION } from "./system-cut";
 
 /** Lists pi writes one rule or tool per line. */
@@ -86,8 +87,15 @@ const nameOf = ({ file, name, text }: Part) => {
 /** What `after` changes in `before`, as the model reads it; null where the whole section says it better. */
 export function sectionChanges(section: string, before: string, after: string): string | null {
 	if (section === PROFILE_SECTION || after.length < MIN_SECTION_CHARS) return null;
+	// A heading beyond an excerpt is not necessarily a rule the user removed.
+	if (before.includes(AGENTS_OMITTED) || after.includes(AGENTS_OMITTED)) return null;
 	const was = sectionParts(section, before);
 	const is = sectionParts(section, after);
+	if (section === "project_context") {
+		// An upgrade can name the same file relative to the checkout. Never revoke its rules under the old path.
+		const paths = new Set(Array.from(is.values(), (part) => part.file));
+		for (const { file } of was.values()) if (file && !paths.has(file)) return null;
+	}
 	// Two parts of one name: the model could not tell which one is meant.
 	const named = new Map<string, Set<string>>();
 	for (const [key, part] of [...was, ...is]) named.set(nameOf(part), (named.get(nameOf(part)) ?? new Set()).add(key));

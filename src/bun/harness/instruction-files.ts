@@ -9,15 +9,16 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 /** One file's worth of instructions is never this big; a larger one is skipped, not truncated. */
 export const MAX_INSTRUCTION_FILE_BYTES = 512 * 1024;
 const AGENTS_PROMPT_BYTES = 64 * 1024;
-const TRUNCATED = "\n[64 KiB limit: text omitted. Check relevant rules in this file by search or range.]";
+export const AGENTS_OMITTED = "[64 KiB excerpt. All omitted instructions remain in force. Before acting, read the rest of the file at the path in the opening tag.]";
 
 function agentsPrompt(content: string): string {
 	if (Buffer.byteLength(content) <= AGENTS_PROMPT_BYTES) return content;
-	const prefix = Buffer.alloc(AGENTS_PROMPT_BYTES - Buffer.byteLength(TRUNCATED));
+	const notice = `\n${AGENTS_OMITTED}`;
+	const prefix = Buffer.alloc(AGENTS_PROMPT_BYTES - Buffer.byteLength(notice));
 	// Buffer.write never splits a UTF-8 character.
 	const end = prefix.write(content);
 	const lastLine = prefix.lastIndexOf(10, end - 1);
-	return prefix.toString("utf8", 0, lastLine > end - 1024 ? lastLine : end) + TRUNCATED;
+	return prefix.toString("utf8", 0, lastLine > end - 1024 ? lastLine : end) + notice;
 }
 export const USER_GLOBAL_INSTRUCTIONS_TAG = "user_global_instructions";
 /** pi's per-directory candidates, in its order (`loadContextFileFromDir`). */

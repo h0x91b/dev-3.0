@@ -1042,7 +1042,7 @@ export function startHarnessTurn(
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				// Before every handler that reads what a compaction summarizes.
 				...(request.subagent ? [] : [{ name: "dev3-discussion-cleanup", factory: discussionCleanup(pi, request.sessionDir, openSession, () => session && refreshContext(session)) }]),
-				{ name: "dev3-base-prompt", factory: basePromptExtension(pi, request.cwd) },
+				{ name: "dev3-base-prompt", factory: basePromptExtension(pi) },
 				{ name: "dev3-system-sections", factory: systemSectionsExtension(system.sections) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
 				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => {
@@ -1551,7 +1551,7 @@ export function startHarnessTurn(
 		if (request.planned) {
 			await dropOldCompactRequest(session, request.planned);
 			if (resume?.how === "history") await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: RESTARTED_MESSAGE, display: true }, { triggerTurn: true });
-			else await resumeBatch(session, cancel.signal, prepare, { ...system.sections, ...tools.sections() });
+			else await resumeBatch(session, cancel.signal, prepare, { ...system.sections, ...tools.sections() }, pi);
 		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
 			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: continuationMessage(sessionManager.getBranch(), startedSubagent), display: true }, { triggerTurn: true });

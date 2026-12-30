@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { harnessContextFiles, MAX_INSTRUCTION_FILE_BYTES, readUserGlobalInstructions } from "../instruction-files";
+import { harnessContextFiles, MAX_INSTRUCTION_FILE_BYTES, readUserGlobalInstructions, renderUserGlobalInstructions } from "../instruction-files";
+import { sectionChanges } from "../system-changes";
 
 // Every path lives under a scratch dir: the real HOME is never read.
 let root = "";
@@ -70,6 +71,32 @@ describe("harnessContextFiles", () => {
 		expect(global.ok && global.content).toBe(project.content);
 		expect(Buffer.byteLength(project.content)).toBeLessThanOrEqual(limit);
 		expect(project.content).toMatch(/^keep\n🙂+\n\[.+\]$/u);
+	});
+
+	it("tells a new chat to read the rest of the user's still binding instructions", () => {
+		const path = write(join(home, ".agents", "AGENTS.md"), `${"a".repeat(74_000)}\n## Never merge`);
+		const file = readUserGlobalInstructions(home);
+		if (!file.ok) throw new Error(file.reason);
+		const prompt = renderUserGlobalInstructions([file]);
+		expect(prompt).toContain(`path="${path}"`);
+		expect(prompt).toMatch(/remain in force.*read the rest.*opening tag/i);
+	});
+
+	it("does not revoke project rules when an upgraded chat switches to checkout-relative paths", () => {
+		const section = (path: string) => `<project_instructions path="/account/AGENTS.md">\n${"a".repeat(4000)}\n</project_instructions>\n\n<project_instructions path="${path}">\n## Never merge\nWait for approval.\n</project_instructions>`;
+		expect(sectionChanges("project_context", section(join(root, "AGENTS.md")), section("AGENTS.md"))).toBeNull();
+	});
+
+	it("does not revoke a rule pushed past the excerpt by an earlier addition", () => {
+		const path = join(root, "AGENTS.md");
+		const section = (added: string) => {
+			const content = `## Setup\n${"a".repeat(63_000)}\n## Notes\n${added}\n## Never merge\nWait for approval.`;
+			const [file] = harnessContextFiles([{ path, content }], { cwd: root, home, foreignCode: false });
+			return `<project_instructions path="AGENTS.md">\n${file.content}\n</project_instructions>`;
+		};
+		const before = section("");
+		const after = section("b".repeat(5_000));
+		expect(sectionChanges("project_context", before, after)).toBeNull();
 	});
 
 	it("drops only the checkout's own files for foreign code", () => {
