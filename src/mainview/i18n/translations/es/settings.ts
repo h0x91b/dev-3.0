@@ -1086,6 +1086,8 @@ const settings = {
 		"La telemetría se detuvo de inmediato. Volver a activarla surte efecto tras reiniciar la aplicación.",
 	"settings.telemetryResumesAfterRestart":
 		"La telemetría se reanudará la próxima vez que inicies la aplicación.",
+	"settings.telemetryLockedDev": "La telemetría está desactivada por defecto en las versiones de desarrollo. Para probarla, inicia dev3 con DEV3_TELEMETRY=on.",
+	"settings.telemetryLockedQA": "La telemetría está desactivada porque dev3 se inició en un entorno de prueba o lo inició un agente.",
 	"settings.telemetryLockedEnv":
 		"Desactivado por DEV3_TELEMETRY en el entorno de esta aplicación. Quítala y reinicia para poder cambiarlo aquí.",
 	"settings.telemetryLockedDoNotTrack":

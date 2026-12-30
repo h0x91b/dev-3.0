@@ -1130,6 +1130,8 @@ const settings = {
 		"Телеметрия остановлена сразу. Обратное включение подействует после перезапуска приложения.",
 	"settings.telemetryResumesAfterRestart":
 		"Телеметрия возобновится при следующем запуске приложения.",
+	"settings.telemetryLockedDev": "В сборках для разработки телеметрия по умолчанию выключена. Чтобы проверить её, запустите dev3 с DEV3_TELEMETRY=on.",
+	"settings.telemetryLockedQA": "Телеметрия выключена: dev3 запущен в тестовом окружении или агентом.",
 	"settings.telemetryLockedEnv":
 		"Выключено переменной DEV3_TELEMETRY в окружении приложения. Уберите её и перезапустите, чтобы менять здесь.",
 	"settings.telemetryLockedDoNotTrack":

@@ -15,6 +15,7 @@
  * See decisions/2026/08/08/first-posthog-feature-flag.md.
  */
 import posthog from "./posthog";
+import { telemetryEnabled } from "./telemetry";
 import { api, isElectrobun } from "./rpc";
 import { FEATURE_FLAG_KEYS, FEATURE_FLAG_REFRESH_MS } from "../shared/feature-flags";
 
@@ -44,6 +45,7 @@ export function evaluatingDistinctId(): string {
  * the caller is a button and has to show one or the other.
  */
 export function refreshFeatureFlagsNow(): Promise<boolean> {
+	if (!telemetryEnabled()) return Promise.resolve(false);
 	return new Promise((resolve) => {
 		let settled = false;
 		const finish = (answered: boolean) => {
@@ -62,6 +64,7 @@ export function refreshFeatureFlagsNow(): Promise<boolean> {
 }
 
 export function initFeatureFlags(): void {
+	if (!telemetryEnabled()) return;
 	// Report the id PostHog actually evaluates as. The desktop renderer is
 	// authoritative: its posthog-js identity outlives any attached browser, and a
 	// browser that already had an identity of its own must not pin the install to it.
@@ -74,5 +77,7 @@ export function initFeatureFlags(): void {
 	// Polling with nothing declared would cost every install ~8 600 PostHog
 	// requests a month to learn nothing. Declaring a flag starts it again.
 	if (FEATURE_FLAG_KEYS.length === 0) return;
-	setInterval(() => posthog.reloadFeatureFlags(), FEATURE_FLAG_REFRESH_MS);
+	setInterval(() => {
+		if (telemetryEnabled()) posthog.reloadFeatureFlags();
+	}, FEATURE_FLAG_REFRESH_MS);
 }

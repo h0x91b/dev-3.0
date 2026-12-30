@@ -31,6 +31,8 @@ const setup = resolve(setupArg);
 const source = resolve(sourceArg);
 const { identifier } = JSON.parse(readFileSync(join(source, "Resources", "version.json"), "utf8")) as { identifier: string };
 
+// Both Setup and the shortcuts it installs can launch the packaged app.
+process.env.DEV3_TELEMETRY = "off";
 const env = process.env as Record<string, string>;
 const base = join(env.LOCALAPPDATA, identifier, channel);
 const app = join(base, "app");

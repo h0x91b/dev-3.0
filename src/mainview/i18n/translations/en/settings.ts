@@ -1076,6 +1076,8 @@ const settings = {
 		"Telemetry stopped immediately. Turning it back on takes effect after you restart the app.",
 	"settings.telemetryResumesAfterRestart":
 		"Telemetry will resume the next time you start the app.",
+	"settings.telemetryLockedDev": "Telemetry is off by default in development builds. To test it, start dev3 with DEV3_TELEMETRY=on.",
+	"settings.telemetryLockedQA": "Telemetry is off because dev3 started in a test environment or from an agent.",
 	"settings.telemetryLockedEnv":
 		"Locked off by DEV3_TELEMETRY in this app's environment. Unset it and restart to change this here.",
 	"settings.telemetryLockedDoNotTrack":

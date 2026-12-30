@@ -374,7 +374,9 @@ rate-limit tracking and skill directories differ per agent — the full grid is 
 
 ## Telemetry
 
-The app reports usage analytics so the project can see what is actually used:
+Release builds report usage analytics so the project can see what is actually used.
+Development builds (including builds from source without a release channel) send nothing by default.
+`DEV3_TELEMETRY=on` lets you test telemetry in development without overriding any opt-out below.
 
 | Channel | What it sends |
 |---|---|

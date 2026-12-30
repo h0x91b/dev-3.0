@@ -28,7 +28,7 @@ const counted = (n: number) => vi.waitFor(() => expect(lines()).toHaveLength(n))
 beforeEach(() => {
 	home = mkdtempSync(join(tmpdir(), "dev3-attention-"));
 	vi.stubEnv("DEV3_HOME", home);
-	vi.stubEnv("DEV3_TELEMETRY", "");
+	vi.stubEnv("DEV3_TELEMETRY", "on");
 	vi.stubEnv("DO_NOT_TRACK", "");
 });
 afterEach(() => {

@@ -39,6 +39,7 @@ vi.mock("../linux-update/apply", () => ({ applyLinuxUpdate, linuxUpdatePreflight
 // DEV3_DISABLE_UPDATES=1 is baked in at build time; a getter lets one describe flip it.
 vi.mock("../../shared/build-info.generated", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../shared/build-info.generated")>()),
+	BUILD_CHANNEL: "dev",
 	get UPDATES_DISABLED() {
 		return buildInfo.updatesDisabled;
 	},
@@ -332,6 +333,8 @@ describe("startAutoCheck", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		vi.stubEnv("DEV3_TELEMETRY", "on");
+		vi.stubEnv("DO_NOT_TRACK", undefined);
 		resetReadyUpdateForTests();
 		mockUpdater.localInfo.channel.mockResolvedValue("stable");
 		mockUpdater.localInfo.version.mockResolvedValue("1.29.0");
@@ -345,6 +348,7 @@ describe("startAutoCheck", () => {
 
 	afterEach(() => {
 		vi.useRealTimers();
+		vi.unstubAllEnvs();
 		vi.restoreAllMocks();
 	});
 
