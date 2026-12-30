@@ -45,29 +45,49 @@ export function subscribeTaskRuns(listener: () => void): () => void {
 	};
 }
 
-function readAll(): Record<string, Remembered> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** `fallback`: what this window holds, kept when storage is blocked. */
+function readAll(fallback: Record<string, Remembered> = {}): Record<string, Remembered> {
+	let raw: string | null;
 	try {
-		const parsed: unknown = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}");
-		return parsed && typeof parsed === "object" ? (parsed as Record<string, Remembered>) : {};
+		raw = localStorage.getItem(VIEW_KEY);
+	} catch {
+		return fallback;
+	}
+	try {
+		const parsed: unknown = JSON.parse(raw ?? "{}");
+		return isRecord(parsed) ? Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, Remembered] => isRecord(entry[1]))) : {};
 	} catch {
 		return {};
 	}
 }
 
+let views = readAll();
+/** Entries storage refused: they win over what it still holds until a write passes. */
+let unsaved: Record<string, Remembered> = {};
+
 function recall(taskId: string): Remembered {
-	const stored = readAll()[taskId];
+	const stored = views[taskId];
 	return { view: stored?.view ?? "shown", seen: stored?.seen ?? {} };
 }
 
 function remember(taskId: string, next: Remembered): void {
-	const all = readAll();
-	const viewChanged = (all[taskId]?.view ?? "shown") !== next.view;
+	const viewChanged = recall(taskId).view !== next.view;
+	// Re-read, so this write keeps another window's choices for other tasks.
+	const all = { ...readAll(views), ...unsaved };
 	delete all[taskId];
 	all[taskId] = next;
 	for (const stale of Object.keys(all).slice(0, -MAX_REMEMBERED)) delete all[stale];
+	views = all;
 	try {
 		localStorage.setItem(VIEW_KEY, JSON.stringify(all));
-	} catch { /* storage full or blocked: the choice only lasts until the next read */ }
+		unsaved = {};
+	} catch {
+		unsaved[taskId] = next;
+	}
 	if (viewChanged) putAwayChanged();
 }
 
@@ -183,4 +203,6 @@ export function resetTaskRunsForTests(): void {
 	runsByTask.clear();
 	selectedByTask.clear();
 	lastRequest.clear();
+	unsaved = {};
+	views = readAll();
 }

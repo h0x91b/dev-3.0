@@ -904,7 +904,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 
 		render(
 			<I18nProvider>
-				<HarnessConversationView projectId={ids.projectId} taskId={ids.taskId} navigate={vi.fn()} topics />
+				<HarnessConversationView projectId={ids.projectId} taskId={ids.taskId} navigate={vi.fn()} topicsTab="shown" />
 			</I18nProvider>,
 		);
 		const line = await screen.findByTestId("harness-question-trace");

@@ -66,11 +66,10 @@ export function DockTabs({ dev3, scope, merged, hasOtherSide, tabPanelId, dragPr
 	const [menu, setMenu] = useState<OpenMenu | null>(null);
 	const gesture = useItemMenuGesture((at, returnFocus, target) => {
 		const panelId = target.closest("[data-dock-tab]")?.getAttribute("data-dock-tab") ?? null;
-		if (dockMenuEntries(t, scope, panelId).length > 0) setMenu({ at, panelId, returnFocus });
+		setMenu({ at, panelId, returnFocus });
 	});
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const frontId = tabs.some((tab) => tab.def.id === active && tab.def.arrangeable) ? active : null;
-	const offered = dockMenuEntries(t, scope, frontId).length > 0;
 	function openFromButton() {
 		const rect = buttonRef.current?.getBoundingClientRect();
 		// The menu's `min-w-[10rem]` in px: its right edge meets the button's.
@@ -158,28 +157,26 @@ export function DockTabs({ dev3, scope, merged, hasOtherSide, tabPanelId, dragPr
 					})}
 				</div>
 				{more.length > 0 && <MoreTabs taskId={taskId} tabs={more} />}
-				{offered && (
-					<button
-						ref={buttonRef}
-						type="button"
-						onClick={() => (menu?.byButton ? setMenu(null) : openFromButton())}
-						onKeyDown={(event) => {
-							if (event.key !== "ArrowDown" || menu?.byButton) return;
-							event.preventDefault();
-							openFromButton();
-						}}
-						aria-label={t("taskDock.menu")}
-						title={t("taskDock.menu")}
-						aria-haspopup="menu"
-						aria-expanded={!!menu?.byButton}
-						data-testid="task-dock-menu"
-						data-dock-nodrag=""
-						// A variant, so it wins over the resting ink.
-						className={`${PANEL_TOGGLE_BUTTON} ${STRIP_BUTTON_GAP} aria-expanded:text-accent`}
-					>
-						<OverflowDotsIcon className="h-3.5 w-3.5" />
-					</button>
-				)}
+				<button
+					ref={buttonRef}
+					type="button"
+					onClick={() => (menu?.byButton ? setMenu(null) : openFromButton())}
+					onKeyDown={(event) => {
+						if (event.key !== "ArrowDown" || menu?.byButton) return;
+						event.preventDefault();
+						openFromButton();
+					}}
+					aria-label={t("taskDock.menu")}
+					title={t("taskDock.menu")}
+					aria-haspopup="menu"
+					aria-expanded={!!menu?.byButton}
+					data-testid="task-dock-menu"
+					data-dock-nodrag=""
+					// A variant, so it wins over the resting ink.
+					className={`${PANEL_TOGGLE_BUTTON} ${STRIP_BUTTON_GAP} aria-expanded:text-accent`}
+				>
+					<OverflowDotsIcon className="h-3.5 w-3.5" />
+				</button>
 				<HideDockButton dev3={dev3} taskId={taskId} side={side} merged={merged} hasOtherSide={hasOtherSide} />
 			</div>
 			{menu && (

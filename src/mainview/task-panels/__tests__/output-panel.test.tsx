@@ -6,7 +6,7 @@ import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { CONTEXT_PANEL_ID } from "../context-panel";
 import { setTaskPanelSide } from "../dock-layout";
-import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, getTaskDock, isTaskDockAway, openTaskPanel, setTaskDockSeat, toggleTaskDockHiddenFor } from "../dock-store";
+import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, getTaskDock, hideTaskTab, isTaskDockAway, openTaskPanel, setTaskDockSeat, toggleTaskDockHiddenFor } from "../dock-store";
 import { OUTPUT_PANEL_ID, showTaskRunOutput } from "../output-panel";
 import { SESSION_PANEL_ID } from "../session-panel";
 import { hideServerLog, refreshTaskRuns } from "../task-runs";
@@ -33,11 +33,11 @@ function run(overrides: Partial<Dev3RunView>): Dev3RunView {
 	return { kind: "script", name: "make test", running: false, exitCode: null, stopped: false, startedAt: "2026-12-12T00:00:00Z", restarted: false, logPath: "/x.log", ...overrides };
 }
 
-function Screen() {
+function Screen({ dev3, paneWidth }: { dev3?: boolean; paneWidth?: number }) {
 	return (
 		<I18nProvider>
 			<TaskPanelInstances tasks={[task]} />
-			<div className="flex"><TaskDock taskId="t1" covered={false} canDock /></div>
+			<div className="flex"><TaskDock taskId="t1" covered={false} canDock dev3={dev3} paneWidth={paneWidth} /></div>
 		</I18nProvider>
 	);
 }
@@ -136,6 +136,36 @@ describe("output panel", () => {
 
 		await see({ running: false, exitCode: 1 });
 		expect(isTaskDockAway("t1", "right")).toBe(false);
+	});
+
+	it("keeps a hidden log out of an open drawer when its last neighbour is hidden", () => {
+		render(<Screen dev3 paneWidth={1000} />);
+		act(() => {
+			openTaskPanel("t1", SESSION_PANEL_ID);
+			openTaskPanel("t1", OUTPUT_PANEL_ID, { reveal: true });
+		});
+		act(() => hideServerLog("t1"));
+		expect(isTaskDockAway("t1", "right")).toBe(false);
+
+		act(() => hideTaskTab("t1", SESSION_PANEL_ID, [SESSION_PANEL_ID, OUTPUT_PANEL_ID]));
+		expect(isTaskDockAway("t1", "right")).toBe(true);
+		expect(screen.queryByTestId("task-dock")).toBeNull();
+	});
+
+	it("keeps a lone log hidden when storage refuses the write", () => {
+		render(<Screen />);
+		act(() => openTaskPanel("t1", OUTPUT_PANEL_ID, { reveal: true }));
+		const stored = localStorage;
+		vi.stubGlobal("localStorage", {
+			getItem: (key: string) => stored.getItem(key),
+			setItem: () => {
+				throw new Error("quota");
+			},
+			removeItem: (key: string) => stored.removeItem(key),
+		});
+		act(() => hideServerLog("t1"));
+		vi.unstubAllGlobals();
+		expect(isTaskDockAway("t1", "right")).toBe(true);
 	});
 
 	it.each([

@@ -1,4 +1,4 @@
-> Also on 2026-12-29 by `decisions/2026/12/29/side-panel-tabs-on-both-sides.md`: the width is kept per task and side, the old saved widths are not read, and Session has no column of its own.
+> Also on 2026-12-29 by `decisions/2026/12/29/side-panel-tabs-on-both-sides.md`: the width is kept per task and side, an old saved width is only where a task starts, and Session has no column of its own.
 
 > Partially superseded on 2026-12-21 by `decisions/2026/12/21/adaptive-chat-timeline.md`. The transcript and composer now have wide-screen limits. Dock sizing is unchanged.
 

@@ -273,10 +273,13 @@ export function sendTaskPanelBack(taskId: string, panelId: string): void {
 	if (!next || next === panelId) {
 		if (isTaskDockDrawer(taskId)) setTaskDockDrawerOpen(taskId, false);
 		else if (focusIsInDock()) pendingFocus = { target: "show", side: taskPanelSide(panelId) };
-		return;
+	} else {
+		if (lastPick(taskId, shares) === panelId) remember(taskId, next);
+		// A merged panel whose other side is hidden would fold into the rail with the tab it just gave way to.
+		if (seats.get(taskId)?.merged && !isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { side: taskPanelSide(next), moveFocus: false });
+		if (focusIsInDock()) pendingFocus = { target: "tab", taskId, panelId: next };
 	}
-	if (lastPick(taskId, shares) === panelId) remember(taskId, next);
-	if (focusIsInDock()) pendingFocus = { target: "tab", taskId, panelId: next };
+	// Also when alone: a log that later stops being put away must not take the front from a tab opened since.
 	setDock(taskId, { ...dock, recent });
 }
 
@@ -314,7 +317,8 @@ export function activateTaskPanel(taskId: string, panelId: string, { remember: k
 /** Puts `next` in the place `panelId` has in front, without counting as a pick. */
 function passFront(taskId: string, row: readonly string[], panelId: string): void {
 	const at = row.indexOf(panelId);
-	const next = row[at + 1] ?? row[at - 1];
+	const awake = (id: string) => !putAway(taskId, id);
+	const next = row.slice(at + 1).find(awake) ?? row.slice(0, at).reverse().find(awake);
 	const dock = getTaskDock(taskId);
 	if (next && isFrontTab(taskId, panelId)) setDock(taskId, { ...dock, recent: fronted(dock.recent, next) });
 }
@@ -337,15 +341,15 @@ export function hideTaskTab(taskId: string, panelId: string, row: readonly strin
 	hideTab(panelId);
 	const others = row.filter((id) => id !== panelId);
 	const next = frontOf(taskId, (id) => others.includes(id));
-	// A put-away tab left alone takes its side off screen, except in a drawer.
-	if (next && (isTaskDockDrawer(taskId) || !putAway(taskId, next))) {
+	if (next && !putAway(taskId, next)) {
 		requestTaskDockTabFocus(taskId, next);
 		return;
 	}
-	const sides = dockSidesInUse(taskId);
-	// A drawer left open with nothing in it would show the next agent's panel over the chat.
-	if (sides.length === 0) setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
-	pendingFocus = sides.some((side) => !isDockSideAway(taskId, side)) ? { target: "tab", taskId } : { target: "show" };
+	const drawer = isTaskDockDrawer(taskId);
+	const onScreen = dockSidesInUse(taskId).some((side) => !(drawer ? holdsOnlyPutAway(taskId, side) : isDockSideAway(taskId, side)));
+	// A drawer left open with nothing on screen would show the next agent's panel over the chat.
+	if (drawer && !onScreen) setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
+	pendingFocus = onScreen ? { target: "tab", taskId } : { target: "show" };
 }
 
 /** Brings a hidden tab back in every task, at its old side and place, and in front in this one. */
@@ -361,13 +365,15 @@ export function restoreTaskTab(taskId: string, panelId: string): void {
  */
 export function moveTaskDockPanel(taskId: string, from: TaskDockSide, arrangeableIds: readonly string[]): void {
 	const to = otherSide(from);
+	// A side with nothing but put-away tabs does not count: its Hide is not the one that follows.
+	const occupied = (key: string) => dockSidesInUse(key).filter((side) => !holdsOnlyPutAway(key, side));
 	const used = new Map<string, TaskDockSide[]>();
 	for (const key of docks.keys()) {
 		const owner = harnessOwnerTaskId(key);
-		used.set(owner, [...(used.get(owner) ?? []), ...dockSidesInUse(key)]);
+		used.set(owner, [...(used.get(owner) ?? []), ...occupied(key)]);
 	}
 	// A task not opened since the start is taken to look like this one.
-	const here = dockSidesInUse(taskId);
+	const here = occupied(taskId);
 	moveWholeSide(from, arrangeableIds);
 	writeHidden((entries) => {
 		for (const owner of new Set([...entries].map(ownerOfEntry))) {
@@ -535,11 +541,22 @@ function dockSidesInUse(taskId: string): TaskDockSide[] {
 	return SIDES.filter((side) => ids.some((id) => taskPanelSide(id) === side));
 }
 
-/** A side off screen outside a drawer: hidden by the user, or holding only put-away tabs. */
-export function isDockSideAway(taskId: string, side: TaskDockSide): boolean {
-	if (isTaskDockHidden(taskId, side)) return true;
+/** The side has tabs, and every one of them was put away. */
+function holdsOnlyPutAway(taskId: string, side: TaskDockSide): boolean {
 	const ids = dockedPanelIds(getTaskDock(taskId)).filter((id) => isTabShown(taskId, id) && taskPanelSide(id) === side);
 	return ids.length > 0 && ids.every((id) => putAway(taskId, id));
+}
+
+/** A side off screen outside a drawer: hidden by the user, or holding only put-away tabs. */
+export function isDockSideAway(taskId: string, side: TaskDockSide): boolean {
+	return isTaskDockHidden(taskId, side) || holdsOnlyPutAway(taskId, side);
+}
+
+/** A drawer shows nothing: it is closed, or every side in use holds only put-away tabs. Hide does not count. */
+export function isTaskDrawerAway(taskId: string): boolean {
+	if (!openDrawers.has(taskId)) return true;
+	const sides = dockSidesInUse(taskId);
+	return sides.length > 0 && sides.every((side) => holdsOnlyPutAway(taskId, side));
 }
 
 /**
@@ -549,7 +566,7 @@ export function isDockSideAway(taskId: string, side: TaskDockSide): boolean {
 export function isTaskDockAway(taskId: string, side: TaskDockSide): boolean {
 	const seat = seats.get(taskId);
 	if (!seat?.dockable) return false;
-	if (seat.drawer) return !openDrawers.has(taskId);
+	if (seat.drawer) return isTaskDrawerAway(taskId);
 	if (!seat.merged) return isDockSideAway(taskId, side);
 	const sides = dockSidesInUse(taskId);
 	return sides.length > 0 && sides.every((each) => isDockSideAway(taskId, each));
@@ -593,7 +610,7 @@ export function toggleTaskDockHiddenFor(owner: string | null): void {
 	const sides = dockSidesInUse(taskId);
 	if (sides.length === 0) return;
 	const drawer = isTaskDockDrawer(taskId);
-	const shown = drawer ? openDrawers.has(taskId) : !sides.every((side) => isDockSideAway(taskId, side));
+	const shown = drawer ? !isTaskDrawerAway(taskId) : !sides.every((side) => isDockSideAway(taskId, side));
 	if (!shown) setTaskDockShown(taskId, true);
 	else if (drawer) setTaskDockDrawerOpen(taskId, false);
 	else setTaskDockHidden(taskId, true, { side: sides.length === 1 ? sides[0] : undefined });

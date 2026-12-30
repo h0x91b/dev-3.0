@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { type CoordinatorQuestions, coordinatorQuestions } from "../../shared/coordinator-questions";
-import { openTaskPanel } from "../task-panels/dock-store";
+import { openTaskPanel, requestTaskDockTabFocus } from "../task-panels/dock-store";
 
 /** What this window keeps about a coordinator's topics, per conversation, and how its chat and Topics panel reach each other. */
 
@@ -69,6 +69,8 @@ export function openTopic(taskId: string, key: string): void {
 export function openTopicList(taskId: string): void {
 	topicView(taskId).filter = "user";
 	openTaskPanel(taskId, TOPICS_PANEL_ID, { reveal: true });
+	// The chip that asked goes away with the tab on screen; the focus follows the tab.
+	requestTaskDockTabFocus(taskId, TOPICS_PANEL_ID);
 	changed();
 }
 

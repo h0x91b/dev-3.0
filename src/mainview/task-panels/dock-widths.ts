@@ -110,7 +110,7 @@ export function setTaskDockWidths(taskId: string, chosen: Partial<Record<TaskDoc
 		if (width !== undefined) next[side] = width === null ? 0 : Math.round(width);
 	}
 	delete all[owner];
-	if (Object.keys(next).length > 0) all[owner] = next;
+	all[owner] = next;
 	for (const stale of Object.keys(all).slice(0, -MAX_TASKS)) delete all[stale];
 	widths = all;
 	try {

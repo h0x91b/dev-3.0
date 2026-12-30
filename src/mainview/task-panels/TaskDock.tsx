@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "reac
 import type { Task } from "../../shared/types";
 import type { SlotEntry } from "../plugins/slot-registry";
 import { isTabShown, orderDockTabs, otherSide, SIDES, taskPanelSide, useTaskDockSide, type TaskDockSide } from "./dock-layout";
-import { dockedPanelIds, frontOf, getTaskDockSeatsVersion, isDockSideAway, isTaskDockDrawerOpen, setTaskDockDrawerOpen, setTaskDockSeat, subscribeTaskDocks, useTaskDock, type TaskDockBodies } from "./dock-store";
+import { dockedPanelIds, frontOf, getTaskDockSeatsVersion, isDockSideAway, isTaskDockDrawerOpen, isTaskDrawerAway, setTaskDockDrawerOpen, setTaskDockSeat, subscribeTaskDocks, useTaskDock, type TaskDockBodies } from "./dock-store";
 import { DEV3_DRAWER_BELOW, DEV3_DRAWER_BELOW_FREE, dockPairRoom, fitDockPair, fitDockWidth, inheritedDockWidth, maxDockWidth, MIN_WIDTH, setTaskDockWidths, SPLIT_MIN_WIDTH, useTaskDockWidth } from "./dock-widths";
 import { DockColumn } from "./DockColumn";
 import { restorableTabs } from "./dock-menu";
@@ -56,8 +56,8 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const planned = merged
 		? [{ key: "main", side: sides.length === 1 ? sides[0] : defaultSide, tabs: [...tabsOn("left"), ...tabsOn("right")] }]
 		: [{ key: "main", side: defaultSide, tabs: tabsOn(defaultSide) }, { key: "other", side: otherSide(defaultSide), tabs: tabsOn(otherSide(defaultSide)) }];
-	const hidden = (side: TaskDockSide) => isDockSideAway(taskId, side);
-	const away = (side: TaskDockSide) => (drawer ? !isTaskDockDrawerOpen(taskId) : merged ? sides.every(hidden) : hidden(side));
+	const sideAway = (side: TaskDockSide) => isDockSideAway(taskId, side);
+	const away = (side: TaskDockSide) => (drawer ? isTaskDrawerAway(taskId) : merged ? sides.every(sideAway) : sideAway(side));
 	const columns = planned
 		.filter((column) => column.tabs.length > 0)
 		.map((column) => ({
@@ -91,9 +91,11 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	});
 	useLayoutEffect(() => () => setTaskDockSeat(taskId, owner, undefined), [taskId, owner]);
 	// A pane that widens past the drawer leaves it closed, so narrowing again starts with the chat at full width.
+	// So does a drawer with nothing left to show, or the next agent's panel would open it over the chat.
+	const emptied = drawer && isTaskDockDrawerOpen(taskId) && isTaskDrawerAway(taskId);
 	useEffect(() => {
-		if (!drawer) setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
-	}, [drawer, taskId]);
+		if (!drawer || emptied) setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
+	}, [drawer, emptied, taskId]);
 
 	if (covered || !canDock) return null;
 
