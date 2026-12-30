@@ -4,11 +4,12 @@ import QRCode from "qrcode";
 import type { ParsedArgs } from "../args";
 import type { RemoteAccessInfo } from "../../shared/types";
 import { exitError, exitUsage, printDetail } from "../output";
+import { clearToStop } from "./remote-stop-gate";
 import { rejectUnknownFlags } from "../flag-validation";
 import { sendRequest } from "../socket-client";
 import { installRemoteService, parseHostFlag, uninstallRemoteService } from "./remote-service";
 import { STATIC_CODE_PUBLIC_TUNNEL_WARNING, shouldWarnAboutPublicTunnel } from "../remote-static-code-notice";
-import { CLI_EXIT_CODE_APP_NOT_RUNNING } from "../../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_APP_NOT_RUNNING, CLI_EXIT_CODE_COMMAND_FAILED } from "../../shared/cli-exit-codes";
 import { HTTP_REQUEST_LIMIT, HTTP_REQUEST_LIMIT_ENV } from "../../shared/http-request-limit";
 import { restartWithHttpRequestLimit } from "../http-request-limit";
 import { CARD_MOVE_WAIT_MS } from "../../shared/card-move-wait";
@@ -72,6 +73,11 @@ Subcommands:
                       Add --follow to stream live, --lines <n> to choose how many to show.
                       (Under systemd: \`journalctl --user -u dev3-remote.service -f\`.)
   stop                Stop the background server (SIGTERM, then SIGKILL fallback).
+
+  In a terminal, stop and restart first name the background commands of your
+  agents that would be cut off, and offer to wait for them. Without a terminal
+  (a script, a service manager) they act at once.
+
   install-service     (Linux) Install + enable a systemd --user unit so the
                       server survives logout and starts on boot. Accepts the
                       same start flags (e.g. --port, --no-tunnel). The unit runs
@@ -687,6 +693,14 @@ async function stopRemote(args: ParsedArgs): Promise<void> {
 		process.exit(0);
 	}
 
+	const cleared = await clearToStop(state, "stop", STOP_GRACE_MS);
+	if (cleared === "kept") process.exit(CLI_EXIT_CODE_COMMAND_FAILED);
+	if (cleared === "gone") {
+		clearRemoteState();
+		process.stdout.write(`Stopped dev3 remote server (pid ${state.pid}).\n`);
+		process.exit(0);
+	}
+
 	try {
 		process.kill(state.pid, "SIGTERM");
 	} catch (err) {
@@ -727,7 +741,9 @@ async function restartRemote(args: ParsedArgs): Promise<void> {
 	// delegated to startRemote → startDetached, so restart inherits exactly the
 	// same flag surface as start; we only own the "kill the current one first" step.
 	const state = readRemoteState();
-	if (state && isProcessAlive(state.pid)) {
+	const cleared = state && isProcessAlive(state.pid) ? await clearToStop(state, "restart", STOP_GRACE_MS) : "gone";
+	if (cleared === "kept") process.exit(CLI_EXIT_CODE_COMMAND_FAILED);
+	if (state && cleared === "signal") {
 		process.stdout.write(`Stopping dev3 remote server (pid ${state.pid})…\n`);
 		try {
 			process.kill(state.pid, "SIGTERM");

@@ -127,7 +127,7 @@ import { batchParts, lineHasUserWords, pastedTextOf, splitComposedPrompt, userPa
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HARNESS_LOCK_TAKEN_OVER, HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
 import { type Lease, type RestartGate, restartGate, RestartSealedError } from "../restart-gate";
-import { chatWorkKey } from "../../shared/restart-wait";
+import { chatWorkKey, type RestartChat, type RestartCommands } from "../../shared/restart-wait";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { NO_AGENT_EXTENSIONS, trustedRefs, turnAgentExtensions, type TurnAgentExtensions, withoutPaused } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
@@ -148,7 +148,7 @@ import { cancelHistorySearch, searchHistory } from "./history-search";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 import type { HarnessProgressCadence } from "../../shared/harness-progress";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
-import { harnessOwnerTaskId } from "../../shared/harness-chats";
+import { harnessChatId, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { DISCUSSION_TOOL } from "../../shared/harness-discussions";
 import { clipBoardsWhole } from "../../shared/clip-boards-whole";
 import { boardRecipientKey, forgetBoardBaseline } from "../coordinator-board-baselines";
@@ -898,6 +898,8 @@ export class HarnessAccountUnavailableError extends Error {
 
 const log = createLogger("harness");
 
+const commandOwner = (projectId: string, key: string): RestartChat => ({ projectId, taskId: harnessOwnerTaskId(key), chatId: harnessChatId(key) ?? null });
+
 /** Batches one drain may try: each window refusal re-batches, and each message too big alone is dropped. */
 const DRAIN_ROUNDS = 32;
 /** How often a running turn looks for messages another dev3 process filed. */
@@ -971,13 +973,17 @@ export class HarnessConversations {
 		// One may wait for the user to say who does its role, for as long as they like: that is no work to wait for.
 		this.gate.subscribe((state) => {
 			if (this.gate.refusesTurns()) this.subagents.holdWaiting();
-			this.commands.restartChanged(this.gate.refusesTurns() ? "now" : state.phase === "idle" ? "none" : "waits");
+			this.commands.restartChanged(this.gate.commandMode(), (id) => this.gate.cutsCommand(id));
 			if (state.phase === "waiting") this.subagents.restartChanged();
 		});
 	}
-	/** What this conversation runs beside its turn, by its key. */
-	besides(key: string): { subagents: number; commands: number } {
-		return { subagents: this.subagents.count(key), commands: this.commands.count(key) };
+	subagentCount(key: string): number {
+		return this.subagents.count(key);
+	}
+
+	/** The background commands that end with this dev3. */
+	restartCommands(): RestartCommands {
+		return this.commands.restartCommands();
 	}
 
 
@@ -2675,6 +2681,7 @@ export class HarnessConversations {
 	private commandChat(project: StorageProject & { id: string }, task: ConversationTask): CommandChat {
 		return {
 			projectId: project.id,
+			owner: commandOwner(project.id, task.id),
 			key: task.id,
 			dir: this.dir(project, task.id),
 			lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)),
@@ -2704,7 +2711,7 @@ export class HarnessConversations {
 		const seen = new Set<string>();
 		return {
 			call: async ({ id, sessionId, direct }, call) => {
-				const chat: CommandChat = { projectId: project.id, key: id, dir: join(this.dir(project, task.id), SUBAGENT_DIR, `${sessionId}-commands`), lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)), changed: () => {}, ended: async () => {}, subagent: true };
+				const chat: CommandChat = { projectId: project.id, owner: commandOwner(project.id, task.id), key: id, dir: join(this.dir(project, task.id), SUBAGENT_DIR, `${sessionId}-commands`), lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)), changed: () => {}, ended: async () => {}, subagent: true };
 				// An earlier run of it may have died with its dev3.
 				if (!seen.has(id)) this.commands.reconcile(chat);
 				seen.add(id);

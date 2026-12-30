@@ -85,6 +85,9 @@ interface UpdateReadyPopoverProps {
 	waitingForDrafts?: number;
 	/** The restart that waits is an automatic one: Restart Now makes it the user's own. */
 	canTakeOver?: boolean;
+	/** The background commands it waits for, by name; Restart Now cuts these off. */
+	commands?: ReactNode;
+	onCutCommands?: () => void;
 	/** The row that opens the chats holding the restart (`RestartBlockerList`). */
 	blockers?: ReactNode;
 	/** Restart anyway: the caller asks the user to agree to lose the drafts. */
@@ -114,6 +117,8 @@ export default function UpdateReadyPopover({
 	waitingText,
 	waitingForDrafts = 0,
 	canTakeOver = false,
+	commands,
+	onCutCommands,
 	blockers,
 	onDiscardDrafts,
 	onCancelRestart,
@@ -154,6 +159,7 @@ export default function UpdateReadyPopover({
 							{t.plural("update.agentsWorkingNote", agentsWorking)}
 						</p>
 					)}
+					{commands}
 					{(waitingForAgents !== null || agentsWorking > 0) && blockers}
 					{workingTasks > 0 && (interruptsTerminals ? (
 						<p className="text-fg-2 text-xs flex items-start gap-1.5">
@@ -196,6 +202,15 @@ export default function UpdateReadyPopover({
 							disabled={restarting}
 							data-testid="update-restart-now"
 							className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
+						>
+							{t("update.restartNow")}
+						</button>
+					) : onCutCommands ? (
+						<button
+							type="button"
+							onClick={onCutCommands}
+							data-testid="update-cut-commands"
+							className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium secondary-lift rounded-lg text-fg border transition-colors"
 						>
 							{t("update.restartNow")}
 						</button>

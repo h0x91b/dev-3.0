@@ -463,7 +463,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const { messages } = await it.view();
 		const edit = () => it.conversations.edit(project, it.task, messages.find((message) => message.role === "user")!.id, "P:edit edited");
 		const other = it.gate.hold("another chat's work");
-		it.gate.requestRestart({ source: "update", perform: async () => ({ restarting: true }) });
+		it.gate.requestRestart({ source: "update", cutCommands: "all", perform: async () => ({ restarting: true }) });
 		const refused = { error: await edit().then(() => null, (error: Error) => error.name), stopped: [...it.runner.stopped], active: await it.active() };
 		it.gate.cancel();
 		other.release();

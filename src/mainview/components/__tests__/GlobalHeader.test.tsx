@@ -28,6 +28,7 @@ vi.mock("../../rpc", () => ({
 			getUpdateRestartContext: vi.fn().mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 0 }),
 			saveLastRoute: vi.fn(),
 			getRestartWait: vi.fn().mockResolvedValue({ phase: "idle", working: 0, source: null, since: null, failure: null }),
+			getRestartCommands: vi.fn().mockResolvedValue({ commands: [], services: [] }),
 			cancelPendingRestart: vi.fn().mockResolvedValue({ cancelled: true }),
 			discardDraftsAndRestart: vi.fn().mockResolvedValue({ agreed: true }),
 			renameTask: vi.fn(),
@@ -458,7 +459,7 @@ describe("GlobalHeader — update countdown", () => {
 
 	describe("a restart that waits for dev3 Agent chats", () => {
 		const chip = () => screen.getByTestId("update-chip");
-		const waitState = (working: number): RestartWaitState => ({ phase: "waiting", working, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts: 0, source: "update", since: 1, failure: null });
+		const waitState = (working: number): RestartWaitState => ({ phase: "waiting", working, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, commands: 0, gaveWay: null, typing: false, drafts: 0, source: "update", since: 1, failure: null });
 		const pushWait = (state: RestartWaitState) => act(() => { window.dispatchEvent(new CustomEvent("rpc:restartWaitChanged", { detail: state })); });
 
 		beforeEach(() => resetRestartWaitForTests());
@@ -486,9 +487,31 @@ describe("GlobalHeader — update countdown", () => {
 			expect(mockedApi.request.cancelPendingRestart).toHaveBeenCalledTimes(1);
 			expect(toast.info).toHaveBeenCalledWith("Restart cancelled. The update stays ready.", { source: "update" });
 
-			pushWait({ phase: "idle", working: 1, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts: 0, source: null, since: null, failure: null });
+			pushWait({ phase: "idle", working: 1, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, commands: 0, gaveWay: null, typing: false, drafts: 0, source: null, since: null, failure: null });
 			expect(chip()).toHaveTextContent("Update");
 			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+		});
+
+		it("names the commands a restart would cut off before it does anything, and cuts off only those", async () => {
+			const build = { id: "c1", name: "Build the image", projectId: "p1", taskId: "t1", chatId: null, elapsedMs: 40 * 60_000 };
+			mockedApi.request.getRestartCommands.mockResolvedValue({ commands: [build], services: [{ ...build, id: "s1", name: "Dev server" }] });
+			mockedApi.request.applyUpdate.mockResolvedValue({ restarting: false, waiting: 1, commands: 1 });
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			const ask = async () => {
+				await act(async () => { fireEvent.click(screen.getByText(/^Restart to Update/)); await vi.advanceTimersByTimeAsync(0); });
+			};
+			await ask();
+			expect(screen.getByTestId("cut-commands")).toHaveTextContent("Build the image");
+			// The countdown is off while the question stands.
+			await act(async () => { await vi.advanceTimersByTimeAsync(400_000); });
+			expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
+			await act(async () => { fireEvent.click(screen.getByTestId("restart-when-done")); await vi.advanceTimersByTimeAsync(0); });
+			act(() => { fireEvent.click(chip()); });
+			await ask();
+			await act(async () => { fireEvent.click(screen.getByTestId("restart-now")); await vi.advanceTimersByTimeAsync(0); });
+			expect(mockedApi.request.applyUpdate.mock.calls).toEqual([[{ automatic: false }], [{ cutCommands: ["c1"] }]]);
+			mockedApi.request.getRestartCommands.mockResolvedValue({ commands: [], services: [] });
 		});
 
 		it("lets a person take over an automatic restart that waits", async () => {
@@ -506,7 +529,7 @@ describe("GlobalHeader — update countdown", () => {
 		});
 
 		describe("unsent chat drafts", () => {
-			const draftWait = (drafts: number): RestartWaitState => ({ phase: "waiting", working: 0, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts, source: "update", since: 1, failure: null });
+			const draftWait = (drafts: number): RestartWaitState => ({ phase: "waiting", working: 0, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, commands: 0, gaveWay: null, typing: false, drafts, source: "update", since: 1, failure: null });
 			beforeEach(() => {
 				countAttachingTo("t1", 1);
 				noteDraftProject("t1", "p1");
