@@ -13,7 +13,11 @@ in the [README quick start](../README.md#quick-start) — this page is the full 
 
 ## macOS — desktop app
 
-### Homebrew (recommended)
+The app needs macOS 13 or newer.
+
+### Homebrew (Apple Silicon)
+
+The cask is for Apple Silicon only. On an Intel Mac, use the [manual download](#manual-download).
 
 ```sh
 brew tap h0x91b/dev3
@@ -39,7 +43,7 @@ or [**Intel**](https://github.com/h0x91b/dev-3.0/releases/latest/download/stable
 plus `cloudflared` if you want the public-tunnel feature (`brew install cloudflared`; safe to
 skip otherwise).
 
-Apple Silicon and Intel are both supported. For Windows, see the next section.
+For Windows, see the next section.
 
 ### Repositories on Desktop or Documents
 
@@ -224,7 +228,7 @@ missing or not executable the launch fails with an error naming the agent and th
 falls back to the `claude` on your PATH. The wrapper receives `CLAUDE_CONFIG_DIR`, the arguments,
 the working directory and stdio of a normal launch. If the wrapper itself fails, dev3 does not retry.
 
-**Add without signing in.** In Settings → Agent Accounts, click Add account. dev3 first asks what to
+**Add without signing in.** In Settings → Accounts, click Add account. dev3 first asks what to
 do — **Sign in**, **Cancel**, and for Claude Code also **Add without signing in** — and creates or
 runs nothing until you choose. **Sign in** opens the sign-in terminal. **Add without signing in**
 keeps the account's folder as an account with no identity. The window shows the command to sign in later by hand
@@ -254,7 +258,8 @@ you open from your laptop. `tmux`, `git`, and `cloudflared` come along as brew d
 
 > ⚠️ **Don't run the Homebrew installer as `root`** — it refuses by design. On a fresh VM,
 > create a regular user first: `useradd -m -s /bin/bash dev3 && su - dev3`.
-> Glibc ≥ 2.28 required (Ubuntu 18.04+, Debian 10+, RHEL 8+).
+> `dev3 remote` needs glibc 2.17 or newer, so it does not run on Alpine. The desktop app (`dev3 gui`)
+> needs glibc 2.38 or newer: Ubuntu 24.04+ or Debian 13+.
 
 **1. Install Homebrew** (one-time). Pick the line matching your shell — the only difference is
 which rc file gets the PATH:
@@ -348,7 +353,6 @@ sudo dnf install -y tmux                              # Fedora / RHEL 9+ / Alma 
 sudo yum install -y tmux                              # RHEL 8 / CentOS 8
 sudo zypper install -y tmux                           # openSUSE
 sudo pacman -S --noconfirm tmux                       # Arch (rolling — check `tmux -V`, may already be 3.7!)
-sudo apk add tmux                                     # Alpine
 ```
 
 If your distro already ships 3.7.x (rolling releases), install exactly 3.6a instead — either via
