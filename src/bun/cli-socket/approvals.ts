@@ -90,14 +90,11 @@ async function voidIfRunEndedMeanwhile(
  * Guarded moves, so a status someone else set in the meantime is never overwritten.
  * No badge: the ask itself is the cue, and it ends when the user answers.
  */
-async function parkWhileAsking(project: Project, task: Task): Promise<boolean> {
-	if (task.status !== "in-progress") return false;
+async function parkWhileAsking(project: Project, task: Task): Promise<void> {
 	try {
-		const moved = await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: "in-progress", skipQuestionsBadge: true });
-		return moved?.status === "user-questions";
+		await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: "in-progress", skipQuestionsBadge: true });
 	} catch (err) {
 		log.warn("Could not park the asking task in Has Questions", { taskId: task.id.slice(0, 8), error: String(err) });
-		return false;
 	}
 }
 
@@ -295,11 +292,14 @@ export async function requestDestructiveApproval(
 
 	// Only the task's own agent is blocked by its ask; a peer's ask leaves it working.
 	const ownAgentAsks = params.sourceTaskId === task.id;
-	const parkedHere = stillAsking && ownAgentAsks && params.attachOnly !== true && await parkWhileAsking(project, task);
-	if (parkedHere) markAgentRequestParked(request.requestId);
+	if (stillAsking && ownAgentAsks && params.attachOnly !== true && task.status === "in-progress") {
+		// Marked first: an answer during the move still moves the card back, since one task's moves run in order.
+		markAgentRequestParked(request.requestId);
+		await parkWhileAsking(project, task);
+	}
 
 	// A restored request is already being settled: joining it must not carry the answer out again.
-	const settle = () => restoredSettlement(request.requestId) ?? settleDestructiveRequest({ kind, params, project, task, request, parkedHere });
+	const settle = () => restoredSettlement(request.requestId) ?? settleDestructiveRequest({ kind, params, project, task, request });
 	if (!asker) return settle();
 	const ref = formatTaskRefFor(task.seq, project.id, asker.project.id);
 	await answerLater({ asker, kind, ref, own: asker.task.id === task.id, requestId: request.requestId, ...approvalBatchField(params), settle });
@@ -312,25 +312,23 @@ export function settleRestoredCompletion(
 	task: Task,
 	request: { requestId: string; decision: Promise<AgentRequestDecision> },
 ) {
-	return settleDestructiveRequest({ kind: "complete", params: {}, project, task, request, parkedHere: false });
+	return settleDestructiveRequest({ kind: "complete", params: {}, project, task, request });
 }
 
 /** Waits for the user's answer and carries it out. */
-async function settleDestructiveRequest({ kind, params, project, task, request, parkedHere }: {
+async function settleDestructiveRequest({ kind, params, project, task, request }: {
 	kind: DestructiveApprovalKind;
 	params: Record<string, unknown>;
 	project: Project;
 	task: Task;
 	request: { requestId: string; decision: Promise<AgentRequestDecision> };
-	/** This call moved the card, maybe only after the answer came, so the decision may not say it. */
-	parkedHere: boolean;
 }): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; keptBranches?: ResetKeptBranch[] }> {
 	const targetStatus = DESTRUCTIVE_APPROVAL_TARGET[kind];
 	const { approved, stale, newWork, attachedRepo, parked } = await request.decision;
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
 		if (kind === "complete" && !stale) settleDeclinedMergeInBackground(project, task, request.requestId);
-		if ((parkedHere || parked) && (!stale || newWork)) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
+		if (parked && (!stale || newWork)) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
 		if (!stale) return { approved: false };
 		if (newWork) return { approved: false, stale: true, newWork: true };
 		// Voided: the task finished or vanished by another path. Its live status lets

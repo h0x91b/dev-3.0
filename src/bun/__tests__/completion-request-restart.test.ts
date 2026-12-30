@@ -1,10 +1,11 @@
-import { copyFileSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 
-const board = vi.hoisted(() => ({ project: null as unknown, tasks: new Map<string, unknown>(), unreadable: false }));
+const board = vi.hoisted(() => ({ project: null as unknown, tasks: new Map<string, unknown>(), unreadable: false, whileChecking: () => {} }));
 const spies = vi.hoisted(() => ({ moveTask: vi.fn(), push: vi.fn(), told: vi.fn() }));
 const disk = vi.hoisted(() => ({ refusesDeletes: false }));
 
@@ -25,6 +26,7 @@ vi.mock("../data", () => ({
 	getTask: vi.fn(async (_project: unknown, id: string) => board.tasks.get(id)),
 	findTaskStrict: vi.fn(async (_projectId: string, id: string) => {
 		if (board.unreadable) throw new Error("tasks.json cannot be read");
+		board.whileChecking();
 		const task = board.tasks.get(id);
 		return task ? { project: board.project, task } : null;
 	}),
@@ -82,6 +84,10 @@ let home: string;
 const task = (id: string) => board.tasks.get(id) as Task;
 const change = (id: string, updates: Partial<Task>) => board.tasks.set(id, { ...task(id), ...updates });
 const storedFiles = () => readdirSync(join(home, "completion-requests"));
+/** What another dev3 does to a request it outdates. */
+const deleteStoredFiles = () => {
+	for (const name of storedFiles()) rmSync(join(home, "completion-requests", name));
+};
 const completedIds = () => spies.moveTask.mock.calls.filter(([move]) => move.newStatus === "completed").map(([move]) => move.taskId);
 
 function addTask(id: string, over: Partial<Task> = {}): void {
@@ -132,6 +138,7 @@ beforeEach(() => {
 	} satisfies Project;
 	board.tasks.clear();
 	board.unreadable = false;
+	board.whileChecking = () => {};
 	disk.refusesDeletes = false;
 	spies.moveTask.mockImplementation(async ({ taskId, newStatus }: { taskId: string; newStatus: Task["status"] }) => {
 		change(taskId, { status: newStatus });
@@ -200,7 +207,7 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		change(FIRST, { status: "completed" });
 		board.tasks.delete(SECOND);
 		change(THIRD, { lifecycleStartedAt: "2026-02-02T00:00:00.000Z" });
-		const damaged = "55555555-5555-4555-8555-555555555555.66666666-6666-4666-8666-666666666666.999999999-deadbeef.json";
+		const damaged = "55555555-5555-4555-8555-555555555555.66666666-6666-4666-8666-666666666666.1.999999999-deadbeef.json";
 		writeFileSync(join(home, "completion-requests", damaged), "{");
 
 		await startDev3();
@@ -222,6 +229,47 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 
 		await startDev3();
 		expect((await dialogs()).map((each) => each.taskId)).toEqual([SECOND]);
+	});
+
+	it("does not show a request another dev3 withdrew while the board was being read", async () => {
+		addTask(FIRST);
+		await (await startDev3()).ask(FIRST);
+		board.whileChecking = deleteStoredFiles;
+
+		await startDev3();
+		expect(await dialogs()).toEqual([]);
+	});
+
+	it("does not bring back a request another dev3 withdrew when its card is parked afterwards", async () => {
+		addTask(FIRST);
+		addTask(SECOND);
+		const dev3 = await startDev3();
+		await dev3.ask(FIRST, { sourceTaskId: SECOND });
+		deleteStoredFiles();
+		await dev3.ask(FIRST, { sourceTaskId: FIRST });
+		await vi.waitFor(() => expect(task(FIRST).status).toBe("user-questions"));
+
+		await startDev3();
+		expect(await dialogs()).toEqual([]);
+	});
+
+	it("keeps another dev3's newer request when an older one is declined, and drops that dev3's older one", async () => {
+		addTask(FIRST);
+		const dev3 = await startDev3();
+		await dev3.ask(FIRST);
+		const folder = join(home, "completion-requests");
+		const record = JSON.parse(readFileSync(join(folder, storedFiles()[0]!), "utf8"));
+		const storeForeign = (createdAt: number) => {
+			const requestId = randomUUID();
+			const name = `${requestId}.${FIRST}.${createdAt}.999999999-deadbeef.json`;
+			writeFileSync(join(folder, name), JSON.stringify({ ...record, requestId, createdAt }));
+			return name;
+		};
+		storeForeign(record.createdAt - 1000);
+		const newer = storeForeign(record.createdAt + 1000);
+
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: false });
+		expect(storedFiles()).toEqual([newer]);
 	});
 
 	it("carries out the late answer on exactly the task it was given for", async () => {

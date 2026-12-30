@@ -3,7 +3,7 @@ import type { ApprovalBatch } from "../shared/approval-batch";
 import type { AgentLaunchChoice, AgentLaunchRequest, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
 import type { PendingApprovalSummary } from "../shared/agent-approval";
 import type { ApprovalReason } from "../shared/approval-reason";
-import { forgetCompletionRequest, forgetCompletionRequestsOfTask, saveCompletionRequest, type StoredCompletionRequest } from "./completion-request-store";
+import { forgetCompletionRequestsOfTask, saveCompletionRequest, type StoredCompletionRequest, updateCompletionRequest } from "./completion-request-store";
 import { createLogger } from "./logger";
 import { forgetLastWord } from "./task-last-word";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
@@ -234,7 +234,7 @@ export function createAgentRequest(
 		const existing = pendingByRequestId.get(existingId);
 		if (existing?.unconfirmed) {
 			// Never checked, so never joined: the new ask takes its place.
-			forgetCompletionRequest(existingId, taskId);
+			forgetCompletionRequestsOfTask(taskId, existing.createdAt);
 			pendingByRequestId.delete(existingId);
 			requestIdByKey.delete(key);
 		} else if (existing) {
@@ -290,7 +290,7 @@ export function registerStoredCompletionRequest(record: StoredCompletionRequest)
 	const { requestId, taskId, projectId, createdAt, dialog } = record;
 	const key = dedupKey("complete", taskId);
 	if (requestIdByKey.has(key)) {
-		forgetCompletionRequest(requestId, taskId);
+		forgetCompletionRequestsOfTask(taskId, createdAt);
 		return null;
 	}
 	let resolve!: (decision: AgentRequestDecision) => void;
@@ -312,7 +312,7 @@ export function markAgentRequestParked(requestId: string): void {
 	entry.parked = true;
 	if (!entry.stored) return;
 	entry.stored = { ...entry.stored, parked: true };
-	saveCompletionRequest(entry.stored);
+	updateCompletionRequest(entry.stored);
 }
 
 /** The request passed the check; it may have been withdrawn or answered in the meantime. */
@@ -773,9 +773,8 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 	if (entry.autoApproveTimer) clearTimeout(entry.autoApproveTimer);
 	clearTimeout(entry.withdrawTimer);
 	// Off disk before anyone hears the answer, so an answered request cannot come back.
-	// The answer covers the task, older files of other owners too; a stale request says nothing about a newer one.
-	if (entry.kind === "complete" && decision.stale) forgetCompletionRequest(requestId, entry.taskId);
-	else if (entry.kind === "complete") forgetCompletionRequestsOfTask(entry.taskId);
+	// Older files of other owners go too; a newer request is another dev3's to end.
+	if (entry.kind === "complete") forgetCompletionRequestsOfTask(entry.taskId, entry.createdAt);
 	// Set in the same tick as the answer, so no merge poll slips in before the check starts.
 	if (entry.kind === "complete" && !decision.approved && !decision.stale) {
 		declineSettlingByTask.set(entry.taskId, { requestId, until: Date.now() + DECLINE_MERGE_SETTLE_MAX_MS });

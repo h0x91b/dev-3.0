@@ -8,7 +8,7 @@ import {
 	setCompletionRequestsRestoring,
 } from "./agent-requests";
 import { settleRestoredCompletion } from "./cli-socket/approvals";
-import { adoptCompletionRequests, type StoredCompletionRequest } from "./completion-request-store";
+import { adoptCompletionRequests, isCompletionRequestStored, type StoredCompletionRequest } from "./completion-request-store";
 import * as data from "./data";
 import { createLogger } from "./logger";
 
@@ -48,8 +48,13 @@ async function checkAgainstBoard(loaded: Loaded[]): Promise<void> {
 			const settled = settleRestoredCompletion(found.project, found.task, { requestId, decision });
 			// Handled here even when no chat waits for it; a chat that does gets the same failure.
 			settled.catch((error) => log.warn("Could not carry out the answer to a restored completion request", { taskId: taskId.slice(0, 8), error: String(error) }));
+			// Another dev3 may have withdrawn it during the board read: end it unlisted, and still settle it.
+			if (isCompletionRequestStored(record)) restored++;
+			else {
+				resolveAgentRequest(requestId, { approved: false, stale: true, newWork: true });
+				dropped++;
+			}
 			confirmRestoredRequest(requestId, settled);
-			restored++;
 		} catch (error) {
 			// It stays registered, unconfirmed: new work can still withdraw it and remove its file.
 			kept++;
