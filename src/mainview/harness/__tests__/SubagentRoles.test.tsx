@@ -29,7 +29,7 @@ const model = (provider: string, id: string, name: string, images = true) => ({ 
 const OPUS = { model: { provider: "anthropic", id: "opus" }, thinkingLevel: null };
 const terra: SubagentRoleChoice = { accountId: "a3", accountLabel: "Work", model: { provider: "openai", id: "terra" }, modelLabel: "Terra", thinkingLevel: "high", payment: "subscription" };
 const openai: SubagentProvider = { provider: "openai", chosen: null, options: [{ accountId: "a2", label: "Work", payment: "subscription" }, { accountId: "a3", label: "Work", payment: "subscription" }] };
-const view = (over: Partial<SubagentRoleView> = {}): SubagentRoleView => ({ shared: {}, chat: {}, providers: [], chatKeys: [], ...over });
+const view = (over: Partial<SubagentRoleView> = {}): SubagentRoleView => ({ shared: {}, chat: {}, providers: [], ...over });
 const accountItem = (question: Partial<SubagentAccountQuestion> = {}): SubagentSetupItem => ({
 	key: "account:openai", role: "worker", jobs: [{ id: "c1", label: "Fix the parser" }],
 	account: { provider: "openai", why: { code: "limit", account: "Work", until: null }, options: [openai.options[0]], waits: true, ...question },

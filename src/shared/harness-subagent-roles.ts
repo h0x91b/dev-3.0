@@ -56,21 +56,8 @@ export interface SubagentAccount {
 	payment: RoutePayment;
 	pinned?: true;
 }
-/** By provider family (`providerFamily`): ChatGPT's two keys are one choice. A `chatKeyOf` entry is no choice for the provider. */
+/** By provider family (`providerFamily`): ChatGPT's two keys are one choice. */
 export type SubagentAccounts = Record<string, SubagentAccount>;
-
-/**
- * Where "always" for a chat's own key is kept, beside the providers' accounts: it covers only roles that follow their
- * chat. No provider has such a name, so an older dev3 keeps the entry, never acts on it, and asks.
- */
-export const chatKeyOf = (provider: string, accountId: string): string => `session:${provider}:${accountId}`;
-
-/** A key every chat on it may also spend on the subagents that follow the chat. */
-export interface SubagentChatKey {
-	provider: string;
-	accountId: string;
-	label: string;
-}
 
 export interface SubagentAccountOption {
 	accountId: string;
@@ -103,8 +90,6 @@ export interface SubagentRoleSettings {
 export interface SubagentRoleView extends SubagentRoleSettings {
 	/** Only providers with an account to choose. */
 	providers: SubagentProvider[];
-	/** Keys the user let subagents use for good, where they run as their chat does. */
-	chatKeys: SubagentChatKey[];
 }
 
 export type SubagentRoleScope = "shared" | "chat";
@@ -164,8 +149,8 @@ export type RouteProblem =
 	| { code: "auto-none" | "auto-no-data" | "auto-excluded"; model: string }
 	| { code: "auto-limits"; model: string; resetsAt: number | null };
 
-/** Why the user is asked for an account: Auto has none it may take, only a key would pay, or the one they keep to cannot work. `session`: the chat itself pays with that key, whatever else could. */
-export type AccountAsk = RouteProblem | ({ code: "key"; session?: true } & ProblemAccount);
+/** Why the user is asked for an account: Auto has none it may take, only a key would pay, or the one they keep to cannot work. */
+export type AccountAsk = RouteProblem | ({ code: "key" } & ProblemAccount);
 
 /** Subagents that wait for the user: for a model that reads images, for an account, or for who replaces a failed one. */
 export interface SubagentSetupItem {

@@ -1275,11 +1275,6 @@ export type AppRPCSchema = {
 				params: { projectId?: string; taskId?: string; provider: string; accountId: string };
 				response: { settings: SubagentRoleView } | { problem: RouteProblem };
 			};
-			/** Subagents that follow a chat on this key ask again before it pays for them. */
-			forgetHarnessChatKey: {
-				params: { provider: string; accountId: string };
-				response: { settings: SubagentRoleView };
-			};
 			/** The choices the chat's subagents wait for. */
 			getHarnessSubagentSetup: {
 				params: { projectId: string; taskId: string };

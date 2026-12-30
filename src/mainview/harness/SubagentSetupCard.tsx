@@ -173,7 +173,7 @@ function AccountQuestion({ id, question, busy, count, jobs, onCancel, onPick }: 
 	const asks = !waits && why.code !== "key";
 	return (
 		<>
-			<h4 id={id} className="text-sm font-semibold text-fg text-balance" data-testid="subagent-account-why">{asks ? t.plural("subagentRoles.askWhich", count, { provider: providerName }) : why.code === "key" ? t(why.session ? "subagentRoles.askSessionKey" : "subagentRoles.askKey", { provider: providerName }) : <RouteProblemText problem={why} />}</h4>
+			<h4 id={id} className="text-sm font-semibold text-fg text-balance" data-testid="subagent-account-why">{asks ? t.plural("subagentRoles.askWhich", count, { provider: providerName }) : why.code === "key" ? t("subagentRoles.askKey", { provider: providerName }) : <RouteProblemText problem={why} />}</h4>
 			<p className="text-xs text-fg-2 text-pretty">{t.plural("subagentRoles.askIntro", count)} {asks && <RouteProblemText problem={why} />}{waits && t.plural(option ? "subagentRoles.askWaitsOrChoose" : "subagentRoles.askWaits", count)}</p>
 			{jobs}
 			{option && (
@@ -189,7 +189,7 @@ function AccountQuestion({ id, question, busy, count, jobs, onCancel, onPick }: 
 				{option && <>
 					{/* No main button where the answer costs money. */}
 					<Choice primary={!byKey} disabled={busy} onClick={() => onPick(option.accountId, true)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.onceKey" : "subagentRoles.justOnce")} effect={t(byKey ? "subagentRoles.onceKeyEffect" : "subagentRoles.onceEffect")} data-testid="subagent-account-once" />
-					<Choice disabled={busy} onClick={() => onPick(option.accountId, false)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.useKey" : "subagentRoles.useAccount")} effect={t("session" in why ? "subagentRoles.useSessionEffect" : "subagentRoles.useEffect", { provider: providerName })} data-testid="subagent-account-use" />
+					<Choice disabled={busy} onClick={() => onPick(option.accountId, false)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.useKey" : "subagentRoles.useAccount")} effect={t("subagentRoles.useEffect", { provider: providerName })} data-testid="subagent-account-use" />
 				</>}
 				<Choice disabled={busy} onClick={onCancel} aria-describedby={id} label={t.plural("subagentRoles.cancelJobs", count)} effect={t("subagentRoles.cancelEffect")} data-testid="subagent-setup-cancel" />
 			</div>

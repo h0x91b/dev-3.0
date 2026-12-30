@@ -137,13 +137,6 @@ export const harnessSubagentRoleHandlers = {
 		if (typeof provider !== "string" || !provider || typeof accountId !== "string" || !accountId) throw new Error("Name a provider and an account");
 		return (await subagentRouting.setAccount(provider, accountId)) ?? { settings: await settingsOf(chatIds(params)) };
 	},
-	async forgetHarnessChatKey(params: { provider: string; accountId: string }): Promise<{ settings: SubagentRoleView }> {
-		assertEnabled();
-		const { provider, accountId } = params;
-		if (typeof provider !== "string" || !provider || typeof accountId !== "string" || !accountId) throw new Error("Name a provider and an account");
-		await subagentRouting.forgetChatKey(provider, accountId);
-		return { settings: await settingsOf(null) };
-	},
 	async getHarnessSubagentSetup(params: ChatIds): Promise<SubagentSetupItem[]> {
 		assertEnabled();
 		return subagentRouting.setup((await harnessTask(params)).task.id);
