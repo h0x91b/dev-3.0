@@ -2040,6 +2040,25 @@ describe("a coordinator's topics", () => {
 		await ended(1);
 	});
 
+	it("gives a topic its status back when a question in it is withdrawn or dismissed", async () => {
+		const { conversations } = coordinator();
+		await conversations.send(project, task, "work");
+		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", task: 4, text: "Started.", next: "agent" });
+		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const shown = async () => (await conversations.conversation(project, task)).discussions;
+		await ask();
+		const [first] = await asked(conversations);
+		await askTo({ action: "withdraw", questionId: first.id, reason: "Moot" });
+		expect(await shown()).toMatchObject([{ id, turn: "agent" }]);
+		await askTo({ action: "ask", toolCallId: "c2", question: "Which day?", options: [], wait: false, context: "More.", task: 4 });
+		const [second] = await asked(conversations);
+		expect(second.topicId).toBe(id);
+		await conversations.dismissQuestion(project, task, second.id);
+		expect(await shown()).toMatchObject([{ id, turn: "agent" }]);
+		release();
+		await ended(1);
+	});
+
 	it("settles a question only from the user's own words in a review they send", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "work");

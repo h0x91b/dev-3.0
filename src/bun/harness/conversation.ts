@@ -3022,7 +3022,7 @@ export class HarnessConversations {
 			const open = () => {
 				const at = new Date().toISOString();
 				if (named) {
-					if (named.resolvedAt) appendLedger(chat.dir, { type: "discussion-resolved", at, id: named.id, resolved: false });
+					if (named.resolvedAt) appendLedger(chat.dir, { type: "discussion-resolved", at, id: named.id, resolved: false, forQuestion: true });
 					if (call.task && !named.taskSeq) appendLedger(chat.dir, { type: "topic-named", at, id: named.id, taskSeq: call.task });
 					return named.id;
 				}

@@ -1,5 +1,7 @@
 # The agent opens topics by meaning, and a list shows what its counter counts
 
+Superseded in part on 2026-12-30: a dismissed or withdrawn question decides no turn: its topic stands as it did before that question, and one reopened only to hold it is closed again.
+
 Supersedes in part `decisions/2026/12/24/coordinator-topics.md`: who opens a topic, the copied reply, which cards stay on screen, and how a topic's questions are sent.
 
 ## Context

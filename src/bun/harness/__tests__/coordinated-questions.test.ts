@@ -238,15 +238,19 @@ describe("a child's question goes to its coordinator", () => {
 		expect(await put("b5", "Banner: one file or two?")).toMatchObject({ status: "pending", joined: banner });
 	});
 
-	it.each(["clear", "another task's question waits there", "the coordinator replied to them", "the coordinator is lost", "the task is deleted"])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer while they are unclear: %s", async (how) => {
+	it.each(["clear", "another task's question waits there", "the coordinator replied to them", "the coordinator is lost", "the task is deleted", "the topic had older talk"])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer while they are unclear: %s", async (how) => {
 		const conversations = await working({ questionClock: { ...clock.clock, now: Date.now } });
 		const id = await held(conversations);
 		const items = [{ question: "Merge?", options: ["Yes", "No"] }, { question: "Tag?", options: ["Yes", "No"] }];
 		const blocking = how === "another task's question waits there";
+		if (how === "the topic had older talk") {
+			await now(turns.boss).topic({ action: "manage", toolCallId: "m1", title: "Banner", task: 24, text: "Started.", next: "agent" });
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
 		const asking = now(turns.boss).ask({ action: "ask", toolCallId: "b1", question: "Banner?", options: [], items, wait: blocking, context: "The banner task asks.", task: 24, taskQuestionId: id });
 		await vi.waitFor(async () => expect(await open(conversations, boss)).toHaveLength(1));
 		const [{ topicId, id: copy }] = await open(conversations, boss);
-		if (how !== "clear" && how !== "the coordinator replied to them") appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "question-asked", at: new Date().toISOString(), id: "q-other", toolCallId: "b2", question: "Tag it?", options: ["Yes"], topicId, from: { projectId: project.id, taskId: "another-task", questionId: "q-theirs", seq: 25, title: "Prices" } });
+		if (!["clear", "the coordinator replied to them", "the topic had older talk"].includes(how)) appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "question-asked", at: new Date().toISOString(), id: "q-other", toolCallId: "b2", question: "Tag it?", options: ["Yes"], topicId, from: { projectId: project.id, taskId: "another-task", questionId: "q-theirs", seq: 25, title: "Prices" } });
 		await conversations.discussionMessage(project, boss, { discussionId: topicId!, text: "Only on staging", messageId: crypto.randomUUID() });
 		if (how === "the coordinator replied to them") appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "topic-post", at: new Date().toISOString(), id: topicId!, runId: "r", toolCallId: "b3", text: "Staging is ready" });
 		await conversations.answer(project, boss, copy, { picks: [{ options: [0] }, { options: [1] }] });

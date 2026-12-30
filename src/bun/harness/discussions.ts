@@ -77,6 +77,8 @@ export interface DiscussionThread extends Omit<HarnessDiscussion, "messages" | "
 	ended?: DiscussionThread["action"];
 	/** What the user's own Resolve ended: Undo brings it back. */
 	undoable?: DiscussionThread["action"];
+	/** The close a reopening for a question alone undid: it holds again if that question ends unanswered. */
+	shut?: { order: number; at: string };
 	messages: (HarnessDiscussionMessage | UserMessage | ChatMessage)[];
 }
 
@@ -191,7 +193,7 @@ interface ThreadState {
 	dropped: Set<string>;
 	/** The calls that opened a topic. */
 	opening: Set<string>;
-	/** Counts only what sets `latest` or `action`: a cached ledger holds its records at other places than the file. */
+	/** Counts only what sets `latest`, `action` or `shut`: a cached ledger holds its records at other places than the file. */
 	order: number;
 }
 
@@ -355,6 +357,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			if (!source.resolvedAt) {
 				delete target.resolvedAt;
 				delete target.resolvedBy;
+				delete target.shut;
 			}
 			// A reply copied into both is one message.
 			const kept = new Set(target.messages.map((message) => message.id));
@@ -414,6 +417,8 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				if (record.by === "dev3" && !(record.event && sameEvent(record.event, found.action?.event))) continue;
 				const thread = writable(found.id);
 				delete thread.resolvedBy;
+				if (record.forQuestion && thread.resolvedAt) thread.shut = { order: order++, at: thread.resolvedAt };
+				else delete thread.shut;
 				if (record.resolved) {
 					const open = thread.action;
 					thread.resolvedAt = record.at;
@@ -639,12 +644,16 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 	if (thread.action?.event) return { turn: "user", at: thread.action.since };
 	const { starts, ends, lastRun } = context;
 	const open = context.open.get(thread.id) ?? [];
-	const closed = context.settled.get(thread.id) ?? [];
+	const ended = context.settled.get(thread.id) ?? [];
+	// A dismissed or withdrawn question decides nothing: the topic stands as if it was never asked.
+	const closed = ended.filter((question) => question.outcome === "answered");
 	const latest = (list: readonly HarnessSettledQuestion[]) => list.reduce<HarnessSettledQuestion | undefined>((found, question) => (!found || question.at >= found.at ? question : found), undefined);
 	const settled = latest(closed);
 	const { messages, resolvedAt } = thread;
 	const last = [...messages].reverse().find((message) => !(message as AgentMessage).late);
-	if (resolvedAt && !(last && last.at > resolvedAt) && !(settled && settled.at > resolvedAt) && !open.length) return { turn: "none", at: resolvedAt };
+	const { shut, latest: newest } = thread;
+	const closedAt = resolvedAt ?? (shut && !(newest && newest.order > shut.order) ? shut.at : undefined);
+	if (closedAt && !(last && last.at > closedAt) && !(settled && settled.at > closedAt) && !open.length) return { turn: "none", at: closedAt };
 	let index = messages.length - 1;
 	while (index >= 0 && messages[index].from !== "user") index--;
 	const said = messages[index];
@@ -671,7 +680,7 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 	const goesOn = thread.latest?.next === "agent" && !(settled && settled.at >= thread.latest.at);
 	if (thread.action && !goesOn) return { turn: "user", at: thread.action.since };
 	// What the agent said after a decision goes before it.
-	const answered = closed.filter((question) => question.outcome === "answered" && (!last || question.at >= last.at));
+	const answered = closed.filter((question) => !last || question.at >= last.at);
 	const runOf = (question: HarnessSettledQuestion) => {
 		const taken = context.decisions.get(question.id);
 		return taken === undefined ? undefined : lastRun(taken);
@@ -691,11 +700,12 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 	}
 	// What was recorded after the decision, a quote of earlier words too, says the turn itself.
 	if (settled && (!last || settled.at >= last.at) && settled.at >= (thread.latest?.at ?? "")) {
-		const over = settled.outcome === "answered" ? ends.get(runOf(settled) as string)?.at : undefined;
+		const over = ends.get(runOf(settled) as string)?.at;
 		return { turn: "none", at: over && over > settled.at ? over : settled.at };
 	}
 	const next = thread.latest?.next;
-	return next && next !== "none" ? { turn: next } : { turn: "none", at: last?.at ?? thread.at };
+	if (next && next !== "none") return { turn: next };
+	return { turn: "none", at: last?.at ?? latest(ended)?.at ?? thread.at };
 }
 
 /**
@@ -715,10 +725,11 @@ function heldSince(thread: DiscussionThread, context: ReturnType<typeof threadCo
 			const next = (message as AgentMessage).next;
 			return { at: message.at, side: message.from === "user" || (next === "agent" && turn === "agent") ? ("agent" as const) : waits(message.at) ? ("user" as const) : (next ?? "none") };
 		}),
-		...questions.flatMap(({ asked, settled }) => [
+		// A dismissed or withdrawn one moved nothing: "since when" is the one from before it.
+		...questions.flatMap(({ asked, settled }) => (settled && settled.outcome !== "answered" ? [] : [
 			{ at: asked, side: "user" as const },
-			...(settled ? [{ at: settled.at, side: settled.outcome === "answered" ? ("agent" as const) : ("none" as const) }] : []),
-		]),
+			...(settled ? [{ at: settled.at, side: "agent" as const }] : []),
+		])),
 	].sort(byTime);
 	let first = events.length;
 	while (first > 0 && events[first - 1].side === turn) first--;
@@ -755,7 +766,7 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
 		const { reason, where, todo } = shown;
 		return { action: { reason, where, todo, ...(action?.event ? { linked: true as const } : {}), ...(over ? { over: true as const } : {}) } };
 	};
-	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, action, ended, undoable: _undoable, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
+	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, action, ended, undoable: _undoable, shut: _shut, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
 		...thread,
 		...actionFields(thread.id, action, ended),
 		...turnFields(thread.id),
