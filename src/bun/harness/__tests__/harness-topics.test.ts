@@ -229,6 +229,13 @@ describe("whose turn a topic is", () => {
 		expect({ turn: thread.turn, ...(thread.turn === "none" || "turnAt" in expected ? { turnAt: thread.turnAt } : {}) }).toEqual(expected);
 	});
 
+	it("stays open for the user's words when an edit takes away the question that had reopened it", () => {
+		const records = [openedByAgent("d-1", 1), resolved("d-1", 2), resolved("d-1", 3, { resolved: false, forQuestion: "q-1" }), asked("q-1", 4, "d-1")];
+		const edited = start("r2", 6, [], { droppedQuestions: ["q-1"] });
+		expect(discussionThreads([...records, edited])[0].resolvedAt).toBe(at(2));
+		expect(discussionThreads([...records, wrote("d-1", 5, "Wait"), edited])[0].resolvedAt).toBeUndefined();
+	});
+
 	it("brings an action back only after the user's own close, and dev3 closes only the request it saw end", () => {
 		const event = { projectId: "p1", taskId: "t4", id: "prompt", version: "r-1" };
 		const linked = [openedByAgent("d-1", 1), action("d-1", 2, { event })];

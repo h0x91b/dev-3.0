@@ -439,8 +439,16 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		} else {
 			const found = "id" in record && record.type.startsWith("discussion-") ? threads.get(resolve(record.id)) : undefined;
 			if (!found) continue;
-			if (record.type === "discussion-message") say(record.id, { id: record.notice, notice: record.notice, at: record.at, from: "user", text: record.text });
-			else if (record.type === "discussion-notice") {
+			if (record.type === "discussion-message") {
+				// Writing there opens it, also when an edit took away the reopening that was there before the words.
+				if (found.resolvedAt) {
+					const thread = writable(found.id);
+					delete thread.resolvedAt;
+					delete thread.resolvedBy;
+					delete thread.undoable;
+				}
+				say(record.id, { id: record.notice, notice: record.notice, at: record.at, from: "user", text: record.text });
+			} else if (record.type === "discussion-notice") {
 				const message = writable(found.id).messages.find((each) => each.id === record.messageId);
 				if (message && own(message) && !message.answered) message.notice = record.notice;
 			} else if (record.type === "discussion-replied") {
