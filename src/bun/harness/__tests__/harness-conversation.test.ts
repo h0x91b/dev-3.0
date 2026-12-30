@@ -1999,7 +1999,7 @@ describe("a coordinator's topics", () => {
 		const taskOf = async () => (await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === first.topicId)?.taskSeq;
 		expect(await taskOf()).toBe(4);
 		const about = { action: "ask" as const, options: [], wait: false, context: "More.", topicId: first.topicId };
-		expect(await askTo({ ...about, toolCallId: "c2", question: "Which branch?", task: 7 })).toMatchObject({ ok: false, error: `Not asked: topic ${first.topicId} is about task #4: use topicId "new" to start another` });
+		expect(await askTo({ ...about, toolCallId: "c2", question: "Which branch?", task: 7 })).toMatchObject({ ok: false, error: `Not asked: topic ${first.topicId} is about task #4. Omit topicId for the task's open topic, or use "new" for a separate matter` });
 		await askTo({ ...about, toolCallId: "c3", question: "Which day?" });
 		expect(await taskOf()).toBe(4);
 		release();
@@ -2028,19 +2028,13 @@ describe("a coordinator's topics", () => {
 		expect(refused).toMatchObject({ error: expect.stringContaining(separate) });
 		expect(started()).toBe(3);
 		expect(await put("c6", "Open the PR?")).toMatchObject({ questionId: first.id, repeated: true });
+		// Only an archived topic of the task, or one of no task: the question opens its own.
+		await topicTo({ action: "manage", toolCallId: "t2", title: "Prices", task: 5, text: "It is out.", next: "none" });
+		await topicTo({ action: "manage", toolCallId: "t3", title: "Docs", text: "Looking.", next: "agent" });
+		expect(await put("c7", "Tag it?", { task: 5 })).not.toHaveProperty("joined");
+		expect(started()).toBe(6);
 		await conversations.answer(project, task, first.id, { text: "Yes" });
 		expect((await conversations.conversation(project, task)).questions?.settled).toMatchObject([{ id: first.id, topicId: id }]);
-		release();
-		await ended(1);
-	});
-
-	it("opens a topic for a question whose task has only an archived or unassigned one", async () => {
-		const { conversations } = coordinator();
-		await conversations.send(project, task, "work");
-		await topicTo({ action: "manage", toolCallId: "t1", title: "Release", task: 4, text: "It is out.", next: "none" });
-		await topicTo({ action: "manage", toolCallId: "t2", title: "Prices", text: "Looking.", next: "agent" });
-		expect(await ask()).not.toHaveProperty("joined");
-		expect(ledger().filter((record) => record.type === "topic-opened")).toHaveLength(3);
 		release();
 		await ended(1);
 	});

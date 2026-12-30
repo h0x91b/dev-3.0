@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { ASK_USER_WAIT_MS, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
 import type { HarnessAnswerBy } from "../../shared/harness-conversation";
 import type { HarnessEarlierAnswer } from "../../shared/harness-conversation";
-import type { PassReason, QuestionHolder, QuestionSource } from "./coordinated-questions";
+import { aboutAnother, type PassReason, type QuestionHolder, type QuestionSource, sourceOfQuestion } from "./coordinated-questions";
 import { threadOf } from "./discussions";
 import { appendLedger, type LedgerRecord, readLedger } from "./ledger";
 import { type AnswerChoice, composeAnswer, type EarlierChoice } from "./question-answer";
@@ -74,12 +74,17 @@ export class QuestionDesk {
 	 * The question is stored before the reply, so the id the agent gets is always one the user can answer. `topic`, in a
 	 * coordinator's chat: the topic and task the call names, the topic the stored question goes into, `joined` when it took one itself, `refusal` when it cannot tell which.
 	 */
-	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = [], topic?: { id?: string; task?: number; open: () => string; joined?: string; refusal?: string }, route: { coordinator?: Omit<QuestionHolder, "asked">; from?: QuestionSource } = {}): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
+	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = [], topic?: { id?: string; task?: number; projectId: string; open: () => string; joined?: string; refusal?: string }, route: { coordinator?: Omit<QuestionHolder, "asked">; from?: QuestionSource } = {}): { reply: Promise<HarnessAskReply>; asked?: string; id?: string } {
 		const records = readLedger(chat.dir);
 		const { open } = questionState(records);
 		// The same words about another task, or in another named topic, are another question.
 		const sameSubject = (topicId = "") => !topic || ((!topic.id || topicId === topic.id) && threadOf(records, topicId)?.taskSeq === topic.task);
-		const same = open.find((each) => each.question === call.question && sameItems(each.items, call.items) && samePictures(records, each.id, pictures) && sameSubject(each.topicId));
+		// One passed on repeats only the same source; an ordinary one never one passed on about another task or board.
+		const sameSource = (id: string) => {
+			const from = sourceOfQuestion(records, id);
+			return route.from ? from?.questionId === route.from.questionId : !from || !topic || !aboutAnother(from, topic.projectId, topic.task);
+		};
+		const same = open.find((each) => each.question === call.question && sameItems(each.items, call.items) && samePictures(records, each.id, pictures) && sameSubject(each.topicId) && sameSource(each.id));
 		if (same) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: same.id, repeated: true }) };
 		if (topic?.refusal) return { reply: Promise.resolve({ ok: false, error: topic.refusal }) };
 		if (open.length >= MAX_OPEN_QUESTIONS) {

@@ -76,6 +76,9 @@ export function receivedQuestion(records: readonly LedgerRecord[], id: string): 
 	return null;
 }
 
+/** Whether a question passed on `from` a task is about another task or board than task `task` of board `projectId`. */
+export const aboutAnother = (from: QuestionSource, projectId: string, task: number | undefined) => from.projectId !== projectId || from.seq !== task;
+
 /** The task's question that the coordinator's own question `id` is about. */
 export function sourceOfQuestion(records: readonly LedgerRecord[], id: string): QuestionSource | null {
 	const asked = records.find((record) => record.type === "question-asked" && record.id === id);

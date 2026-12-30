@@ -216,10 +216,17 @@ describe("a child's question goes to its coordinator", () => {
 		const bossDir = harnessTaskDataDir(dev3Home, project, boss.id);
 		const received = receivedQuestion(readLedger(bossDir), other)!;
 		appendLedger(bossDir, { ...received, type: "question-received", at: new Date().toISOString(), from: { ...received.from, projectId: "p2" } });
-		expect(await put("b3", "Keep the old banner?", { taskQuestionId: other })).not.toHaveProperty("joined");
+		// The words of b1, still open, but another task's question: asked, not repeated.
+		const passed = await put("b3", "Banner: one file or two?", { taskQuestionId: other });
+		expect(passed).toMatchObject({ status: "pending" });
+		expect(passed).not.toHaveProperty("repeated");
+		const stored = (await open(conversations, boss)).find((question) => passed.ok && question.id === passed.questionId);
+		expect([undefined, banner]).not.toContain(stored?.topicId);
 		expect(await put("b4", "Which color?")).toMatchObject({ joined: banner });
 		await conversations.answer(project, boss, copy, { option: 1 });
 		await vi.waitFor(() => expect(now(told.child)).toContain("The user answered this in the chat of your coordinator"));
+		// Only the other board's question still waits with these words: asked, not repeated.
+		expect(await put("b5", "Banner: one file or two?")).toMatchObject({ status: "pending", joined: banner });
 	});
 
 	it.each(["clear", "another task's question waits there", "the coordinator replied to them", "the coordinator is lost", "the task is deleted"])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer while they are unclear: %s", async (how) => {

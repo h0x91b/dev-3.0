@@ -2,7 +2,7 @@
 
 Superseded in part on 2026-12-27 by `decisions/2026/12/27/topics-by-meaning.md`: a chat message opens no topic, the reply is not copied, a card stays only while its list counts it, one press sends every kind of question, and a question without a thread takes words alone.
 
-Superseded in part on 2026-12-30: a question that names no topic joins its task's one open topic, also a question passed on for a task; with several it is refused with their list, since a guess would mix matters; with none, or for another board's task, a new one opens, and `topicId: "new"` always starts one. A topic with another board's question never matches.
+Superseded in part on 2026-12-30: a question that names no topic joins its task's one open topic, also a question passed on for a task; with several it is refused with their list, since a guess would mix matters; with none, or for a question passed on about another task or board, a new one opens, and `topicId: "new"` starts one unless the same words already wait for an answer. A topic with another task's or board's question never matches.
 
 ## Context
 

@@ -20,8 +20,8 @@ import {
 	type FinishedTopicsCursor,
 	type TopicTurn,
 } from "../../shared/harness-discussions";
-import { WITHDRAW_QUESTION_TOOL } from "./ask-user";
-import { handOverCall, sourceOfQuestion } from "./coordinated-questions";
+import { NEW_TOPIC, WITHDRAW_QUESTION_TOOL } from "./ask-user";
+import { aboutAnother, handOverCall, sourceOfQuestion } from "./coordinated-questions";
 import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { currentConversation, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, openRetryWait, sameEvent, pendingApproval, returnedSteers, runStartOf, steerReturned } from "./ledger";
 import { ledgerCursor, requireFullFold } from "./ledger-cursor";
@@ -101,11 +101,11 @@ const byTime = (a: { at: string }, b: { at: string }) => (a.at < b.at ? -1 : a.a
 
 const chatMessageId = (topicId: string) => `chat:${topicId}`;
 const TOPIC_NAME_CHARS = 80;
-/** How many open and finished topics the run's opening note names, and how many open ones a `manage_topic` result lists. */
+/** How many open and finished topics the run's opening note names, and how many open ones a `manage_topic` result or a refused question lists. */
 const NOTED_TOPICS = 8;
 const NOTED_FINISHED_TOPICS = 5;
 const NOTED_WORDS_CHARS = 160;
-export const LISTED_TOPICS = 12;
+const LISTED_TOPICS = 12;
 
 /** No run goes on: what a read outside a turn is judged by. */
 const IDLE: DiscussionLive = { runId: null, pending: new Set() };
@@ -1036,9 +1036,11 @@ export function otherTask(thread: Pick<DiscussionThread, "id" | "taskSeq">, task
 	return thread.taskSeq && task && task !== thread.taskSeq ? `topic ${thread.id} is about task #${thread.taskSeq}` : null;
 }
 
+const idAndName = ({ thread, name }: { thread: Pick<DiscussionThread, "id">; name: string }) => `${thread.id} "${name}"`;
+
 /** What a `manage_topic` call reports: the topic and the open ones, newest first. */
 export function topicListing(records: readonly LedgerRecord[], id: string, live: DiscussionLive = IDLE): string {
-	const lines = openTopics(listedTopics(records, live)).slice(0, LISTED_TOPICS).map(({ thread, name, turn }) => `${thread.id} "${name}"${turn === "agent" ? " (waits for you)" : ""}`);
+	const lines = openTopics(listedTopics(records, live)).slice(0, LISTED_TOPICS).map((topic) => `${idAndName(topic)}${topic.turn === "agent" ? " (waits for you)" : ""}`);
 	return `Done: topic ${id}. ${lines.length ? `Open topics:\n${lines.join("\n")}` : "No topic is open."}`;
 }
 
@@ -1056,12 +1058,20 @@ function listedTopics(records: readonly LedgerRecord[], live: DiscussionLive) {
 const openTopics = (topics: ReturnType<typeof listedTopics>) =>
 	topics.filter((topic) => topic.turn !== "none").reverse().sort((a, b) => Number(b.turn === "agent") - Number(a.turn === "agent"));
 
-/** The open topics about `task` on board `projectId`, for a question that names none. One that holds or held
- * another board's question is never among them: its task number is not this board's. */
+/** The open topics about `task` on board `projectId`, for a question that names none. One that holds or held a
+ * question passed on about another task or board is never among them: words typed there may go to that one. */
 export function openTopicsAbout(records: readonly LedgerRecord[], task: number, projectId: string, live: DiscussionLive) {
+	const others = new Set(records.flatMap((record) => (record.type === "question-asked" && record.from && aboutAnother(record.from, projectId, task) ? [record.id] : [])));
 	const { open, settled } = questionState(records);
-	const foreign = new Set([...open, ...settled].filter((question) => (sourceOfQuestion(records, question.id)?.projectId ?? projectId) !== projectId).map((question) => question.topicId));
-	return openTopics(listedTopics(records, live)).filter(({ thread }) => thread.taskSeq === task && !foreign.has(thread.id));
+	const excluded = new Set([...open, ...settled].filter((question) => others.has(question.id)).map((question) => question.topicId));
+	return openTopics(listedTopics(records, live)).filter(({ thread }) => thread.taskSeq === task && !excluded.has(thread.id));
+}
+
+/** Why a question that names none of its task's several open topics is not asked. */
+export function severalTopics(topics: ReturnType<typeof openTopicsAbout>): string {
+	const listed = topics.slice(0, LISTED_TOPICS).map(idAndName).join(", ");
+	const more = topics.length > LISTED_TOPICS ? ` and ${topics.length - LISTED_TOPICS} more` : "";
+	return `Not asked: task #${topics[0].thread.taskSeq} has ${topics.length} open topics: ${listed}${more}. Name one as topicId, or use "${NEW_TOPIC}" for a separate matter`;
 }
 
 /** A short id the model can copy, unlike any this ledger used, or `taken`: a topic or discussion's, or a chat message's. */

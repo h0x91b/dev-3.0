@@ -100,7 +100,7 @@ import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
 import { type HarnessAskCall, type HarnessAskReply, NEW_TOPIC } from "./ask-user";
 import type { AnswerChoice, EarlierChoice } from "./question-answer";
 import { loadPictures, questionPictureFile, readQuestionPicture } from "./question-pictures";
-import { ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, heldText, joinedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads } from "./coordinated-questions";
+import { aboutAnother, ASKED_CHECK_MS, copyOfQuestion, frontedQuestions, HELD_CHECK_MS, holdFor, heldText, joinedAnswer, type PassReason, type QuestionHolder, questionForCoordinator, reachedUser, receivedQuestion, sourceOfQuestion, userLeads } from "./coordinated-questions";
 import type { ReportedDecision } from "./decision-tool";
 import { formatTaskRefFor } from "../../shared/task-refs";
 import { askedAs, clearedAnswer, earlierAnswer, heldAnswer, heldAnswers, owedSince, passedAnswer } from "./passed-answer";
@@ -111,7 +111,7 @@ import { questionEvent } from "./question-tally";
 import { forUser, handOverOwed, MAX_ANSWER_CHARS, noticeRefused, noticeText, type OpenQuestion, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
-import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, openTopicsAbout, LISTED_TOPICS, otherTask, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
+import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, openTopicsAbout, otherTask, severalTopics, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { awayEntries, awayView, lastUserWords } from "./away";
 import { askedBefore, ownDecisions } from "./own-decisions";
@@ -171,6 +171,8 @@ const EARLIER_PROMPT_CHARS = 200_000;
 const REPLY_PAGE_MESSAGES = 50;
 /** A copied reply stops growing here. */
 const MAX_REPLY_CHARS = 4_000_000;
+/** How a refused `topicId` of `ask_user` tells what to do instead. */
+const TOPIC_INSTEAD = `Omit topicId for the task's open topic, or use "${NEW_TOPIC}" for a separate matter`;
 export const DELTA_FLUSH_CHARS = 4_096;
 const STOP_WAIT_MS = 15_000;
 /** A parked batch runs only within a day of parking (H4b-2a): past it, the agent asks again. */
@@ -3008,17 +3010,15 @@ export class HarnessConversations {
 			const heard = this.heard(task.id, readLedger(chat.dir));
 			const wanted = call.topicId === NEW_TOPIC ? undefined : call.topicId;
 			const chosen = wanted ? namedTopic(heard, wanted) : undefined;
-			if (wanted && !chosen) return { ok: false, error: `Not asked: there is no topic "${wanted.slice(0, 40)}". Use "${NEW_TOPIC}" to start one` };
+			if (wanted && !chosen) return { ok: false, error: `Not asked: there is no topic "${wanted.slice(0, 40)}". ${TOPIC_INSTEAD}` };
 			const clash = chosen && otherTask(chosen, call.task);
-			if (clash) return { ok: false, error: `Not asked: ${clash}: use topicId "${NEW_TOPIC}" to start another` };
-			// Another board's numbers are not this one's: such a question neither joins nor is refused.
-			const local = !about || about.from.projectId === project.id;
+			if (clash) return { ok: false, error: `Not asked: ${clash}. ${TOPIC_INSTEAD}` };
+			// A question passed on about another task or board neither joins nor is refused: it opens its own topic.
+			const local = !about || !aboutAnother(about.from, project.id, call.task);
 			const found = !call.topicId && local && call.task ? openTopicsAbout(heard, call.task, project.id, this.discussionLive(task.id, chat.dir, heard)) : [];
 			const joined = found.length === 1 ? found[0].thread : undefined;
 			const named = chosen ?? joined;
-			const listed = found.slice(0, LISTED_TOPICS).map(({ thread, name }) => `${thread.id} "${name}"`).join(", ");
-			const more = found.length > LISTED_TOPICS ? ` and ${found.length - LISTED_TOPICS} more` : "";
-			const refusal = found.length > 1 ? `Not asked: task #${call.task} has ${found.length} open topics: ${listed}${more}. Name one as topicId, or use "${NEW_TOPIC}" for a separate matter` : undefined;
+			const refusal = found.length > 1 ? severalTopics(found) : undefined;
 			const open = () => {
 				const at = new Date().toISOString();
 				if (named) {
@@ -3030,7 +3030,7 @@ export class HarnessConversations {
 				appendLedger(chat.dir, { type: "topic-opened", at, id: opened, ...(call.task ? { taskSeq: call.task } : {}), runId, toolCallId: call.toolCallId });
 				return opened;
 			};
-			topic = { ...(chosen ? { id: chosen.id } : {}), task: named?.taskSeq ?? call.task, open, ...(joined ? { joined: joined.id } : {}), ...(refusal ? { refusal } : {}) };
+			topic = { ...(chosen ? { id: chosen.id } : {}), task: named?.taskSeq ?? call.task, projectId: project.id, open, ...(joined ? { joined: joined.id } : {}), ...(refusal ? { refusal } : {}) };
 		}
 		const { reply, asked, id } = this.desk.ask(chat, runId, call, loaded.pictures, topic, route);
 		if (asked === undefined) return reply;
