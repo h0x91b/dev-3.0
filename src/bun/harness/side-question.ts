@@ -4,6 +4,7 @@
  */
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { PiModule } from "./turn";
+import { cacheSharedPrefix } from "./base-prompt";
 
 type Runtime = Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>;
 
@@ -42,7 +43,7 @@ export function sideQuestions(runtime: Runtime, sessionId: () => string | undefi
 					disableContinuation: true,
 					transport: "sse",
 					// Neither the meter nor an extension hears of it.
-					onPayload: undefined,
+					onPayload: cacheSharedPrefix,
 					onResponse: undefined,
 					onProviderStreamEvent: undefined,
 				},

@@ -72,7 +72,9 @@ describe("the file a load may read", () => {
 		expect(refusal(write("b", bodyOf("b"), "disable-model-invocation: true\n"))).toBe("only the user can invoke it");
 		expect(refusal({ ...write("c"), name: "other" })).toBe("its file now names another skill");
 		expect(refusal(write("d", ""))).toBe("its file has no instructions");
-		expect(refusal(write("e", "x".repeat(MAX_SKILL_CHARS + 1)))).toContain("too long");
+		const large = write("e", "x".repeat(MAX_SKILL_CHARS + 1));
+		expect(refusal(large)).toContain(large.filePath);
+		expect(refusal({ ...large, disableModelInvocation: true, hiddenHere: true, explicit: true })).not.toContain(large.filePath);
 		expect(refusal({ name: "f", filePath: join(root, "none"), baseDir: root })).toBe("its file cannot be read");
 		expect(refusal({ name: "g", filePath: root, baseDir: root })).toBe("its file is not a regular file");
 		const linked = write("h");

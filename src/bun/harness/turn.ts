@@ -88,6 +88,7 @@ import { type HarnessTerminalCall, type HarnessTerminalReply, terminalExtension 
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, hostBash } from "./background-bash";
+import { sampledBash } from "./bash-output";
 import { decisionExtension } from "./decision-tool";
 import { newsExtension } from "./news-tool";
 import { taskQuestionExtension } from "./task-question-tool";
@@ -1041,7 +1042,7 @@ export function startHarnessTurn(
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				// Before every handler that reads what a compaction summarizes.
 				...(request.subagent ? [] : [{ name: "dev3-discussion-cleanup", factory: discussionCleanup(pi, request.sessionDir, openSession, () => session && refreshContext(session)) }]),
-				{ name: "dev3-base-prompt", factory: basePromptExtension(pi, request.cwd) },
+				{ name: "dev3-base-prompt", factory: basePromptExtension(pi) },
 				{ name: "dev3-system-sections", factory: systemSectionsExtension(system.sections) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
 				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => {
@@ -1171,7 +1172,7 @@ export function startHarnessTurn(
 			sessionManager,
 			settingsManager,
 			thinkingLevel: thinkingLevelFor(request.thinkingLevel, settingsManager, model ?? undefined, pi.DEFAULT_THINKING_LEVEL) as ThinkingLevelOption,
-			customTools: [aborts.wrap(bash as never) as typeof bash],
+			customTools: [aborts.wrap(sampledBash(bash) as never) as typeof bash],
 			...(request.subagent && READ_ONLY_ROLES.has(request.subagent.role) ? { tools: [...READ_ONLY_TOOLS] } : {}),
 		});
 		onSession?.(created.session);
@@ -1550,7 +1551,7 @@ export function startHarnessTurn(
 		if (request.planned) {
 			await dropOldCompactRequest(session, request.planned);
 			if (resume?.how === "history") await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: RESTARTED_MESSAGE, display: true }, { triggerTurn: true });
-			else await resumeBatch(session, cancel.signal, prepare, { ...system.sections, ...tools.sections() });
+			else await resumeBatch(session, cancel.signal, prepare, { ...system.sections, ...tools.sections() }, pi);
 		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
 			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: continuationMessage(sessionManager.getBranch(), startedSubagent), display: true }, { triggerTurn: true });
