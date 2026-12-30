@@ -599,6 +599,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 				<SubagentRolesModal
 					{...chat}
 					chatModel={next ?? null}
+					chatModels={models}
 					onClose={() => {
 						setRolesOpen(false);
 						requestAnimationFrame(() => triggerRef.current?.focus());

@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { harnessProviderName } from "../../shared/harness-accounts";
 import type { HarnessModelOption } from "../../shared/harness-conversation";
+import { lowerClassModel } from "../../shared/lower-class-model";
 import { type RouteProblem, type SubagentRoleSelection, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
 import { useT } from "../i18n";
 import { api } from "../rpc";
@@ -10,7 +11,7 @@ import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 import { ROLE_BUTTON } from "./role-buttons";
 import { OwnSubagents } from "./OwnSubagents";
 import { SubagentAccountSelect } from "./SubagentAccountSelect";
-import { type ChatIds, ROLE_DESCRIPTION, ROLE_NAME, RouteProblemText, useSubagentRoles } from "./subagent-roles";
+import { type ChatIds, ROLE_DESCRIPTION, ROLE_NAME, roleModelName, RouteProblemText, useSubagentRoles } from "./subagent-roles";
 import { canDo, SubagentRolePicker } from "./SubagentRolePicker";
 import { useDev3Launch } from "./use-dev3-launch";
 import { useHarnessAccounts } from "./use-harness-accounts";
@@ -19,10 +20,10 @@ const ROW = "flex min-w-0 flex-col gap-2 p-3";
 const LINE = "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2";
 
 /**
- * Every role's model and effort, or that it runs on what its chat runs on: for all chats, or with `ids` one chat's own over that. A pick is saved at
- * once; `chatModel` is what that chat runs on, when known. The shared list also says, for a provider with several accounts or a paid one, whether Auto takes one or which one they keep to.
+ * Every role's model and effort, or how it follows its chat: for all chats, or with `ids` one chat's own over that. A pick is saved at
+ * once; `chatModel` is what that chat runs on, when known, and `chatModels` what its account offers. The shared list also says, for a provider with several accounts or a paid one, whether Auto takes one or which one they keep to.
  */
-export function SubagentRoleList({ ids, chatModel }: { ids: ChatIds; chatModel?: HarnessModelOption | null }) {
+export function SubagentRoleList({ ids, chatModel, chatModels = [] }: { ids: ChatIds; chatModel?: HarnessModelOption | null; chatModels?: readonly HarnessModelOption[] }) {
 	const t = useT();
 	const id = useId();
 	const accounts = useHarnessAccounts(true)?.accounts ?? [];
@@ -68,10 +69,12 @@ export function SubagentRoleList({ ids, chatModel }: { ids: ChatIds; chatModel?:
 			<ul className="divide-y divide-edge rounded-xl border border-edge">
 				{SUBAGENT_ROLES.map((role) => {
 					const choice = (ids ? chat : shared)[role] ?? null;
-					const forAll = ids && shared[role] !== "inherit" ? shared[role] : undefined;
-					const value = choice ?? (forAll ? null : "inherit");
+					const forAll = ids ? shared[role] : undefined;
+					const value = choice ?? (forAll ? null : "lower");
 					const choose = (pick: SubagentRoleSelection | null) => void save(`role-${role}`, () => api.request.setHarnessSubagentRole({ ...(ids ?? {}), scope: ids ? "chat" : "shared", role, pick }));
-					const blind = role === "vision" && value === "inherit" && chatModel && !chatModel.images ? chatModel.name : null;
+					const inForce = choice ?? forAll ?? "lower";
+					const runs = chatModel && (inForce === "lower" ? lowerClassModel(chatModel, chatModels) ?? chatModel : inForce === "inherit" ? chatModel : null);
+					const blind = role === "vision" && runs && !runs.images ? runs.name : null;
 					return (
 						<li key={role} className={ROW} data-testid={`subagent-role-${role}`}>
 							<div role="group" aria-labelledby={`${id}-${role}`} className={LINE}>
@@ -84,10 +87,10 @@ export function SubagentRoleList({ ids, chatModel }: { ids: ChatIds; chatModel?:
 									role={role}
 									idPrefix={`${id}-${role}`}
 									value={value}
-									none={forAll && t("subagentRoles.inherit", { model: forAll.modelLabel ?? forAll.model.id })}
+									none={forAll && t("subagentRoles.inherit", { model: roleModelName(t, forAll) })}
 									providers={settings.providers}
 									onChange={choose}
-									onInherit={() => choose("inherit")}
+									onFollow={choose}
 								/>
 							</div>
 							{blind && launch.settled && <p className="text-xs text-warning-strong text-pretty" data-testid="subagent-vision-blind">{t(launch.entries.some((entry) => canDo(role, entry)) ? "subagentRoles.sessionBlind" : "subagentRoles.sessionBlindNone", { model: blind })}</p>}

@@ -383,7 +383,7 @@ const live: Record<string, () => Promise<unknown>> = {
 				return spawn("inherit", ["a"]);
 			},
 			child: () => ({ text: "answer a" }),
-		}, { prepare: async ({ session }) => (seen.push(session), { ok: true, route: { ...FIXED_ROUTE, ...session, from: "session" }, images: [] }) });
+		}, { prepare: async ({ session }) => (seen.push(session), { ok: true, route: { ...FIXED_ROUTE, ...session, from: "inherit" }, images: [] }) });
 		await it.send();
 		await until("the child ended", () => it.records().some((record) => record.type === "subagent-ended"));
 		await it.idle(2);

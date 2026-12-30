@@ -88,9 +88,14 @@ export interface SubagentProvider {
 	before?: { accountId: string; label: string };
 }
 
-/** `inherit`: whatever the chat runs on when it calls the subagent, as a role with nothing saved does. */
-export type SubagentRoleSelection = SubagentRolePick | "inherit";
-export type StoredRole = SubagentRoleChoice | "inherit";
+/**
+ * A role that follows its chat, on the chat's account. `inherit`: the chat's own model. `lower`: a lighter one where the
+ * account has it (`lowerClassModel`), as a role with nothing saved does; on disk only in a chat, over a saved choice.
+ */
+export type FollowsChat = "inherit" | "lower";
+export type SubagentRoleSelection = SubagentRolePick | FollowsChat;
+export type StoredRole = SubagentRoleChoice | FollowsChat;
+export const followsChat = (value: unknown): value is FollowsChat => value === "inherit" || value === "lower";
 export type SubagentRoleChoices = Partial<Record<HarnessSubagentRole, StoredRole>>;
 
 /** Both layers of the setting; the chat's choice for a role wins over the one every chat shares. */
@@ -103,7 +108,7 @@ export interface SubagentRoleSettings {
 export interface SubagentRoleView extends SubagentRoleSettings {
 	/** Only providers with an account to choose. */
 	providers: SubagentProvider[];
-	/** Keys the user let subagents use for good, where they run as their chat does. */
+	/** Keys the user let subagents use for good, where they follow their chat. */
 	chatKeys: SubagentChatKey[];
 }
 
@@ -119,8 +124,8 @@ export interface SubagentRoute {
 	payment: RoutePayment;
 	/** Auto chose the account. */
 	auto?: true;
-	/** Which choice it came from; `own`: the model of the user's own subagent; `call`: the model its parent named; `attempt`: the user's pick for this start only. */
-	from: SubagentRoleScope | "own" | "call" | "attempt" | "session";
+	/** Which choice it came from; `own`: the model of the user's own subagent; `call`: the model its parent named; `attempt`: the user's pick for this start only; `inherit` and `lower`: the role follows its chat. */
+	from: SubagentRoleScope | "own" | "call" | "attempt" | FollowsChat;
 	/** What the parent asked for in its call instead of the role's own. */
 	asked?: SubagentAsked[];
 }
@@ -157,7 +162,7 @@ export type RouteProblem =
 	| ({ code: "refused" | "limit"; until?: number | null } & ProblemAccount)
 	| ({ code: "model" | "api-key"; model: string } & ProblemAccount)
 	| ({ code: "effort"; model: string; effort: HarnessThinkingLevel } & ProblemAccount)
-	/** `none`: it is the chat's model, and no signed-in account can run one that reads images now. */
+	/** `none`: it is what the role runs on by following its chat, and no signed-in account can run one that reads images now. */
 	| { code: "images"; model: string; none?: true }
 	/** It should inherit, and the dev3 that called it did not record the chat's settings. */
 	| { code: "no-session" }
@@ -178,7 +183,7 @@ export interface SubagentSetupItem {
 	jobs: { id: string; label: string }[];
 	/** A one-time replacement: why the failed subagent's own route cannot be used, and what the picker starts on. */
 	replaces?: { problem: RouteProblem; current: SubagentRolePick | null };
-	/** The chat's `model` reads none: which of the `usable` ones Vision runs on from now on. */
+	/** `model`, which Vision would run on by following its chat, reads none: which of the `usable` ones Vision runs on from now on. */
 	images?: { model: string; usable: UsableModel[] };
 	/** Only an account is missing. */
 	account?: SubagentAccountQuestion;
@@ -251,7 +256,7 @@ export function keepsPayer(choice: SubagentRoleChoice, account: SubagentAccount)
 
 /** The account roles saved before agree on for `provider`; `differ` when they do not, null when none says. */
 export function carriedAccount(provider: string, shared: SubagentRoleChoices, subscriptions: readonly SubagentAccount[]): SubagentAccount | "differ" | null {
-	const own = Object.values(shared).filter((choice): choice is SubagentRoleChoice => choice !== "inherit" && isOwnAccountChoice(choice) && providerFamily(choice.model.provider) === provider);
+	const own = Object.values(shared).filter((choice): choice is SubagentRoleChoice => !followsChat(choice) && isOwnAccountChoice(choice) && providerFamily(choice.model.provider) === provider);
 	if (own.length === 0) return null;
 	const pinned = own.find((choice) => !isAutoAccountId(choice.accountId));
 	const account = pinned ? { accountId: pinned.accountId, payment: pinned.payment, ...(pinned.accountLabel ? { accountLabel: pinned.accountLabel } : {}) } : subscriptions.length === 1 ? subscriptions[0] : null;
@@ -263,7 +268,7 @@ export function parseRoleChoices(value: unknown): SubagentRoleChoices {
 	const stored = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
 	const choices: SubagentRoleChoices = {};
 	for (const role of SUBAGENT_ROLES) {
-		const choice = stored[role] === "inherit" ? "inherit" : parseRoleChoice(stored[role]);
+		const choice = followsChat(stored[role]) ? stored[role] : parseRoleChoice(stored[role]);
 		if (choice) choices[role] = choice;
 	}
 	return choices;
@@ -274,8 +279,8 @@ export function withRoleChoice(choices: SubagentRoleChoices, role: HarnessSubage
 	return choice ? { ...rest, [role]: choice } : rest;
 }
 
-/** The choice in force for `role` and the layer it comes from. With nothing saved it runs on what its chat runs on. */
+/** The choice in force for `role` and the layer it comes from. With nothing saved it runs on a lighter model than its chat. */
 export function roleChoice({ shared, chat }: SubagentRoleSettings, role: HarnessSubagentRole): { choice: StoredRole; from: SubagentRoleScope } {
 	const own = chat[role];
-	return own ? { choice: own, from: "chat" } : { choice: shared[role] ?? "inherit", from: "shared" };
+	return own ? { choice: own, from: "chat" } : { choice: shared[role] ?? "lower", from: "shared" };
 }

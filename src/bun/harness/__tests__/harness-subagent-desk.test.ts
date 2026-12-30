@@ -323,14 +323,14 @@ describe("SubagentDesk routes", () => {
 
 	it("waits for its chat's account when a limit meets its very first request, and tries it once more", async () => {
 		const host = setup();
-		const route = { ...FIXED_ROUTE, payment: "subscription" as const, from: "session" as const };
+		const route = { ...FIXED_ROUTE, payment: "subscription" as const, from: "inherit" as const };
 		const queued: (string | undefined)[] = [];
 		host.launch("a", {}, { routes: { failed: vi.fn(), prepare: async (spawn) => (queued.push(spawn.queued?.from), { ok: true, route, images: [] }) } });
 		await host.tick();
 		const refused: Partial<HarnessTurnResult> = { outcome: "error", error: "usage limit", failure: { kind: "usage-limit", provider: "anthropic", credential: "oauth", phase: "before-reply" } };
 		host.turns[0].finish(refused);
 		await vi.waitFor(() => expect(host.turns).toHaveLength(2));
-		expect(queued).toEqual([undefined, "session"]);
+		expect(queued).toEqual([undefined, "inherit"]);
 		host.turns[1].finish(refused);
 		await vi.waitFor(() => expect(host.ends()).toHaveLength(1));
 	});

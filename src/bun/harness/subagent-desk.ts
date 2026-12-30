@@ -33,7 +33,7 @@ import { subagentResume, type SubagentWork, subagentWork, workDone } from "./sub
 import { dropRunningSubagent, isSubagentKept, keepRunningSubagent, readRunningSubagent, type RunningSubagent, type SentMessage } from "./subagent-running";
 import { lostSubagentResults, subagentAlive, subagentAnswerFile, type SubagentRecord, subagentState } from "./subagent-state";
 import type { SubagentKind } from "../../shared/harness-subagent-kinds";
-import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentCallChoice, SubagentRoute } from "../../shared/harness-subagent-roles";
+import { followsChat, type HarnessSubagentRole, type OwnSubagentRef, type RouteProblem, type SubagentCallChoice, type SubagentRoute } from "../../shared/harness-subagent-roles";
 import { ACCOUNT_REFUSALS, type OpenedRoute, type PreparedSubagent, type SubagentFailedEnd, type SubagentSpawn } from "./subagent-routing";
 import { countToolFailure, flushFailureCounts } from "../failure-counts";
 import { DEFAULT_SUBAGENT_LIMITS, type HarnessSubagentCall, type HarnessSubagentReply, MAX_OUTSTANDING_SUBAGENTS, MAX_RUNNING_SUBAGENTS, NO_USAGE, parentMessage, type SubagentDetails, type SubagentMessage, routedRequest, subagentHandle, subagentLabel, type SubagentLimits, type SubagentParams, subagentRequest, subagentRoleName, subagentSessionId, subagentWallMs } from "./subagents";
@@ -929,7 +929,7 @@ export class SubagentDesk {
 
 	/** Its very first request was turned away. Auto may take another subscription from the start; on its chat's account it waits for a limit to pass. */
 	private refusedAtStart(child: LiveChild, route: SubagentRoute, { outcome, failure }: HarnessTurnResult): boolean {
-		const mayTryAgain = !!failure && (route.auto ? ACCOUNT_REFUSALS.has(failure.kind) : route.from === "session" && failure.kind === "usage-limit");
+		const mayTryAgain = !!failure && (route.auto ? ACCOUNT_REFUSALS.has(failure.kind) : followsChat(route.from) && failure.kind === "usage-limit");
 		return outcome === "error" && mayTryAgain && !child.stop && !child.run && !child.resumed && child.toolCalls === 0 && failure?.phase === "before-reply" && failure.session !== "aws-sso" && !child.refusedBy.includes(route.accountId);
 	}
 

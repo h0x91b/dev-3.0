@@ -100,7 +100,7 @@ const ACCOUNT_REASONS: Record<AccountAsk["code"], (name: string) => string> = {
 
 /** Why a card of the subagent sheet needs the user. */
 export function setupReason({ role, account, replaces, images }: SubagentSetupItem): string {
-	if (images) return "Subagents have not started: this chat's model cannot read images. Choose a model for Vision";
+	if (images) return "Subagents have not started: their model cannot read images. Choose a model for Vision";
 	if (account?.why.code === "key" && account.why.session) return `Subagents have not started: this chat pays ${harnessProviderName(account.provider)} with an API key. Say whether they may too`;
 	if (account) return `Subagents have not started${account.options.length ? ". Choose their account" : ", they start by themselves once a limit resets"}: ${ACCOUNT_REASONS[account.why.code](harnessProviderName(account.provider))}`;
 	return `Subagents have not started. Choose who runs ${replaces ? "the restarted" : "the"} ${role} subagents`;

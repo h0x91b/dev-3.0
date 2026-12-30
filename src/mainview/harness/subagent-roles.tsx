@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { harnessProviderName } from "../../shared/harness-accounts";
-import type { HarnessSubagentRole, RouteProblem, SubagentRoleView, SubagentRoute, SubagentSetupItem } from "../../shared/harness-subagent-roles";
+import { followsChat, type FollowsChat, type HarnessSubagentRole, type RouteProblem, type StoredRole, type SubagentRoleView, type SubagentRoute, type SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { type TFunction, type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { useStreamerMode } from "../streamer-mode";
@@ -13,6 +13,10 @@ export type ChatIds = { projectId: string; taskId: string } | null;
 
 export const ROLE_NAME: Record<HarnessSubagentRole, TranslationKey> = { worker: "subagentRoles.worker", scout: "subagentRoles.scout", vision: "subagentRoles.vision" };
 export const ROLE_DESCRIPTION: Record<HarnessSubagentRole, TranslationKey> = { worker: "subagentRoles.workerDesc", scout: "subagentRoles.scoutDesc", vision: "subagentRoles.visionDesc" };
+export const FOLLOWS_NAME: Record<FollowsChat, TranslationKey> = { lower: "subagentRoles.lower", inherit: "subagentRoles.session" };
+
+/** What a role runs on, in the words of its list. */
+export const roleModelName = (t: TFunction, choice: StoredRole): string => (followsChat(choice) ? t(FOLLOWS_NAME[choice]) : choice.modelLabel ?? choice.model.id);
 
 const ROLES_EVENT = "rpc:harnessSubagentRolesChanged";
 const SETUP_EVENT = "rpc:harnessSubagentSetupChanged";

@@ -1,29 +1,33 @@
-# A subagent runs on what its chat runs on, unless its role has a model
+# A subagent follows its chat, on a lighter model, unless its role has a choice
 
 ## Context
 
-A saved model does not follow a chat that changes model, Auto may take another subscription than the chat's, and a role nobody had chosen stopped the first subagent with a question. This began as an opt-in per role; the maintainer made it the default in the review of #3210.
+A saved model does not follow a chat that changes model, Auto may take another subscription than the chat's, and a role nobody had chosen stopped the first subagent with a question. This began as an opt-in per role; the maintainer made following the chat the default in the review of #3210, and then a model one class below the chat's.
 
 ## Decision
 
-- **Nothing saved means the chat's account, provider, model and effort**, shown as "Same as the chat". Nothing is written for it, so an older dev3 reads the file as before. The word `inherit` is stored only in a chat that sets it over a model saved for every chat. "Asks when needed" is gone: no role starts by asking who does it.
+- **Nothing saved means the chat's account, provider and effort on a lighter model**, shown as "Lighter model than the chat". `lowerClassModel` (`src/shared/lower-class-model.ts`): above Sol (Astra) the newest Sol from 6.2 on, above Sonnet (Opus, Fable) the newest Sonnet from 5.6 on. Any other chat model, or an account without one, keeps the chat's own.
+- **Only what the account offers under the same sign-in counts:** not a model its list lacks or could not confirm, no variant such as Healthcare, and on Bedrock only the chat's region, as the name before the maker's must match. An effort the lighter model lacks becomes the nearest (`clampEffort`: up first, as pi does); one named in the call is checked against the model that will run.
+- **"Same as the chat" is a choice**, stored as `inherit`, for every chat or one. Nothing is written for the default, except `lower` in a chat that sets it over a choice saved for every chat. "Asks when needed" is gone: no role starts by asking who does it.
 - `subagentSessionOf` reads the model, effort and payment off the running turn as it calls; the host adds that turn's account. Neither is a tool argument, and what the chat moved to meanwhile does not count. The account brings its own Bedrock profile and region.
-- **Only that account and provider key.** No Auto, no provider pin, no failover, and it runs there even if the account is kept out of Auto or its list no longer offers the model: the parent runs there already. A model or effort named in the call, an own subagent's model and a route already settled still win. A role changed while a job waits, or just before its question appears, counts.
+- **Only that account and provider key.** No Auto, no provider pin, no failover, and it runs there even if the account is kept out of Auto or its list no longer offers the model: the parent runs there already. A model or effort named in the call, an own subagent's model and a route already settled still win. A role changed while a job waits, or just before its question appears, counts, also between the two that follow the chat. The model is looked for as the job starts; a follow-up or Restart keeps the one it had.
 - **At a limit it waits**, also when the limit meets its very first request, once. A wait ends with the reason when the account is removed, signed out or no longer has the model; for an account the user keeps to, the card changes to that reason. A wait whose limit can no longer be what holds it, because the subscription went and only a key is left, or the key's "Always" was taken back, becomes that question. A Restart does not wait: it asks who should replace it.
-- **A key asks once per job.** "Always" is saved per account as `session:<provider>:<account>` in `harness-subagent-accounts.json` and covers only roles that follow a chat on that key, never the provider's other subagents. Settings lists it with "Ask again". A follow-up or Restart asks as any paid one does.
-- **Vision on a model without images asks once** which model to use: those that read images and that an account subagents may use can run now, subscriptions first, keys marked. With an effort named in the call, only models that have it. The answer is saved for Vision, for every chat or this one, and also over the chat's own `inherit`, or it would ask again. With no such model it ends and says so.
+- **A key asks once per job.** "Always" is saved per account as `session:<provider>:<account>` in `harness-subagent-accounts.json` and covers only roles that follow a chat on that key, on either model, never the provider's other subagents. Settings lists it with "Ask again". A follow-up or Restart asks as any paid one does.
+- **Vision on a model without images, whichever of the two it follows to, asks once** which model to use: those that read images and that an account subagents may use can run now, subscriptions first, keys marked. With an effort named in the call, only models that have it. The answer is saved for Vision, for every chat or this one, and also over the chat's own word, or it would ask again. With no such model it ends and says so.
 - **One card asks one thing.** Jobs share a card only when their account question and its options are the same. A shared one could offer one job a key that only another job's model needs, or stay on a limit that is over. A "no" ends the jobs on its card, and counts for new jobs on that provider until the user writes again, not for one already open on another card.
 - What a role may do comes from the role, so Scout and Vision stay read-only.
 
 ## Risks
 
-- An expensive chat model makes its subagents expensive too. Settings and the chat's dialog say so in the line under the roles.
-- **An older dev3 on the same folder** asks who does a role with nothing saved, as it always did. It reads a chat's `inherit` as not chosen, uses the shared model there, and drops the word when it changes another role of that chat; the user picks it again. It keeps a `session:` entry and never acts on it.
+- "Same as the chat" on an expensive model makes the subagents expensive too; so does the default where the account has no lighter one. Settings and the chat's dialog say so in the line under the roles.
+- A new class above Sonnet or Sol keeps its own model until `lowerClassModel` knows it. A chat on a variant (Astra Healthcare) steps down to the plain Sol.
+- **An older dev3 on the same folder** asks who does a role with nothing saved, as it always did. It reads `inherit` and `lower` as not chosen, and drops a chat's word when it changes another role of that chat; the user picks it again. It keeps a `session:` entry and never acts on it.
 - An older dev3 that takes over a held job with such a route may move it to Auto at a limit.
 - A job an older dev3 held over the update, also one that still waited for a role, has no session on record: it ends and says so, and the agent can start it again.
 
 ## Alternatives considered
 
+- **The chat's own model as the default:** built first; the maintainer decided on a class lower. It stays as a choice.
 - **Keep "Asks when needed" as a choice:** nobody needs a question they can answer in Settings.
 - **An account option per provider ("the chat's"):** it would move all roles of a provider, and leave model and effort to a second setting.
 - **Copy the model when the choice is saved:** it misses every later change in the chat.

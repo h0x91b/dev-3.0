@@ -1,5 +1,6 @@
 /** Who does the work of a dev3 chat's subagents: the user's choices, and the sheet that asks for a missing one. */
 import {
+	followsChat,
 	type HarnessSubagentRole,
 	isSubagentRole,
 	parseRoleChoices,
@@ -109,14 +110,14 @@ export const harnessSubagentRoleHandlers = {
 		assertEnabled();
 		const ids = chatIds(params);
 		const { scope, role } = params;
-		const pick = params.pick === null ? null : params.pick === "inherit" ? "inherit" : parseRolePick(params.pick);
+		const pick = params.pick === null || followsChat(params.pick) ? params.pick : parseRolePick(params.pick);
 		if (!isScope(scope) || !isSubagentRole(role) || (params.pick !== null && !pick) || (scope === "chat" && !ids)) throw new Error("Name the role, where to keep it, and a model");
 		try {
 			const settings = await settingsOf(ids);
 			const before = roleChoice(settings, role).choice;
-			// It is the default: only a chat under a model saved for every chat needs the word on disk.
-			const word = scope === "chat" && (settings.shared[role] ?? "inherit") !== "inherit" ? "inherit" as const : null;
-			const choice = pick === "inherit" ? word : pick && await subagentRouting.choiceFrom(pick, role, before === "inherit" ? undefined : before);
+			// It is the default: only a chat under a choice saved for every chat needs the word on disk.
+			const lower = scope === "chat" && settings.shared[role] ? "lower" as const : null;
+			const choice = pick === "lower" ? lower : pick === "inherit" ? pick : pick && await subagentRouting.choiceFrom(pick, role, followsChat(before) ? undefined : before);
 			if (scope === "shared") {
 				await subagentRouting.setSharedRole(role, choice);
 				return { settings: await settingsOf(ids) };
