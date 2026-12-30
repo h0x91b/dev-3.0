@@ -6,7 +6,7 @@ import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { CONTEXT_PANEL_ID } from "../context-panel";
 import { setTaskPanelSlot } from "../dock-layout";
-import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, getTaskDock, hideTaskTab, isTaskDockAway, openTaskPanel, setTaskDockSeat, toggleTaskDockHiddenFor } from "../dock-store";
+import { activateTaskPanel, closeTaskPanel, DOCK_BODY_ATTR, DOCK_COLUMN_ATTR, getTaskDock, hideTaskTab, isTaskDockAway, openTaskPanel, setTaskDockSeat, toggleTaskDockHiddenFor } from "../dock-store";
 import { OUTPUT_PANEL_ID, showTaskRunOutput } from "../output-panel";
 import { SESSION_PANEL_ID } from "../session-panel";
 import { hideServerLog, refreshTaskRuns } from "../task-runs";
@@ -174,6 +174,7 @@ describe("output panel", () => {
 	])("opens behind the panel the user types in: %s", async (_case, hidden) => {
 		const body = document.body.appendChild(document.createElement("div"));
 		body.setAttribute(DOCK_BODY_ATTR, "t1");
+		body.setAttribute(DOCK_COLUMN_ATTR, "right");
 		const field = body.appendChild(document.createElement("textarea"));
 		openTaskPanel("t1", SESSION_PANEL_ID);
 		openTaskPanel("t1", OUTPUT_PANEL_ID, { reveal: true });

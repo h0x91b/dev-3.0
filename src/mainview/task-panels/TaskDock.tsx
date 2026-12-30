@@ -59,18 +59,17 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const tabsIn = (slot: DockSlot) => orderDockTabs(visible.filter((entry) => taskPanelSlot(entry.def.id) === slot));
 	const inUse = SLOTS.filter((slot) => tabsIn(slot).length > 0);
 
-	// The column each slot is drawn in. A side with no movable tab next to the chat has one column here.
+	// The column each slot is drawn in. A side has two only with a movable tab next to the chat and a tab outside it.
 	const columnFor: Record<DockSlot, DockSlot> = { "left-outer": "left-outer", left: "left", right: "right", "right-outer": "right-outer" };
-	const unmade = SIDES.filter((side) => inUse.includes(outerOf(side)) && !tabsIn(side).some((entry) => entry.def.arrangeable));
-	for (const side of unmade) columnFor[outerOf(side)] = side;
+	const movableInner = (side: TaskDockSide) => tabsIn(side).some((entry) => entry.def.arrangeable);
+	const unmade = SIDES.filter((side) => inUse.includes(outerOf(side)) && !movableInner(side));
+	for (const side of SIDES) if (!inUse.includes(outerOf(side)) || !movableInner(side)) columnFor[outerOf(side)] = side;
 	const drawnCount = () => new Set(inUse.map((slot) => columnFor[slot])).size;
 	// Too narrow: the left pair folds first, then the right one, then both sides.
-	const narrowed = new Set<TaskDockSide>();
 	for (const side of SIDES) {
 		const outer = outerOf(side);
 		if (drawer || fits(drawnCount()) || !inUse.includes(outer) || columnFor[outer] === side) continue;
 		columnFor[outer] = side;
-		narrowed.add(side);
 	}
 	const sidesInUse = SIDES.filter((side) => inUse.some((slot) => sideOf(slot) === side));
 	const merged = drawer || (sidesInUse.length === 2 && !fits(drawnCount()));
@@ -78,10 +77,13 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	if (merged) for (const slot of SLOTS) columnFor[slot] = sidesInUse.length === 1 ? sidesInUse[0] : defaultSide;
 
 	// "main" is the inner column of the default side, or the one that holds everything.
-	const keyOf = (slot: DockSlot) => (merged || slot === defaultSide ? "main" : slot === otherSide(defaultSide) ? "other" : (slot as "left-outer" | "right-outer"));
+	const keyOf = (slot: DockSlot): (typeof COLUMN_KEYS)[number] => {
+		if (!merged && isOuter(slot)) return slot;
+		return merged || slot === defaultSide ? "main" : "other";
+	};
 	const columns = [...new Set(inUse.map((slot) => columnFor[slot]))]
 		.map((slot) => {
-			const slots = inUse.filter((each) => columnFor[each] === slot);
+			const slots = SLOTS.filter((each) => columnFor[each] === slot);
 			const tabs = slots.flatMap(tabsIn);
 			return {
 				key: keyOf(slot),
@@ -91,7 +93,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				// The slot a tab dropped here gets.
 				home: !isOuter(slot) && unmade.includes(sideOf(slot)) ? outerOf(sideOf(slot)) : slot,
 				front: frontOf(taskId, (id) => tabs.some((tab) => tab.def.id === id)) ?? null,
-				shown: !covered && canDock && !(drawer ? isTaskDrawerAway(taskId) : slots.every((each) => isDockSlotAway(taskId, each))),
+				shown: !covered && canDock && !(drawer ? isTaskDrawerAway(taskId) : slots.every((each) => !inUse.includes(each) || isDockSlotAway(taskId, each))),
 			};
 		})
 		.sort((a, b) => COLUMN_KEYS.indexOf(a.key) - COLUMN_KEYS.indexOf(b.key));
@@ -151,7 +153,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				const beside = columns.find((each) => each !== column && sideOf(each.slot) === side);
 				// A second column: offered where this side has one that no lack of space folded, with a tab to leave behind.
 				const splittable = !drawer && !beside && column.slots.every((slot) => sideOf(slot) === side) && column.tabs.filter((tab) => tab.def.arrangeable).length > 1;
-				const canSplit = !splittable ? null : !narrowed.has(side) && fits(columns.length + 1) ? "yes" : "narrow";
+				const canSplit = !splittable ? null : fits(columns.length + 1) ? "yes" : "narrow";
 				// Where a tab lands across the chat: a column that is there, a shown one first, else the inner slot.
 				const there = otherSide(side);
 				const opposite = columns.filter((each) => sideOf(each.slot) === there);

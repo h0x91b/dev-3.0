@@ -5,8 +5,8 @@ import { useT, type TFunction } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { HarnessIcon } from "../harness/HarnessIcon";
-import { subscribeTaskDockLayout, taskPanelSide } from "./dock-layout";
-import { openTaskPanel, taskCanDock } from "./dock-store";
+import { sideOf, taskPanelSlot } from "./dock-layout";
+import { columnOf, openTaskPanel, subscribeTaskDocks, taskCanDock } from "./dock-store";
 import type { TaskPanelProps } from "./registry";
 import { RunLog } from "./run-log";
 import { hideServerLog, liveServers, OUTPUT_PANEL_ID, refreshTaskRuns, runFailed, sameRun, selectTaskRun, useSelectedRun, useTaskRuns, type RunRef } from "./task-runs";
@@ -94,7 +94,8 @@ export function OutputPanel({ taskId, task, presentation }: TaskPanelProps) {
 	const t = useT();
 	const runs = useTaskRuns(taskId);
 	const picked = useSelectedRun(taskId);
-	const left = useSyncExternalStore(subscribeTaskDockLayout, () => taskPanelSide(OUTPUT_PANEL_ID)) === "left";
+	// The column it is drawn in: a narrow pane folds it onto the other side.
+	const left = useSyncExternalStore(subscribeTaskDocks, () => sideOf(columnOf(taskId, taskPanelSlot(OUTPUT_PANEL_ID)))) === "left";
 	const [stopping, setStopping] = useState(false);
 	const live = liveServers(runs);
 	const ports = useServerPorts(taskId, task?.projectId, live.filter((run) => run.running), presentation === "docked");

@@ -2,7 +2,7 @@ import type { Task } from "../../shared/types";
 import type { ControlMenuEntry } from "../components/ControlMenu";
 import type { TFunction } from "../i18n";
 import type { SlotEntry } from "../plugins/slot-registry";
-import { hiddenTabIds, isTabShown, reorderTab, sideOf, sortArrangeableTabs, taskPanelSlot, type DockSlot } from "./dock-layout";
+import { hiddenTabIds, isTabShown, reorderTab, sideOf, SLOTS, sortArrangeableTabs, taskPanelSlot, type DockSlot } from "./dock-layout";
 import { getTaskDock, hideTaskTab, moveTaskDockPanel, moveTaskTab, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, restoreTaskTab, splitTaskTab } from "./dock-store";
 import { panelOpenable, panelTitle, type TaskPanelDef } from "./registry";
 
@@ -34,6 +34,11 @@ export function arrangeableIds(entries: readonly SlotEntry<TaskPanelDef>[]): str
 	return sortArrangeableTabs(entries.filter((entry) => entry.def.arrangeable)).map((entry) => entry.def.id);
 }
 
+/** A column's movable tabs, in strip order: what a split shares out. */
+export function movableRow(row: readonly SlotEntry<TaskPanelDef>[]): string[] {
+	return row.filter((entry) => entry.def.arrangeable).map((entry) => entry.def.id);
+}
+
 /** Moves a column's tabs to the other side of the chat; one holding both sides moves those of its own. */
 export function moveDockColumn({ taskId, slot, slots, entries }: DockMenuScope): void {
 	moveTaskDockPanel(taskId, slots.filter((each) => sideOf(each) === sideOf(slot)), arrangeableIds(entries));
@@ -49,7 +54,10 @@ export function dockMenuEntries(t: TFunction, scope: DockMenuScope, panelId: str
 	const { taskId, task, entries, row, front, slot, across, canSplit, neighbour } = scope;
 	const rowIds = row.map((entry) => entry.def.id);
 
-	const own: ControlMenuEntry[] = [];
+	// The tab's own rows: its place in the row, its column and side, then Hide.
+	const shifts: ControlMenuEntry[] = [];
+	const places: ControlMenuEntry[] = [];
+	const hides: ControlMenuEntry[] = [];
 	const tab = panelId ? row.find((entry) => entry.def.id === panelId && entry.def.arrangeable) : undefined;
 	if (panelId && tab) {
 		const stands = taskPanelSlot(panelId);
@@ -66,14 +74,15 @@ export function dockMenuEntries(t: TFunction, scope: DockMenuScope, panelId: str
 				requestTaskDockTabFocus(taskId, panelId);
 			},
 		});
-		if (peers.length > 1) own.push(shift("earlier", t("taskDock.tabEarlier"), peers[at - 1], false), shift("later", t("taskDock.tabLater"), peers[at + 1], true));
-		if (canSplit === "yes") own.push({ key: "split", label: t("taskDock.ownColumn"), onSelect: () => splitTaskTab(taskId, panelId, true, row.filter((entry) => entry.def.arrangeable).map((entry) => entry.def.id)) });
-		else if (canSplit === "narrow") own.push({ key: "split", label: t("taskDock.ownColumnNarrow"), disabled: true });
-		if (neighbour) own.push({ key: "next", label: t("taskDock.nextColumn"), onSelect: () => moveTaskTab(taskId, panelId, neighbour, rowIds) });
-		if (across) own.push({ key: "across", label: t(sideOf(across) === "left" ? "taskDock.tabToLeft" : "taskDock.tabToRight"), onSelect: () => moveTaskTab(taskId, panelId, across, rowIds) });
-		if (tab.def.hideable !== false) own.push({ key: "hide", label: t("taskDock.tabHide"), onSelect: () => hideTaskTab(taskId, panelId, rowIds) });
+		if (peers.length > 1) shifts.push(shift("left", t("taskDock.tabLeft"), peers[at - 1], false), shift("right", t("taskDock.tabRight"), peers[at + 1], true));
+		if (canSplit === "yes") places.push({ key: "split", label: t(sideOf(slot) === "left" ? "taskDock.splitLeft" : "taskDock.splitRight"), onSelect: () => splitTaskTab(taskId, panelId, true, movableRow(row)) });
+		else if (canSplit === "narrow") places.push({ key: "split", label: t("taskDock.splitNarrow"), disabled: true });
+		// Named by where the other column stands on screen.
+		if (neighbour) places.push({ key: "merge", label: t(SLOTS.indexOf(neighbour) < SLOTS.indexOf(slot) ? "taskDock.mergeLeft" : "taskDock.mergeRight"), onSelect: () => moveTaskTab(taskId, panelId, neighbour, rowIds) });
+		if (across) places.push({ key: "across", label: t(sideOf(across) === "left" ? "taskDock.dockLeft" : "taskDock.dockRight"), onSelect: () => moveTaskTab(taskId, panelId, across, rowIds) });
+		if (tab.def.hideable !== false) hides.push({ key: "hide", label: t("taskDock.tabHide"), onSelect: () => hideTaskTab(taskId, panelId, rowIds) });
 		const title = panelTitle(tab.def, t);
-		for (const entry of own) entry.section = title;
+		for (const entry of [...shifts, ...places, ...hides]) entry.section = title;
 	}
 
 	const hidden = hiddenTabIds();
@@ -93,9 +102,10 @@ export function dockMenuEntries(t: TFunction, scope: DockMenuScope, panelId: str
 
 	const whole: ControlMenuEntry[] = [];
 	if (row.length > 0) {
+		// Named by where it goes: the other side of this column.
 		whole.push({
 			key: "panel",
-			label: t(sideOf(slot) === "left" ? "taskDock.moveRight" : "taskDock.moveLeft"),
+			label: t(sideOf(slot) === "left" ? "taskDock.dockAllRight" : "taskDock.dockAllLeft"),
 			onSelect: () => {
 				const focus = panelId ?? front;
 				moveDockColumn(scope);
@@ -104,7 +114,7 @@ export function dockMenuEntries(t: TFunction, scope: DockMenuScope, panelId: str
 		});
 	}
 
-	return [own, tabs, whole]
+	return [shifts, places, hides, tabs, whole]
 		.filter((group) => group.length > 0)
 		.flatMap((group, index) => group.map((entry, at) => ({ ...entry, separated: index > 0 && at === 0 })));
 }

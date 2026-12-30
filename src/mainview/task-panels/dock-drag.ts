@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { outerOf, sideOf, taskPanelSlot, type DockSlot, type TaskDockSide } from "./dock-layout";
+import { acrossOf, outerOf, sideOf, taskPanelSlot, type DockSlot, type TaskDockSide } from "./dock-layout";
 
 /** A press that travels further than this is a drag, not a click. */
 const DRAG_THRESHOLD = 8;
@@ -27,7 +27,8 @@ export interface DockDropBox {
 
 /** What a release would do: move the whole panel, or move one tab into a column, beside another tab or across the chat. */
 export type DockDragTarget =
-	| { kind: "panel"; side: TaskDockSide }
+	/** `box`: the column the moved tabs land in, when one is drawn across. */
+	| { kind: "panel"; side: TaskDockSide; box?: DockDropBox }
 	| { kind: "across"; side: TaskDockSide }
 	| { kind: "join"; slot: DockSlot; box: DockDropBox }
 	| { kind: "split"; outer: boolean; box: DockDropBox }
@@ -111,7 +112,11 @@ export function useDockDrag(columnRef: React.RefObject<HTMLElement | null>, opti
 		if (!pane) return null;
 		const bounds = pane.getBoundingClientRect();
 		const half: TaskDockSide = x < bounds.left + bounds.width / 2 ? "left" : "right";
-		if (tabId === null) return { kind: "panel", side: half };
+		if (tabId === null) {
+			const own = latest.current.slot;
+			const there = half === sideOf(own) ? null : pane.querySelector(`[data-dock-column="${acrossOf(own)}"]`);
+			return { kind: "panel", side: half, box: there ? boxIn(there.getBoundingClientRect(), bounds) : undefined };
+		}
 		for (const strip of pane.querySelectorAll<HTMLElement>("[data-dock-strip]")) {
 			if (over(strip.getBoundingClientRect(), x, y, STRIP_SLACK)) return reorderAt(pane, strip, tabId, x);
 		}

@@ -102,7 +102,7 @@ export function outerOf(side: TaskDockSide): DockSlot {
 	return `${side}-outer`;
 }
 
-export function isOuter(slot: DockSlot): boolean {
+export function isOuter(slot: DockSlot): slot is `${TaskDockSide}-outer` {
 	return slot !== sideOf(slot);
 }
 

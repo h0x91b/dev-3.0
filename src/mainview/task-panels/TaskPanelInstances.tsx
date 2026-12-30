@@ -1,5 +1,5 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Project, Task } from "../../shared/types";
 import { useT } from "../i18n";
 import { createPortal } from "react-dom";
@@ -22,6 +22,20 @@ function presentationOf(taskId: string, panelId: string, floating: boolean, regi
 	return { presentation: isFrontTab(taskId, panelId, registered) ? "docked" : "inactive", seat };
 }
 
+/** A host moved to another body loses its focus and scroll: notes both and returns what restores them. */
+function holdView(host: HTMLElement): () => void {
+	const active = document.activeElement;
+	const focused = active instanceof HTMLElement && host.contains(active) ? active : null;
+	const scrolled = [host, ...host.querySelectorAll<HTMLElement>("*")].filter((el) => el.scrollTop || el.scrollLeft).map((el) => ({ el, top: el.scrollTop, left: el.scrollLeft }));
+	return () => {
+		for (const { el, top, left } of scrolled) {
+			el.scrollTop = top;
+			el.scrollLeft = left;
+		}
+		if (focused && document.activeElement === document.body) focused.focus({ preventScroll: true });
+	};
+}
+
 function PanelInstance({ taskId, task, project, tasks, entry, presentation, seat, parking, openDiff }: {
 	taskId: string;
 	task: Task | undefined;
@@ -42,12 +56,21 @@ function PanelInstance({ taskId, task, project, tasks, entry, presentation, seat
 		el.dataset.taskPanel = entry.def.id;
 		return el;
 	});
+	// Kept while the host waits in the parking lot for its new body.
+	const restoreView = useRef<(() => void) | null>(null);
 	useLayoutEffect(() => {
 		const target = seat ?? parking;
-		if (target && host.parentElement !== target) target.appendChild(host);
+		if (target && host.parentElement !== target) {
+			restoreView.current ??= holdView(host);
+			target.appendChild(host);
+		}
 		host.hidden = presentation !== "docked";
 		// The `flex` class outranks the `[hidden]` rule, so the attribute alone leaves a background tab drawn.
 		host.style.display = host.hidden ? "none" : "";
+		if (!host.hidden) {
+			restoreView.current?.();
+			restoreView.current = null;
+		}
 	}, [host, seat, parking, presentation]);
 	useLayoutEffect(() => () => host.remove(), [host]);
 	const Component = entry.def.component;

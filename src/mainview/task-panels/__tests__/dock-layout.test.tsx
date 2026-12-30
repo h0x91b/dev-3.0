@@ -5,7 +5,7 @@ import { getAppRoot } from "../../plugins/root";
 import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
 import { hideTab, setTaskPanelSlot, taskPanelSide, taskPanelSlot } from "../dock-layout";
-import { activateTaskPanel, getTaskDock, isTaskDockHidden, moveTaskDockPanel, openTaskPanel, resetTaskDocksForTests, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
+import { activateTaskPanel, getTaskDock, isTaskDockHidden, moveTaskDockPanel, openTaskPanel, openTaskPanelBehind, resetTaskDocksForTests, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
 
@@ -66,7 +66,7 @@ describe("dock layout", () => {
 		});
 		const { rerender } = render(<Screen taskId="t1" />);
 		fireEvent.contextMenu(tab("b"));
-		pick("Hide in all tasks");
+		pick("Hide everywhere");
 		expect(tabNames()).toEqual(["a", "c"]);
 		expect(tab("c")).toHaveAttribute("aria-selected", "true");
 
@@ -101,7 +101,7 @@ describe("dock layout", () => {
 		act(() => openAll("t1"));
 		const { rerender } = render(<Screen taskId="t1" />);
 		fireEvent.contextMenu(tab("a"));
-		pick("Move to the left of the chat");
+		pick("Dock left");
 		expect(screen.getAllByTestId("task-dock")).toHaveLength(2);
 		expect(presentation("a", "t1")).toBe("docked");
 		expect(presentation("b", "t1")).toBe("docked");
@@ -127,7 +127,7 @@ describe("dock layout", () => {
 
 		rerender(<Screen taskId="t1" paneWidth={1000} />);
 		fireEvent.contextMenu(screen.getByTestId("task-dock-strip"));
-		pick("Move whole panel to the left");
+		pick("Dock all left");
 		rerender(<Screen taskId="t1" paneWidth={1600} />);
 		expect(screen.getAllByTestId("task-dock")).toHaveLength(1);
 		expect(NAMES.map((name) => taskPanelSide(`ext:${name}`))).toEqual(["left", "left", "left"]);
@@ -154,12 +154,12 @@ describe("dock layout", () => {
 		expect(screen.getByTestId("task-dock").style.width).toBe("400px");
 	});
 
-	it("dock layout saves the order after Move earlier from the menu button", () => {
+	it("dock layout saves the order after Move left from the menu button", () => {
 		act(() => openAll("t1"));
 		render(<Screen taskId="t1" />);
 		fireEvent.click(tab("b"));
 		fireEvent.click(screen.getByTestId("task-dock-menu"));
-		pick("Move earlier");
+		pick("Move left");
 		expect(tabNames()).toEqual(["b", "a", "c"]);
 		const { order } = JSON.parse(localStorage.getItem("dev3-task-dock-layout")!) as { order: string[] };
 		expect(order.filter((id) => id.startsWith("ext:"))).toEqual(["ext:b", "ext:a", "ext:c"]);
@@ -217,14 +217,14 @@ describe("dock layout", () => {
 		act(() => openAll("t1"));
 		render(<Screen taskId="t1" />);
 		fireEvent.contextMenu(tab("b"));
-		pick("Put in its own column");
+		pick("Split right");
 		expect(screen.getAllByTestId("task-dock")).toHaveLength(2);
 		expect([presentation("a", "t1"), presentation("b", "t1")]).toEqual(["docked", "docked"]);
 		vi.resetModules();
 		expect((await import("../dock-layout")).taskPanelSlot("ext:b")).toBe("right-outer");
 
 		fireEvent.contextMenu(tab("b"));
-		pick("Move to the next column");
+		pick("Merge left");
 		expect(screen.getAllByTestId("task-dock")).toHaveLength(1);
 		expect(taskPanelSlot("ext:b")).toBe("right");
 	});
@@ -262,6 +262,41 @@ describe("dock layout", () => {
 		render(<Screen taskId="t1" />);
 		expect(screen.getAllByTestId("task-dock")).toHaveLength(1);
 		expect(tabNames()).toEqual(["x", "a"]);
+	});
+
+	it("dock layout keeps a hidden column shut when a tab opens in its empty slot unasked", async () => {
+		await registerPanels(["y"], false);
+		act(() => {
+			setTaskPanelSlot("ext:a", "right-outer");
+			openTaskPanel("t1", "ext:a");
+		});
+		render(<Screen taskId="t1" />);
+		fireEvent.click(screen.getByTestId("task-dock-hide"));
+		act(() => openTaskPanelBehind("t1", "ext:y"));
+		expect([presentation("a", "t1"), presentation("y", "t1")]).toEqual(["offscreen", "offscreen"]);
+	});
+
+	it("dock layout moves the default side with a whole panel whose column there is empty next to the chat", () => {
+		act(() => {
+			setTaskPanelSlot("ext:a", "left");
+			setTaskPanelSlot("ext:b", "right-outer");
+			openTaskPanel("t1", "ext:a");
+			openTaskPanel("t1", "ext:b", { activate: false });
+		});
+		render(<Screen taskId="t1" paneWidth={1000} />);
+		fireEvent.contextMenu(screen.getByTestId("task-dock-strip"));
+		pick("Dock all left");
+		expect(taskPanelSide("ext:later")).toBe("left");
+	});
+
+	it("dock layout keeps the focus in a panel whose tab gets a column of its own", () => {
+		act(() => openAll("t1"));
+		render(<Screen taskId="t1" />);
+		const field = screen.getByTestId("a-t1").appendChild(document.createElement("input"));
+		field.focus();
+		act(() => setTaskPanelSlot("ext:a", "right-outer"));
+		expect(screen.getAllByTestId("task-dock")).toHaveLength(2);
+		expect(document.activeElement).toBe(field);
 	});
 
 	it("dock layout hides one column of a pair, and the shortcut twice brings both back", () => {

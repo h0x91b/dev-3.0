@@ -341,7 +341,7 @@ export function DockRail({ dev3, taskId, slot, slots, hasOthers, drawer, panels,
 	useLayoutEffect(() => {
 		const want = peekTaskDockFocus();
 		// The rail that stands in for every tab takes it from any column.
-		if (want?.target !== "show" || (!menu && want.slot && columnOf(taskId, want.slot) !== slot)) return;
+		if (want?.target !== "show" || want.taskId !== taskId || (!menu && want.slot && columnOf(taskId, want.slot) !== slot)) return;
 		clearTaskDockFocus();
 		buttonRef.current?.focus();
 	});

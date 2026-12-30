@@ -3,9 +3,9 @@ import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { isOuter, reorderTab, sideOf, taskPanelSlot } from "./dock-layout";
 import { holdCursor, useDockDrag, type DockDragTarget } from "./dock-drag";
-import { clearTaskDockFocus, columnOf, DOCK_BODY_ATTR, DOCK_REGION_ATTR, DOCK_SIDE_ATTR, moveTaskTab, peekTaskDockFocus, setTaskDockDrawerOpen, splitTaskTab, tabDomId, takeTaskDockDrawerReturn } from "./dock-store";
+import { clearTaskDockFocus, columnOf, DOCK_BODY_ATTR, DOCK_COLUMN_ATTR, DOCK_REGION_ATTR, moveTaskTab, peekTaskDockFocus, setTaskDockDrawerOpen, splitTaskTab, tabDomId, takeTaskDockDrawerReturn } from "./dock-store";
 import { MIN_WIDTH } from "./dock-widths";
-import { arrangeableIds, moveDockColumn, type DockMenuScope } from "./dock-menu";
+import { arrangeableIds, movableRow, moveDockColumn, type DockMenuScope } from "./dock-menu";
 import { COLUMN_ORDER, DockRail, DockTabs } from "./DockTabs";
 import { panelTitle } from "./registry";
 
@@ -67,7 +67,7 @@ export function DockColumn({ dev3, scope, shown, drawer, hasOthers, showStrip, w
 		}
 		if (!tabId) return;
 		const ids = row.map((tab) => tab.def.id);
-		if (target.kind === "split") splitTaskTab(taskId, tabId, target.outer, row.filter((tab) => tab.def.arrangeable).map((tab) => tab.def.id));
+		if (target.kind === "split") splitTaskTab(taskId, tabId, target.outer, movableRow(row));
 		else if (target.kind === "across") moveTaskTab(taskId, tabId, scope.across ?? target.side, ids);
 		else {
 			if (target.slot !== taskPanelSlot(tabId)) moveTaskTab(taskId, tabId, target.slot, ids);
@@ -161,7 +161,7 @@ export function DockColumn({ dev3, scope, shown, drawer, hasOthers, showStrip, w
 	// tab after a show, to a tab the menu just opened or moved. The rail takes it after a hide.
 	useLayoutEffect(() => {
 		const want = peekTaskDockFocus();
-		if (want?.target !== "tab" || !shown || (want.taskId && want.taskId !== taskId)) return;
+		if (want?.target !== "tab" || want.taskId !== taskId || !shown) return;
 		if (want.panelId ? !row.some((tab) => tab.def.id === want.panelId) : want.slot && columnOf(taskId, want.slot) !== slot) return;
 		clearTaskDockFocus();
 		const id = want.panelId ?? front;
@@ -197,6 +197,7 @@ export function DockColumn({ dev3, scope, shown, drawer, hasOthers, showStrip, w
 	let zone: { side: string; style: React.CSSProperties } | null = null;
 	if (target?.kind === "join") zone = { side: sideOf(target.slot), style: target.box };
 	else if (target?.kind === "split") zone = { side, style: target.box };
+	else if (target?.kind === "panel" && target.box) zone = { side: target.side, style: target.box };
 	else if (target?.kind === "panel" || target?.kind === "across") {
 		const zoneWidth = target.kind === "across" && drag?.tabId ? acrossWidth(drag.tabId) : columnRef.current?.offsetWidth || width;
 		zone = { side: target.side, style: { top: 0, bottom: 0, width: zoneWidth, [target.side]: 0 } };
@@ -206,7 +207,7 @@ export function DockColumn({ dev3, scope, shown, drawer, hasOthers, showStrip, w
 		<div data-testid="task-dock-drag-shield" aria-hidden="true" className="absolute inset-0 z-[60] cursor-grabbing">
 			{zone && (
 				<div data-testid="task-dock-drag-preview" data-side={zone.side} className="absolute flex items-center justify-center bg-accent/10 p-3 text-center ring-2 ring-inset ring-accent/60" style={zone.style}>
-					{target?.kind === "split" && <span className="rounded-md bg-elevated px-2.5 py-1 text-xs font-medium text-fg shadow-lg">{t("taskDock.ownColumnDrop")}</span>}
+					{target?.kind === "split" && <span className="rounded-md bg-elevated px-2.5 py-1 text-xs font-medium text-fg shadow-lg">{t(target.outer === left ? "taskDock.splitLeft" : "taskDock.splitRight")}</span>}
 				</div>
 			)}
 		</div>
@@ -225,7 +226,7 @@ export function DockColumn({ dev3, scope, shown, drawer, hasOthers, showStrip, w
 		<div
 			ref={onBody}
 			data-testid="task-dock-body"
-			{...{ [DOCK_BODY_ATTR]: taskId, [DOCK_SIDE_ATTR]: slot }}
+			{...{ [DOCK_BODY_ATTR]: taskId, [DOCK_COLUMN_ATTR]: slot }}
 			role={showStrip ? "tabpanel" : undefined}
 			id={showStrip ? tabPanelId : undefined}
 			aria-labelledby={showStrip && front ? tabDomId(taskId, front) : undefined}

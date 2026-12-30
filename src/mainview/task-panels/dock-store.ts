@@ -165,6 +165,12 @@ export function columnOf(taskId: string, slot: DockSlot): DockSlot {
 	return seats.get(taskId)?.columns[slot] ?? slot;
 }
 
+/** Every slot drawn in `slot`'s column, an empty one too: a Hide left on one of them would close it again. */
+function columnSlots(taskId: string, slot: DockSlot): DockSlot[] {
+	const column = columnOf(taskId, slot);
+	return SLOTS.filter((each) => columnOf(taskId, each) === column);
+}
+
 /** Which ids share a panel with `panelId`: the visible ones drawn in its column. */
 export function samePanel(taskId: string, panelId: string): (id: string) => boolean {
 	const column = columnOf(taskId, taskPanelSlot(panelId));
@@ -184,10 +190,16 @@ export function putAwayChanged(): void {
 	seatsChanged();
 }
 
-/** The tab a panel shows of those `has` passes: the newest one not put away, else the newest. */
+/** Of `ids`, newest first: the one not put away and, outside a drawer, not hidden; else not put away; else any. */
+function frontIn(taskId: string, ids: readonly string[]): string | undefined {
+	const awake = ids.filter((id) => !putAway(taskId, id));
+	const drawer = isTaskDockDrawer(taskId);
+	return awake.find((id) => drawer || !isTaskDockHidden(taskId, taskPanelSlot(id))) ?? awake[0] ?? ids[0];
+}
+
+/** The tab a panel shows of those `has` passes. */
 export function frontOf(taskId: string, has: (id: string) => boolean): string | undefined {
-	const ids = getTaskDock(taskId).recent.filter(has);
-	return ids.find((id) => !putAway(taskId, id)) ?? ids[0];
+	return frontIn(taskId, getTaskDock(taskId).recent.filter(has));
 }
 
 /** The tab is the one its panel shows, among the ids `available` passes (the registered ones). */
@@ -237,7 +249,7 @@ export function openTaskPanel(taskId: string, panelId: string, { activate = true
 	if (reveal && !floating) revealTab(taskId, panelId);
 	// Bringing a panel to the front is asking to see it: its column of a hidden dock shows again.
 	if (activate && !floating && isTabShown(taskId, panelId)) {
-		if (!isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { slots: [taskPanelSlot(panelId)] });
+		if (!isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { slots: columnSlots(taskId, taskPanelSlot(panelId)) });
 		else if (reveal) setTaskDockDrawerOpen(taskId, true);
 		else if (!openDrawers.has(taskId)) markDrawerUnseen(taskId);
 	}
@@ -277,7 +289,7 @@ function keepColumnShown(taskId: string, leaving: string, next: string): void {
 	if (isTaskDockDrawer(taskId)) return;
 	const shares = samePanel(taskId, next);
 	const stays = dockedPanelIds(getTaskDock(taskId)).some((id) => id !== leaving && shares(id) && !putAway(taskId, id) && !isTaskDockHidden(taskId, taskPanelSlot(id)));
-	if (!stays) setTaskDockHidden(taskId, false, { slots: [taskPanelSlot(next)], moveFocus: false });
+	if (!stays) setTaskDockHidden(taskId, false, { slots: columnSlots(taskId, taskPanelSlot(next)), moveFocus: false });
 }
 
 /**
@@ -289,10 +301,10 @@ export function sendTaskPanelBack(taskId: string, panelId: string): void {
 	if (!isFrontTab(taskId, panelId)) return;
 	const shares = samePanel(taskId, panelId);
 	const recent = [...without(dock.recent, panelId), panelId];
-	const next = recent.find(shares);
-	if (!next || next === panelId) {
+	const next = frontIn(taskId, without(dock.recent, panelId).filter(shares));
+	if (!next) {
 		if (isTaskDockDrawer(taskId)) setTaskDockDrawerOpen(taskId, false);
-		else if (focusIsInDock()) pendingFocus = { target: "show", slot: taskPanelSlot(panelId) };
+		else if (focusIsInDock()) pendingFocus = { target: "show", taskId, slot: taskPanelSlot(panelId) };
 	} else {
 		if (lastPick(taskId, shares) === panelId) remember(taskId, next);
 		keepColumnShown(taskId, panelId, next);
@@ -330,6 +342,8 @@ export function activateTaskPanel(taskId: string, panelId: string, { remember: k
 	if (!dock.open.includes(panelId) || dock.floating.includes(panelId)) return;
 	if (keep) remember(taskId, panelId);
 	picked(taskId, panelId);
+	// A pick from a hidden slot, listed behind the shown tabs, opens its column.
+	if (!isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { slots: columnSlots(taskId, taskPanelSlot(panelId)), moveFocus: false });
 	if (dock.recent[0] !== panelId) setDock(taskId, { ...dock, recent: fronted(dock.recent, panelId) });
 }
 
@@ -349,7 +363,7 @@ function passFront(taskId: string, row: readonly string[], panelId: string): voi
 export function moveTaskTab(taskId: string, panelId: string, slot: DockSlot, row: readonly string[]): void {
 	passFront(taskId, row, panelId);
 	setTaskPanelSlot(panelId, slot);
-	setTaskDockHidden(taskId, false, { slots: [slot], moveFocus: false });
+	setTaskDockHidden(taskId, false, { slots: columnSlots(taskId, slot), moveFocus: false });
 	requestTaskDockTabFocus(taskId, panelId);
 	activateTaskPanel(taskId, panelId);
 }
@@ -382,7 +396,7 @@ export function hideTaskTab(taskId: string, panelId: string, row: readonly strin
 	const onScreen = dockSlotsInUse(taskId).some((slot) => !(drawer ? holdsOnlyPutAway(taskId, slot) : isDockSlotAway(taskId, slot)));
 	// A drawer left open with nothing on screen would show the next agent's panel over the chat.
 	if (drawer && !onScreen) setTaskDockDrawerOpen(taskId, false, { moveFocus: false });
-	pendingFocus = onScreen ? { target: "tab", taskId } : { target: "show" };
+	pendingFocus = onScreen ? { target: "tab", taskId } : { target: "show", taskId };
 }
 
 /** Brings a hidden tab back in every task, at its old side and place, and in front in this one. */
@@ -406,6 +420,8 @@ export function moveTaskDockPanel(taskId: string, slots: readonly DockSlot[], ar
 	}
 	// A task not opened since the start is taken to look like this one.
 	const here = occupied(taskId);
+	// Only what moves is shown: an empty slot that goes along unhides nothing.
+	const moved = dockSlotsInUse(taskId).filter((slot) => slots.includes(slot));
 	moveDockSlots(slots, arrangeableIds);
 	writeHidden((entries) => {
 		for (const owner of new Set([...entries].map(ownerOfEntry))) {
@@ -420,7 +436,7 @@ export function moveTaskDockPanel(taskId: string, slots: readonly DockSlot[], ar
 			});
 		}
 	});
-	setTaskDockHidden(taskId, false, { slots: slots.map(acrossOf), moveFocus: false });
+	setTaskDockHidden(taskId, false, { slots: moved.map(acrossOf), moveFocus: false });
 }
 
 function hidesSlot(entries: ReadonlySet<string>, owner: string, slot: DockSlot): boolean {
@@ -465,7 +481,7 @@ export function isTaskDockHidden(taskId: string, slot?: DockSlot): boolean {
 /** Marks a dock column, its resize handle and its Show button, by column: focus inside moves with a hide or show. */
 export const DOCK_REGION_ATTR = "data-task-dock-region";
 
-type DockFocus = { slot?: DockSlot } & ({ target: "show" } | { target: "tab"; taskId?: string; panelId?: string });
+type DockFocus = { taskId: string; slot?: DockSlot } & ({ target: "show" } | { target: "tab"; panelId?: string });
 let pendingFocus: DockFocus | null = null;
 
 /** The column whose dock region holds the focus. */
@@ -487,7 +503,7 @@ function focusIsInDock(): boolean {
 /** Marks a dock panel body; its value is the task id. */
 export const DOCK_BODY_ATTR = "data-task-dock-body";
 /** The column a dock panel body belongs to. */
-export const DOCK_SIDE_ATTR = "data-task-dock-side";
+export const DOCK_COLUMN_ATTR = "data-task-dock-column";
 
 export function tabDomId(taskId: string, panelId: string): string {
 	return `task-dock-tab-${taskId}-${panelId.replace(/[^\w-]/g, "_")}`;
@@ -498,8 +514,7 @@ function focusIsInBodyOf(taskId: string, panelId: string): boolean {
 	const el = typeof document === "undefined" ? null : document.activeElement;
 	const body = el?.closest?.(`[${DOCK_BODY_ATTR}]`);
 	if (body?.getAttribute(DOCK_BODY_ATTR) !== taskId) return false;
-	const column = body.getAttribute(DOCK_SIDE_ATTR);
-	return !column || column === columnOf(taskId, taskPanelSlot(panelId));
+	return body.getAttribute(DOCK_COLUMN_ATTR) === columnOf(taskId, taskPanelSlot(panelId));
 }
 
 /** Focus is on the panel's tab, or inside its body while it is the one in front. */
@@ -522,7 +537,7 @@ export function setTaskDockHidden(taskId: string, next: boolean, { slots, moveFo
 	const focused = focusedColumnOf(taskId, slots);
 	if (moveFocus ?? (seats.has(taskId) && !!focused)) {
 		const slot = focused ?? slots?.[0];
-		pendingFocus = next ? { target: "show", slot } : { target: "tab", slot };
+		pendingFocus = next ? { target: "show", taskId, slot } : { target: "tab", taskId, slot };
 	}
 	writeHidden((entries) => storeSlots(entries, owner, (each) => (targets.includes(each) ? next : hidesSlot(entries, owner, each))));
 }
@@ -550,7 +565,7 @@ export function takeTaskDockDrawerReturn(taskId: string): HTMLElement | null {
 export function setTaskDockDrawerOpen(taskId: string, open: boolean, { moveFocus }: { moveFocus?: boolean } = {}): void {
 	if (openDrawers.has(taskId) === open) return;
 	if (!open) drawerReturns.delete(taskId);
-	if (moveFocus ?? focusIsInDock()) pendingFocus = open ? { target: "tab", taskId } : { target: "show" };
+	if (moveFocus ?? focusIsInDock()) pendingFocus = open ? { target: "tab", taskId } : { target: "show", taskId };
 	if (open) {
 		openDrawers.add(taskId);
 		unseenDrawers.delete(taskId);
@@ -658,7 +673,7 @@ export function toggleTaskDockHiddenFor(owner: string | null): void {
 	const shown = drawer ? !isTaskDrawerAway(taskId) : !slots.every((slot) => isDockSlotAway(taskId, slot));
 	if (!shown) setTaskDockShown(taskId, true);
 	else if (drawer) setTaskDockDrawerOpen(taskId, false);
-	else setTaskDockHidden(taskId, true, { slots });
+	else setTaskDockHidden(taskId, true, { slots: slots.flatMap((slot) => columnSlots(taskId, slot)) });
 }
 
 /** Asks the task's dock to focus a tab once it is drawn: a menu pick, whose trigger may be gone by then. */
