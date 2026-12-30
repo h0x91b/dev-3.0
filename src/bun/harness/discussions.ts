@@ -225,15 +225,14 @@ function endAction(thread: DiscussionThread): void {
 }
 
 /** Question `id` of `thread` ended. An answer moves the topic on; the last one ended unanswered gives the close back. */
-function questionEnded(thread: DiscussionThread, id: string, end: { type: string; at: string }): void {
+function questionEnded(thread: DiscussionThread, id: string, end: "question-answered" | "question-closed"): void {
 	const { questions, closed } = thread.asked as NonNullable<DiscussionThread["asked"]>;
 	const open = questions.filter((each) => each !== id);
-	const kept = end.type === "question-closed" ? closed : undefined;
+	const kept = end === "question-closed" ? closed : undefined;
 	if (open.length) thread.asked = { questions: open, ...(kept ? { closed: kept } : {}) };
 	else delete thread.asked;
 	if (open.length || !kept) return;
-	// After something said meanwhile, or that would read as a reopening.
-	thread.resolvedAt = thread.messages.some((message) => message.at > kept.at) ? end.at : kept.at;
+	thread.resolvedAt = kept.at;
 	if (kept.by) thread.resolvedBy = kept.by;
 	if (kept.undoable) thread.undoable = kept.undoable;
 }
@@ -432,7 +431,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			// The first record that settles a question wins.
 			if (decided.has(record.id)) continue;
 			decided.add(record.id);
-			for (const [id, { asked }] of threads) if (asked?.questions.includes(record.id)) questionEnded(writable(id), record.id, record);
+			for (const [id, { asked }] of threads) if (asked?.questions.includes(record.id)) questionEnded(writable(id), record.id, record.type);
 			const quoted = record.type === "question-answered" ? record.quotedFrom : undefined;
 			if (!quoted) continue;
 			const holds = (message: HarnessDiscussionMessage): message is UserMessage => own(message) && message.id === quoted;
@@ -716,8 +715,9 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 	const decided = ended.filter((question) => question.outcome === "answered");
 	const latest = (list: readonly HarnessSettledQuestion[]) => list.reduce<HarnessSettledQuestion | undefined>((found, question) => (!found || question.at >= found.at ? question : found), undefined);
 	const settled = latest(decided);
-	const { messages, resolvedAt } = thread;
-	const last = [...messages].reverse().find((message) => !(message as AgentMessage).late && !moot(message, ended));
+	const { resolvedAt } = thread;
+	const messages = thread.messages.filter((message) => !moot(message, ended));
+	const last = [...messages].reverse().find((message) => !(message as AgentMessage).late);
 	if (resolvedAt && !(last && last.at > resolvedAt) && !(settled && settled.at > resolvedAt) && !open.length) return { turn: "none", at: resolvedAt };
 	let index = messages.length - 1;
 	while (index >= 0 && messages[index].from !== "user") index--;
