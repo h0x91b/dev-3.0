@@ -3014,8 +3014,8 @@ export class HarnessConversations {
 			const clash = chosen && otherTask(chosen, call.task);
 			if (clash) return { ok: false, error: `Not asked: ${clash}. ${TOPIC_INSTEAD}` };
 			// A question passed on about another task or board neither joins nor is refused: it opens its own topic.
-			const local = !about || !aboutAnother(about.from, project.id, call.task);
-			const found = !call.topicId && local && call.task ? openTopicsAbout(heard, call.task, project.id, this.discussionLive(task.id, chat.dir, heard)) : [];
+			const mayJoin = !about || !aboutAnother(about.from, project.id, call.task);
+			const found = !call.topicId && mayJoin && call.task ? openTopicsAbout(heard, call.task, project.id, this.discussionLive(task.id, chat.dir, heard)) : [];
 			const joined = found.length === 1 ? found[0].thread : undefined;
 			const named = chosen ?? joined;
 			const refusal = found.length > 1 ? severalTopics(found) : undefined;

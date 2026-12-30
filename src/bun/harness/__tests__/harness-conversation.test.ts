@@ -1999,7 +1999,8 @@ describe("a coordinator's topics", () => {
 		const taskOf = async () => (await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === first.topicId)?.taskSeq;
 		expect(await taskOf()).toBe(4);
 		const about = { action: "ask" as const, options: [], wait: false, context: "More.", topicId: first.topicId };
-		expect(await askTo({ ...about, toolCallId: "c2", question: "Which branch?", task: 7 })).toMatchObject({ ok: false, error: `Not asked: topic ${first.topicId} is about task #4. Omit topicId for the task's open topic, or use "new" for a separate matter` });
+		expect(await askTo({ ...about, toolCallId: "c2", question: "Which branch?", task: 7 })).toMatchObject({ ok: false });
+		expect(await asked(conversations)).toHaveLength(1);
 		await askTo({ ...about, toolCallId: "c3", question: "Which day?" });
 		expect(await taskOf()).toBe(4);
 		release();

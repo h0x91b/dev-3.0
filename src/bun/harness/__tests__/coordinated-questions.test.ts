@@ -201,18 +201,27 @@ describe("a child's question goes to its coordinator", () => {
 		expect(records(child, "question-answered")).toHaveLength(2);
 	});
 
-	it("joins a passed-on question to its task's one open topic, never to another board's", async () => {
+	it("joins a passed-on question to its task's one open topic, never under another task's number or board", async () => {
 		const conversations = await working();
 		const id = await held(conversations);
 		const opened = await now(turns.boss).topic({ action: "manage", toolCallId: "m1", title: "Banner", task: 24, text: "Started.", next: "agent" });
 		const banner = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
-		const put = (toolCallId: string, question: string, over: { taskQuestionId?: string } = {}) => now(turns.boss).ask({ action: "ask", toolCallId, question, options: ["One", "Two"], wait: false, context: "The banner task asks.", task: 24, ...over });
+		const put = (toolCallId: string, question: string, over: { taskQuestionId?: string; task?: number } = {}) => now(turns.boss).ask({ action: "ask", toolCallId, question, options: ["One", "Two"], wait: false, context: "The banner task asks.", task: 24, ...over });
+		const topicOf = async (reply: HarnessAskReply) => (await open(conversations, boss)).find((question) => reply.ok && question.id === reply.questionId)?.topicId;
 		expect(await put("b1", "Banner: one file or two?", { taskQuestionId: id })).toMatchObject({ joined: banner });
 		const [{ id: copy }] = await open(conversations, boss);
 		expect(await put("b2", "Which day?")).toMatchObject({ joined: banner });
+		// Passed on under another task's number: not into that task's one open topic.
+		const second = await now(turns.boss).topic({ action: "manage", toolCallId: "m2", title: "Prices", task: 25, text: "Looking.", next: "agent" });
+		const prices = /d-[0-9a-f]{8}/.exec(second.ok ? second.text : "")?.[0];
+		const font = await childAsks({ question: "Which font?" });
+		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(2));
+		const misnumbered = await put("b6", "Which font?", { taskQuestionId: font, task: 25 });
+		expect(misnumbered).toMatchObject({ status: "pending" });
+		expect([undefined, prices, banner]).not.toContain(await topicOf(misnumbered));
 		// The same task number on another board: the question as if it came from there.
 		const other = await childAsks({ question: "Keep the old one?" });
-		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(2));
+		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(3));
 		const bossDir = harnessTaskDataDir(dev3Home, project, boss.id);
 		const received = receivedQuestion(readLedger(bossDir), other)!;
 		appendLedger(bossDir, { ...received, type: "question-received", at: new Date().toISOString(), from: { ...received.from, projectId: "p2" } });
@@ -220,8 +229,7 @@ describe("a child's question goes to its coordinator", () => {
 		const passed = await put("b3", "Banner: one file or two?", { taskQuestionId: other });
 		expect(passed).toMatchObject({ status: "pending" });
 		expect(passed).not.toHaveProperty("repeated");
-		const stored = (await open(conversations, boss)).find((question) => passed.ok && question.id === passed.questionId);
-		expect([undefined, banner]).not.toContain(stored?.topicId);
+		expect([undefined, banner]).not.toContain(await topicOf(passed));
 		expect(await put("b4", "Which color?")).toMatchObject({ joined: banner });
 		await conversations.answer(project, boss, copy, { option: 1 });
 		await vi.waitFor(() => expect(now(told.child)).toContain("The user answered this in the chat of your coordinator"));
