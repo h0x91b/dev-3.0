@@ -90,11 +90,12 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 		window.addEventListener("keydown", handleKey);
 		return () => window.removeEventListener("keydown", handleKey);
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [launching, globalSettings, agentId, configId, count, accountId, bedrockProfile]);
+	}, [launching, globalSettings, agentAvailability, agentId, configId, count, accountId, bedrockProfile]);
 
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);
 
 	async function handleLaunch() {
+		if (agentNotInstalled) return;
 		setLaunching(true);
 		setError(null);
 		try {

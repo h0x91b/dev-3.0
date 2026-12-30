@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import BugHuntersLightbox from "../BugHuntersLightbox";
 import { I18nProvider } from "../../i18n";
-import type { Project, Task } from "../../../shared/types";
+import type { AgentCheckResult, Project, Task } from "../../../shared/types";
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -138,6 +138,23 @@ describe("BugHuntersLightbox", () => {
 		expect(api.request.spawnBugHuntersInTask).toHaveBeenCalledTimes(1);
 		// Not back on the button: the next keys belong to the terminal, and an Enter must not reopen the window.
 		expect(document.body).toHaveFocus();
+	});
+
+	it("does not launch on Enter once the agent turns out not to be installed", async () => {
+		let answer = (_: AgentCheckResult[]) => {};
+		vi.mocked(api.request.checkAgentAvailability).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		render(
+			<I18nProvider>
+				<BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />
+			</I18nProvider>,
+		);
+		const launch = await screen.findByRole("button", { name: /Launch 3 hunters/ });
+		await vi.waitFor(() => expect(launch).toBeEnabled());
+		// The answer lands after the settings, so a key handler left from before it would still launch.
+		answer([{ agentId: "builtin-claude", name: "Claude", installed: false }] as AgentCheckResult[]);
+		await vi.waitFor(() => expect(launch).toBeDisabled());
+		await userEvent.keyboard("{Enter}");
+		expect(api.request.spawnBugHuntersInTask).not.toHaveBeenCalled();
 	});
 
 	it("shows the backend's failure and stays open instead of pretending hunters started", async () => {

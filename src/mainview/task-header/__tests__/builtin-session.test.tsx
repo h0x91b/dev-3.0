@@ -112,6 +112,14 @@ describe("session items", () => {
 		}
 	});
 
+	it("closes the sheet before the Bug Hunters window opens, so Enter never launches hunters from behind it", () => {
+		const closeSheet = vi.fn();
+		const session = renderSession({ layout: NARROW, surface: "sheet", closeSheet });
+		fireEvent.click(screen.getByTestId("task-actions-bug-hunters"));
+		expect(closeSheet).toHaveBeenCalledOnce();
+		expect(session.openBugHunters).toHaveBeenCalledOnce();
+	});
+
 	it("closes the sheet before the hibernate flow asks", () => {
 		const closeSheet = vi.fn();
 		const session = renderSession({ layout: NARROW, surface: "sheet", closeSheet });
