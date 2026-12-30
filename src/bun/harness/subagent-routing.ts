@@ -167,6 +167,8 @@ interface Setup extends Omit<SubagentSetupItem, "jobs"> {
 interface Wanted {
 	/** It follows its chat: this account and provider alone. */
 	session?: SessionRoute;
+	/** As on the route. */
+	lighter?: true;
 	/** The user agreed to its key before it was queued. */
 	paid?: true;
 	model: HarnessModelRef;
@@ -300,6 +302,7 @@ export class SubagentRouting {
 			if ("error" in loaded) return { ok: false, code: "images", message: loaded.error };
 			let wanted: Wanted | null = null;
 			let once: SubagentAccountOption | undefined;
+			let agreedFor = "";
 			let open = false;
 			const tell: Asks = (why) => {
 				open = true;
@@ -312,7 +315,11 @@ export class SubagentRouting {
 					if (next === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(whoIs(spawn.role, spawn.own)) };
 					if (next === "stopped") return STOPPED;
 					if ("problem" in next) return this.unavailable(whoIs(spawn.role, spawn.own), next.problem);
-					if (!next.session) once = undefined;
+					// A yes to a key was for the model it would have run then.
+					if (once && (!next.session || modelRefName(next.model) !== agreedFor)) {
+						once = undefined;
+						this.agreed.delete(spawn.childId);
+					}
 					wanted = { ...next, ...(spawn.replaces || spawn.goesOn ? { replaces: true as const } : {}) };
 				}
 				// One that comes back for another account gives up what it held on the last.
@@ -348,6 +355,7 @@ export class SubagentRouting {
 				if (outcome === "again") wanted = wanted.picked ? wanted : null;
 				else if ("once" in outcome) {
 					once = outcome.once;
+					agreedFor = modelRefName(wanted.model);
 					if (asked.session) this.agreed.add(spawn.childId);
 				}
 				else wanted = { ...this.fromChoice(outcome.picked, outcome.from, spawn), picked: true, ...(spawn.replaces ? { replaces: true as const } : {}) };
@@ -638,7 +646,7 @@ export class SubagentRouting {
 			const paidBefore = !queued && pinned.payment === "api";
 			// The role ran it, so a key saved with that role still pays. A "this time" answer or the user's own subagent has another origin.
 			const saved = paidBefore && !followsChat(found.choice) && found.from === pinned.from && modelRefName(found.choice.model) === modelRefName(pinned.model) ? found.choice : null;
-			return { ...(followsChat(pinned.from) ? { session: pinned, ...(queued && this.agreed.has(spawn.childId) ? { paid: true as const } : {}) } : {}), model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(paidBefore ? { paidBefore } : {}), ...(saved ? { choice: saved } : {}), ...(also.length ? { asked: also } : {}) };
+			return { ...(followsChat(pinned.from) ? { session: pinned, ...(pinned.lighter ? { lighter: true as const } : {}), ...(queued && this.agreed.has(spawn.childId) ? { paid: true as const } : {}) } : {}), model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(paidBefore ? { paidBefore } : {}), ...(saved ? { choice: saved } : {}), ...(also.length ? { asked: also } : {}) };
 		}
 		const kept = own?.choice;
 		const { choice } = found;
@@ -655,9 +663,13 @@ export class SubagentRouting {
 		}
 		if (!followsChat(choice)) return this.fromChoice(choice, found.from, spawn);
 		if (!spawn.session) return { problem: { code: "no-session" } };
-		const session = choice === "lower" ? lighterThan(spawn.session, await this.deps.models(spawn.session.accountId)) : spawn.session;
+		const { accountId } = spawn.session;
+		// Without the account there is no list to read: `on` says it is gone.
+		const steps = choice === "lower" && (await this.deps.accounts()).some((each) => each.id === accountId);
+		const session = steps ? lighterThan(spawn.session, await this.deps.models(accountId)) : spawn.session;
+		const lighter = session === spawn.session ? {} : { lighter: true as const };
 		const images = needsImages && (await this.blind(session, choice, asked?.thinkingLevel));
-		if (!images) return { session, model: session.model, thinkingLevel: asked?.thinkingLevel ?? session.thinkingLevel, needsImages, from: choice, ...(asked?.thinkingLevel ? { asked: ["effort"] } : {}) };
+		if (!images) return { session, ...lighter, model: session.model, thinkingLevel: asked?.thinkingLevel ?? session.thinkingLevel, needsImages, from: choice, ...(asked?.thinkingLevel ? { asked: ["effort"] } : {}) };
 		// Another job's answer may have been saved while the models were read.
 		const chosen = async () => (await this.choiceOf(chat, role)).choice !== choice;
 		if (await chosen()) return this.wanted(chat, spawn, signal, asks);
@@ -743,10 +755,10 @@ export class SubagentRouting {
 		return { why: { code: "auto-no-data", model: modelName } };
 	}
 
-	private routed(found: OnAccount | { problem: RouteProblem }, { from, asked }: Wanted, auto?: true): Settled {
+	private routed(found: OnAccount | { problem: RouteProblem }, { from, asked, lighter }: Wanted, auto?: true): Settled {
 		if ("problem" in found) return found;
 		const { account, option, payment, thinkingLevel } = found;
-		return { route: { accountId: account.id, accountLabel: account.label, model: { provider: option.provider, id: option.id }, modelLabel: option.name, thinkingLevel, payment, from, ...(auto ? { auto } : {}), ...(asked?.length ? { asked } : {}) } };
+		return { route: { accountId: account.id, accountLabel: account.label, model: { provider: option.provider, id: option.id }, modelLabel: option.name, thinkingLevel, payment, from, ...(lighter ? { lighter } : {}), ...(auto ? { auto } : {}), ...(asked?.length ? { asked } : {}) } };
 	}
 
 	/** Asks for an account that can do it now: a subscription, and an API key only where none is left. With nothing to offer or wait for, `why` is the answer. */
@@ -901,7 +913,7 @@ export class SubagentRouting {
 	}
 
 	/** The model on one account. `paidBy`: how it must pay; a subscription is never traded for a key. */
-	private async on(accountId: string, wanted: Pick<Wanted, "model" | "thinkingLevel" | "needsImages" | "effortMayYield" | "modelLabel"> | (SubagentRoute & { needsImages: boolean }), paidBy: RoutePayment | null, { limits = true } = {}): Promise<OnAccount | { problem: RouteProblem }> {
+	private async on(accountId: string, wanted: Pick<Wanted, "model" | "thinkingLevel" | "needsImages" | "effortMayYield" | "modelLabel" | "lighter"> | (SubagentRoute & { needsImages: boolean }), paidBy: RoutePayment | null, { limits = true } = {}): Promise<OnAccount | { problem: RouteProblem }> {
 		const { model, thinkingLevel, needsImages } = wanted;
 		const account = (await this.deps.accounts()).find((each) => each.id === accountId);
 		if (!account) return { problem: { code: "removed" } };
@@ -910,7 +922,7 @@ export class SubagentRouting {
 		if (!account.signedIn || !account.signIns?.some((signIn) => providerFamily(signIn.provider) === provider)) return { problem: { code: "signed-out", ...about } };
 		const inherited = "from" in wanted && followsChat(wanted.from);
 		const same = (await this.deps.models(account.id)).flatMap((option) => {
-			const payment = option.id === model.id && familyOf(option) === provider && (inherited || !option.unlisted) ? paymentOf(account, option.provider) : null;
+			const payment = option.id === model.id && familyOf(option) === provider && ((inherited && !wanted.lighter) || !option.unlisted) ? paymentOf(account, option.provider) : null;
 			return payment ? [{ option, payment }] : [];
 		});
 		const exact = same.find((each) => each.option.provider === model.provider);

@@ -44,7 +44,10 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 	_setHarnessAutoDeps({ accounts: async () => ({ accounts: state.accounts }), models: async (id) => state.models[id] ?? [], reading: (id) => state.readings[id] ?? null, subscription: () => null, excluded: async () => new Set() });
 	const routing = new SubagentRouting({
 		accounts: async () => state.accounts,
-		models: async (id) => state.models[id] ?? [],
+		models: async (id) => {
+			if (!state.accounts.some((each) => each.id === id)) throw new Error(`Unknown dev3 harness account ${id}`);
+			return state.models[id] ?? [];
+		},
 		worker: async (id, set) => {
 			state.opened.push([id, set]);
 			return { id } as unknown as HarnessAccountWorker;
@@ -130,6 +133,39 @@ describe("a role that follows its chat", () => {
 		await routing.answer("chat-a", [{ key: routing.setup("chat-a")[0].key, accountId: "gpt" }], "shared");
 		for (const job of jobs) expect(await job).toMatchObject({ ok: true, route: { model: session.model, payment: "api" } });
 		expect(await routing.prepare(routed, spawn("3", "worker", { session }))).toMatchObject({ ok: true, route: { model: { id: SOL }, payment: "api" } });
+	});
+
+	it("asks again before a key agreed for the lighter model pays for the chat's own", async () => {
+		const { routing, routed, state } = setup();
+		state.accounts = [account("gpt", "openai", "api_key")];
+		state.models.gpt = ASTRA;
+		const session = { ...gpt, model: { provider: "openai", id: "gpt-6.3-astra" }, payment: "api" as const };
+		const job = routing.prepare(routed, spawn("1", "scout", { session }));
+		const why = (code: string) => vi.waitFor(() => expect(routing.setup("chat-a")[0]?.account?.why.code).toBe(code));
+		await why("key");
+		noteHarnessAccountRefused("gpt", "openai", Date.now() + HOUR);
+		const once = () => routing.answer("chat-a", [{ key: routing.setup("chat-a")[0].key, accountId: "gpt", once: true }], "shared");
+		await once();
+		await why("refused");
+		_resetUsageReadings();
+		await routing.setSharedRole("scout", "inherit");
+		await why("key");
+		await once();
+		expect(await job).toMatchObject({ ok: true, route: { model: session.model, payment: "api" } });
+	});
+
+	it("says that the account was removed or lost the lighter model, before the start and after", async () => {
+		const { routing, routed, state } = setup();
+		state.models.gpt = [...ASTRA];
+		const session = { ...gpt, model: { provider: "openai", id: "gpt-6.3-astra" } };
+		const prepared = await routing.prepare(routed, spawn("1", "scout", { session }));
+		if (!prepared.ok) throw new Error(prepared.message);
+		state.models.gpt = ASTRA.map((option) => ({ ...option, unlisted: true as const }));
+		expect(await routing.open(prepared.route, "scout", "set", routed.id)).toMatchObject({ ok: false, problem: { code: "model" } });
+		// The chat's own model may be missing from the list: the chat runs on it.
+		expect(await routing.prepare(routed, spawn("2", "scout", { session }))).toMatchObject({ ok: true, route: { model: session.model } });
+		state.accounts.pop();
+		expect(await routing.prepare(routed, spawn("3", "scout", { session }))).toMatchObject({ ok: false, problem: { code: "removed" } });
 	});
 
 	it("asks before charging Bedrock, then runs Opus 5.6 Medium on the parent's profile only", async () => {

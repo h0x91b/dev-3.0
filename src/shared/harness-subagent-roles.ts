@@ -124,6 +124,8 @@ export interface SubagentRoute {
 	payment: RoutePayment;
 	/** Auto chose the account. */
 	auto?: true;
+	/** Its model is a class below its chat's, so that the chat runs says nothing of it. */
+	lighter?: true;
 	/** Which choice it came from; `own`: the model of the user's own subagent; `call`: the model its parent named; `attempt`: the user's pick for this start only; `inherit` and `lower`: the role follows its chat. */
 	from: SubagentRoleScope | "own" | "call" | "attempt" | FollowsChat;
 	/** What the parent asked for in its call instead of the role's own. */

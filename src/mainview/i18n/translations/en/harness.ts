@@ -1337,7 +1337,7 @@ const harness = {
 	"subagentRoles.auto": "Auto",
 	"subagentRoles.lower": "Lighter model than the chat",
 	"subagentRoles.session": "Same as the chat",
-	"subagentRoles.sessionHint": "“Lighter model than the chat” is the newest Sonnet for a chat on Opus and the newest Sol for one on Astra, at the chat’s effort; where there is none, the chat’s own model. “Same as the chat” always uses the chat’s own, so an expensive one makes its subagents expensive too. Both use the chat’s account, even if it is kept out of Auto.",
+	"subagentRoles.sessionHint": "“Lighter model than the chat” is the newest Sonnet for a chat on Opus or Fable and the newest Sol for one on Astra, at the chat’s effort; where there is none, the chat’s own model. “Same as the chat” always uses the chat’s own, so an expensive one makes its subagents expensive too. Both use the chat’s account, even if it is kept out of Auto.",
 	"subagentRoles.sessionVision": "If that model cannot read images, dev3 asks once which model to use.",
 	"subagentRoles.sessionBlind": "{model} cannot read images. dev3 asks which model to use the first time, or pick one here.",
 	"subagentRoles.sessionBlindNone": "{model} cannot read images, and no signed-in account has a model that can.",
