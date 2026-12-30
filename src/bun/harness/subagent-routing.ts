@@ -241,8 +241,8 @@ export class SubagentRouting {
 	private readonly setups = new Map<string, { chat: RoutedChat; items: Setup[] }>();
 	/** Items the user cancelled, by chat: not asked about again until the user writes or chooses. */
 	private readonly declined = new Map<string, Set<string>>();
-	/** Jobs the user let pay by their chat's key, by id: one sent back to wait is not asked twice. A saved "always" is read anew. */
-	private readonly agreed = new Set<string>();
+	/** The model each job may pay for by its chat's key, by job id: one sent back to wait is not asked twice for it. A saved "always" is read anew. */
+	private readonly agreed = new Map<string, string>();
 	/** Numbers the cards open beside another on the same, so no two share a key. */
 	private cards = 0;
 	private rechecks?: ReturnType<typeof setInterval>;
@@ -302,7 +302,6 @@ export class SubagentRouting {
 			if ("error" in loaded) return { ok: false, code: "images", message: loaded.error };
 			let wanted: Wanted | null = null;
 			let once: SubagentAccountOption | undefined;
-			let agreedFor = "";
 			let open = false;
 			const tell: Asks = (why) => {
 				open = true;
@@ -316,10 +315,7 @@ export class SubagentRouting {
 					if (next === "stopped") return STOPPED;
 					if ("problem" in next) return this.unavailable(whoIs(spawn.role, spawn.own), next.problem);
 					// A yes to a key was for the model it would have run then.
-					if (once && (!next.session || modelRefName(next.model) !== agreedFor)) {
-						once = undefined;
-						this.agreed.delete(spawn.childId);
-					}
+					if (!next.session || !this.mayPay(spawn, next.model)) once = undefined;
 					wanted = { ...next, ...(spawn.replaces || spawn.goesOn ? { replaces: true as const } : {}) };
 				}
 				// One that comes back for another account gives up what it held on the last.
@@ -355,8 +351,7 @@ export class SubagentRouting {
 				if (outcome === "again") wanted = wanted.picked ? wanted : null;
 				else if ("once" in outcome) {
 					once = outcome.once;
-					agreedFor = modelRefName(wanted.model);
-					if (asked.session) this.agreed.add(spawn.childId);
+					if (asked.session) this.agreed.set(spawn.childId, modelRefName(asked.model));
 				}
 				else wanted = { ...this.fromChoice(outcome.picked, outcome.from, spawn), picked: true, ...(spawn.replaces ? { replaces: true as const } : {}) };
 			}
@@ -625,6 +620,10 @@ export class SubagentRouting {
 		return "problem" in found && found.problem.code === "images" ? { model: found.problem.model, usable: await this.usableForImages(effort) } : null;
 	}
 
+	private mayPay({ childId }: SubagentSpawn, model: HarnessModelRef): boolean {
+		return this.agreed.get(childId) === modelRefName(model);
+	}
+
 	private fromChoice(choice: SubagentRoleChoice, from: SubagentRoute["from"], { role, asked }: SubagentSpawn): Wanted {
 		return {
 			model: choice.model, ...(choice.modelLabel ? { modelLabel: choice.modelLabel } : {}), thinkingLevel: asked?.thinkingLevel ?? choice.thinkingLevel, needsImages: role === "vision", from, choice,
@@ -646,7 +645,7 @@ export class SubagentRouting {
 			const paidBefore = !queued && pinned.payment === "api";
 			// The role ran it, so a key saved with that role still pays. A "this time" answer or the user's own subagent has another origin.
 			const saved = paidBefore && !followsChat(found.choice) && found.from === pinned.from && modelRefName(found.choice.model) === modelRefName(pinned.model) ? found.choice : null;
-			return { ...(followsChat(pinned.from) ? { session: pinned, ...(pinned.lighter ? { lighter: true as const } : {}), ...(queued && this.agreed.has(spawn.childId) ? { paid: true as const } : {}) } : {}), model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(paidBefore ? { paidBefore } : {}), ...(saved ? { choice: saved } : {}), ...(also.length ? { asked: also } : {}) };
+			return { ...(followsChat(pinned.from) ? { session: pinned, ...(pinned.lighter ? { lighter: true as const } : {}), ...(queued && this.mayPay(spawn, pinned.model) ? { paid: true as const } : {}) } : {}), model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(paidBefore ? { paidBefore } : {}), ...(saved ? { choice: saved } : {}), ...(also.length ? { asked: also } : {}) };
 		}
 		const kept = own?.choice;
 		const { choice } = found;
@@ -664,12 +663,12 @@ export class SubagentRouting {
 		if (!followsChat(choice)) return this.fromChoice(choice, found.from, spawn);
 		if (!spawn.session) return { problem: { code: "no-session" } };
 		const { accountId } = spawn.session;
-		// Without the account there is no list to read: `on` says it is gone.
-		const steps = choice === "lower" && (await this.deps.accounts()).some((each) => each.id === accountId);
+		// Removed or signed out, it has no list to read: `on` says which.
+		const steps = choice === "lower" && (await this.deps.accounts()).some((each) => each.id === accountId && each.signedIn);
 		const session = steps ? lighterThan(spawn.session, await this.deps.models(accountId)) : spawn.session;
 		const lighter = session === spawn.session ? {} : { lighter: true as const };
 		const images = needsImages && (await this.blind(session, choice, asked?.thinkingLevel));
-		if (!images) return { session, ...lighter, model: session.model, thinkingLevel: asked?.thinkingLevel ?? session.thinkingLevel, needsImages, from: choice, ...(asked?.thinkingLevel ? { asked: ["effort"] } : {}) };
+		if (!images) return { session, ...lighter, ...(this.mayPay(spawn, session.model) ? { paid: true as const } : {}), model: session.model, thinkingLevel: asked?.thinkingLevel ?? session.thinkingLevel, needsImages, from: choice, ...(asked?.thinkingLevel ? { asked: ["effort"] } : {}) };
 		// Another job's answer may have been saved while the models were read.
 		const chosen = async () => (await this.choiceOf(chat, role)).choice !== choice;
 		if (await chosen()) return this.wanted(chat, spawn, signal, asks);
