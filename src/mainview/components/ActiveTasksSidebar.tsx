@@ -5,7 +5,7 @@ import type { CodingAgent, Label, PortInfo, Project, Task, TaskPriority, TaskSta
 import { ACTIVE_STATUSES, ALL_PRIORITIES, getTaskTitle, parentTaskIdOf } from "../../shared/types";
 import { PRIORITY_NAME_KEYS } from "./priorityStyles";
 import { groupTasksIntoTiers } from "./sidebarTiers";
-import { descendants, flatTiers, nestTiers, visibleTasks, type SidebarNode } from "./sidebarNesting";
+import { descendants, flatTiers, nestTiers, parentsHolding, visibleTasks, type SidebarNode } from "./sidebarNesting";
 import SidebarViewMenu from "./SidebarViewMenu";
 import { toast } from "../toast";
 import { useStatusColors } from "../hooks/useStatusColors";
@@ -117,7 +117,7 @@ function writeCollapsed(ids: string[]) {
 }
 
 /** Out of the default list: hidden by the user, or not running (hibernated or
- *  without an agent). The reveal eye brings both back; nothing about the task changes. */
+ *  without an agent). "Show hidden tasks" brings both back; nothing about the task changes. */
 function isOutOfDefaultList(task: Task): boolean {
 	return task.hidden === true || isTaskNotRunning(task);
 }
@@ -420,7 +420,7 @@ function ActiveTasksSidebar({
 		hibernatedOnlyCount > 0 ? t.plural("sidebar.hibernatedTaskCount", hibernatedOnlyCount) : null,
 	].filter(Boolean).join(" · ");
 	// The dot exists because the row is absent. Once revealed, the row carries
-	// its own attention marker and a second one on the eye is noise.
+	// its own attention marker and a second one on View is noise.
 	const flagHiddenAttention = !revealHidden && hiddenAttentionCount > 0;
 
 	const projectById = useMemo(() => {
@@ -556,9 +556,16 @@ function ActiveTasksSidebar({
 		const listed = listedById.get(id);
 		return (listed && parentTaskIdOf(listed)) ?? lineage.parentIdByChild.get(id) ?? null;
 	};
+	const nestedTiers = nested ? nestTiers(tiers, parentIdOf) : flatTiers(tiers);
+	// The task whose completion ask is the dialog on screen: scrolled into view and lit.
+	const askOnScreen = useCompletionAskOnScreen();
+	// Neither the open task nor the one being asked about may hide in a folded parent.
+	const heldOpen = new Set(nestedTiers.flatMap((tier) => parentsHolding(tier.nodes, (task) =>
+		(task.id === activeTaskId && task.projectId === project?.id)
+		|| (task.id === askOnScreen?.taskId && task.projectId === askOnScreen.projectId))));
 	// A search hit is never left behind a collapsed parent.
-	const isCollapsed = (taskId: string) => !searchQuery.trim() && collapsedIds.includes(taskId);
-	const grouped: SidebarGroup[] = (nested ? nestTiers(tiers, parentIdOf) : flatTiers(tiers)).map((tier) => {
+	const isCollapsed = (taskId: string) => !searchQuery.trim() && !heldOpen.has(taskId) && collapsedIds.includes(taskId);
+	const grouped: SidebarGroup[] = nestedTiers.map((tier) => {
 		const rows = { tasks: visibleTasks(tier.nodes, isCollapsed), nodes: tier.nodes, count: tier.count };
 		if (tier.kind === "coordinators") {
 			return { key: tier.key, label: "", color: statusColors["in-progress"], ...rows, headerless: true };
@@ -609,8 +616,6 @@ function ActiveTasksSidebar({
 	}
 	useRevealSelectedRow(listRef, activeTaskId ?? null, selectedPositionKey);
 
-	// The task whose completion ask is the dialog on screen: scrolled into view and lit.
-	const askOnScreen = useCompletionAskOnScreen();
 	let askPositionKey: string | null = null;
 	if (askOnScreen) {
 		let index = 0;
@@ -727,7 +732,7 @@ function ActiveTasksSidebar({
 						<button
 							type="button"
 							onClick={() => toggleCollapsed(task.id)}
-							disabled={searching}
+							disabled={searching || heldOpen.has(task.id)}
 							aria-expanded={!collapsed}
 							className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-dense text-fg-3 transition-colors duration-150 ease-out enabled:hover:text-fg focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60"
 							data-testid={`sidebar-children-toggle-${task.id}`}

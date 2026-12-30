@@ -2,7 +2,7 @@ import type { Task } from "../../../shared/types";
 import { nestTiers, visibleTasks, type SidebarNode } from "../sidebarNesting";
 import type { SidebarTier } from "../sidebarTiers";
 
-const tier = (kind: "needs-you" | "waiting", ...ids: string[]): SidebarTier => ({
+const tier = (kind: "coordinators" | "needs-you" | "waiting", ...ids: string[]): SidebarTier => ({
 	kind,
 	key: kind,
 	tasks: ids.map((id) => ({ id }) as Task),
@@ -16,6 +16,15 @@ describe("nestTiers", () => {
 		expect(result.map((r) => [r.kind, outline(r.nodes), r.count])).toEqual([
 			["needs-you", ["x", ["parent", ["child"]]], 2],
 			["waiting", ["y"], 1],
+		]);
+	});
+
+	it("moves a coordinator into NEEDS YOU while its children need the user, and leaves the others on top", () => {
+		const tiers = [tier("coordinators", "idle", "coord"), tier("needs-you", "question", "review"), tier("waiting", "busy", "idle-child")];
+		const result = nestTiers(tiers, parents({ question: "coord", review: "coord", busy: "coord", "idle-child": "idle" }));
+		expect(result.map((r) => [r.kind, outline(r.nodes), r.count])).toEqual([
+			["coordinators", [["idle", ["idle-child"]]], 1],
+			["needs-you", [["coord", ["question", "review", "busy"]]], 2],
 		]);
 	});
 

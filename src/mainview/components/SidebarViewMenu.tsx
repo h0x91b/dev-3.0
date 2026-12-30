@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useT } from "../i18n";
 import Tooltip from "./Tooltip";
 
@@ -35,19 +36,13 @@ export default function SidebarViewMenu({ options, attention }: SidebarViewMenuP
 		function onPointerDown(e: MouseEvent) {
 			if (!containerRef.current?.contains(e.target as Node)) setOpen(false);
 		}
-		function onKeyDown(e: KeyboardEvent) {
-			if (e.key !== "Escape") return;
-			e.stopPropagation();
-			setOpen(false);
-			buttonRef.current?.focus();
-		}
 		window.addEventListener("mousedown", onPointerDown);
-		window.addEventListener("keydown", onKeyDown);
-		return () => {
-			window.removeEventListener("mousedown", onPointerDown);
-			window.removeEventListener("keydown", onKeyDown);
-		};
+		return () => window.removeEventListener("mousedown", onPointerDown);
 	}, [open]);
+	useEscapeKey(() => {
+		setOpen(false);
+		buttonRef.current?.focus();
+	}, { enabled: open });
 
 	return (
 		<div ref={containerRef} className="flex-shrink-0">
