@@ -24,7 +24,12 @@ function Popup({ onClose }: { onClose: () => void }) {
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); document.body.innerHTML = ""; });
+afterEach(() => {
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+	Reflect.deleteProperty(document, "elementsFromPoint");
+	document.body.innerHTML = "";
+});
 
 describe("background toasts under a popup", () => {
 	it("replays what waited in arrival order, with the usual limit, bells and agent deck", async () => {
@@ -76,8 +81,13 @@ describe("background toasts under a popup", () => {
 	});
 
 	it("keeps a corner toast in the corner while other results move off the popup's controls", async () => {
-		vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, window.innerWidth, window.innerHeight));
+		// The comment field reaches under the corner cards; everything unnamed has no height, so it is no obstacle.
+		vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+			if (this.matches("textarea")) return new DOMRect(600, 200, 400, 90);
+			return new DOMRect(592, 100, 416, this.matches("[data-toast-slot]") ? 72 : 0);
+		});
 		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(72);
+		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(416);
 		document.elementsFromPoint = () => [];
 		const { rerender } = rtlRender(<Host>{modal}</Host>);
 		act(() => toast.success("Comment sent", { keepsCorner: true }));
@@ -87,13 +97,13 @@ describe("background toasts under a popup", () => {
 		await settle();
 		const nodes = () => [...document.querySelectorAll("[data-toast-id]")];
 		const before = nodes();
-		expect(screen.getByText("Comment sent").closest("[data-over-popup]")).toBeNull();
-		expect(screen.getByText("Could not add the comment").closest("[data-over-popup]")).not.toBeNull();
+		expect(screen.getByText("Comment sent").closest("[data-off-corner]")).toBeNull();
+		expect(screen.getByText("Could not add the comment").closest("[data-off-corner]")).not.toBeNull();
 		expect(screen.getByRole("button", { name: /clear all/i })).toBe(clearAll);
 
 		rerender(<Host />);
 		await settle();
-		expect(document.querySelector("[data-over-popup]")).toBeNull();
+		expect(document.querySelector("[data-off-corner]")).toBeNull();
 		expect(nodes()).toHaveLength(3);
 		nodes().forEach((node, index) => expect(node).toBe(before[index]));
 	});

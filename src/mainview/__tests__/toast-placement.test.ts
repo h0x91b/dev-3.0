@@ -22,4 +22,8 @@ describe("placeToast", () => {
 		expect(at!.top).toBeLessThan(400);
 		for (const control of controls) expect(covers(at!, size, control)).toBe(false);
 	});
+
+	it("leaves the right edge for the bottom when that edge is full", () => {
+		expect(placeToast(size, desktop, [box(1000, 150, 440, 750)], home)).toEqual({ left: 512, top: 816 });
+	});
 });

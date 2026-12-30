@@ -30,10 +30,9 @@ function overlap(at: Box, obstacle: Obstacle): number {
 }
 
 /**
- * Where a toast raised from inside a popup goes. `null` is `home`, its usual place at the top
- * right, whenever it covers nothing there. Otherwise the nearest free spot straight below it,
- * then the lowest free one, centred, right or left; with none free, the one covering the least.
- * `current` stays put while it is still free, so a toast never wanders under the pointer.
+ * Where a toast raised from inside a popup goes: `current` while it is free; else `null`, the usual
+ * top-right place (`home`), if free; else the nearest free spot straight below it; else the lowest
+ * free spot (centred, right, left); else the one that covers the least.
  */
 export function placeToast(
 	size: { width: number; height: number },
@@ -50,9 +49,12 @@ export function placeToast(
 	const maxTop = Math.max(0, viewport.height - size.height);
 	if (current && current.left <= maxLeft && current.top <= maxTop && covered(current, 0) === 0) return current;
 	if (home.top <= maxTop && covered(home, 0) === 0) return null;
-	for (let top = home.top + STEP_PX; top <= maxTop - GAP_PX; top += STEP_PX) {
-		if (covered({ left: home.left, top }, GAP_PX / 2) === 0) return { left: home.left, top };
-	}
+	const below = obstacles
+		.map((obstacle) => Math.ceil(obstacle.top + obstacle.height + GAP_PX / 2))
+		.filter((top) => top > home.top && top <= maxTop - GAP_PX)
+		.sort((a, b) => a - b)
+		.find((top) => covered({ left: home.left, top }, GAP_PX / 2) === 0);
+	if (below !== undefined) return { left: home.left, top: below };
 
 	const lefts = [maxLeft / 2, maxLeft - GAP_PX, GAP_PX].map((left) => Math.round(Math.min(maxLeft, Math.max(0, left))));
 	let best = { left: lefts[0]!, top: Math.max(0, maxTop - GAP_PX) };
@@ -105,6 +107,7 @@ export function useToastPlacement(
 	ref: RefObject<HTMLElement | null>,
 	active: boolean,
 	stackVersion: unknown,
+	columnTop: number,
 ): { left: number; top: number } | null {
 	const [spot, setSpot] = useState<{ left: number; top: number } | null>(null);
 	const spotRef = useRef(spot);
@@ -125,7 +128,7 @@ export function useToastPlacement(
 		spotRef.current = next;
 		setSpot(next);
 	};
-	useLayoutEffect(() => measureRef.current(), [active, stackVersion]);
+	useLayoutEffect(() => measureRef.current(), [active, stackVersion, columnTop]);
 	useLayoutEffect(() => {
 		if (!active) return;
 		const measure = () => measureRef.current();

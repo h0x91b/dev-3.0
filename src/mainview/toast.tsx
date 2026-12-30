@@ -467,7 +467,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 	const [pinnedFilled, setPinnedFilled] = useState(false);
 	const cornerToasts = toasts.filter(({ entry }) => entry.keepsCorner);
 	const restToasts = toasts.filter(({ entry }) => !entry.keepsCorner);
-	const placement = useToastPlacement(restRef, popupOpen && restToasts.length > 0, toasts);
+	const placement = useToastPlacement(restRef, popupOpen && restToasts.length > 0, toasts, stackTop);
 	tRef.current = t;
 	overflowHandlerRef.current = onTaskOverflow;
 	resolveOriginRef.current = resolveOrigin;
@@ -851,7 +851,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 						ref={restRef}
 						className={popupOpen ? `flex flex-col gap-2.5 ${placement ? "fixed" : ""}` : "contents"}
 						style={{ order: toasts.length, ...(placement && { left: placement.left, top: placement.top }) }}
-						data-over-popup={placement ? "true" : undefined}
+						data-off-corner={placement ? "true" : undefined}
 					>
 						{restToasts.map(renderSlot)}
 						{clearAll}
