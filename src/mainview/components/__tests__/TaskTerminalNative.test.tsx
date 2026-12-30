@@ -83,7 +83,6 @@ vi.mock("../MobileWindowCarousel", () => ({
 vi.mock("../PaneZoomBadge", () => ({ default: () => null }));
 vi.mock("../ClosePanePicker", () => ({ default: () => null }));
 vi.mock("../TaskPreparingView", () => ({ default: () => null }));
-vi.mock("../ExtraKeyBar", () => ({ default: () => null }));
 vi.mock("../TerminalComposer", () => ({ default: () => null }));
 
 let mockNarrow = false;
@@ -288,6 +287,21 @@ describe("TaskTerminal clipboard fallback", () => {
 
 		await receiveCopy("fresh text");
 		expect(within(screen.getByRole("dialog")).getByText("fresh text")).toBeVisible();
+	});
+
+	it("offers a dismissed text again once the user acts, a tap on the phone's key bar included", async () => {
+		const touch = vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(5);
+		const pointer = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList);
+		renderTaskTerminal(TMUX_TASK);
+		fireEvent.pointerDown(await screen.findByRole("button", { name: "Enter" }));
+		await receiveCopy("copied twice");
+		fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+
+		fireEvent.pointerDown(screen.getByRole("button", { name: "Enter" }));
+		await receiveCopy("copied twice");
+		expect(within(screen.getByRole("dialog")).getByText("copied twice")).toBeVisible();
+		touch.mockRestore();
+		pointer.mockRestore();
 	});
 });
 

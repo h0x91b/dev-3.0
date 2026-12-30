@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useT } from "../i18n";
+import { api } from "../rpc";
 import { toast } from "../toast";
 import { copyTextInClick } from "../utils/clipboard";
 import { writeClipboardText } from "../utils/clipboard-write";
@@ -17,6 +18,20 @@ interface TerminalCopySheetProps {
 
 function isForeground(): boolean {
 	return document.visibilityState === "visible" && document.hasFocus();
+}
+
+/** The only trace of a refused copy: the terminal itself leaves a task's copies to this sheet. */
+function logRefusedCopy(taskId: string, len: number): void {
+	try {
+		api.request.logRendererDiagnostic({
+			level: "warn",
+			tag: "terminal-copy",
+			message: "osc52 clipboard write refused",
+			extra: { taskId: taskId.slice(0, 8), len },
+		})?.catch(() => {});
+	} catch {
+		/* diagnostics only */
+	}
 }
 
 /** One clipboard offer for the visible task, regardless of the number of terminal panes. */
@@ -43,8 +58,10 @@ export default function TerminalCopySheet({ taskId, active, terminalRoot }: Term
 		let lastInteraction = -Infinity;
 
 		function markInteraction(event: Event) {
-			if (event.target instanceof Element && event.target.closest("[data-terminal], [data-terminal-composer]")) {
+			if (event.target instanceof Element && event.target.closest("[data-terminal], [data-terminal-composer], [data-terminal-keys]")) {
 				lastInteraction = performance.now();
+				// After new input the same text may be a deliberate second copy, not a program repeating itself.
+				dismissed.current = null;
 			}
 		}
 
@@ -64,6 +81,7 @@ export default function TerminalCopySheet({ taskId, active, terminalRoot }: Term
 			// A host push is broadcast, so a foreground client still needs local terminal input.
 			const canOffer = performance.now() - lastInteraction <= LOCAL_COPY_INTERACTION_MS;
 			const method = await writeClipboardText(detail.text);
+			if (method === "failed") logRefusedCopy(taskId, detail.text.length);
 			if (!canOffer || current !== request || method !== "failed" || !isForeground() || detail.text === dismissed.current) return;
 			offer.current = detail.text;
 			setText(detail.text);
@@ -105,7 +123,8 @@ function CopyOffer({ text, taskId, onClose }: { text: string; taskId: string; on
 			toast.success(t("terminal.copySheetCopied"), { taskId, source: "terminal" });
 			onClose(false);
 		} else {
-			toast.error(t("terminal.copySheetFailed"), { taskId, source: "terminal" });
+			// A shortened preview must not be offered for copying by hand: the rest would be missing.
+			toast.error(t(clipped ? "terminal.copySheetFailed" : "terminal.linkSheetCopyFailed"), { taskId, source: "terminal" });
 		}
 	}
 
