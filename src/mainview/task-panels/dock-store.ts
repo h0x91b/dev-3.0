@@ -260,6 +260,11 @@ export function openTaskPanelBehind(taskId: string, panelId: string): void {
 	setDock(taskId, { open: [...dock.open, panelId], recent: [...dock.recent, panelId], floating: dock.floating });
 }
 
+/** A merged panel whose front tab gives way to one of a hidden side would fold into the rail: that side shows again. */
+function keepMergedShown(taskId: string, next: string): void {
+	if (seats.get(taskId)?.merged && !isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { side: taskPanelSide(next), moveFocus: false });
+}
+
 /**
  * Takes a panel out of the front: it goes behind the others of its panel, so the tab it covered
  * comes back. With no other tab there, a drawer closes; the caller then puts the panel away.
@@ -275,8 +280,7 @@ export function sendTaskPanelBack(taskId: string, panelId: string): void {
 		else if (focusIsInDock()) pendingFocus = { target: "show", side: taskPanelSide(panelId) };
 	} else {
 		if (lastPick(taskId, shares) === panelId) remember(taskId, next);
-		// A merged panel whose other side is hidden would fold into the rail with the tab it just gave way to.
-		if (seats.get(taskId)?.merged && !isTaskDockDrawer(taskId)) setTaskDockHidden(taskId, false, { side: taskPanelSide(next), moveFocus: false });
+		keepMergedShown(taskId, next);
 		if (focusIsInDock()) pendingFocus = { target: "tab", taskId, panelId: next };
 	}
 	// Also when alone: a log that later stops being put away must not take the front from a tab opened since.
@@ -342,6 +346,7 @@ export function hideTaskTab(taskId: string, panelId: string, row: readonly strin
 	const others = row.filter((id) => id !== panelId);
 	const next = frontOf(taskId, (id) => others.includes(id));
 	if (next && !putAway(taskId, next)) {
+		keepMergedShown(taskId, next);
 		requestTaskDockTabFocus(taskId, next);
 		return;
 	}
@@ -552,11 +557,10 @@ export function isDockSideAway(taskId: string, side: TaskDockSide): boolean {
 	return isTaskDockHidden(taskId, side) || holdsOnlyPutAway(taskId, side);
 }
 
-/** A drawer shows nothing: it is closed, or every side in use holds only put-away tabs. Hide does not count. */
+/** A drawer shows nothing: it is closed, or has no tab that is not put away. Hide does not count. */
 export function isTaskDrawerAway(taskId: string): boolean {
 	if (!openDrawers.has(taskId)) return true;
-	const sides = dockSidesInUse(taskId);
-	return sides.length > 0 && sides.every((side) => holdsOnlyPutAway(taskId, side));
+	return dockSidesInUse(taskId).every((side) => holdsOnlyPutAway(taskId, side));
 }
 
 /**
