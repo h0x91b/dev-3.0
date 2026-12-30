@@ -251,12 +251,14 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 
 	it("does not bring back a request another dev3 withdrew when its card is parked afterwards", async () => {
 		addTask(FIRST);
-		addTask(SECOND);
 		const dev3 = await startDev3();
-		await dev3.ask(FIRST, { sourceTaskId: SECOND });
-		deleteStoredFiles();
+		// The withdrawal lands between the dialog and the card's move, which rewrites the stored request.
+		spies.push.mockImplementation((event: string) => {
+			if (event === "agentCompletionRequested") deleteStoredFiles();
+		});
 		await dev3.ask(FIRST, { sourceTaskId: FIRST });
 		await vi.waitFor(() => expect(task(FIRST).status).toBe("user-questions"));
+		spies.push.mockReset();
 
 		await startDev3();
 		expect(await dialogs()).toEqual([]);
