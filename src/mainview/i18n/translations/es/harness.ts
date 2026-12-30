@@ -1298,6 +1298,7 @@ const harness = {
 	"harness.mcp.title": "Servidores MCP",
 	"harness.mcp.desc": `Da a los chats de ${OWN_AGENT_NAME} las herramientas de servidores MCP. Los que configuraste en Claude Code, Claude Desktop, Cursor, Codex y pi ya están aquí. Un servidor activado se ejecuta como tú en cada chat de ${OWN_AGENT_NAME} de tus propios proyectos, nunca en una revisión de PR ni en la rama de otra persona. Para un solo chat, cárgalo en la pestaña Contexto de ese chat.`,
 	"harness.mcp.empty": "Aún no hay servidores. Añade uno aquí o configúralo en otra app.",
+	"harness.mcp.files": "Los servidores de otras apps se leen de estos archivos de ajustes:",
 	"harness.mcp.state.on": "Activado",
 	"harness.mcp.state.changed": "Cambiado",
 	"harness.mcp.sourceManual": "Añadido aquí",

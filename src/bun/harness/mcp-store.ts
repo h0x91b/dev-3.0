@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
 	freeHarnessMcpName,
 	harnessMcpNameClash,
@@ -94,7 +94,8 @@ export class McpStore {
 	 */
 	async overview({ others }: { others: boolean }): Promise<HarnessMcpOverview> {
 		const [file, foreign] = await Promise.all([this.read(), others ? readForeign(this.sources()) : NO_FOREIGN]);
-		return { servers: catalog(file, foreign.entries).map((row) => row.view), baseEnv: mcpBaseEnvNames(), ...(foreign.unreadable.length ? { unreadable: foreign.unreadable } : {}) };
+		const files = [...new Map(foreign.entries.map(({ app, path }) => [path, { app, path: shortenHome(path, this.home) }])).values()];
+		return { servers: catalog(file, foreign.entries).map((row) => row.view), baseEnv: mcpBaseEnvNames(), ...(files.length ? { files } : {}), ...(foreign.unreadable.length ? { unreadable: foreign.unreadable } : {}) };
 	}
 
 	/** Adds or edits a server. An edit keeps the user's earlier approval only when the definition is byte-identical. */
@@ -208,6 +209,8 @@ export class McpStore {
 		return { servers, secrets: [...secrets].sort((a, b) => b.length - a.length), problems };
 	}
 }
+
+const shortenHome = (path: string, home: string): string => (path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path);
 
 function stateOf(server: StoredMcpServer): HarnessMcpServerView["state"] {
 	if (!server.enabled) return "off";

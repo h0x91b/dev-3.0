@@ -8,6 +8,7 @@ import { checkMcpServer, forgetMcpCheck, type McpCheck, useMcpChecks } from "../
 import { MCP_SETTINGS_ANCHOR } from "../../harness/mcp-settings";
 import { isRemote } from "../../utils/platform";
 import HarnessMcpConsentModal from "./HarnessMcpConsentModal";
+import HarnessMcpFiles from "./HarnessMcpFiles";
 import HarnessMcpServerModal from "./HarnessMcpServerModal";
 import { MCP_IMPORT_APP_NAMES, mcpSourceLine, mcpTargetClass, mcpTargetLine } from "./harness-mcp-lines";
 import SettingsEntry from "./SettingsEntry";
@@ -116,6 +117,7 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 							))}
 						</ul>
 					)}
+					<HarnessMcpFiles files={overview?.files} />
 					{!!overview?.unreadable?.length && <p className="text-fg-3 text-xs text-pretty">{t("contextPanel.mcp.unreadable", { apps: overview.unreadable.map((app) => MCP_IMPORT_APP_NAMES[app]).join(", ") })}</p>}
 					{remote ? (
 						<p className="text-fg-muted text-xs" data-testid="harness-mcp-remote">{t("harness.mcp.remoteNote")}</p>

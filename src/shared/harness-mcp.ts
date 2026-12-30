@@ -85,6 +85,8 @@ export interface HarnessMcpServerView {
 
 export interface HarnessMcpOverview {
 	servers: HarnessMcpServerView[];
+	/** The other apps' settings files that hold servers now, home shortened to `~`. */
+	files?: { app: HarnessMcpImportApp; path: string }[];
 	/** OS variables every stdio server gets besides its own, so the consent dialog can name them. */
 	baseEnv: string[];
 	/** Apps whose settings file is there but does not read. */

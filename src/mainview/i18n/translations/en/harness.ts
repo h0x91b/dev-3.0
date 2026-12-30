@@ -1277,6 +1277,7 @@ const harness = {
 	"harness.mcp.title": "MCP servers",
 	"harness.mcp.desc": `Give ${OWN_AGENT_NAME} chats the tools of MCP servers. The ones you set up in Claude Code, Claude Desktop, Cursor, Codex and pi are already here. A server you turn on runs as you in every ${OWN_AGENT_NAME} chat on your own projects, never in a PR review or on someone else's branch. For a single chat, load it in that chat's Context tab.`,
 	"harness.mcp.empty": "No servers yet. Add one here, or set it up in another app.",
+	"harness.mcp.files": "Servers from other apps are read from these settings files:",
 	"harness.mcp.state.on": "On",
 	"harness.mcp.state.changed": "Changed",
 	"harness.mcp.sourceManual": "Added here",

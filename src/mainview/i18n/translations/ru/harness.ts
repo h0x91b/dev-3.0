@@ -1401,6 +1401,7 @@ const harness = {
 	"harness.mcp.title": "MCP-серверы",
 	"harness.mcp.desc": `Инструменты MCP-серверов для чатов ${OWN_AGENT_NAME}. Серверы, настроенные в Claude Code, Claude Desktop, Cursor, Codex и pi, уже здесь. Включённый сервер работает от вашего имени в каждом чате ${OWN_AGENT_NAME} в ваших проектах, но никогда в ревью PR или в чужой ветке. Для одного чата загрузите его на вкладке «Контекст» этого чата.`,
 	"harness.mcp.empty": "Серверов пока нет. Добавьте сервер здесь или настройте его в другом приложении.",
+	"harness.mcp.files": "Серверы других приложений читаются из этих файлов настроек:",
 	"harness.mcp.state.on": "Вкл.",
 	"harness.mcp.state.changed": "Изменён",
 	"harness.mcp.sourceManual": "Добавлен здесь",
