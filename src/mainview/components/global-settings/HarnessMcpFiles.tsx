@@ -12,7 +12,7 @@ export default function HarnessMcpFiles({ files }: { files: HarnessMcpOverview["
 			<ul>
 				{files.map(({ app, path }) => (
 					<li key={path} className="break-words">
-						{MCP_IMPORT_APP_NAMES[app]}: <span className={`font-mono text-micro ${path.startsWith("~") ? "" : "streamer-private"}`}>{path}</span>
+						{MCP_IMPORT_APP_NAMES[app]}: <span className="font-mono text-micro streamer-private">{path}</span>
 					</li>
 				))}
 			</ul>

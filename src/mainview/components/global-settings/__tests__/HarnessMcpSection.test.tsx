@@ -122,6 +122,13 @@ describe("HarnessMcpSection", () => {
 		await waitFor(() => expect(api.request.removeHarnessMcpServer).toHaveBeenCalledWith({ name: "web" }));
 	});
 
+	it("masks a settings file under home for streamers, where a custom APPDATA can name private folders", async () => {
+		const path = "~\\Contoso\\PrivateProject\\Roaming\\Claude\\claude_desktop_config.json";
+		vi.mocked(api.request.listHarnessMcpServers).mockResolvedValue({ ...overview([]), files: [{ app: "claude-desktop", path }] });
+		render(<HarnessMcpSection t={t} />);
+		expect(await screen.findByText(path)).toHaveClass("streamer-private");
+	});
+
 	it("edits a server without ever sending a masked value back as a value", async () => {
 		vi.mocked(api.request.saveHarnessMcpServer).mockResolvedValue(server({ state: "changed" }));
 		render(<HarnessMcpSection t={t} />);
