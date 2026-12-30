@@ -29,7 +29,7 @@ interface EffectPolicy {
 type LifecyclePushEffect = (
 	| { type: "push"; message: "taskUpdated"; view: "current" | "shuttingDown" }
 	| { type: "push"; message: "taskRemoved" }
-	| { type: "push"; message: "taskPreparationFailed"; payload: { error: string | null } }
+	| { type: "push"; message: "taskPreparationFailed"; payload: { error: string | null; reopenRefused?: true } }
 	| {
 		type: "push";
 		message: "branchMerged";
@@ -59,6 +59,8 @@ type LifecyclePushEffect = (
 
 export type LifecycleEffect =
 	| ({ type: "reject"; message: string } & EffectPolicy)
+	/** Fails while an agent of the task still runs in a pane moved to another tmux session. Writes nothing. */
+	| ({ type: "refuseMovedAgent" } & EffectPolicy)
 	| ({ type: "clearMergeThrottle" } & EffectPolicy)
 	| ({ type: "reserveMergePrompt"; fingerprint: string; reservedAt: number } & EffectPolicy)
 	| ({ type: "setPrPromoted"; promoted: boolean } & EffectPolicy)
@@ -136,7 +138,7 @@ export type LifecycleEffect =
 		completedDiffStats?: CompletedDiffStats;
 	} & EffectPolicy)
 	| ({ type: "persistPreparationStage"; stage: string; runId: string } & EffectPolicy)
-	| ({ type: "persistPreparationFailure"; error: string | null } & EffectPolicy)
+	| ({ type: "persistPreparationFailure"; error: string | null; column?: LifecycleColumn } & EffectPolicy)
 	| ({ type: "persistMergePrompt"; fingerprint: string; precise: boolean; promptedAt?: string } & EffectPolicy)
 	| ({ type: "persistMergeDismissal"; fingerprint: string; precise: boolean; dismissedAt: string } & EffectPolicy)
 	// Same dismissal, but for the head only the executor can fingerprint because

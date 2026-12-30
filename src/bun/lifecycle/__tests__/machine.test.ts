@@ -65,11 +65,12 @@ describe("task lifecycle transition table", () => {
 			origin: { status: "completed", customColumnId: null },
 		});
 		expect(result.effects.map((effect) => effect.type)).toEqual([
+			"refuseMovedAgent",
 			"persistRuntime",
 			"clearMergeThrottle",
 			"prepareTask",
 		]);
-		expect(result.effects[0]).toMatchObject({
+		expect(result.effects[1]).toMatchObject({
 			column: { status: "in-progress", customColumnId: "custom-review" },
 		});
 

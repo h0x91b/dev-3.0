@@ -20,6 +20,7 @@ import { useT } from "../i18n";
 import { trackAgentLaunched, trackEvent } from "../analytics";
 import posthog from "../posthog";
 import { useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
+import { startErrorMessage } from "../utils/preparationFailureMessage";
 import { isTopmostTrap, useFocusTrap } from "../utils/useFocusTrap";
 import { useReducedMotion } from "../utils/useReducedMotion";
 import HelpSpot from "./HelpSpot";
@@ -351,7 +352,7 @@ function LaunchVariantsModal({
 			}
 			onClose();
 		} catch (err) {
-			setError(String(err));
+			setError(startErrorMessage(err, t));
 			// The host refused: the picker's view was stale, so refresh it.
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
 		}
@@ -390,7 +391,7 @@ function LaunchVariantsModal({
 			});
 			onClose();
 		} catch (err) {
-			setError(String(err));
+			setError(startErrorMessage(err, t));
 			// The host refused: the picker's view was stale, so refresh it.
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
 		}
@@ -416,7 +417,7 @@ function LaunchVariantsModal({
 			dispatch({ type: "updateTask", task: updated });
 			onClose();
 		} catch (err) {
-			setError(String(err));
+			setError(startErrorMessage(err, t));
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
 		}
 		setLaunching(false);

@@ -41,7 +41,7 @@ vi.mock("../rpc", () => ({
 			saveLastRoute: vi.fn().mockResolvedValue(undefined),
 			quitApp: vi.fn().mockResolvedValue(undefined),
 			requestQuit: vi.fn().mockResolvedValue(undefined),
-			getQuitWork: vi.fn().mockResolvedValue({ chats: [], terminalAgents: 0 }),
+			getQuitWork: vi.fn().mockResolvedValue({ chats: [], starts: [], terminalAgents: 0, commands: [], services: [] }),
 			getRestartWait: vi.fn().mockResolvedValue({ phase: "idle", working: 0, chats: [], other: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts: 0, source: null, since: null, failure: null }),
 			consumePendingQuitDialog: vi.fn().mockResolvedValue(false),
 			ackQuitDialog: vi.fn().mockResolvedValue(undefined),
@@ -425,7 +425,7 @@ describe("App keyboard shortcuts", () => {
 		});
 
 		it("waits for the working chats by default, and quits at once only on request", async () => {
-			vi.mocked(api.request.getQuitWork).mockResolvedValue({ chats: [{ projectId: "p", taskId: "t", chatId: null, subagents: 1, commands: 0 }], starts: [], terminalAgents: 2 });
+			vi.mocked(api.request.getQuitWork).mockResolvedValue({ chats: [{ projectId: "p", taskId: "t", chatId: null, subagents: 1 }], starts: [], terminalAgents: 2, commands: [], services: [] });
 			await renderApp();
 			requestQuitDialog();
 			await userEvent.click(await screen.findByRole("button", { name: "Quit When Steps Finish" }));
@@ -438,7 +438,7 @@ describe("App keyboard shortcuts", () => {
 			requestQuitDialog();
 			await screen.findByRole("button", { name: "Quit When Steps Finish" });
 			await userEvent.click(screen.getByRole("button", { name: "Quit Now" }));
-			expect(api.request.quitApp).toHaveBeenLastCalledWith({ wait: false });
+			expect(api.request.quitApp).toHaveBeenLastCalledWith({ wait: false, cutCommands: [] });
 		});
 	});
 

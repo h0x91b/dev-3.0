@@ -72,8 +72,9 @@ async function running(entry: PaneSessionEntry | undefined, report: TurnReport |
 /** Whether the agent in `paneId` runs a turn now, as far as dev3 can prove it. */
 export async function paneTurnRunning(task: Task, paneId: string, now = Date.now()): Promise<boolean> {
 	const panes = task.sessionState?.panes ?? [];
-	// A main agent is recorded without a pane until its first hook.
-	const entry = panes.find((pane) => pane.paneId === paneId) ?? panes.find((pane) => !pane.paneId);
+	// A main agent is recorded without a pane until its first hook; a parked entry runs nowhere.
+	const main = mainPaneEntry(panes);
+	const entry = panes.find((pane) => pane.paneId === paneId) ?? (main && !main.paneId && !main.parked ? main : undefined);
 	try {
 		return await running(entry, paneTurnReport(task.id, paneId), now);
 	} catch (err) {

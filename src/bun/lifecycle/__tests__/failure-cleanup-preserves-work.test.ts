@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { PendingStart } from "../../../shared/pending-start";
 import type { Project, Task } from "../../../shared/types";
 import type { LifecycleEvent, LifecycleState } from "../events";
 import type { LifecycleExecutionContext } from "../executor";
@@ -42,6 +43,8 @@ vi.mock("../../tmux", () => ({
 	tmux: { killSession: vi.fn(async () => undefined), spawnAttachedSession: vi.fn(() => ({ exited: Promise.resolve(0) })), hasSession: vi.fn(async () => false) },
 }));
 vi.mock("../../rpc-handlers/tmux-pty", () => ({
+	assertNoMovedAgentPane: vi.fn(async () => undefined),
+	forgetClosedAgentPanes: vi.fn(async () => undefined),
 	cleanupTaskTmuxState: vi.fn(),
 	killDevServerSession: vi.fn(async () => undefined),
 	launchColumnAgent: vi.fn(async () => undefined),
@@ -68,9 +71,10 @@ vi.mock("../../rpc-handlers/shared", () => ({
 import * as data from "../../data";
 import { tmux } from "../../tmux";
 import { createWorktree, _resetFetchState } from "../../git";
-import { launchTaskPty } from "../../rpc-handlers/tmux-pty";
+import { assertNoMovedAgentPane, launchTaskPty } from "../../rpc-handlers/tmux-pty";
 import { judgeCutOffStart, recordStart, START_CHANGED_REASON, START_TRIES_REASON } from "../cut-off-start";
 import { executeLifecycleEffect } from "../executor";
+import { errorEvent } from "../service";
 import { transition } from "../machine";
 import { cleanup, createTestRepo, g, type TestRepo } from "../../__tests__/git-test-helpers";
 
@@ -162,14 +166,14 @@ describe("preparation-failure cleanup judges the folder before destroying it", (
 });
 
 describe("a start cut off by the end of dev3 goes on", () => {
-	const origin = { status: "todo" as const, customColumnId: null };
+	const origin: PendingStart["origin"] = { status: "todo", customColumnId: null };
 	let stored: Task;
 	let followUp: Promise<LifecycleEvent>;
 
 	/** The card as the killed dev3 left it. */
-	function cutOff(): Task {
+	function cutOff(from = origin): Task {
 		const starting = { ...task(), description: "The brief" };
-		return { ...starting, preparing: true, runtimeState: { runtime: "preparing", runId: "r1", updatedAt: 0 }, ...recordStart(starting, "r1", { launch: { label: "agent-request", agentId: null, configId: null }, origin }) };
+		return { ...starting, preparing: true, runtimeState: { runtime: "preparing", runId: "r1", updatedAt: 0 }, ...recordStart(starting, "r1", { launch: { label: "agent-request", agentId: null, configId: null }, origin: from }) };
 	}
 
 	/** One boot of dev3 on the stored card. */
@@ -209,6 +213,26 @@ describe("a start cut off by the end of dev3 goes on", () => {
 		expect(stored.pendingStart).toMatchObject({ tries: 2 });
 		expect(launchTaskPty).toHaveBeenCalledTimes(1);
 		expect(vi.mocked(launchTaskPty).mock.calls[0]![1]).toMatchObject({ description: "The brief" });
+	});
+
+	it("not a reopen whose agent still runs in another tmux session", async () => {
+		stored = cutOff({ status: "completed", customColumnId: null });
+		vi.mocked(assertNoMovedAgentPane).mockRejectedValueOnce(new Error("still runs in another tmux session"));
+		const goOn = transition(preparing(), { type: "bootObserved", reality: { worktreeExists: true, terminalAlive: false, cutOffStart: judgeCutOffStart(stored) } });
+		const refused = errorEvent(goOn.effects.find((effect) => effect.type === "refuseMovedAgent")!, new Error("still runs in another tmux session"))!;
+		// Cleaning up the folder or the terminal would stop the very agent the refusal is about.
+		const after = transition(goOn.next, refused);
+		expect(after.next).toMatchObject({ column: { status: "completed" }, runtime: { phase: "idle" } });
+		expect(after.effects.map((effect) => effect.type).filter((type) => ["gracefulAgentExit", "destroyTaskPty", "runCleanupScript", "reapWorktreeProcesses", "removeWorktree"].includes(type))).toEqual([]);
+		// Back in Completed, so the next start is a reopen again and brings the saved agents along.
+		const failure = after.effects.find((effect) => effect.type === "persistPreparationFailure")!;
+		await executeLifecycleEffect(failure, { project: project(), sourceTask: stored, task: stored, stateTask: stored, hooks: {} } as unknown as LifecycleExecutionContext);
+		expect(vi.mocked(data.updateTask).mock.lastCall?.[2]).toMatchObject({ status: "completed", preparing: false, pendingStart: null });
+		// Its saved agents and the folder a finished Operations task keeps are not written over.
+		for (const kept of ["sessionState", "worktreePath", "branchName"]) expect(vi.mocked(data.updateTask).mock.lastCall?.[2]).not.toHaveProperty(kept);
+		expect(after.effects).toContainEqual(expect.objectContaining({ message: "taskPreparationFailed", payload: expect.objectContaining({ reopenRefused: true }) }));
+		await expect(boot(stored)).rejects.toThrow(/another tmux session/);
+		expect(launchTaskPty).not.toHaveBeenCalled();
 	});
 
 	it("not over a folder that holds work", async () => {

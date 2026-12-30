@@ -3,9 +3,11 @@ import type { Context } from "cordis";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
 import { harnessConversationKey } from "../../../shared/harness-chats";
-import TaskDock, { DEV3_CHAT_MIN } from "../TaskDock";
+import TaskDock from "../TaskDock";
 import TaskPanelInstances from "../TaskPanelInstances";
-import { getTaskDock, getTaskDockSide, isTaskDockHidden, openTaskPanel, resetTaskDocksForTests, setTaskDockHidden, setTaskDockSide, toggleTaskDockHiddenFor } from "../dock-store";
+import { getTaskDockSide, setTaskDockSide } from "../dock-layout";
+import { getTaskDock, isTaskDockHidden, openTaskPanel, resetTaskDocksForTests, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
+import { DEV3_CHAT_MIN } from "../dock-widths";
 import { handleSidePanelsShortcut } from "../side-panels-shortcut";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
@@ -13,10 +15,6 @@ import { decisionCount, publishDecisionCount, resetDecisionCounts, subscribeDeci
 
 function Probe({ taskId, presentation, openDiff }: TaskPanelProps) {
 	return <div data-testid={`probe-${taskId}`} data-presentation={presentation} data-open-diff={openDiff ? "yes" : "no"} />;
-}
-
-function PinProbe({ taskId, presentation }: TaskPanelProps) {
-	return <div data-testid={`pin-${taskId}`} data-presentation={presentation} />;
 }
 
 async function registerPanels() {
@@ -27,7 +25,6 @@ async function registerPanels() {
 			ctx.taskPanels.register({ id: "ext:open", order: 1, title: () => "Open one", component: Probe });
 			ctx.taskPanels.register({ id: "ext:addable", order: 2, title: () => "Addable", component: Probe, openable: () => true, closable: false });
 			ctx.taskPanels.register({ id: "ext:never", order: 3, title: () => "Never", component: Probe, openable: () => false });
-			ctx.taskPanels.register({ id: "ext:pin", order: 0, title: () => "Pinned", component: PinProbe, pinned: true });
 			ctx.taskPanels.register({ id: "ext:badged", order: 4, title: () => "Badged", component: Probe, badge: { count: decisionCount, subscribe: subscribeDecisionCounts, label: (_t, count) => `${count} waiting on you` } });
 		},
 	});
@@ -44,16 +41,6 @@ function Screen({ dev3 = false, paneWidth, explorerWidth }: { dev3?: boolean; pa
 			</div>
 		</I18nProvider>
 	);
-}
-
-function withWindowWidth(width: number, run: () => void) {
-	const original = window.innerWidth;
-	Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
-	try {
-		run();
-	} finally {
-		Object.defineProperty(window, "innerWidth", { value: original, configurable: true });
-	}
 }
 
 beforeEach(async () => {
@@ -85,12 +72,12 @@ describe("task dock controls", () => {
 		expect(screen.getByTestId("probe-t1").dataset.presentation).toBe("docked");
 
 		fireEvent.click(screen.getByTestId("task-dock-hide"));
-		expect(isTaskDockHidden("t1")).toBe(true);
+		expect(isTaskDockHidden("t1", "right")).toBe(true);
 		expect(screen.queryByTestId("task-dock")).toBeNull();
 		expect(screen.getByTestId("probe-t1").dataset.presentation).toBe("offscreen");
 
 		fireEvent.click(screen.getByTestId("task-dock-show"));
-		expect(isTaskDockHidden("t1")).toBe(false);
+		expect(isTaskDockHidden("t1", "right")).toBe(false);
 		expect(screen.getByTestId("task-dock")).toBeTruthy();
 		expect(screen.getByTestId("probe-t1").dataset.presentation).toBe("docked");
 	});
@@ -138,7 +125,7 @@ describe("dev3 dock across pane widths", () => {
 		render(<Screen dev3 paneWidth={1000} />);
 		act(() => openTaskPanel("t1", "ext:addable"));
 		expect(screen.queryByTestId("task-dock")).toBeNull();
-		expect(getTaskDock("t1").active).toBe("ext:addable");
+		expect(getTaskDock("t1").recent[0]).toBe("ext:addable");
 		expect(screen.getByTestId("task-dock-show-unseen")).toBeTruthy();
 		expect(screen.getByTestId("task-dock-show").getAttribute("aria-label")).toBe("Show side panels: something new");
 		expect(isTaskDockHidden("t1")).toBe(true);
@@ -151,22 +138,18 @@ describe("dev3 dock across pane widths", () => {
 	});
 
 	it("fits a saved width to a narrower pane without overwriting it, and restores it when the pane widens", () => {
-		withWindowWidth(2560, () => {
-			localStorage.setItem("dev3-conversation-dock-width", "1360");
-			act(() => {
-				openTaskPanel("t1", "ext:pin");
-				openTaskPanel("t1", "ext:open");
-			});
-			const { rerender } = render(<Screen dev3 paneWidth={2560} />);
-			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1360);
-			rerender(<Screen dev3 paneWidth={1440} />);
-			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1440 - DEV3_CHAT_MIN);
-			expect(screen.queryByTestId("task-dock-pinned")).toBeNull();
-			rerender(<Screen dev3 paneWidth={2560} />);
-			expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1360);
-			expect(screen.getByTestId("task-dock-pinned")).toBeTruthy();
-			expect(localStorage.getItem("dev3-conversation-dock-width")).toBe("1360");
-		});
+		const saved = JSON.stringify({ t1: { right: 1360 } });
+		localStorage.setItem("dev3-task-dock-widths", saved);
+		// Widths are read at start.
+		resetTaskDocksForTests();
+		act(() => openTaskPanel("t1", "ext:open"));
+		const { rerender } = render(<Screen dev3 paneWidth={2560} />);
+		expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1360);
+		rerender(<Screen dev3 paneWidth={1440} />);
+		expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1440 - DEV3_CHAT_MIN);
+		rerender(<Screen dev3 paneWidth={2560} />);
+		expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1360);
+		expect(localStorage.getItem("dev3-task-dock-widths")).toBe(saved);
 	});
 });
 
@@ -179,7 +162,6 @@ describe("the dock's side", () => {
 		render(<Screen dev3 paneWidth={1400} />);
 		const pane = screen.getByTestId("task-dock").parentElement as HTMLElement;
 		pane.getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect;
-		return screen.getByRole("tab", { name: "Addable" });
 	}
 	const press = (on: Element) => fireEvent.pointerDown(on, { button: 0, pointerId: 1, pointerType: "mouse", clientX: 900, clientY: 10 });
 	const moveTo = (on: Element, clientX: number) => fireEvent.pointerMove(on, { pointerId: 1, clientX, clientY: 10 });
@@ -192,17 +174,18 @@ describe("the dock's side", () => {
 		expect(getTaskDockSide()).toBe("right");
 		act(() => setTaskDockSide("left"));
 		vi.resetModules();
-		const reloaded = await import("../dock-store");
+		const reloaded = await import("../dock-layout");
 		expect(reloaded.getTaskDockSide()).toBe("left");
 	});
 
-	it("follows a drag of the tab strip past the middle, without picking the tab it started on", () => {
-		const tab = twoTabs();
-		press(tab);
-		moveTo(tab, 200);
-		release(tab);
+	it("follows a drag of the blank strip past the middle", () => {
+		twoTabs();
+		const strip = screen.getByTestId("task-dock-strip");
+		press(strip);
+		moveTo(strip, 200);
+		release(strip);
 		expect(getTaskDockSide()).toBe("left");
-		expect(getTaskDock("t1").active).toBe("ext:open");
+		expect(getTaskDock("t1").recent[0]).toBe("ext:open");
 	});
 });
 
@@ -215,7 +198,7 @@ describe("the tab a task's dock comes back to", () => {
 		openTaskPanel("t1", "ext:addable", { activate: false });
 		openTaskPanel("t1", "ext:open", { activate: false });
 		openTaskPanel("t1", "ext:badged", { activate: false });
-		expect(getTaskDock("t1").active).toBe("ext:open");
+		expect(getTaskDock("t1").recent[0]).toBe("ext:open");
 	});
 });
 
@@ -237,7 +220,7 @@ describe("toggle-side-panels shortcut", () => {
 			expect(handleSidePanelsShortcut(event, "t1", false)).toBe(true);
 		});
 		expect(event.defaultPrevented).toBe(true);
-		expect(isTaskDockHidden("t1")).toBe(true);
+		expect(isTaskDockHidden("t1", "right")).toBe(true);
 	});
 
 	it("lets the key through off a task, and swallows it without acting behind the quit dialog", () => {

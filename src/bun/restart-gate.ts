@@ -9,6 +9,9 @@
  * then hold only the restart itself (decisions/2026/12/23/manual-restart-parks-agents.md). An automatic one does so
  * after ten minutes for background commands, and lets the agents go for a while when it cannot happen
  * (decisions/2026/12/28/automatic-restart-parks-agents.md).
+ * One a person asked for first waits for the background commands that run then, and the agents work on meanwhile; the
+ * agents pause after them, so commands begun meanwhile hold it too but cannot do so for ever. Only commands named in
+ * `cutCommands` are cut off (decisions/2026/12/30/a-restart-names-the-commands-it-cuts.md).
  * A quit that waits is the same thing without the start afterwards (decisions/2026/12/27/quit-asks-while-agents-work.md).
  */
 import { createLogger } from "./logger";
@@ -24,7 +27,7 @@ export const RESTART_STUCK_MS = 3 * 60_000;
 export const RESTART_TYPING_QUIET_MS = 30_000;
 /**
  * How long an automatic restart waits for background commands, from the moment it asks: one started later shares that
- * time, for nothing tells a server from a build. Then it parks the agents. One a person asked for does not wait for them.
+ * time. Then it parks the agents. One a person asked for has no such limit.
  */
 export const COMMAND_UPDATE_WAIT_MS = 10 * 60_000;
 /** The longest an automatic restart keeps a chat paused: past it the agents work on. */
@@ -52,7 +55,7 @@ export interface Lease {
 	release(): void;
 }
 
-/** Thrown by work refused because a restart runs, or a person asked for one that waits. Callers queue what they can. */
+/** Thrown by work refused because a restart runs, or waits with the agents paused. Callers queue what they can. */
 export class RestartSealedError extends Error {
 	constructor() {
 		super(RESTART_HELD_ERROR);
@@ -60,8 +63,21 @@ export class RestartSealedError extends Error {
 	}
 }
 
+/** `waits`: an update nobody clicked for. `person`: one asked for, or a quit. `now`: nothing is waited for any more. */
+export type RestartCommandMode = "none" | "waits" | "person" | "now";
+
+/** Background commands a restart may cut off: those the person saw named, by id, or whatever runs. */
+export type CutCommands = readonly string[] | "all";
+
+/** The ids of commands a window says the person saw named; undefined when it names none. From a remote tab too. */
+export function commandIds(value: unknown): string[] | undefined {
+	return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && id.length <= 64).slice(0, 500) : undefined;
+}
+
 export interface RestartRequest<T extends { restarting: boolean }> {
 	source: RestartSource;
+	/** Restart without waiting for these; without it, every command that is no service is waited for. */
+	cutCommands?: CutCommands;
 	/** The user agreed, just now, to lose the unsent drafts there are: see {@link RestartGate.discardDrafts}. */
 	discardDrafts?: boolean;
 	/** Does the restart. Resolving `restarting: false`, or throwing, means this process stays: the gate opens again. */
@@ -80,8 +96,12 @@ interface Pending {
 	perform: () => Promise<{ restarting: boolean; message?: string }>;
 	/** Asked for by a person at the controls: input before the ask is not typing against it. */
 	attended: boolean;
-	/** Agents stay paused and new turns wait: always once a person asked, in turns with work for an automatic one. */
+	/** Agents stay paused and new turns wait: once the commands a person's restart waits for ended, in turns with work for an automatic one. */
 	parks: boolean;
+	/** The commands a person agreed to cut off. */
+	cut: ReadonlySet<string> | "all";
+	/** The commands that ran when a person asked: the agents work on until these end. Null once they have. */
+	awaited: Set<Lease> | null;
 	/** Why an automatic one let the agents work on after {@link PARK_LIMIT_MS}, until it parks them again. */
 	gaveWay: RestartWaitState["gaveWay"];
 	/** How often it did. */
@@ -114,8 +134,8 @@ export class RestartGate {
 	/** An automatic restart's next stage: park the agents, let them go, park them again. */
 	private stageTimer: ReturnType<typeof setTimeout> | null = null;
 	private leases = new Map<string, number>();
-	/** Those of {@link holdCommand}, counted in `leases` as well. */
-	private commands = new Set<Lease>();
+	/** Those of {@link holdCommand} with their work keys, counted in `leases` as well. */
+	private commands = new Map<Lease, string>();
 	private pending: Pending | null = null;
 	private sealed = false;
 	private failure: RestartWaitState["failure"] = null;
@@ -156,10 +176,10 @@ export class RestartGate {
 		return this.take(key);
 	}
 
-	/** A background command: chats that paused for an automatic restart go on while one holds it. */
+	/** A background command: chats that paused go on while one holds a restart that lets the agents work. */
 	holdCommand(key: string): Lease {
 		const lease = this.take(key);
-		this.commands.add(lease);
+		this.commands.set(lease, key);
 		if (this.waitsForCommands()) {
 			this.thawAll();
 			this.notify();
@@ -168,9 +188,53 @@ export class RestartGate {
 			key,
 			release: () => {
 				this.commands.delete(lease);
+				this.commandGone(lease);
 				lease.release();
 			},
 		};
+	}
+
+	/** The last command that ran when the person asked has ended: the agents pause, so nothing new keeps the restart waiting. */
+	private commandGone(lease: Lease): void {
+		const pending = this.pending;
+		if (!pending?.awaited?.delete(lease) || pending.awaited.size > 0 || this.sealed) return;
+		pending.awaited = null;
+		pending.parks = true;
+		log.info(`The commands the restart waited for ended: ${OWN_AGENT_NAME} chats pause`, { source: pending.source, begunMeanwhile: this.commands.size });
+	}
+
+	/** A person's restart takes its course: it waits for the commands it may not cut, and only then pauses the agents. */
+	private followPerson(cut: CutCommands | undefined): void {
+		const pending = this.pending;
+		if (!pending || this.sealed) return;
+		const stood = pending.parks;
+		const known = pending.cut;
+		pending.cut = cut === "all" || (cut && known === "all") ? "all" : new Set(cut ? [...(known as ReadonlySet<string>), ...cut] : []);
+		pending.awaited = null;
+		pending.parks = cut !== undefined;
+		// The command desk lets go of services and of the named ones, and may take up others, in this call.
+		this.notify();
+		if (cut !== undefined || this.pending !== pending || this.sealed) return;
+		if (this.commands.size === 0) {
+			pending.parks = true;
+			return;
+		}
+		pending.awaited = new Set(this.commands.keys());
+		log.info("The restart waits for background commands", { source: pending.source, commands: this.commands.size });
+		this.thawAll();
+		if (stood) this.runReopened();
+	}
+
+	/** Whether a person agreed to cut this command off. */
+	cutsCommand(id: string): boolean {
+		return !!this.pending && (this.pending.cut === "all" || this.pending.cut.has(id));
+	}
+
+	/** How background commands hold the restart now. */
+	commandMode(): RestartCommandMode {
+		if (!this.pending) return "none";
+		if (this.sealed || (this.pending.attended ? this.pending.cut === "all" : this.pending.parks)) return "now";
+		return this.pending.attended ? "person" : "waits";
 	}
 
 	private waitsForCommands(): boolean {
@@ -242,7 +306,7 @@ export class RestartGate {
 		const pending = this.pending;
 		if (!pending || pending.attended) return;
 		this.stopStage();
-		Object.assign(pending, { attended: true, parks: true, gaveWay: null, since: this.clock.now() });
+		Object.assign(pending, { attended: true, gaveWay: null, since: this.clock.now() });
 		log.info("A person took over the automatic restart", { source: pending.source, working: this.leases.size });
 	}
 
@@ -264,6 +328,13 @@ export class RestartGate {
 	/** The conversations among it, longest at work first. */
 	chats(): RestartChat[] {
 		return [...this.leases.keys()].flatMap((key) => chatOfWorkKey(key) ?? []);
+	}
+
+	/** The conversations whose agent works: one that only a command keeps here is left out. */
+	agentsAtWork(): RestartChat[] {
+		const commands = new Map<string, number>();
+		for (const key of this.commands.values()) commands.set(key, (commands.get(key) ?? 0) + 1);
+		return [...this.leases].flatMap(([key, count]) => (count > (commands.get(key) ?? 0) ? chatOfWorkKey(key) ?? [] : []));
 	}
 
 	/** The task starts being prepared among it. */
@@ -288,6 +359,7 @@ export class RestartGate {
 			turnsWait: this.refusesTurns(),
 			automatic: !this.pending.attended,
 			forCommands: this.waitsForCommands(),
+			commands: this.commands.size,
 			gaveWay: this.pending.gaveWay,
 			typing: !this.sealed && this.holdBy === "typing" && this.leases.size === 0,
 			drafts: !this.sealed && this.holdBy === "drafts" && this.leases.size === 0 ? this.heldDrafts : 0,
@@ -306,23 +378,12 @@ export class RestartGate {
 	requestRestart<T extends { restarting: boolean; message?: string }>(request: RestartRequest<T>): RestartDecision<T> {
 		if (this.pending) {
 			log.info("Restart asked again: joined the pending one", { source: request.source, pending: this.pending.source, working: this.leases.size });
-			const joins = !this.sealed && !this.pending.attended && !UNATTENDED_SOURCES.has(request.source);
-			if (joins) this.takeOver();
-			// Of a quit and a restart the person's newest word counts.
-			if (!this.sealed && !UNATTENDED_SOURCES.has(request.source) && (request.source === "quit") !== (this.pending.source === "quit")) {
-				Object.assign(this.pending, { source: request.source, since: this.clock.now(), perform: request.perform, attended: true });
-				this.notify();
-			}
-			if (request.discardDrafts) this.discardDrafts();
-			else if (joins) {
-				this.notify();
-				this.fireWhenQuiet();
-			}
+			if (!this.sealed && !UNATTENDED_SOURCES.has(request.source)) this.joinPerson(request);
 			return { state: "joined", working: this.chats().length, phase: this.sealed ? "restarting" : "waiting" };
 		}
 		const now = this.clock.now();
 		const attended = !UNATTENDED_SOURCES.has(request.source);
-		this.pending = { source: request.source, since: now, perform: request.perform, attended, parks: attended, gaveWay: null, releases: 0, consent: request.discardDrafts ? { at: now, by: null } : null };
+		this.pending = { source: request.source, since: now, perform: request.perform, attended, parks: attended, cut: request.cutCommands === "all" ? "all" : new Set(request.cutCommands), awaited: null, gaveWay: null, releases: 0, consent: request.discardDrafts ? { at: now, by: null } : null };
 		if (this.leases.size === 0 && this.holdNow(now) === null) {
 			log.info(`Restarting now: no ${OWN_AGENT_NAME} work, nobody typing, no unsent draft`, { source: request.source });
 			return { state: "now", result: this.seal(false) as Promise<T> };
@@ -331,9 +392,26 @@ export class RestartGate {
 		if (this.leases.size === 0) this.fireWhenQuiet();
 		else {
 			log.info(`Restart waits for ${OWN_AGENT_NAME} work`, { source: request.source, working: this.leases.size });
+			if (attended) this.followPerson(request.cutCommands);
 			this.notify();
 		}
 		return { state: "deferred", working: this.chats().length };
+	}
+
+	/** A person asks while one waits already: an automatic one becomes theirs, and their newest word counts. */
+	private joinPerson<T extends { restarting: boolean; message?: string }>(request: RestartRequest<T>): void {
+		const pending = this.pending as Pending;
+		const joins = !pending.attended;
+		this.takeOver();
+		const turned = (request.source === "quit") !== (pending.source === "quit");
+		if (turned) Object.assign(pending, { source: request.source, since: this.clock.now(), perform: request.perform });
+		if (joins || request.cutCommands || (turned && (pending.cut === "all" || pending.cut.size > 0))) this.followPerson(request.cutCommands);
+		if (this.pending !== pending || this.sealed) return;
+		if (request.discardDrafts) this.discardDrafts();
+		else {
+			this.notify();
+			this.fireWhenQuiet();
+		}
 	}
 
 	/**
@@ -343,7 +421,10 @@ export class RestartGate {
 	 */
 	discardDrafts(by: string | null = null): boolean {
 		if (!this.pending || this.sealed) return false;
+		const joins = !this.pending.attended;
 		this.takeOver();
+		if (joins) this.followPerson(undefined);
+		if (!this.pending || this.sealed) return true;
 		this.pending.consent = { at: this.clock.now(), by };
 		log.info("The user agreed to lose the unsent drafts", { source: this.pending.source, working: this.leases.size });
 		if (this.leases.size === 0) this.fireWhenQuiet();
@@ -515,10 +596,10 @@ export class RestartGate {
 	}
 
 	private notify(): void {
-		const state = this.state();
 		for (const listener of this.listeners) {
 			try {
-				listener(state);
+				// Read anew: a listener before this one may have moved the gate on.
+				listener(this.state());
 			} catch (error) {
 				log.warn("Restart gate listener failed", { error: String(error) });
 			}
@@ -537,21 +618,23 @@ export async function restartWhenIdle<T extends { restarting: boolean; message?:
 	source: RestartSource,
 	perform: () => Promise<T>,
 	gate: RestartGate = restartGate,
-	options: { discardDrafts?: boolean } = {},
+	options: { discardDrafts?: boolean; cutCommands?: CutCommands } = {},
 ): Promise<{ result: T } | RestartWaitAnswer> {
 	const performSettled = async () => {
 		if (cardMovesPending()) await cardMovesSettled();
 		return perform();
 	};
-	const decision = gate.requestRestart({ source, perform: performSettled, discardDrafts: options.discardDrafts });
+	const decision = gate.requestRestart({ source, perform: performSettled, discardDrafts: options.discardDrafts, cutCommands: options.cutCommands });
 	if (decision.state === "now") return { result: await decision.result };
 	const state = gate.state();
-	return { waiting: decision.working, drafts: state.drafts, typing: state.typing, underWay: state.phase === "restarting" };
+	return { waiting: decision.working, commands: state.commands, drafts: state.drafts, typing: state.typing, underWay: state.phase === "restarting" };
 }
 
 /** What holds a restart that did not run at once: agents, typing, unsent drafts, or one already under way. */
 export interface RestartWaitAnswer {
 	waiting: number;
+	/** Background commands among it. */
+	commands: number;
 	drafts: number;
 	typing: boolean;
 	underWay: boolean;

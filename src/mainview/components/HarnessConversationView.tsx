@@ -23,6 +23,7 @@ import { joinSubagents } from "../harness/subagent-live";
 import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
+import { isKeyInChat } from "../harness/key-in-chat";
 import { WaitingLine, waitingCardText } from "../harness/WaitingLine";
 import { decideTaskApproval, useTaskApprovals } from "../harness/task-approvals";
 import { registerCardReveal, useSeenCards, useWaitingCards } from "../harness/waiting-cards";
@@ -67,6 +68,7 @@ import { MessageAttachments } from "../harness/MessageAttachments";
 import { IMAGE_GEN_TOOL } from "../../shared/image-gen";
 import { closeAttachmentPreviewOf } from "../harness/AttachmentPreview";
 import { closeExpandedChartOf } from "../harness/inline-charts/ExpandedChart";
+import { ChatStack } from "../harness/ChatStack";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
 import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
@@ -140,8 +142,11 @@ interface HarnessConversationViewProps {
 	handoffSource?: string | null;
 	/** False while the view stays mounted out of sight; showing it again counts as entering it. */
 	shown?: boolean;
-	/** A coordinator's chat: its questions and threads live in the Topics tab too. */
-	topics?: boolean;
+	/**
+	 * A coordinator's chat. "shown": its questions and threads live in the Topics tab too. "hidden": the user hid
+	 * that tab, so questions stay above the composer and a chip counts the waiting topics.
+	 */
+	topicsTab?: "shown" | "hidden";
 }
 
 /** Chats this window last saw migrating: the host clears the mark once the summary settles, and a failure still says what it was. */
@@ -1029,7 +1034,8 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	);
 }
 
-function TaskConversation({ projectId, taskId, completion, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topics = false, task }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, completion, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown, topicsTab, task }: HarnessConversationViewProps) {
+	const topics = topicsTab === "shown";
 	const t = useT();
 	const restartWait = useRestartWait();
 	// The first message on screen's page, set by the window below: what is read again starts there.
@@ -1134,7 +1140,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		onPageMove(direction);
 	}, [onPageMove]);
 	const extent = { held: paging.window?.messages.length ?? 0, hasOlder, hasNewer, older: paging.window?.older ?? null, newer: paging.window?.newer ?? 0 };
-	const { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
+	const { scrollRef, contentRef, floorRef, stuck, nearEnd, onScroll, onWheel, onTouchStart, onTouchMove, onTouchEnd, onScrollKey, onPointerDown, onFocus, jumpToLatest, rest, hold, release, keepHolds, isFollowing, centre, landOn, room } = useTranscriptScroll({ messages, newest: messages[messages.length - 1]?.id, live: shownLive, tools, ended, textScale, extent, onMove: onReaderMove });
 	const shownSteps = useMemo(() => new Set<string>(), [taskId]);
 	// `stuck` renews it: a run that waited while the reader was in the history rolls once they are back at the end.
 	const storyPlace = useMemo<StoryPlace>(() => ({ following: isFollowing, shown: shownSteps }), [isFollowing, shownSteps, stuck]);
@@ -1161,7 +1167,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	useEffect(() => registerCardReveal(taskId, showWaitingCard), [taskId, showWaitingCard]);
 	const revealAnchor = useCallback(async (anchor: HarnessDiscussionAnchor) => {
 		if (!chatSession) return;
-		await paging.nav.reveal({ sessionId: chatSession, entryId: anchor.entryId }, { target: () => { const stream = view.current?.stream(); return (stream && anchorRanges(anchor, stream)[0]) ?? null; } });
+		return paging.nav.reveal({ sessionId: chatSession, entryId: anchor.entryId }, { target: () => { const stream = view.current?.stream(); return (stream && anchorRanges(anchor, stream)[0]) ?? null; } });
 	}, [chatSession, paging.nav]);
 	// The Topics tab and a coordinator's two lists scroll this chat to where a matter began, and mark the message for a moment.
 	useEffect(() => {
@@ -1175,7 +1181,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	}, [taskId, chatSession, paging.nav]);
 	const settleView = useCallback(() => rest(false), [rest]);
 	const discussions = useDiscussions({
-		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, offer: offered, hold, reload, composerInput,
+		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, offer: offered, hold, release, keepHolds, reload, composerInput,
 		discussions: state.status === "ready" ? state.conversation.discussions : undefined,
 		writable: state.status === "ready" && !state.conversation.newerVersion && !hibernated,
 		loaded: state.status === "ready",
@@ -1197,11 +1203,24 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	// Escape acts on this chat's turn when focus is in it, or rests on the page after a click in it.
 	const escapeStops = useRef(false);
 	const clickedInside = useRef(false);
+	const clickedTranscript = useRef(false);
 	// Out of sight, the page and its keys belong to the terminal.
 	if (shown === false) clickedInside.current = false;
+	// Not on the scroller: after a click on plain chat text the focus is on the page. The view's other parts scroll themselves.
+	useEffect(() => {
+		const onKey = (e: globalThis.KeyboardEvent) => {
+			if (!isKeyInChat(e, viewRef.current, clickedInside.current)) return;
+			const target = e.target as Node;
+			const own = viewRef.current?.contains(target) ? scrollRef.current?.contains(target) : clickedTranscript.current && !document.querySelector('[aria-modal="true"]');
+			if (own) onScrollKey(e);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [onScrollKey]);
 	useEffect(() => {
 		const onPointer = (e: globalThis.PointerEvent) => {
 			clickedInside.current = !!viewRef.current?.contains(e.target as Node | null);
+			clickedTranscript.current = !!scrollRef.current?.contains(e.target as Node | null);
 		};
 		const onKey = (e: globalThis.KeyboardEvent) => {
 			const view = viewRef.current;
@@ -1634,7 +1653,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 		})),
 	];
 	const heldQuestions = docksQuestions ? openQuestions.filter((question) => question.coordinator) : [];
-	const topicsWait = topics && !readOnly && !docksQuestions ? waitingTopics : 0;
+	const topicsWait = !readOnly && (topicsTab === "hidden" || (topics && !docksQuestions)) ? waitingTopics : 0;
 	const listAside = (key: typeof AWAY_TAB | typeof DECIDED_TAB, list: AwayListName, tab: AwayTab): DockedAside => ({
 		key,
 		label: t(AWAY_TITLES[list]),
@@ -1828,7 +1847,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				{announcement}
 			</p>
 			<div className="harness-chat-view relative min-h-0 flex-1">
-				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onKeyDown={onKeyDown} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onPointerDown={onPointerDown} onFocus={onFocus} className="absolute inset-0 scroll-pb-4 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
 					<ReplyChatContext.Provider value={replyChat}>
 					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
@@ -1938,17 +1957,20 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				<div className={`${HARNESS_COLUMN} pointer-events-none absolute inset-x-0 bottom-0 z-[5]`}>{completion}</div>
 			</div>
 			{replyComments.dock}
+			<ChatStack apart={!!readyConversation?.extensionFaults?.length}>{(row) => <>
 			<DecisionDock
 				taskId={taskId}
 				decisions={decisions}
 				away={awayCards.length > 0 ? { count: awayCards.length, urgent: awayCards[0].kind === "permission", line: <WaitingLine key="away" cards={awayCards} newest={newestCard} projectId={projectId} taskId={taskId} onShow={showWaitingCard} onGone={focusComposer} /> } : null}
 				asides={asides}
 				lead={topicsWait > 0 && <TopicsWaiting taskId={taskId} count={topicsWait} />}
+				sharedRow={row}
 				onEmpty={focusComposer}
 			/>
 			{/* Between what waits for the user and what merely runs. */}
 			<ExtensionFaults projectId={projectId} taskId={taskId} faults={readyConversation?.extensionFaults ?? NO_FAULTS} onGone={focusComposer} />
-			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} failed={commands?.failed} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
+			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} failed={commands?.failed} projectId={projectId} taskId={taskId} tight={decisions.length > 0} sharedRow={row} onEmpty={focusComposer} />
+			</>}</ChatStack>
 			<HarnessComposer
 				handoffPending={handoff?.state === "preparing"}
 				handoffFailed={handoff?.state === "failed" || !!chat?.continuationError}

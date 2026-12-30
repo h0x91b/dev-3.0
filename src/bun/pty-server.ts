@@ -294,7 +294,7 @@ export function registerBackpressureProbe(sessionKey: string, probe: () => numbe
 let onPtyDiedCallback: ((taskId: string) => void) | null = null;
 let onBellCallback: ((taskId: string) => void) | null = null;
 let onPaneExitedCallback: ((taskId: string | null, paneId: string) => void) | null = null;
-let onPaneKilledCallback: ((taskId: string) => void) | null = null;
+let onPaneKilledCallback: ((sessionName: string) => void) | null = null;
 let onOsc52CopyCallback: ((payload: { taskId: string; text: string; len: number }) => void) | null = null;
 
 export function setOnPtyDied(fn: (taskId: string) => void): void {
@@ -309,7 +309,7 @@ export function setOnPaneExited(fn: (taskId: string | null, paneId: string) => v
 	onPaneExitedCallback = fn;
 }
 
-export function setOnPaneKilled(fn: (taskId: string) => void): void {
+export function setOnPaneKilled(fn: (sessionName: string) => void): void {
 	onPaneKilledCallback = fn;
 }
 
@@ -1091,7 +1091,7 @@ function paneExitedHookCommand(tmuxSessionName: string): string {
 
 /**
  * The after-kill-pane hook command: a pane the user killed inside tmux (prefix + x) fires no pane-exited, so
- * the app is told over HTTP to re-cut the window. The session name is baked in: the hook formats are empty.
+ * the app is told over HTTP to forget its agent and re-cut the window. The session name is baked in: the hook formats are empty.
  */
 function paneKilledHookCommand(tmuxSessionName: string): string {
 	return `run-shell "curl -s '${ptyHttpUrl(ptyWsPort, `/pane-killed?session=${tmuxSessionName}`)}' || true"`;
@@ -2420,11 +2420,11 @@ const ptyServer = Bun.serve({
 				return new Response("ok");
 			}
 
-			// A pane killed from inside tmux: the neighbour kept the freed room, so the window is re-cut.
+			// A pane killed from inside tmux: its saved agent is forgotten and the window re-cut. No terminal
+			// need be open for the session, so the app resolves its task from the stored ones.
 			if (url.pathname === "/pane-killed") {
 				const sessionName = url.searchParams.get("session");
-				const taskId = sessionName ? findTaskIdByTmuxSession(sessionName) : null;
-				if (taskId) onPaneKilledCallback?.(taskId);
+				if (sessionName) onPaneKilledCallback?.(sessionName);
 				return new Response("ok");
 			}
 

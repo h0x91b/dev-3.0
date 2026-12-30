@@ -16,7 +16,11 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-29 — "While you were away": one tab of the question bar for news, late topic answers and a coordinator's own decisions. Rejected: a line of its own, three open lines, a number on the card. Record `while-you-were-away`.
 
+2026-12-29 — Active Tasks gets one View menu in the filter row: nest child tasks (off by default) and show hidden tasks, which replaces the state-gated eye; the red dot moves to View. Record `active-tasks-nest-child-tasks`.
+
 2026-12-29 — What an extension's button sends stands on the user's side of the chat under "Sent with ‹name›": the user acted, the words are not theirs. Rejected: a plain user row (hides whose words), a peer card (hides that the user pressed). Record `extension-buttons-answer-the-agent`.
+
+2026-12-29 — Session, Context, Topics and Output each stand on either side of the chat, one layout for all tasks, width per task; up to two columns a side, made by the user only. The tab row shows `…` and Hide; `…` and right-click open one menu. Rejected: `+` and Move buttons (the row changed height), Hide alone (nothing said the menu exists), a layout per task. `side-panel-tabs-on-both-sides`.
 
 2026-12-28 — Hiding the task dock hides it in that task only, shared by its chats and terminal; a task with no choice shows it. Record `task-dock-visibility-per-task`.
 
@@ -774,3 +778,5 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-29 — Built-in agent = Bobr; "Bobr, dev3's built-in agent" wherever the name stands alone, a second line in the agent picker. Its name is accent-coloured there and its Settings card accent-tinted, so it stands out a little from the terminal agents. Rejected: a badge. Record `built-in-agent-is-called-bobr`.
 2026-12-29 — One conversation has no tab row; a chat that took over from a terminal agent gets the header's New terminal, like a task born on Bobr. Rejected: a lone tab kept for resuming the old terminal. `no-tab-row-for-one-chat`.
 2026-12-30 — What stands between a dev3 chat and its message box is one height budget: 6px between its rows, and any number of background commands is one closed line that names a failed or stuck one, else the newest. The list is remembered per chat. Rejected: a badge alone, a line per command. `one-line-for-background-commands`.
+2026-12-30 — A restart or quit by hand that would cut off background commands asks in one dialog, named commands with their times: When Done (primary), Now, Cancel; services get one quiet line and never ask. The wait lives in the update chip. Rejected: a warning only in the Update popover, a checkbox per command, "don't ask again". `a-restart-names-the-commands-it-cuts`.
+2026-12-30 — With no question open, the closed command line and the buttons "While you were away" and "Decided for you" share one row above the message box. Short of room, the news text goes first, then the row splits in two; the buttons' names never fold for it. Rejected: moving the elements (loses focus). `commands-share-the-buttons-row`.

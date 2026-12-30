@@ -4,7 +4,8 @@ import type { ApprovalReason } from "../shared/approval-reason";
 import { ACTIVE_STATUSES } from "../shared/types";
 import type { CliResumeOutcome, ResumeDialogPane, ResumeUnavailableReason, ResumePaneReport } from "../shared/agent-resume";
 import { askSessionApproval, type LaunchRequester, launchRequesterKey, perTaskJoiner, sameRunAfterApproval } from "./cli-session-approval";
-import { assertResumeAccountUsable, ResumeUnavailableError, resumeTaskSession, sessionStateOrLostCodexPane, taskTerminalInUse } from "./rpc-handlers/tmux-pty";
+import { assertResumeAccountUsable, forgetClosedAgentPanes, ResumeUnavailableError, resumeTaskSession, sessionStateOrLostCodexPane, taskTerminalInUse } from "./rpc-handlers/tmux-pty";
+import { getTask } from "./data";
 import { mainAgentNeverStarted } from "../shared/agent-launch-failure";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { assertTaskWorkspacePresent } from "./task-workspace-guard";
@@ -14,7 +15,7 @@ interface ResumeOptions {
 	task: Task;
 	/** The task's agent or external sender that asked; null for a person at a terminal, who is the one clicking. */
 	requester: LaunchRequester | null;
-	/** Let a pane with no saved id resume the harness's own latest conversation. */
+	/** Let a main pane with no saved id resume the harness's own latest conversation. */
 	allowAgentLatest: boolean;
 	/** `--account`: resume Claude panes on this account (null: system login). The dialog preselects it. */
 	accountId?: string | null;
@@ -39,7 +40,9 @@ async function preflight(project: Project, task: Task, accountId: string | null 
 	if (await taskTerminalInUse(task)) {
 		return { refused: { outcome: "already-running", taskId: task.id, seq: task.seq, backend: taskTerminalBackendIdentity(task) } };
 	}
-	const saved = await sessionStateOrLostCodexPane(project, task);
+	// A raw `tmux kill-window` fires no hook: the dialog must not offer an agent already closed.
+	await forgetClosedAgentPanes(task.id);
+	const saved = await sessionStateOrLostCodexPane(project, await getTask(project, task.id));
 	if (!saved?.panes.length) {
 		return { refused: unavailable(task, "no-saved-session", "The task has no saved agent session. Start Fresh in the app or `dev3 task move` are the ways to begin a new one.") };
 	}

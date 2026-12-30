@@ -2,11 +2,13 @@ import { HarnessIcon } from "./HarnessIcon";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
+import type { SharedRow } from "./ChatStack";
 import type { TaskApproval } from "../../shared/task-approvals";
 import type { TaskPriority } from "../../shared/types";
 import Tooltip from "../components/Tooltip";
 import PriorityBadge from "../components/PriorityBadge";
 import { FOLDED, FOLDS_ATTR, TAB_TEXT_ATTR, useNamesFit } from "./names-fit";
+import { leaveBottom } from "./transcript-scroll";
 import { useSteadyOrder } from "./useSteadyOrder";
 
 /** One decision the agent waits on: a parked batch (`approval`), who does its subagents' work (`subagents`), who pays (`payment`) or a question (`question:<id>`). */
@@ -93,8 +95,10 @@ export function showDecision(taskId: string, key: string | null = null): boolean
 /** Focuses the card itself, never one of its actions: a stray Space or Enter must not run a gated call or pick an answer. */
 export function focusDecisionCard(card: HTMLElement): void {
 	const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-	card.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+	// The focus first: after the jump it would speak for the jump's own scroll and end it.
 	focusCard(card);
+	leaveBottom(card);
+	card.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
 }
 
 /** The same, where the card already is. */
@@ -144,7 +148,7 @@ const NO_ASIDES: readonly DockedAside[] = [];
  * or to the composer when none is left. `asides`, what a coordinator tells, settled or still has, are buttons at
  * the row's end that open only by the user's press; their names fold to icons while the row has no room for them. `lead` says what waits in another tab.
  */
-export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASIDES, lead, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; away?: DockedAway | null; asides?: readonly DockedAside[]; lead?: ReactNode; onEmpty: () => void }) {
+export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASIDES, lead, sharedRow, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; away?: DockedAway | null; asides?: readonly DockedAside[]; lead?: ReactNode; sharedRow?: SharedRow; onEmpty: () => void }) {
 	const t = useT();
 	const id = useId();
 	const { shown: decisions, hold } = useSteadyOrder(ordered, (decision) => decision.key);
@@ -239,6 +243,10 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 	});
 
 	const openAside = asides.find((aside) => aside.key === active)?.key;
+	const bare = asides.length > 0 && !openAside && !decisions.length && !away && !lead;
+	const onBare = sharedRow?.onBare;
+	useLayoutEffect(() => onBare?.(bare), [onBare, bare]);
+	const shared = bare && !!sharedRow?.shared;
 	const heard = useRef(new Map<string, DockedAside["onOpen"]>());
 	for (const aside of asides) heard.current.set(aside.key, aside.onOpen);
 	useEffect(() => {
@@ -251,7 +259,9 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 	const row = useRef<HTMLDivElement>(null);
 	const waiting = decisions.length + (away?.count ?? 0);
 	const tabbed = decisions.length > 1;
-	const named = useNamesFit(row, JSON.stringify([waiting, !!lead, decisions.map(({ key, label, task, priority }) => [key, label, task, priority]), asides.map(({ key, label, count }) => [key, label, count])]));
+	const fits = useNamesFit(row, JSON.stringify([waiting, !!lead, decisions.map(({ key, label, task, priority }) => [key, label, task, priority]), asides.map(({ key, label, count }) => [key, label, count])]));
+	// The shared row is there only with room for them.
+	const named = fits || shared;
 
 	if (decisions.length === 0 && !away && !asides.length && !lead) return null;
 	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -309,7 +319,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 		);
 		return <Tooltip key={aside.key} content={aside.label} disabled={named} placement="top">{button}</Tooltip>;
 	};
-	const beside = !decisions.length && !openAside ? asides.find((aside) => aside.beside) : undefined;
+	const beside = !decisions.length && !openAside && !(shared && !sharedRow?.news) ? asides.find((aside) => aside.beside) : undefined;
 	const height = openAside || decisions.find((decision) => decision.key === active)?.tall ? "max-h-[65%]" : away ? "max-h-[calc(33%+3.5rem)]" : "max-h-[33%]";
 	return (
 		<section
@@ -318,7 +328,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 			data-testid="harness-decision-dock"
 			data-chat-edge="line"
 			{...hold}
-			className={`${HARNESS_COLUMN} flex ${height} min-h-0 shrink-0 flex-col gap-2 pt-1.5`}
+			className={shared ? "order-2 flex min-w-0" : `${HARNESS_COLUMN} flex ${height} min-h-0 shrink-0 flex-col gap-2 pt-1.5`}
 			onFocus={() => {
 				focusInside.current = true;
 			}}
@@ -337,7 +347,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 		>
 			{away?.urgent && away.line}
 			{(keys.length > 0 || lead) && <>
-			<div ref={row} className={`flex min-w-0 shrink-0 items-center gap-x-3 gap-y-1.5 [container-type:inline-size] ${decisions.length ? "" : "max-sm:flex-wrap"}`} data-testid="harness-dock-row">
+			<div ref={row} className={`flex min-w-0 ${shared ? "" : "shrink-0"} items-center gap-x-3 gap-y-1.5 ${shared ? "" : "[container-type:inline-size]"} ${decisions.length ? "" : "max-sm:flex-wrap"}`} data-testid="harness-dock-row">
 				{decisions.length > 0 && (
 					<h3 data-row-part="fixed" className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold uppercase tracking-[0.07em] text-warning-strong">
 						<HarnessIcon name="list-checks" className="size-3.5 shrink-0" />
@@ -353,7 +363,7 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 						{t("harness.dockHint")}
 					</span>
 				)}
-				{beside && <span className="min-w-0 flex-1 truncate text-end text-sm text-fg-2 max-sm:order-last max-sm:line-clamp-2 max-sm:basis-full max-sm:whitespace-normal max-sm:text-start" data-testid={`${beside.key}-newest`}>{beside.beside}</span>}
+				{beside && <span className={`min-w-0 flex-1 truncate text-end text-sm ${shared ? "max-w-[26rem]" : ""} text-fg-2 max-sm:order-last max-sm:line-clamp-2 max-sm:basis-full max-sm:whitespace-normal max-sm:text-start`} data-testid={`${beside.key}-newest`}>{beside.beside}</span>}
 				{asides.length > 0 && <div data-row-part="names" className="ms-auto flex shrink-0 items-center gap-1.5">{asides.map(asideButton)}</div>}
 			</div>
 			<div ref={scroller} hidden={active === null} onScroll={measure} data-covered={covered || undefined} className={`group/dock min-h-0 scroll-pb-[4.5rem] overflow-y-auto rounded-[16px] ${openAside && covered ? "[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]" : ""}`} data-testid="harness-dock-scroll">

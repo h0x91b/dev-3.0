@@ -12,7 +12,7 @@ import type { RPCSchema } from "electrobun/bun";
 import type { ButtonReplyResult } from "../extension-reply";
 import type { HarnessMcpOverview, HarnessMcpPick, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
-import type { RestartChat, QuitWork, RestartWaitState } from "../restart-wait";
+import type { RestartChat, RestartCommands, QuitWork, RestartWaitState } from "../restart-wait";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
 import type { SpawnAgentResult, TaskHandoffOptions } from "../conversation-handoff-model";
 import type { TaskConversationView } from "../task-conversation-model";
@@ -1993,8 +1993,11 @@ export type AppRPCSchema = {
 				response: { ok: boolean; error?: string };
 			};
 			applyUpdate: {
-				/** `automatic`: the countdown ran out, nobody clicked. `discardDrafts`: the user agreed to lose the unsent drafts. */
-				params: { automatic?: boolean; discardDrafts?: boolean } | void;
+				/**
+				 * `automatic`: the countdown ran out, nobody clicked. `discardDrafts`: the user agreed to lose the unsent drafts.
+				 * `cutCommands`: Restart Now, with the ids of the background commands the user saw named; any other is waited for.
+				 */
+				params: { automatic?: boolean; discardDrafts?: boolean; cutCommands?: string[] } | void;
 				/**
 				 * `restarting: false` means the update is INSTALLED but this process is not
 				 * going to be replaced — a headless server with nothing out there to relaunch
@@ -2004,7 +2007,7 @@ export type AppRPCSchema = {
 				 * that many conversations are through (`restartWaitChanged` follows it). `drafts`: with no work
 				 * left, unsent chat input in that many windows holds it; the renderer asks before discarding it.
 				 */
-				response: { restarting: boolean; message?: string; waiting?: number; drafts?: number };
+				response: { restarting: boolean; message?: string; waiting?: number; commands?: number; drafts?: number };
 			};
 			getUpdateRestartContext: {
 				params: void;
@@ -2015,6 +2018,11 @@ export type AppRPCSchema = {
 			getRestartWait: {
 				params: void;
 				response: RestartWaitState;
+			};
+			/** The background commands that end with dev3; names and times, so asked for and never pushed. */
+			getRestartCommands: {
+				params: void;
+				response: RestartCommands;
 			};
 			/** The user agreed to lose the unsent drafts there are now; later input still holds the restart. */
 			discardDraftsAndRestart: {
@@ -2145,9 +2153,12 @@ export type AppRPCSchema = {
 				response: UpdatePopoverPreview;
 			};
 			quitApp: {
-				/** `wait`: chats pause after their current step first (the restart gate), which `restartWaitChanged` follows. */
-				params: { wait?: boolean } | void;
-				response: { waiting: number; drafts: number } | void;
+				/**
+				 * `wait`: background commands end and chats pause first (the restart gate), which `restartWaitChanged` follows.
+				 * `cutCommands`: Quit Now, with the commands the user saw named; `unnamed`: another runs, so dev3 did not quit.
+				 */
+				params: { wait?: boolean; cutCommands?: string[] } | void;
+				response: { waiting: number; drafts: number; unnamed?: boolean } | void;
 			};
 			/** What works right now, for the quit dialog. */
 			getQuitWork: {
@@ -3423,12 +3434,10 @@ export type AppRPCSchema = {
 				reason?: ColumnAgentFailureReason;
 			};
 			/**
-			 * Emitted when background worktree/PTY preparation for a task fails (e.g.
-			 * empty repo, missing base branch). The task is reverted to todo so it is
-			 * recoverable; the renderer surfaces this as a toast instead of leaving a
-			 * misleading "[session ended]" terminal.
+			 * Background preparation failed. The task is reverted to todo, or with `reopenRefused` back to the
+			 * finished column it was being reopened from.
 			 */
-			taskPreparationFailed: { taskId: string; projectId: string; taskTitle: string; error: string };
+			taskPreparationFailed: { taskId: string; projectId: string; taskTitle: string; error: string; reopenRefused?: true };
 			/** Emitted after a global preference is saved. */
 			globalSettingsUpdated: GlobalSettings;
 			/** Emitted after the agent presets are saved, carrying the merged list.

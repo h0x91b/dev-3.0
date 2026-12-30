@@ -52,7 +52,7 @@ Litmus test when shipping a feature: *"does this produce something countable a d
 
 What a coordinator's user must know without reading the chat has one place, "While you were away", and what the coordinator settled has its own beside it, "Decided for you": never one list for both, never a further strip, badge or notification. Both buttons stay when read or empty, only paler (`decisions/2026/12/29/while-you-were-away.md`, `decisions/2026/12/30/decided-for-you-apart.md`).
 
-What stands between a chat and its message box is one height budget: 6px between rows, and what merely runs takes one line until the user opens it (`decisions/2026/12/30/one-line-for-background-commands.md`).
+What stands between a chat and its message box is one height budget: 6px between rows, and what merely runs takes one line until the user opens it, and shares the row of the closed buttons while no question is open (`decisions/2026/12/30/one-line-for-background-commands.md`, `decisions/2026/12/30/commands-share-the-buttons-row.md`).
 
 Question priority, "Decided for you", the autonomy switches and a child's question going to its coordinator first are built. What is settled, proposed and rejected: `decisions/2026/12/27/human-attention-is-the-scarcest-resource.md`.
 
@@ -536,7 +536,7 @@ Global Settings vocabulary is deliberate: a left-nav item is a **Settings catego
 | Toolbar visible actions | 4 | overflow after 4 |
 | Tabs | 6 | more-menu / subpage |
 | Task info panel | 4 bars (2×2), ≤ 4 visible per bar | one domain bar per control; a 5th built-in ⇒ its domain's own row; "More" = extension/user overflow (§5.1) |
-| Task dock tabs | 4 (+ `+`, Hide) | "More" |
+| Task dock tabs | 4 per column, 2 columns per side (+ `…` and Hide) | "More"; everything else in the `…` menu, also on right-click |
 | Extension marker, card/sidebar row | 1 passive glyph (§5.6) | none; never an action |
 | Active Tasks sidebar row | 2 resting (lifecycle rail, priority) + 1 hide, hover or touch | demote to the row context menu; the row is a navigator, not a board |
 | Finished-task detail, extension items (§5.12) | 2 sections; 3 metadata rows | sections: one `More from extensions (N)` disclosure; rows: not drawn |

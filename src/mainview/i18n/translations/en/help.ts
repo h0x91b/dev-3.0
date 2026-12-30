@@ -272,9 +272,9 @@ const help = {
 	"help.sidebar.scope.title": "Which project the list covers",
 	"help.sidebar.scope.body":
 		"Three glyphs, three sizes of list. The folder shows only this project's tasks. The ring shows every project in the same space, and is struck through when this project is in none of them. The globe shows every task on the machine, which is how you find work you left running somewhere else.",
-	"help.sidebar.showHidden.title": "Tasks you hid from this list",
-	"help.sidebar.showHidden.body":
-		"Hiding a task drops its whole variant group out of Active Tasks and nothing else: it keeps working, keeps notifying, and stays on the board. This eye sits by the filter funnel, appears only while something is hidden, and brings those rows back, dimmed and marked, until you press it again. A red dot on it means one of them is asking for you. The funnel's is:hidden token does the same from the filter, for the tasks you hid. Hibernated tasks and tasks with no agent are left out too and come back with this eye or the is:hibernated token; waking or recovering one puts it back in the list.",
+	"help.sidebar.view.title": "How this list is shown",
+	"help.sidebar.view.body":
+		"View holds the options of this list. \"Nest child tasks\" puts a task under the task that created it. The family stays in the tier of its most urgent member, so a child that needs you is never buried, and the arrow line under a parent folds its children. If the parent is finished or filtered out, the child goes under the nearest listed ancestor. \"Show hidden tasks\" brings back the tasks you hid, hibernated tasks and tasks with no agent, dimmed and marked. A hidden task keeps working, keeps notifying and stays on the board; a red dot on View means one of them is asking for you. The funnel's is:hidden and is:hibernated tokens do the same from the filter.",
 	"help.tips.card.title": "Did you know?",
 	"help.tips.card.body":
 		"One short pointer at a time towards something dev3 does that no button on screen announces — a shortcut, a drag, a CLI command. Dismiss it and it never returns; there is a switch in Settings if you would rather have none of them.",

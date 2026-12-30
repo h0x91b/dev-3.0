@@ -24,8 +24,8 @@ function buttonWidth(button: HTMLElement): number {
 	return button.offsetWidth + folded.reduce((total, part) => total + part.offsetWidth + gapOf(button), 0);
 }
 
-/** Every width is the one the part would have, so folding the names never changes the answer. */
-function namesFit(row: HTMLElement): boolean {
+/** What `row` takes with every name and tab in full: folding the names never changes the answer. */
+export function fullWidth(row: HTMLElement): number {
 	const parts = [...row.querySelectorAll<HTMLElement>(":scope > [data-row-part]")].filter((part) => part.offsetParent !== null).map((part) => {
 		// It gives way first: only the gap before it counts.
 		if (part.dataset.rowPart === "rest") return 0;
@@ -33,8 +33,10 @@ function namesFit(row: HTMLElement): boolean {
 		if (part.dataset.rowPart === "tabs") return sum(inside.map(tabWidth), gapOf(part));
 		return part.dataset.rowPart === "names" ? sum(inside.map(buttonWidth), gapOf(part)) : part.offsetWidth;
 	});
-	return sum(parts, gapOf(row)) <= row.clientWidth;
+	return sum(parts, gapOf(row));
 }
+
+const namesFit = (row: HTMLElement): boolean => fullWidth(row) <= row.clientWidth;
 
 /**
  * Whether the names in `row` fit beside its tabs with their text in full. Asked before paint, when `content` changes

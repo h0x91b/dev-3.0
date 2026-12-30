@@ -71,8 +71,10 @@ export interface RestartWaitState {
 	turnsWait: boolean;
 	/** Nobody asked for it: a person can still take it over. */
 	automatic: boolean;
-	/** Background commands hold an automatic restart, ten minutes at most; the chats work on meanwhile. */
+	/** Background commands hold the restart and the chats work on meanwhile; an automatic one waits ten minutes at most. */
 	forCommands: boolean;
+	/** How many background commands hold it. */
+	commands: number;
 	/** What kept an automatic restart from happening for so long that the chats work on until it tries again; null otherwise. */
 	gaveWay: "typing" | "drafts" | "work" | null;
 	/** No dev3 Agent work is left, and the restart now waits for the user to stop typing for 30 seconds. */
@@ -86,16 +88,33 @@ export interface RestartWaitState {
 	failure: { message: string; at: number } | null;
 }
 
-export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, gaveWay: null, typing: false, drafts: 0, source: null, since: null, failure: null };
+export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, chats: [], other: 0, starting: 0, paused: [], turnsWait: false, automatic: false, forCommands: false, commands: 0, gaveWay: null, typing: false, drafts: 0, source: null, since: null, failure: null };
+
+/** A background command that ends with dev3, of a chat or of one of its subagents. */
+export interface RestartCommand extends RestartChat {
+	id: string;
+	/** The agent's title for it, or what it runs. */
+	name: string;
+	elapsedMs: number;
+	/** It ends within this long by its own time limit. */
+	leftMs?: number;
+	/** The agent called it no service, but it has been silent or running so long that it may be one. */
+	maybeServer?: { silentMs: number };
+}
+
+/** `commands`: real work, lost when cut off, longest running first. `services` never end by themselves and lose nothing. */
+export interface RestartCommands {
+	commands: RestartCommand[];
+	services: RestartCommand[];
+}
 
 /** A chat at work when the user quits, with what it started beside itself. */
 export interface QuitChat extends RestartChat {
 	subagents: number;
-	commands: number;
 }
 
 /** What a quit asks about. `terminalAgents` run in sessions of their own and live on. */
-export interface QuitWork {
+export interface QuitWork extends RestartCommands {
 	chats: QuitChat[];
 	/** Task starts being prepared: one cut off goes on at the next start of dev3. */
 	starts: StartingTask[];

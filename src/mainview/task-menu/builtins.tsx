@@ -23,6 +23,7 @@ import PriorityPicker, { PriorityList } from "../components/PriorityPicker";
 // Defines the slot before the plugin injects it.
 import "./registry";
 import type { TaskMenuItem, TaskMenuScope } from "./registry";
+import { preparationFailureMessage, startErrorMessage } from "../utils/preparationFailureMessage";
 import { setTaskPriority } from "../utils/setTaskPriority";
 
 export const TASK_MENU_BUILTIN_ID = "builtin:task-menu";
@@ -69,7 +70,7 @@ async function moveToCustomColumn({ task, project, dispatch, t }: TaskMenuScope,
 			agent_name: agentTelemetryId(task.agentId),
 		});
 	} catch (err) {
-		toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
+		toast.error(t("task.failedMove", { error: startErrorMessage(err, t) }), { taskId: task.id });
 	}
 }
 
@@ -339,7 +340,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 				await api.request.resumeTask({ taskId: task.id, restart: true });
 				toast.success(t("task.restartedSession"), { taskId: task.id });
 			} catch (err) {
-				toast.error(err instanceof Error ? err.message : String(err), { taskId: task.id });
+				toast.error(preparationFailureMessage(err instanceof Error ? err.message : String(err), t), { taskId: task.id });
 			}
 		},
 	},

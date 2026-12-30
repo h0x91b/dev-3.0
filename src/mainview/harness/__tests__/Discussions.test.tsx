@@ -182,6 +182,42 @@ describe("discussing text of a reply", () => {
 		await act(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 		expect(composer).toHaveFocus();
 	});
+
+	it("keeps the view held as a new discussion becomes its saved thread, and follows again once it is folded", async () => {
+		const user = userEvent.setup();
+		await show();
+		const scroller = screen.getByTestId("harness-transcript");
+		let height = 1_000;
+		let top = 0;
+		Object.defineProperties(scroller, {
+			clientHeight: { get: () => 400 },
+			scrollHeight: { get: () => height },
+			scrollTop: { get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, height - 400)); } },
+		});
+		const settle = () => act(() => {
+			for (const run of [...resized]) run();
+		});
+		settle();
+		expect(top).toBe(600);
+		let create = () => {};
+		request.discussHarnessReply.mockImplementationOnce(() => new Promise((done) => (create = () => done({ discussionId: "d-1" }))));
+		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss here" }));
+		await user.type(await screen.findByTestId("harness-discussion-field"), "Why 30?{Enter}");
+		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalled());
+		const { messageId } = request.discussHarnessReply.mock.calls[0][0] as { messageId: string };
+		push({ kind: "discussions", discussions: [thread({ messages: [{ id: messageId, at, from: "user", text: "Why 30?" }] })] });
+		await act(async () => create());
+		await act(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+		expect(screen.queryByTestId("harness-discussion-new")).toBeNull();
+		act(() => window.getSelection()!.removeAllRanges());
+		height = 1_500;
+		push({ runId: "run-2", kind: "turn-started", prompt: "Go on", at: "2026-12-22T11:00:00.000Z" });
+		push({ runId: "run-2", kind: "assistant-delta", delta: "It goes on." });
+		settle();
+		expect(top).toBe(600);
+		await user.click(screen.getByTestId("harness-discussion-fold"));
+		expect(top).toBe(1_100);
+	});
 });
 
 describe("discussing a reply while its turn still runs", () => {
@@ -422,7 +458,7 @@ describe("a coordinator's chat", () => {
 
 	it("keeps one draft for a sheet drawn twice: a pick in Topics is what Send above the composer sends", async () => {
 		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
-		await show({ questions: { open: [{ ...questions.open[0], items: [{ question: "Deploy?", options: ["Yes", "No"] }] }], settled: [] } }, { topics: true });
+		await show({ questions: { open: [{ ...questions.open[0], items: [{ question: "Deploy?", options: ["Yes", "No"] }] }], settled: [] } }, { topicsTab: "shown" });
 		showTopics();
 		const card = await screen.findByTestId("topic-card");
 		const dock = screen.getByTestId("harness-dock-scroll");
@@ -436,7 +472,7 @@ describe("a coordinator's chat", () => {
 
 	it("sends the words as edited in Topics from the question's card above the composer that was open all along", async () => {
 		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
-		await show({ questions }, { topics: true });
+		await show({ questions }, { topicsTab: "shown" });
 		showTopics();
 		const card = await screen.findByTestId("topic-card");
 		const dock = within(screen.getByTestId("harness-dock-scroll"));
@@ -455,15 +491,21 @@ describe("a coordinator's chat", () => {
 			return { id, at: said, turn: "none", startedBy: "chat", messages: [{ id: `${id}-m`, at: said, from: "agent", text: "Merged" }] };
 		};
 		const [older, newer] = [late("d-2", 1), late("d-3", 2)];
-		await show({ discussions: [older, newer] }, { topics: true });
+		await show({ discussions: [older, newer] }, { topicsTab: "shown" });
 		await waitFor(() => expect([topicCount("t1"), unreadAnswerTopics("t1")]).toEqual([0, ["d-3", "d-2"]]));
 		push({ kind: "discussions", discussions: [older, { ...newer, readTo: newer.at }] });
 		expect(unreadAnswerTopics("t1")).toEqual(["d-2"]);
 	});
 
+	it("counts the waiting topics while the Topics tab is hidden, and keeps the question above the composer", async () => {
+		await show({ questions }, { topicsTab: "hidden" });
+		expect(await screen.findByTestId("topics-waiting")).toBeTruthy();
+		expect(screen.getByTestId("harness-question")).toBeTruthy();
+	});
+
 	it("asks above the composer and in Topics when set to both, and one answer closes both", async () => {
 		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
-		await show({ questions }, { topics: true });
+		await show({ questions }, { topicsTab: "shown" });
 		showTopics();
 		expect(await screen.findAllByTestId("topic-option")).toHaveLength(2);
 		expect(screen.queryByTestId("topics-waiting")).toBeNull();

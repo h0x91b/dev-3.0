@@ -5,12 +5,15 @@ import type { AgentFamily } from "./types";
  * - `exact`: the stored id, with its transcript found on disk (or chosen from disk, for Codex).
  * - `substituted`: the stored id had no transcript, so the newest surviving one replaces it.
  * - `unverified`: the stored id, passed through because this harness's store cannot be read.
- * - `agent-latest`: no id at all — the harness picks its own latest, and may start a new conversation.
+ * - `agent-latest`: no id at all. The main pane's harness picks its own latest, and may start a
+ *   new conversation; an extra pane in this mode is not started (tmux).
  * - `fresh-session`: nothing of this pane's conversation survives and every transcript belongs to
  *   another pane, so it reopens on a new id of its own rather than duplicating one (#1950).
  *   Also the main pane whose first launch never created a conversation: it starts on a new id
  *   with the original task prompt, since there is nothing to resume.
- * - `fresh`: the harness cannot resume at all, so it starts over from the task description.
+ *   An extra with no saved conversation id is reported so but not started (tmux).
+ * - `fresh`: the harness cannot resume at all, so the pane starts over from the task
+ *   description; an extra with no saved conversation id is not started (tmux).
  */
 export type ResumePaneMode = "exact" | "substituted" | "unverified" | "agent-latest" | "fresh-session" | "fresh";
 
@@ -27,7 +30,8 @@ export interface ResumePaneReport {
 	 *  `fresh-session` until the pane is launched on its new id. */
 	sessionId: string | null;
 	mode: ResumePaneMode;
-	/** `skipped`/`failed` panes stay saved on the task and can be resumed again later. */
+	/** `skipped`/`failed` panes stay saved and can be resumed later, except an extra with no
+	 *  saved conversation id: it is dropped (tmux). */
 	status: "resumed" | "skipped" | "failed";
 	paneId: string | null;
 	detail?: string;

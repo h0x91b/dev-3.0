@@ -402,7 +402,8 @@ export function _setHarnessConversationDeps(overrides: Partial<ConversationDeps>
 }
 
 /** Subagents and background commands of one conversation, by its key. */
-export const chatBesides = (key: string) => conversations.besides(key);
+export const chatSubagents = (key: string) => conversations.subagentCount(key);
+export const restartCommands = () => conversations.restartCommands();
 
 export async function requireChatAccount(picked: string | null | undefined) {
 	const { accounts, activeId } = await deps.harnessAccounts();

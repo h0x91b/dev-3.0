@@ -5,7 +5,8 @@ import { plainRefs } from "../../shared/task-refs";
 import { TaskRefText } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { SubagentAwsSignIn } from "./AwsSignIn";
-import { CommandList } from "./CommandList";
+import type { SharedRow } from "./ChatStack";
+import { CommandList, useCommandLine } from "./CommandList";
 import { useDockTabIcon } from "../task-panels/dock-store";
 import { HARNESS_COLUMN } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
@@ -83,10 +84,10 @@ const NO_FAILED: readonly HarnessFailedCommand[] = [];
 
 /**
  * What still runs beside the conversation, its subagents and its background commands, between it and the message box
- * whatever the reader scrolled to. Several commands are one line until the user opens it. One that ends leaves at once: its result is in the conversation. `tight`: a decision
- * is docked above and needs the height.
+ * whatever the reader scrolled to. Several commands are one line until the user opens it. One that ends leaves at once:
+ * its result is in the conversation. `tight`: a decision is docked above and needs the height.
  */
-export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAILED, projectId, taskId, tight, onEmpty }: { active: readonly HarnessActiveSubagent[]; commands?: readonly HarnessActiveCommand[]; failed?: readonly HarnessFailedCommand[]; projectId: string; taskId: string; tight: boolean; onEmpty: () => void }) {
+export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAILED, projectId, taskId, tight, sharedRow, onEmpty }: { active: readonly HarnessActiveSubagent[]; commands?: readonly HarnessActiveCommand[]; failed?: readonly HarnessFailedCommand[]; projectId: string; taskId: string; tight: boolean; sharedRow?: SharedRow; onEmpty: () => void }) {
 	const t = useT();
 	const [openId, setOpenId] = useState<string | null>(null);
 	const root = useRef<HTMLElement>(null);
@@ -103,9 +104,14 @@ export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAIL
 		held.current = null;
 		onEmpty();
 	}, [ids, onEmpty]);
+	const inlineOpen = openId !== null && ids.split("\n").includes(openId);
+	const closed = useCommandLine(taskId, commands, failed);
+	const line = active.length === 0 && commands.length > 0 && !inlineOpen && !closed.listed;
+	const onLine = sharedRow?.onLine;
+	useLayoutEffect(() => onLine?.(line), [onLine, line]);
+	const shared = line && !!sharedRow?.shared;
 	if (active.length + commands.length === 0) return null;
 	const children = active.filter((child) => !child.elsewhere);
-	const inlineOpen = openId !== null && ids.split("\n").includes(openId);
 	const toggle = (id: string) => () => setOpenId((current) => (current === id ? null : id));
 	const choosing = active.filter((child) => child.state === "choosing").length;
 	const signingIn = active.filter((child) => child.state === "aws-sign-in").length;
@@ -115,7 +121,7 @@ export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAIL
 		<section
 			ref={root}
 			aria-label={t(commands.length === 0 ? "harnessSubagent.active" : "harnessCommand.active")}
-			className={`${HARNESS_COLUMN} flex min-h-0 shrink-0 flex-col pt-1.5 ${inlineOpen ? "max-h-[55%]" : tight ? "max-h-[18%]" : "max-h-[34%]"}`}
+			className={shared ? "flex min-w-[20rem] flex-1 flex-col" : `${HARNESS_COLUMN} flex min-h-0 shrink-0 flex-col pt-1.5 ${inlineOpen ? "max-h-[55%]" : tight ? "max-h-[18%]" : "max-h-[34%]"}`}
 			onFocus={(event) => {
 				const row = event.target.closest("[data-active-row]");
 				held.current = { testId: event.target.dataset.testid ?? "", index: row ? [...(root.current?.querySelectorAll("[data-active-row]") ?? [])].indexOf(row) : 0 };
@@ -143,7 +149,7 @@ export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAIL
 						<SubagentRow key={child.subagentId} child={child} projectId={projectId} taskId={taskId} open={openId === child.subagentId} onToggle={toggle(child.subagentId)} />
 					))}
 				</ul>}
-				{commands.length > 0 && <CommandList commands={commands} failed={failed} projectId={projectId} taskId={taskId} openId={openId} onToggle={toggle} />}
+				{commands.length > 0 && <CommandList commands={commands} failed={failed} projectId={projectId} taskId={taskId} lean={shared} openId={openId} onToggle={toggle} />}
 			</div>
 		</section>
 	);

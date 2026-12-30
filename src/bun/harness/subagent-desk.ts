@@ -95,7 +95,7 @@ export interface SubagentChat {
 	lease: () => Lease | null;
 	/** The child stands between two steps: gives `lease` up if a restart waits, as a chat's turn does. Null: it goes on. */
 	pause: (lease: Lease, commit: () => void, resume: (lease: Lease) => void) => (() => void) | null;
-	/** A restart runs, or a person asked for one that waits: a child that has not begun does not begin now. */
+	/** A restart runs, or waits with the agents paused: a child that has not begun does not begin now. */
 	restarting: () => boolean;
 	/** Runs once that is over without a restart. */
 	afterRestart: (run: () => void) => void;
@@ -571,7 +571,7 @@ export class SubagentDesk {
 		}
 	}
 
-	/** A restart a person asked for waits now: what has not begun, in any chat, stops holding it off. */
+	/** A restart waits with the agents paused: what has not begun, in any chat, stops holding it off. */
 	holdWaiting(): void {
 		for (const live of [...this.chats.values()]) if (live[0]?.chat.restarting()) this.hold(live);
 	}

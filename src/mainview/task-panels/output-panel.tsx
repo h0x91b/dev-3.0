@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { Dev3RunKind, Dev3RunView } from "../../shared/dev3-task-runs";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { useT, type TFunction } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { HarnessIcon } from "../harness/HarnessIcon";
-import { openTaskPanel, taskCanDock, useTaskDockSide } from "./dock-store";
+import { sideOf, taskPanelSlot } from "./dock-layout";
+import { columnOf, openTaskPanel, subscribeTaskDocks, taskCanDock } from "./dock-store";
 import type { TaskPanelProps } from "./registry";
 import { RunLog } from "./run-log";
 import { hideServerLog, liveServers, OUTPUT_PANEL_ID, refreshTaskRuns, runFailed, sameRun, selectTaskRun, useSelectedRun, useTaskRuns, type RunRef } from "./task-runs";
@@ -93,7 +94,8 @@ export function OutputPanel({ taskId, task, presentation }: TaskPanelProps) {
 	const t = useT();
 	const runs = useTaskRuns(taskId);
 	const picked = useSelectedRun(taskId);
-	const left = useTaskDockSide() === "left";
+	// The column it is drawn in: a narrow pane folds it onto the other side.
+	const left = useSyncExternalStore(subscribeTaskDocks, () => sideOf(columnOf(taskId, taskPanelSlot(OUTPUT_PANEL_ID)))) === "left";
 	const [stopping, setStopping] = useState(false);
 	const live = liveServers(runs);
 	const ports = useServerPorts(taskId, task?.projectId, live.filter((run) => run.running), presentation === "docked");

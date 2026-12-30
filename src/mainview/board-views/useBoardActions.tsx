@@ -14,6 +14,7 @@ import { confirmCustomColumnDelete } from "../utils/confirmCustomColumnDelete";
 import TaskContextMenu from "../components/TaskContextMenu";
 import type { BoardAllActions } from "./board-service";
 import { setTaskPriority } from "../utils/setTaskPriority";
+import { startErrorMessage } from "../utils/preparationFailureMessage";
 
 interface UseBoardActionsOptions {
 	tasks: readonly Task[];
@@ -84,7 +85,7 @@ export function useBoardActions({ tasks, projects, projectOf, dispatch, navigate
 						dispatch({ type: "updateTask", task: updated });
 					} catch (err) {
 						dispatch({ type: "updateTask", task });
-						toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
+						toast.error(t("task.failedMove", { error: startErrorMessage(err, t) }), { taskId: task.id });
 					} finally {
 						opts?.onMovingChange?.(false);
 					}

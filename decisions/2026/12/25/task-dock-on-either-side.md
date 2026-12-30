@@ -1,5 +1,7 @@
 # The task dock stands on the left or the right
 
+Superseded in part on 2026-12-29 by `decisions/2026/12/29/side-panel-tabs-on-both-sides.md`: Session, Context and Topics move one by one, and the Move button is a menu item.
+
 ## Context
 
 The dock (`src/mainview/task-panels/TaskDock.tsx`) was fixed to the right edge. A user who answers a coordinator's questions in it wanted it on the left, and wanted dev3 to reopen the tab they used last. Only a click on a tab was remembered, and a coordinator's chat always started on Session.

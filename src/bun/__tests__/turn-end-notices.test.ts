@@ -23,6 +23,7 @@ vi.mock("../scheduled-message-scheduler", () => ({ deliverReleasedNotices: vi.fn
 import { wrapPrStatusMessage } from "../../shared/agent-message-envelope";
 import type { Task } from "../../shared/types";
 import { rememberTurn, resetExtraAgentExitStateForTests } from "../extra-agent-exit-state";
+import { resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
 import { deliverReleasedNotices } from "../scheduled-message-scheduler";
 import { fileTurnEndNotice, releaseTurnEndNotices, resetTurnEndNoticesForTests } from "../turn-end-notices";
 
@@ -87,6 +88,19 @@ describe("notices that wait for a terminal agent's turn to end", () => {
 		const { text } = handedOver()[0]![1];
 		expect(text.match(/Still watching.*/g)).toEqual(["Still watching <pr:9>, <pr:10>. Act per your task rules."]);
 		expect(text).toMatch(/<pr:7> merged[\s\S]*<pr:8> merged[\s\S]*Still watching/);
+	});
+
+	it("go to the idle agent when their subscriber's old pane and a parked reviewer still look busy", async () => {
+		event({ type: "task_started" });
+		rememberTurn("t1:%0", "UserPromptSubmit");
+		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: false, detail: "not running" });
+		// The live agent in %1 is not recorded yet.
+		env.task = { ...task(), sessionState: { panes: [{ paneId: null, agentCmd: "codex", sessionId: SESSION, main: false, parked: true }] } };
+		const subscriber = { paneId: "%0", sessionId: null, paneToken: "old", agentProcess: "1@old" };
+		fileTurnEndNotice(task(), { id: "a", text: "PR 7 merged", target: pane }, { about: "pr:7", subscriber });
+		await releaseTurnEndNotices();
+		expect(handedOver()).toHaveLength(1);
+		expect(handedOver()[0]![1].target).toEqual(pane);
 	});
 
 	it("are taken back when a turn starts, or the agent asks the user, before they are typed", async () => {

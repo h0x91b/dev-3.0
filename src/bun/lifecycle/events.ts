@@ -166,6 +166,8 @@ export type LifecycleEvent =
 		preserveWorkspace?: boolean;
 		/** The refusal found this task's terminal still running: it is not this run's to stop. */
 		preserveTerminal?: boolean;
+		/** The run was refused before it started anything: the card goes back here with its saved agents, not to To Do. */
+		returnTo?: LifecycleColumn;
 	}
 	| {
 		/** The prepared task could not be saved, while its agent already runs: it is kept, never torn down. */

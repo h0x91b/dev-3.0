@@ -6,7 +6,7 @@
  * configureTmux with pane-exited hook), and real handlePaneExited reconciliation.
  * Only data, agents, and settings are mocked (via preload).
  *
- * Run: bun run test:pane-e2e
+ * Run: bun run test:pane-e2e (add --kill-only for just the killed-pane cases)
  */
 // electrobun + data + agents are stubbed via --preload (see pane-exit-e2e-preload.ts)
 import { spawnSync as nodeSpawnSync } from "node:child_process";
@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import type { Project, Task, PaneSessionEntry } from "../../shared/types";
 import * as pty from "../pty-server";
 import { spawn } from "../spawn";
-import { launchTaskPty, routePaneExited } from "../rpc-handlers/tmux-pty";
+import { forgetClosedAgentPanes, launchTaskPty, routePaneExited, routePaneKilled } from "../rpc-handlers/tmux-pty";
 // Leaf import, not the tmux barrel: this script runs under a preload that mocks
 // whole modules, and the barrel pulls in far more than the unlink helper.
 import { removeTmuxSocketFile } from "../tmux/socket-files";
@@ -123,6 +123,8 @@ pty.setOnPaneExited((taskId, paneId) => {
 	routePaneExited(taskId, paneId);
 });
 
+pty.setOnPaneKilled((sessionName) => void routePaneKilled(sessionName));
+
 // ── Test ────────────────────────────────────────────────────────────
 
 async function main() {
@@ -195,6 +197,32 @@ async function main() {
 		const eventually = async (what: string, check: () => boolean): Promise<void> => {
 			try { await waitFor(check, 5_000, 50); } catch { assert(false, `${what} (not within 5s)`); }
 		};
+		const killCases = async (): Promise<void> => {
+			// `tmux kill-pane` from an agent's shell fires no pane-exited: the after-kill-pane hook must drop the entry.
+			// Never through spawnSync: tmux answers kill-pane only after its hook, and the hook calls this process.
+			const killPane = (paneId: string) => spawn(["tmux", "-L", TEST_SOCKET, "kill-pane", "-t", paneId], { stdout: "ignore", stderr: "ignore" }).exited;
+			const extraPane = (): string => tmuxOut(["split-window", "-d", "-t", mainEntry.paneId!, "-P", "-F", "#{pane_id}", "sleep 999"]);
+			const [closedPane, openPane] = [extraPane(), extraPane()];
+			(globalThis as any).__e2eSessionState = { panes: [mainEntry, agentEntry(closedPane), agentEntry(openPane)] };
+			await killPane(closedPane);
+			await eventually("a pane closed with kill-pane should leave the saved agents", () => !getSessionState()!.panes.some(p => p.paneId === closedPane));
+			assert(getSessionState()!.panes.map(p => p.paneId).join() === [mainEntry.paneId, openPane].join(), "kill-pane: the main and the open agent should stay saved");
+			console.log("PASS — kill-pane drops only the closed agent");
+
+			// kill-window fires neither hook for its panes: the check before a hibernate or completion catches it.
+			const windowPane = newWindow("Agents", "sleep 999");
+			(globalThis as any).__e2eSessionState = { panes: [mainEntry, agentEntry(windowPane)] };
+			tmuxOut(["kill-window", "-t", windowPane]);
+			await forgetClosedAgentPanes(TASK_ID);
+			assert(getSessionState()!.panes.map(p => p.paneId).join() === mainEntry.paneId, "kill-window: only the main should stay saved");
+			await killPane(openPane);
+			console.log("PASS — an agent closed with kill-window is forgotten before teardown");
+		};
+		if (process.argv.includes("--kill-only")) {
+			await killCases();
+			cleanup();
+			process.exit(0);
+		}
 		const activeWindowId = (): string => tmuxOut(["display-message", "-p", "-t", session, "#{window_id}"]);
 
 		const expectAgentsExitCleansUp = async (label: string, agentPane: string, anySession = false): Promise<void> => {
@@ -252,6 +280,8 @@ async function main() {
 		await pty.installPaneHooks(session, TEST_SOCKET);
 		assert(!hooksOf(activeWindowId(), "-w").includes("127.0.0.1:1/"), "the spawn preflight should re-point an existing window at this app");
 		await expectAgentsExitCleansUp("Agents exits in a window opened after a restart", newWindow("Agents", "bash -c 'sleep 3'"));
+
+		await killCases();
 
 		// Another task's session on the same server, current for tmux when the pane exits: tmux falls back to
 		// ITS window, so a hook left on a dead port there loses the callback unless the sweep re-points it.

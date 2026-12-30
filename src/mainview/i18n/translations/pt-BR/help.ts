@@ -272,9 +272,9 @@ const help = {
 	"help.sidebar.scope.title": "Quais projetos a lista cobre",
 	"help.sidebar.scope.body":
 		"Três ícones, três tamanhos de lista. A pasta mostra só as tarefas deste projeto. O anel mostra todos os projetos do mesmo espaço e fica riscado quando este projeto não está em nenhum. O globo mostra todas as tarefas da máquina, que é como você encontra trabalho que deixou rodando em outro lugar.",
-	"help.sidebar.showHidden.title": "Tarefas que você ocultou desta lista",
-	"help.sidebar.showHidden.body":
-		"Ocultar uma tarefa tira o grupo inteiro de variantes dela das Tarefas ativas e mais nada: ela continua trabalhando, continua notificando e continua no quadro. Este olho fica junto ao funil de filtro, aparece só enquanto algo está oculto e traz essas linhas de volta, esmaecidas e marcadas, até você pressioná-lo de novo. Um ponto vermelho nele significa que uma delas está chamando você. O token is:hidden do funil faz o mesmo pelo filtro, para as tarefas que você ocultou. Tarefas hibernadas e tarefas sem agente também ficam de fora e voltam com este olho ou com o token is:hibernated; acordar ou recuperar uma a coloca de volta na lista.",
+	"help.sidebar.view.title": "Como esta lista é exibida",
+	"help.sidebar.view.body":
+		"Exibir reúne as opções desta lista. \"Aninhar tarefas filhas\" coloca uma tarefa abaixo da que a criou. A família fica no nível do seu membro mais urgente, então uma filha que precisa de você nunca fica enterrada, e a linha com a seta sob uma tarefa mãe recolhe as filhas. Se a mãe terminou ou foi filtrada, a filha vai para o ancestral mais próximo da lista. \"Mostrar tarefas ocultas\" traz de volta as tarefas que você ocultou, as hibernadas e as sem agente, esmaecidas e marcadas. Uma tarefa oculta continua trabalhando, continua notificando e continua no quadro; um ponto vermelho em Exibir significa que uma delas está chamando você. Os tokens is:hidden e is:hibernated do funil fazem o mesmo pelo filtro.",
 	"help.tips.card.title": "Você sabia?",
 	"help.tips.card.body":
 		"Uma dica curta por vez sobre algo que o dev3 faz e que nenhum botão da tela anuncia — um atalho, um arrastar, um comando da CLI. Dispense e ela nunca volta; há uma chave em Configurações se você preferir não ver nenhuma.",
