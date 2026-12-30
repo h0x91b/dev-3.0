@@ -14,7 +14,7 @@ One file per `complete` request (`src/bun/completion-request-store.ts`), removed
 
 ## Risks
 
-Work typed into a surviving terminal while dev3 is down is not seen, and an older build ignores the files. Of two running dev3 processes only the owner shows a request; another takes it over at its own start, once the owner or its socket is gone. A restart while storage is still failing can bring an ended request back (accepted by the user), and a request whose file could not be saved is not checked. A crash between the answer and the finished move loses the approval, as before, and one while a parked request is rewritten in place loses that request.
+Work typed into a surviving terminal while dev3 is down is not seen, and an older build ignores the files. Of two running dev3 processes only the owner shows a request; another takes it over at its own start, once the owner or its socket is gone. A restart while storage is still failing can bring an ended request back (accepted by the user), and a request whose file could not be saved is not checked. A crash between the answer and the finished move loses the approval, as before, and one while a parked request is rewritten in place can lose that request.
 
 ## Alternatives considered
 

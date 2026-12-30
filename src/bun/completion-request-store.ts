@@ -2,7 +2,7 @@
  * Unanswered completion requests on disk, so a restart, usually an automatic update, does not drop them. One file per
  * request, named after the owning process; another dev3 takes it over only when that one is dead, by a rename.
  */
-import { closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { TaskResetConsent } from "../shared/types";
 import type { AgentRequestDialog } from "./agent-requests";
@@ -52,8 +52,9 @@ export function updateCompletionRequest(record: StoredCompletionRequest): void {
 		const file = openSync(pathFor(record), "r+");
 		try {
 			if (fstatSync(file).size === 0) return;
-			ftruncateSync(file);
-			writeSync(file, JSON.stringify({ version: 1, ...record }));
+			// Written before it is cut: a full disk never leaves an empty file, which reads as withdrawn.
+			const written = writeSync(file, JSON.stringify({ version: 1, ...record }), 0);
+			ftruncateSync(file, written);
 		} finally {
 			closeSync(file);
 		}
@@ -65,7 +66,7 @@ export function updateCompletionRequest(record: StoredCompletionRequest): void {
 /** False once another dev3 deleted or emptied this process's file. */
 export function isCompletionRequestStored(record: StoredCompletionRequest): boolean {
 	try {
-		return statSync(pathFor(record)).size !== 0;
+		return statSync(pathFor(record)).size > 0;
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code !== "ENOENT";
 	}
@@ -80,15 +81,15 @@ function removeFile(path: string): boolean {
 		rmSync(path, { force: true });
 	} catch {
 		try {
-			if (existsSync(path)) writeFileSync(path, "");
-		} catch {
-			return false;
+			truncateSync(path);
+		} catch (error) {
+			return (error as NodeJS.ErrnoException).code === "ENOENT";
 		}
 	}
 	return true;
 }
 
-/** False when a file of the task stays behind. */
+/** False when a file of the task may stay behind. */
 function removeFilesOfTask(taskId: string, upTo: number): boolean {
 	let removed = true;
 	try {
@@ -102,11 +103,7 @@ function removeFilesOfTask(taskId: string, upTo: number): boolean {
 		}
 		return removed;
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
-		if (retries.has(taskId)) return false;
-		// A listing alone starts no retry; one under way goes on.
-		log.warn("Could not list a task's completion requests; a restart may ask them again", { taskId: taskId.slice(0, 8), error: String(error) });
-		return true;
+		return (error as NodeJS.ErrnoException).code === "ENOENT";
 	}
 }
 

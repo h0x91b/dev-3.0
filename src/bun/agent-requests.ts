@@ -518,6 +518,13 @@ export function setAgentRequestLaunchDraft(requestId: string, launch: AgentLaunc
 	if (setAgentRequestLaunchChoice(requestId, launch)) pendingByRequestId.get(requestId)!.launchDraft = launch;
 }
 
+/** Ends the task's request if another dev3 withdrew it: a fresh ask is about newer work and must not join it. */
+export function endOutdatedCompletionRequest(taskId: string): void {
+	const pendingId = requestIdByKey.get(dedupKey("complete", taskId));
+	const stored = pendingId ? pendingByRequestId.get(pendingId)?.stored : undefined;
+	if (stored && !isCompletionRequestStored(stored)) resolveAgentRequest(stored.requestId, { approved: false, stale: true, newWork: true });
+}
+
 /** The task a pending completion request is about; null once it is answered. */
 export function pendingCompletionTarget(requestId: string): { taskId: string; projectId: string } | null {
 	const entry = pendingByRequestId.get(requestId);

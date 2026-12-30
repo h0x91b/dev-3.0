@@ -1302,6 +1302,7 @@ async function noticeRefusedApproval(requestId: string, { taskId, projectId }: {
 	if (outcome.state !== "answered" || outcome.requestId !== requestId || !outcome.newWork) return;
 	const project = await data.getProject(projectId);
 	const task = await data.getTask(project, taskId);
+	if (TERMINAL_STATUSES.includes(task.status)) return;
 	pushCliToast({
 		taskId, projectId, taskSeq: task.seq, taskTitle: getTaskTitle(task), projectName: project.name, openAsCard: true, level: "info",
 		messageKey: "kanban.completionApprovalOutdated",

@@ -83,7 +83,7 @@ vi.mock("node:fs", () => ({
 	// through rpc-handlers/tmux-pty.
 	writeFileSync: vi.fn(),
 	lstatSync: vi.fn(() => { throw new Error("ENOENT"); }),
-	statSync: vi.fn(() => ({ isFile: () => true })),
+	statSync: vi.fn(() => ({ isFile: () => true, size: 1 })),
 	readlinkSync: vi.fn(() => { throw new Error("EINVAL"); }),
 	realpathSync: vi.fn((p: string) => p),
 	symlinkSync: vi.fn(),

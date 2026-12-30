@@ -7,7 +7,7 @@ import type { Project, Task } from "../../shared/types";
 
 const board = vi.hoisted(() => ({ project: null as unknown, tasks: new Map<string, unknown>(), unreadable: false, whileChecking: () => {} }));
 const spies = vi.hoisted(() => ({ moveTask: vi.fn(), push: vi.fn(), told: vi.fn() }));
-const disk = vi.hoisted(() => ({ refusesDeletes: false, refusesWrites: false }));
+const disk = vi.hoisted(() => ({ refusesDeletes: false, refusesEmptying: false }));
 
 vi.mock("node:fs", async (original) => {
 	const real = await original<typeof import("node:fs")>();
@@ -18,11 +18,11 @@ vi.mock("node:fs", async (original) => {
 		refuse(disk.refusesDeletes, path);
 		real.rmSync(path, options);
 	};
-	const writeFileSync: typeof real.writeFileSync = (path, data, options) => {
-		refuse(disk.refusesWrites, path);
-		real.writeFileSync(path, data, options);
+	const truncateSync: typeof real.truncateSync = (path, length) => {
+		refuse(disk.refusesEmptying, path);
+		real.truncateSync(path, length);
 	};
-	return { ...real, rmSync, writeFileSync, default: { ...real, rmSync, writeFileSync } };
+	return { ...real, rmSync, truncateSync, default: { ...real, rmSync, truncateSync } };
 });
 
 vi.mock("../data", () => ({
@@ -147,7 +147,7 @@ beforeEach(() => {
 	board.unreadable = false;
 	board.whileChecking = () => {};
 	disk.refusesDeletes = false;
-	disk.refusesWrites = false;
+	disk.refusesEmptying = false;
 	spies.moveTask.mockImplementation(async ({ taskId, newStatus }: { taskId: string; newStatus: Task["status"] }) => {
 		change(taskId, { status: newStatus });
 		return task(taskId);
@@ -293,14 +293,27 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		expect(completedIds()).toEqual([]);
 	});
 
+	it("gives a fresh ask its own request when another dev3 withdrew the one still open", async () => {
+		addTask(FIRST);
+		const dev3 = await startDev3();
+		const first = await dev3.ask(FIRST);
+		deleteStoredFiles();
+		const second = await dev3.ask(FIRST);
+		expect((await first.response).data).toMatchObject({ approved: false, stale: true, newWork: true });
+
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: true });
+		expect((await second.response).data).toMatchObject({ approved: true });
+		expect(completedIds()).toEqual([FIRST]);
+	});
+
 	it("removes an ended request once the disk works again, and leaves one asked in the meantime", async () => {
 		addTask(FIRST);
 		const dev3 = await startDev3();
 		await dev3.ask(FIRST);
 		vi.useFakeTimers();
-		disk.refusesDeletes = disk.refusesWrites = true;
+		disk.refusesDeletes = disk.refusesEmptying = true;
 		dev3.withdrawCompletionRequest(FIRST);
-		disk.refusesDeletes = disk.refusesWrites = false;
+		disk.refusesDeletes = disk.refusesEmptying = false;
 		vi.advanceTimersByTime(1);
 		await dev3.ask(FIRST);
 		const later = dev3.pending(FIRST);

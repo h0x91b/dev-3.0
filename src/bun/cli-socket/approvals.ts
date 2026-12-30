@@ -10,7 +10,7 @@ import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefa
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { noticeLaunchLimitPassed } from "../launch-limit-notice";
-import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, markAgentRequestParked, restoredSettlement, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest, type AgentRequestDecision } from "../agent-requests";
+import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, endOutdatedCompletionRequest, getAgentRequestState, joinAgentRequest, markAgentRequestParked, restoredSettlement, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest, type AgentRequestDecision } from "../agent-requests";
 import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
 import { harnessConversationKey } from "../../shared/harness-chats";
@@ -200,6 +200,8 @@ export async function requestDestructiveApproval(
 	// Before the task is read: no ask joins or pushes a request not yet checked against the board.
 	if (kind === "complete") await completionRequestsRestored();
 	const { project, task } = await resolveTaskFromParams(params);
+	// Before the too-early check, which an open request skips.
+	if (kind === "complete" && params.attachOnly !== true) endOutdatedCompletionRequest(task.id);
 	// A clean To Do card, a draft, a completed/cancelled task: moving it to To Do
 	// destroys nothing, so it stays the ordinary move it always was — no dialog.
 	if (kind === "reset" && params.attachOnly !== true && !taskNeedsReset(task)) {
