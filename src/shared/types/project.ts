@@ -224,9 +224,10 @@ export interface Project {
 	autoReviewEnabled?: boolean;
 	// When false, the "PR Review" column is hidden (default: true)
 	peerReviewEnabled?: boolean;
-	// Sparse checkout: when enabled, only specified directories are checked out in worktrees
+	// Worktree File Filter: when enabled, worktrees get everything but `Exclude`, or only `Paths` when that is empty
 	sparseCheckoutEnabled?: boolean;
 	sparseCheckoutPaths?: string[];
+	sparseCheckoutExclude?: string[];
 	/** Folders outside the project shown beside it; see `extraFolders` in the config schema. */
 	extraFolders?: string[];
 	// Column agent configs for built-in columns (keyed by TaskStatus)

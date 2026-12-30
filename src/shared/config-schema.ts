@@ -216,7 +216,7 @@ export const CONFIG_FIELDS = {
 	}),
 	sparseCheckoutEnabled: field({
 		type: bool(),
-		description: "Write only sparseCheckoutPaths to disk in new task worktrees; the other folders stay in git.",
+		description: "Leave folders of the repository out of new task worktrees: those in sparseCheckoutExclude, or else all that sparseCheckoutPaths does not list. They stay in git and are never written to disk.",
 		default: false,
 		example: true,
 		section: "worktree",
@@ -224,11 +224,21 @@ export const CONFIG_FIELDS = {
 	}),
 	sparseCheckoutPaths: field({
 		type: list(str()),
-		description: "Folders a new task worktree gets while sparseCheckoutEnabled is true. Files in the repository root and `.dev3` are always there.",
+		description: "The only folders a new task worktree gets while sparseCheckoutEnabled is true and sparseCheckoutExclude is empty. Files in the repository root and `.dev3` are always there.",
 		default: [],
 		example: ["packages/web", "shared"],
 		section: "worktree",
 		ui: "bespoke",
+	}),
+	sparseCheckoutExclude: field({
+		type: list(str()),
+		description: "Folders a new task worktree does not get while sparseCheckoutEnabled is true; it gets everything else.",
+		details: "The simple way to keep one huge tracked folder out of every new worktree: set `sparseCheckoutEnabled` to true and list the folder here, both in `.dev3/config.json` for the whole team. While this list has an entry, sparseCheckoutPaths is ignored. Folders added to the repository later appear by themselves. `.dev3` is always there. `[]` in a file overrides a lower layer's list. Existing worktrees do not change. An older dev3 ignores this key.",
+		default: [],
+		example: ["data/archive"],
+		section: "worktree",
+		ui: "bespoke",
+		emptyArrayIsExplicit: true,
 	}),
 	extraFolders: field({
 		type: list(str()),
