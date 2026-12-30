@@ -234,6 +234,8 @@ export class SubagentRouting {
 	private readonly setups = new Map<string, { chat: RoutedChat; items: Setup[] }>();
 	/** Items the user cancelled, by chat: not asked about again until the user writes or chooses. */
 	private readonly declined = new Map<string, Set<string>>();
+	/** Jobs the user let pay by their chat's key, by id: one sent back to wait is not asked twice. A saved "always" is read anew. */
+	private readonly agreed = new Set<string>();
 	/** Numbers the cards open beside another on the same, so no two share a key. */
 	private cards = 0;
 	private rechecks?: ReturnType<typeof setInterval>;
@@ -320,6 +322,7 @@ export class SubagentRouting {
 				const asked = wanted;
 				const paid = asked.session ? once : undefined;
 				const over = "ask" in settled ? async () => {
+					if (asked.session && !asked.replaces && (await this.choiceOf(chat, spawn.role)).choice !== "inherit") return true;
 					const now = await this.settle(chat, asked, { once: paid });
 					return !("ask" in now) || (settled.ask.waits && (!now.ask.waits || GONE.has(now.ask.why.code)));
 				} : undefined;
@@ -333,7 +336,10 @@ export class SubagentRouting {
 				if (outcome === "stopped") return STOPPED;
 				if (outcome !== "again" || !asked.session) once = undefined;
 				if (outcome === "again") wanted = wanted.picked ? wanted : null;
-				else if ("once" in outcome) once = outcome.once;
+				else if ("once" in outcome) {
+					once = outcome.once;
+					if (asked.session) this.agreed.add(spawn.childId);
+				}
 				else wanted = { ...this.fromChoice(outcome.picked, outcome.from, spawn), picked: true, ...(spawn.replaces ? { replaces: true as const } : {}) };
 			}
 		} catch (error) {
@@ -468,7 +474,7 @@ export class SubagentRouting {
 	async roleChosen(chatId: string | null): Promise<void> {
 		for (const [id, entry] of [...this.setups]) {
 			if (chatId !== null && id !== chatId) continue;
-			const settings = { shared: this.deps.shared(), chat: await entry.chat.choices() };
+			const settings = { shared: this.deps.shared(), chat: await entry.chat.choices().catch((error) => (log.warn("Could not read a chat's subagent roles", { chat: id.slice(0, 8), error: String(error) }), {})) };
 			const follows = (item: Setup) => (item.account ? item.key.startsWith("session:") : !item.replaces);
 			for (const item of [...entry.items]) if (!item.answering && follows(item) && item.waiting.some((each) => roleChoice(settings, each.role).choice !== "inherit")) this.close(entry, item, "again");
 			this.changed(entry);
@@ -620,7 +626,7 @@ export class SubagentRouting {
 			const paidBefore = !queued && pinned.payment === "api";
 			// The role ran it, so a key saved with that role still pays. A "this time" answer or the user's own subagent has another origin.
 			const saved = paidBefore && found.choice !== "inherit" && found.from === pinned.from && modelRefName(found.choice.model) === modelRefName(pinned.model) ? found.choice : null;
-			return { ...(pinned.from === "session" ? { session: pinned, ...(queued ? { paid: true as const } : {}) } : {}), model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(paidBefore ? { paidBefore } : {}), ...(saved ? { choice: saved } : {}), ...(also.length ? { asked: also } : {}) };
+			return { ...(pinned.from === "session" ? { session: pinned, ...(queued && this.agreed.has(spawn.childId) ? { paid: true as const } : {}) } : {}), model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(paidBefore ? { paidBefore } : {}), ...(saved ? { choice: saved } : {}), ...(also.length ? { asked: also } : {}) };
 		}
 		const kept = own?.choice;
 		const selected = found.choice === "inherit" ? undefined : found.choice;
@@ -640,8 +646,11 @@ export class SubagentRouting {
 		if (!session) return { problem: { code: "no-session" } };
 		const images = needsImages && (await this.blind(session, asked?.thinkingLevel));
 		if (!images) return { session, model: session.model, thinkingLevel: asked?.thinkingLevel ?? session.thinkingLevel, needsImages, from: "session", ...(asked?.thinkingLevel ? { asked: ["effort"] } : {}) };
+		// Another job's answer may have been saved while the models were read.
+		const chosen = async () => (await this.choiceOf(chat, role)).choice !== "inherit";
+		if (await chosen()) return this.wanted(chat, spawn, signal, asks);
 		if (!images.usable.length) return { problem: { code: "images", model: images.model, none: true } };
-		const outcome = await this.ask(chat, { key: `role:${role}`, role, images }, spawn, signal, { asks, why: "this chat's model takes no images, and the user has not said which model Vision uses instead" });
+		const outcome = await this.ask(chat, { key: `role:${role}`, role, images }, spawn, signal, { asks, over: chosen, why: "this chat's model takes no images, and the user has not said which model Vision uses instead" });
 		if (outcome === "again") return this.wanted(chat, spawn, signal, asks);
 		if (outcome === "cancelled" || outcome === "stopped" || "once" in outcome) return outcome === "stopped" ? "stopped" : "cancelled";
 		return this.fromChoice(outcome.picked, outcome.from, spawn);
@@ -760,7 +769,7 @@ export class SubagentRouting {
 			entry.chat = chat;
 			this.setups.set(chat.id, entry);
 			const open = entry.items.filter((each) => each.about === about.key);
-			let item = open.find((each) => sameQuestion(each.account, about.account));
+			let item = open.find((each) => !each.answering && sameQuestion(each.account, about.account));
 			if (!item) entry.items.push((item = { ...about, about: about.key, ...(open.length ? { key: `${about.key}:${++this.cards}` } : {}), waiting: [] }));
 			const joined = item;
 			const stop = () => {

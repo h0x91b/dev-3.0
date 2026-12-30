@@ -289,6 +289,35 @@ describe("a role that runs on what its chat runs on", () => {
 		expect(await routing.named(routed, call)).toMatchObject({ ok: false, error: expect.stringContaining('effort "max"') });
 	});
 
+	it("does not pay for a job sent back to wait by an Always taken back meanwhile", async () => {
+		const made = setup();
+		made.state.accounts[1] = account("gpt", "openai", "api_key");
+		made.state.chosen = { "session:openai:gpt": { accountId: "gpt", payment: "api", pinned: true } };
+		const first = await made.routing.prepare(made.routed, spawn("1", "worker", { session: KEY }));
+		if (!first.ok) throw new Error(first.message);
+		noteHarnessAccountRefused("gpt", "openai", Date.now() + HOUR);
+		void made.routing.prepare(made.routed, spawn("1", "worker", { session: KEY, queued: first.route }));
+		expect((await asks(made)).account?.waits).toBe(true);
+		await made.routing.forgetChatKey("openai", "gpt");
+		_resetUsageReadings();
+		await vi.waitFor(() => expect(made.routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "key", session: true }, waits: false } }]));
+	});
+
+	it("does not ask for a Vision model that was saved while a second job still looked for one", async () => {
+		const { routing, routed, state } = setup();
+		void routing.prepare(routed, spawn("1", "vision", { session: gpt }));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toHaveLength(1));
+		let reads = 0;
+		let list = (_: HarnessModelOption[]) => {};
+		const late = new Promise<HarnessModelOption[]>((resolve) => (list = resolve));
+		Object.defineProperty(state.models, "claude", { configurable: true, get: () => (reads++ ? [opusOption] : late) });
+		const second = routing.prepare(routed, spawn("2", "vision", { session: gpt }));
+		await vi.waitFor(() => expect(reads).toBe(1));
+		await routing.answer("chat-a", [{ key: "role:vision", pick: claude }], "shared");
+		list([opusOption]);
+		expect(await second).toMatchObject({ ok: true, route: { accountId: "claude" } });
+	});
+
 	it("follows a role changed just before its question would appear", async () => {
 		const made = setup();
 		made.state.accounts[1] = account("gpt", "openai", "api_key");
