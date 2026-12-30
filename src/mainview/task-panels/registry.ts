@@ -65,10 +65,12 @@ export interface TaskPanelDef extends SlotItem {
 	component: ComponentType<TaskPanelProps>;
 	/** False: the tab has no ✕ and the panel closes itself (the artifact viewer's own Close). A function decides per task. */
 	closable?: boolean | ((taskId: string) => boolean);
-	/** True when the dock's "+" menu may open this panel for the task. Absent: only its own trigger opens it. */
+	/** True when the dock's menu may open this panel for the task. Absent: only its own trigger opens it. */
 	openable?: (task: Task | undefined, conversationKey: string) => boolean;
-	/** On a dock wide enough for two columns, keeps a column of its own beside the tab in front (Session). */
-	pinned?: boolean;
+	/** The user can move the tab to any column on its own and reorder it. */
+	arrangeable?: boolean;
+	/** False: an arrangeable tab the menu never hides in every task. */
+	hideable?: false;
 	/** A built-in tab that still folds into More when the strip is full, like an extension's (a conversation item). */
 	foldable?: boolean;
 	/** Also summed on the Show rail while the dock is hidden, so a hidden count is never lost. */
@@ -90,7 +92,7 @@ export const getTaskPanelsRegistry = defineAppSlot((root) => new TaskPanelsRegis
 // Keyed on the def, so a reloaded panel with the same id reports again.
 const reportedTitleFailures = new WeakSet<TaskPanelDef>();
 
-/** Whether "+" offers the panel for this task; a throwing `openable` counts as no. */
+/** Whether the dock's menu offers the panel for this task; a throwing `openable` counts as no. */
 export function panelOpenable(def: TaskPanelDef, task: Task | undefined, conversationKey: string): boolean {
 	if (!def.openable) return false;
 	try {

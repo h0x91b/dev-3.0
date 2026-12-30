@@ -458,7 +458,7 @@ describe("a coordinator's chat", () => {
 
 	it("keeps one draft for a sheet drawn twice: a pick in Topics is what Send above the composer sends", async () => {
 		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
-		await show({ questions: { open: [{ ...questions.open[0], items: [{ question: "Deploy?", options: ["Yes", "No"] }] }], settled: [] } }, { topics: true });
+		await show({ questions: { open: [{ ...questions.open[0], items: [{ question: "Deploy?", options: ["Yes", "No"] }] }], settled: [] } }, { topicsTab: "shown" });
 		showTopics();
 		const card = await screen.findByTestId("topic-card");
 		const dock = screen.getByTestId("harness-dock-scroll");
@@ -472,7 +472,7 @@ describe("a coordinator's chat", () => {
 
 	it("sends the words as edited in Topics from the question's card above the composer that was open all along", async () => {
 		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
-		await show({ questions }, { topics: true });
+		await show({ questions }, { topicsTab: "shown" });
 		showTopics();
 		const card = await screen.findByTestId("topic-card");
 		const dock = within(screen.getByTestId("harness-dock-scroll"));
@@ -491,15 +491,21 @@ describe("a coordinator's chat", () => {
 			return { id, at: said, turn: "none", startedBy: "chat", messages: [{ id: `${id}-m`, at: said, from: "agent", text: "Merged" }] };
 		};
 		const [older, newer] = [late("d-2", 1), late("d-3", 2)];
-		await show({ discussions: [older, newer] }, { topics: true });
+		await show({ discussions: [older, newer] }, { topicsTab: "shown" });
 		await waitFor(() => expect([topicCount("t1"), unreadAnswerTopics("t1")]).toEqual([0, ["d-3", "d-2"]]));
 		push({ kind: "discussions", discussions: [older, { ...newer, readTo: newer.at }] });
 		expect(unreadAnswerTopics("t1")).toEqual(["d-2"]);
 	});
 
+	it("counts the waiting topics while the Topics tab is hidden, and keeps the question above the composer", async () => {
+		await show({ questions }, { topicsTab: "hidden" });
+		expect(await screen.findByTestId("topics-waiting")).toBeTruthy();
+		expect(screen.getByTestId("harness-question")).toBeTruthy();
+	});
+
 	it("asks above the composer and in Topics when set to both, and one answer closes both", async () => {
 		request.answerHarnessQuestion.mockResolvedValue({ answered: true });
-		await show({ questions }, { topics: true });
+		await show({ questions }, { topicsTab: "shown" });
 		showTopics();
 		expect(await screen.findAllByTestId("topic-option")).toHaveLength(2);
 		expect(screen.queryByTestId("topics-waiting")).toBeNull();

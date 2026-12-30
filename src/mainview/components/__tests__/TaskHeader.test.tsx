@@ -594,7 +594,7 @@ describe("TaskHeader", () => {
 			await user.click(screen.getAllByText("Dev Server")[0].closest("button")!);
 
 			await user.click(await screen.findByTestId("dev-server-output-dev"));
-			expect(getTaskDock("t1").active).toBe(OUTPUT_PANEL_ID);
+			expect(getTaskDock("t1").recent[0]).toBe(OUTPUT_PANEL_ID);
 			// No dock on this screen: the answer names the server whose log to read.
 			expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("dev-server logs dev`"), { taskId: "t1" });
 			expect(mockedApi.request.runDevServer).not.toHaveBeenCalled();

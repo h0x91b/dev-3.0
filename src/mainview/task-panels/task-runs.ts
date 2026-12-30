@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { Dev3RunKind, Dev3RunView } from "../../shared/dev3-task-runs";
 import { api } from "../rpc";
-import { bringTaskPanelForward, getTaskDock, onTaskPanelPick, openTaskPanelBehind, sendTaskPanelBack, taskCanDock } from "./dock-store";
+import { bringTaskPanelForward, getTaskDock, isFrontTab, onTaskPanelPick, openTaskPanelBehind, putAwayChanged, samePanel, sendTaskPanelBack, setPutAwayCheck, taskCanDock } from "./dock-store";
 
 export const OUTPUT_PANEL_ID = "builtin:output";
 
@@ -45,28 +45,50 @@ export function subscribeTaskRuns(listener: () => void): () => void {
 	};
 }
 
-function readAll(): Record<string, Remembered> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** `fallback`: what this window holds, kept when storage is blocked. */
+function readAll(fallback: Record<string, Remembered> = {}): Record<string, Remembered> {
+	let raw: string | null;
 	try {
-		const parsed: unknown = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}");
-		return parsed && typeof parsed === "object" ? (parsed as Record<string, Remembered>) : {};
+		raw = localStorage.getItem(VIEW_KEY);
+	} catch {
+		return fallback;
+	}
+	try {
+		const parsed: unknown = JSON.parse(raw ?? "{}");
+		return isRecord(parsed) ? Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, Remembered] => isRecord(entry[1]))) : {};
 	} catch {
 		return {};
 	}
 }
 
+let views = readAll();
+/** Entries storage refused: they win over what it still holds until a write passes. */
+let unsaved: Record<string, Remembered> = {};
+
 function recall(taskId: string): Remembered {
-	const stored = readAll()[taskId];
+	const stored = views[taskId];
 	return { view: stored?.view ?? "shown", seen: stored?.seen ?? {} };
 }
 
 function remember(taskId: string, next: Remembered): void {
-	const all = readAll();
+	const viewChanged = recall(taskId).view !== next.view;
+	// Re-read, so this write keeps another window's choices for other tasks.
+	const all = { ...readAll(views), ...unsaved };
 	delete all[taskId];
 	all[taskId] = next;
 	for (const stale of Object.keys(all).slice(0, -MAX_REMEMBERED)) delete all[stale];
+	views = all;
 	try {
 		localStorage.setItem(VIEW_KEY, JSON.stringify(all));
-	} catch { /* storage full or blocked: the choice only lasts until the next read */ }
+		unsaved = {};
+	} catch {
+		unsaved[taskId] = next;
+	}
+	if (viewChanged) putAwayChanged();
 }
 
 export const sameRun = (a: RunRef | null | undefined, b: RunRef | null | undefined) => !!a && !!b && a.kind === b.kind && a.name === b.name;
@@ -114,7 +136,8 @@ function followServers(taskId: string, runs: readonly Dev3RunView[]): void {
 	const news = failed[failed.length - 1] ?? (before === "hidden" ? undefined : started[started.length - 1]);
 	let view = news ? "shown" : before;
 	const dock = getTaskDock(taskId);
-	const inFront = dock.active === OUTPUT_PANEL_ID;
+	// Alone on its side a put-away log still counts as the front tab, but nobody is reading it.
+	const inFront = before !== "hidden" && isFrontTab(taskId, OUTPUT_PANEL_ID);
 	if (live.length > 0 && view === "shown" && (news || !dock.open.includes(OUTPUT_PANEL_ID))) {
 		const selected = selectedByTask.get(taskId);
 		// A log being read is never swapped for another one; that of a server that ended is done with.
@@ -159,15 +182,20 @@ export function useTaskRunsWatch(taskId: string, projectId: string, on: boolean)
 	}, [taskId, projectId, on]);
 }
 
-/** The Hide button: the tab that was in front before comes back, and this task remembers it. */
+/** The Hide button: the tab that was in front before comes back, or the side goes away, and this task remembers it. */
 export function hideServerLog(taskId: string): void {
-	remember(taskId, { ...recall(taskId), view: "hidden" });
+	// Still in front here, so its neighbour gets the place and the focus.
 	sendTaskPanelBack(taskId, OUTPUT_PANEL_ID);
+	remember(taskId, { ...recall(taskId), view: "hidden" });
 }
+
+setPutAwayCheck((taskId, panelId) => panelId === OUTPUT_PANEL_ID && recall(taskId).view === "hidden");
 
 onTaskPanelPick((taskId, panelId) => {
 	const now = recall(taskId);
-	const view = panelId === OUTPUT_PANEL_ID ? "shown" : now.view === "shown" && taskServerStatus(taskId) ? "away" : now.view;
+	// Only a tab in the log's own panel covers it.
+	const covers = now.view === "shown" && taskServerStatus(taskId) && samePanel(taskId, OUTPUT_PANEL_ID)(panelId);
+	const view = panelId === OUTPUT_PANEL_ID ? "shown" : covers ? "away" : now.view;
 	if (view !== now.view) remember(taskId, { ...now, view });
 });
 
@@ -175,4 +203,6 @@ export function resetTaskRunsForTests(): void {
 	runsByTask.clear();
 	selectedByTask.clear();
 	lastRequest.clear();
+	unsaved = {};
+	views = readAll();
 }

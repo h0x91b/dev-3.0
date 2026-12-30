@@ -1,24 +1,39 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Project, Task } from "../../shared/types";
 import { useT } from "../i18n";
 import { createPortal } from "react-dom";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
-import { closeTaskPanel, dockedPanelIds, getTaskDockPinnedSeat, getTaskDocks, resolveActiveTab, getTaskDockSeat, getTaskDockSeatsVersion, isTaskDockAway, subscribeTaskDocks } from "./dock-store";
+import { isTabShown, taskPanelSlot } from "./dock-layout";
+import { closeTaskPanel, getTaskDocks, getTaskDockSeat, getTaskDockSeatsVersion, getTaskPanelSeat, isFrontTab, isTaskDockAway, subscribeTaskDocks } from "./dock-store";
 import { getTaskPanelsRegistry, type TaskPanelDef, type TaskPanelPresentation } from "./registry";
 import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
 
-function presentationOf(taskId: string, panelId: string, active: string | null, floating: boolean): { presentation: TaskPanelPresentation; seat: HTMLElement | null } {
+function presentationOf(taskId: string, panelId: string, floating: boolean, registered: (id: string) => boolean): { presentation: TaskPanelPresentation; seat: HTMLElement | null } {
 	if (floating) return { presentation: "floating", seat: null };
-	const seat = getTaskDockSeat(taskId);
+	const anyBody = getTaskDockSeat(taskId);
 	// A dock the user hid (or a drawer left closed) waits like an offscreen one: no popup takes its place.
-	if (seat === undefined || isTaskDockAway(taskId)) return { presentation: "offscreen", seat: null };
-	if (seat === null) return { presentation: "undocked", seat: null };
-	const pinned = getTaskDockPinnedSeat(taskId);
-	if (pinned?.panelId === panelId) return { presentation: "docked", seat: pinned.element };
-	return { presentation: active === panelId ? "docked" : "inactive", seat };
+	if (anyBody === undefined || !isTabShown(taskId, panelId) || isTaskDockAway(taskId, taskPanelSlot(panelId))) return { presentation: "offscreen", seat: null };
+	const seat = getTaskPanelSeat(taskId, panelId);
+	// A panel whose column is not drawn yet waits offscreen; no body at all is a pane without a dock.
+	if (!seat) return { presentation: anyBody ? "offscreen" : "undocked", seat: null };
+	return { presentation: isFrontTab(taskId, panelId, registered) ? "docked" : "inactive", seat };
+}
+
+/** A host moved to another body loses its focus and scroll: notes both and returns what restores them. */
+function holdView(host: HTMLElement): () => void {
+	const active = document.activeElement;
+	const focused = active instanceof HTMLElement && host.contains(active) ? active : null;
+	const scrolled = [host, ...host.querySelectorAll<HTMLElement>("*")].filter((el) => el.scrollTop || el.scrollLeft).map((el) => ({ el, top: el.scrollTop, left: el.scrollLeft }));
+	return () => {
+		for (const { el, top, left } of scrolled) {
+			el.scrollTop = top;
+			el.scrollLeft = left;
+		}
+		if (focused && document.activeElement === document.body) focused.focus({ preventScroll: true });
+	};
 }
 
 function PanelInstance({ taskId, task, project, tasks, entry, presentation, seat, parking, openDiff }: {
@@ -41,12 +56,21 @@ function PanelInstance({ taskId, task, project, tasks, entry, presentation, seat
 		el.dataset.taskPanel = entry.def.id;
 		return el;
 	});
+	// Kept while the host waits in the parking lot for its new body.
+	const restoreView = useRef<(() => void) | null>(null);
 	useLayoutEffect(() => {
 		const target = seat ?? parking;
-		if (target && host.parentElement !== target) target.appendChild(host);
+		if (target && host.parentElement !== target) {
+			restoreView.current ??= holdView(host);
+			target.appendChild(host);
+		}
 		host.hidden = presentation !== "docked";
 		// The `flex` class outranks the `[hidden]` rule, so the attribute alone leaves a background tab drawn.
 		host.style.display = host.hidden ? "none" : "";
+		if (!host.hidden) {
+			restoreView.current?.();
+			restoreView.current = null;
+		}
 	}, [host, seat, parking, presentation]);
 	useLayoutEffect(() => () => host.remove(), [host]);
 	const Component = entry.def.component;
@@ -113,18 +137,16 @@ export default function TaskPanelInstances({ tasks, projects = [], diffTaskId, o
 		return () => parking.remove();
 	}, [parking]);
 	const byId = new Map(entries.map((entry) => [entry.def.id, entry]));
+	const registered = (id: string) => byId.has(id);
 	const instances = [];
 	for (const [taskId, dock] of docks) {
-		// A pinned panel has its own column, so the tab in front is picked among the others.
-		const pinnedId = getTaskDockPinnedSeat(taskId)?.panelId;
-		const active = resolveActiveTab(taskId, dockedPanelIds(dock).filter((id) => byId.has(id) && id !== pinnedId), dock.active);
 		const ownerTaskId = harnessOwnerTaskId(taskId);
 		const task = tasks.find((candidate) => candidate.id === ownerTaskId);
 		const project = task ? projects.find((candidate) => candidate.id === task.projectId) : undefined;
 		for (const panelId of dock.open) {
 			const entry = byId.get(panelId);
 			if (!entry) continue;
-			const { presentation, seat } = presentationOf(taskId, panelId, active, dock.floating.includes(panelId));
+			const { presentation, seat } = presentationOf(taskId, panelId, dock.floating.includes(panelId), registered);
 			instances.push(
 				<PanelInstance key={`${taskId}\u0000${panelId}`} taskId={taskId} task={task} project={project} tasks={tasks} entry={entry} presentation={presentation} seat={seat} parking={parking} openDiff={ownerTaskId === diffTaskId ? onOpenDiff : undefined} />,
 			);

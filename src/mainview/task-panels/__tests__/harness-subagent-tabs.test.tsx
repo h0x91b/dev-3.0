@@ -63,7 +63,7 @@ describe("a subagent card as a dock tab", () => {
 		render(<Screen cards={[{ ...props, result: stored() }]} />);
 		fireEvent.click(header("scan logs"));
 		const panelId = itemPanelId("t1", subagentItemId("call_1"));
-		expect(getTaskDock("t1").active).toBe(panelId);
+		expect(getTaskDock("t1").recent[0]).toBe(panelId);
 		expect(header("scan logs").getAttribute("aria-current")).toBe("true");
 		expect(header("scan logs").hasAttribute("aria-expanded")).toBe(false);
 		screen.getByRole("tab", { name: "Subagent · scan logs" });
@@ -71,7 +71,7 @@ describe("a subagent card as a dock tab", () => {
 		expect(within(panel).getByTestId("harness-subagent-answer").textContent).toBe("the bug is in x.ts");
 		const step = await within(panel).findByTestId("harness-tool-card");
 		fireEvent.click(within(step).getAllByRole("button")[0]);
-		expect(getTaskDock("t1").active).toBe(panelId);
+		expect(getTaskDock("t1").recent[0]).toBe(panelId);
 		expect(within(step).getByTestId("harness-tool-body").textContent).toContain("x.ts:3");
 	});
 
