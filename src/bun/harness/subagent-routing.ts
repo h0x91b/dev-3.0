@@ -441,8 +441,8 @@ export class SubagentRouting {
 				this.close(entry, item, outcome);
 			}
 			this.accountsChosen(Object.keys(accounts));
-			// Another chat may be asking the same.
-			if (saved.length > 0 && scope === "shared") await this.roleChosen(null).catch((error) => log.warn("Could not tell the other chats of a role's model", { error: String(error) }));
+			// Another chat may be asking the same, or a job of this one that came while the answer was saved.
+			if (saved.length > 0) await this.roleChosen(scope === "shared" ? null : chatId).catch((error) => log.warn("Could not tell waiting subagents of a role's model", { error: String(error) }));
 			return { problems };
 		} finally {
 			for (const { item } of open) delete item.answering;
@@ -474,7 +474,10 @@ export class SubagentRouting {
 	async roleChosen(chatId: string | null): Promise<void> {
 		for (const [id, entry] of [...this.setups]) {
 			if (chatId !== null && id !== chatId) continue;
-			const settings = { shared: this.deps.shared(), chat: await entry.chat.choices().catch((error) => (log.warn("Could not read a chat's subagent roles", { chat: id.slice(0, 8), error: String(error) }), {})) };
+			const chat = await entry.chat.choices().catch((error) => log.warn("Could not read a chat's subagent roles", { chat: id.slice(0, 8), error: String(error) }));
+			// Its cards stay, and look again by themselves.
+			if (!chat) continue;
+			const settings = { shared: this.deps.shared(), chat };
 			const follows = (item: Setup) => (item.account ? item.key.startsWith("session:") : !item.replaces);
 			for (const item of [...entry.items]) if (!item.answering && follows(item) && item.waiting.some((each) => roleChoice(settings, each.role).choice !== "inherit")) this.close(entry, item, "again");
 			this.changed(entry);
