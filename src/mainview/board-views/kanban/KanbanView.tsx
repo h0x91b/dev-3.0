@@ -68,7 +68,11 @@ export function KanbanView(_props: { ctx: Context }) {
 	}, []);
 
 	useEffect(() => {
-		const clear = () => setDragOrigin(null);
+		const clear = () => {
+			setDragOrigin(null);
+			draggedColumnIdRef.current = null;
+			setDraggedColumnId(null);
+		};
 		window.addEventListener("dragend", clear);
 		return () => window.removeEventListener("dragend", clear);
 	}, []);
@@ -245,7 +249,7 @@ export function KanbanView(_props: { ctx: Context }) {
 					onCollapseToggle={full ? undefined : () => collapseState.toggle(colId)}
 					collapseDragHandlers={full ? undefined : collapseState.dragExpandHandlers(colId)}
 					width={full ? undefined : effectiveColumnWidth(layout, colId)}
-					onWidthCommit={full ? undefined : (nextWidth) => setLayout(withColumnWidth(layout, colId, nextWidth))}
+					onWidthCommit={full ? undefined : (nextWidth) => setLayout((current) => withColumnWidth(current, colId, nextWidth))}
 					onRenameColumn={isSpaceBoard ? undefined : (name) => void board.renameColumn(slot.status, name)}
 					fullWidth={full}
 					{...commonProps}
@@ -277,7 +281,7 @@ export function KanbanView(_props: { ctx: Context }) {
 				onCollapseToggle={full ? undefined : () => collapseState.toggle(laneId)}
 				collapseDragHandlers={full ? undefined : collapseState.dragExpandHandlers(laneId)}
 				width={full ? undefined : effectiveColumnWidth(layout, laneId)}
-				onWidthCommit={full ? undefined : (nextWidth) => setLayout(withColumnWidth(layout, laneId, nextWidth))}
+				onWidthCommit={full ? undefined : (nextWidth) => setLayout((current) => withColumnWidth(current, laneId, nextWidth))}
 				onRenameColumn={laneIsMerged ? undefined : (name) => void board.renameCustomColumn(laneId, name ?? "")}
 				onDeleteColumn={laneIsMerged ? undefined : () => void board.deleteCustomColumn(laneId)}
 				autoStartEditing={autoEditColumnId === laneId}

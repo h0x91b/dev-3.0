@@ -62,6 +62,14 @@ export function hasCustomWidths(layout: KanbanLayout): boolean {
 	return layout.defaultWidth !== undefined || (layout.columnWidths !== undefined && Object.keys(layout.columnWidths).length > 0);
 }
 
+function layoutsEqual(a: KanbanLayout, b: KanbanLayout): boolean {
+	if (a.defaultWidth !== b.defaultWidth) return false;
+	const keysA = a.columnWidths ? Object.keys(a.columnWidths) : [];
+	const keysB = b.columnWidths ? Object.keys(b.columnWidths) : [];
+	if (keysA.length !== keysB.length) return false;
+	return keysA.every((key) => a.columnWidths?.[key] === b.columnWidths?.[key]);
+}
+
 /** Sets a per-column override, or clears it when `width` is null or matches the base width. */
 export function withColumnWidth(layout: KanbanLayout, columnId: string, width: number | null): KanbanLayout {
 	const base = baseColumnWidth(layout);
@@ -96,11 +104,20 @@ export function withoutCustomColumnWidths(): KanbanLayout {
 	return {};
 }
 
-export function useKanbanLayout(board: BoardService): [KanbanLayout, (next: KanbanLayout) => void] {
+export type KanbanLayoutUpdater = KanbanLayout | ((current: KanbanLayout) => KanbanLayout);
+
+export function useKanbanLayout(board: BoardService): [KanbanLayout, (update: KanbanLayoutUpdater) => void] {
 	const raw = board.layout(KANBAN_VIEW_ID);
 	const layout = useMemo(() => readKanbanLayout(raw), [raw]);
 	const setLayout = useCallback(
-		(next: KanbanLayout) => board.setLayout(KANBAN_VIEW_ID, next),
+		(update: KanbanLayoutUpdater) => {
+			// Read live layout at commit time so drags never overwrite concurrent updates.
+			const current = readKanbanLayout(board.layout(KANBAN_VIEW_ID));
+			const next = readKanbanLayout(typeof update === "function" ? update(current) : update);
+			if (layoutsEqual(current, next)) return;
+			// Persist undefined when empty so resetting to default matches an untouched Saved View.
+			board.setLayout(KANBAN_VIEW_ID, hasCustomWidths(next) ? next : undefined);
+		},
 		[board],
 	);
 	return [layout, setLayout];

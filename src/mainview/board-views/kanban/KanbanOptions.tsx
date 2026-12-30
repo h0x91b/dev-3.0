@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import type { Context } from "cordis";
 import { getBoardColumns, laneKey, type TaskStatus } from "../../../shared/types";
 import { statusKey, useT } from "../../i18n";
@@ -29,22 +29,31 @@ export function KanbanOptions(_props: { ctx: Context }) {
 	const t = useT();
 	const board = useBoard();
 	const statusColors = useStatusColors();
+	const widthHeadingId = useId();
+	const columnsHeadingId = useId();
 	const isSpaceBoard = board.scope.kind === "space";
 	const narrow = board.formFactor === "narrow";
 	const collapseState = useColumnCollapse(isSpaceBoard ? `space-${board.scope.id}` : board.scope.id);
 	const [layout, setLayout] = useKanbanLayout(board);
 
 	const lanes = board.columns({ includeOccupied: true });
+	const scopeTasks = board.scopeTasks();
 	const project = isSpaceBoard ? undefined : board.projects()[0];
 	const customStatusLabels = project?.customStatusLabels ?? {};
 
 	// Default order for this project (no stored columnOrder) to detect when Reset order applies.
+	// Matches BoardHost's occupiedStatuses calculation: tasks in a valid custom column do not
+	// force their underlying built-in status column to render.
 	const defaultOrder = useMemo(() => {
 		if (!project) return null;
+		const validCustomIds = new Set((project.customColumns ?? []).map((c) => c.id));
 		const occupiedStatuses = new Set<TaskStatus>();
-		for (const task of board.scopeTasks()) occupiedStatuses.add(task.status);
+		for (const task of scopeTasks) {
+			if (task.customColumnId && validCustomIds.has(task.customColumnId)) continue;
+			occupiedStatuses.add(task.status);
+		}
 		return getBoardColumns([{ ...project, columnOrder: undefined }], { occupiedStatuses }).map(laneKey);
-	}, [project, board]);
+	}, [project, scopeTasks]);
 
 	const currentOrder = lanes.map(laneKey);
 	const hasCustomOrder = defaultOrder !== null && (
@@ -58,9 +67,9 @@ export function KanbanOptions(_props: { ctx: Context }) {
 	return (
 		<div data-testid="board-kanban-options" className="flex flex-col gap-3">
 			{!narrow && (
-				<fieldset>
+				<div role="group" aria-labelledby={widthHeadingId}>
 					<div className="mb-1.5 flex items-center justify-between gap-2 px-1">
-						<legend className="text-xs font-medium text-fg-3">{t("boardKanban.columnWidth")}</legend>
+						<span id={widthHeadingId} className="text-xs font-medium text-fg-3">{t("boardKanban.columnWidth")}</span>
 						{customWidthsActive && (
 							<button
 								type="button"
@@ -80,7 +89,7 @@ export function KanbanOptions(_props: { ctx: Context }) {
 									key={preset.id}
 									type="button"
 									aria-pressed={selected}
-									onClick={() => setLayout(withDefaultColumnWidth(layout, preset.width))}
+									onClick={() => setLayout((current) => withDefaultColumnWidth(current, preset.width))}
 									data-testid={`board-kanban-width-${preset.id}`}
 									className={`min-h-7 rounded-md px-2 text-xs font-medium transition-[color,background-color,transform] duration-150 motion-safe:active:scale-[0.96] ${
 										selected
@@ -93,12 +102,12 @@ export function KanbanOptions(_props: { ctx: Context }) {
 							);
 						})}
 					</div>
-				</fieldset>
+				</div>
 			)}
 
-			<fieldset>
+			<div role="group" aria-labelledby={columnsHeadingId}>
 				<div className="mb-1.5 flex items-center justify-between gap-2 px-1">
-					<legend className="text-xs font-medium text-fg-3">{t("boardKanban.columns")}</legend>
+					<span id={columnsHeadingId} className="text-xs font-medium text-fg-3">{t("boardKanban.columns")}</span>
 					{hasCustomOrder && defaultOrder && (
 						<button
 							type="button"
@@ -141,7 +150,7 @@ export function KanbanOptions(_props: { ctx: Context }) {
 								{overrideWidth !== undefined && (
 									<button
 										type="button"
-										onClick={() => setLayout(withColumnWidth(layout, colId, null))}
+										onClick={() => setLayout((current) => withColumnWidth(current, colId, null))}
 										title={t("boardKanban.resetColumnWidth", { name: label })}
 										aria-label={t("boardKanban.resetColumnWidth", { name: label })}
 										className="mr-1 rounded px-1.5 py-0.5 text-dense font-mono text-fg-muted hover:bg-raised-hover hover:text-fg transition-colors"
@@ -153,7 +162,7 @@ export function KanbanOptions(_props: { ctx: Context }) {
 						);
 					})}
 				</div>
-			</fieldset>
+			</div>
 		</div>
 	);
 }

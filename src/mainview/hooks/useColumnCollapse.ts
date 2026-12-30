@@ -28,10 +28,26 @@ interface LoadedCollapseState {
 	userCollapsed: Set<string>;
 }
 
+function safeGetItem(key: string): string | null {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+
+function safeSetItem(key: string, value: string): void {
+	try {
+		localStorage.setItem(key, value);
+	} catch {
+		// Restricted or full storage must never crash toggling a column.
+	}
+}
+
 function loadCollapsed(projectId: string): LoadedCollapseState {
-	const storedCollapsed = parseStoredSet(localStorage.getItem(storageKey(projectId)));
+	const storedCollapsed = parseStoredSet(safeGetItem(storageKey(projectId)));
 	const collapsed = storedCollapsed ?? new Set(DEFAULT_COLLAPSED);
-	const storedUserCollapsed = parseStoredSet(localStorage.getItem(userCollapsedStorageKey(projectId)));
+	const storedUserCollapsed = parseStoredSet(safeGetItem(userCollapsedStorageKey(projectId)));
 	if (storedUserCollapsed) return { collapsed, userCollapsed: storedUserCollapsed };
 
 	// Older versions only persisted the complete collapsed set. Treat the built-in
@@ -43,17 +59,17 @@ function loadCollapsed(projectId: string): LoadedCollapseState {
 }
 
 function saveCollapsed(projectId: string, collapsed: Set<string>) {
-	localStorage.setItem(storageKey(projectId), JSON.stringify([...collapsed]));
+	safeSetItem(storageKey(projectId), JSON.stringify([...collapsed]));
 }
 
 function saveUserCollapsed(projectId: string, userCollapsed: Set<string>) {
-	localStorage.setItem(userCollapsedStorageKey(projectId), JSON.stringify([...userCollapsed]));
+	safeSetItem(userCollapsedStorageKey(projectId), JSON.stringify([...userCollapsed]));
 }
 
 // Keep sibling subscribers (e.g. KanbanView and KanbanOptions popover) in sync for the same board.
-const projectListeners = new Map<string, Set<() => void>>();
+const projectListeners = new Map<string, Set<(next: LoadedCollapseState) => void>>();
 
-function subscribeProject(projectId: string, listener: () => void): () => void {
+function subscribeProject(projectId: string, listener: (next: LoadedCollapseState) => void): () => void {
 	let listeners = projectListeners.get(projectId);
 	if (!listeners) {
 		listeners = new Set();
@@ -66,10 +82,10 @@ function subscribeProject(projectId: string, listener: () => void): () => void {
 	};
 }
 
-function notifyProject(projectId: string) {
+function notifyProject(projectId: string, next: LoadedCollapseState) {
 	const listeners = projectListeners.get(projectId);
 	if (!listeners) return;
-	for (const listener of listeners) listener();
+	for (const listener of listeners) listener(next);
 }
 
 export interface ColumnCollapseState {
@@ -89,8 +105,8 @@ export function useColumnCollapse(projectId: string): ColumnCollapseState {
 	const [dragExpanded, setDragExpanded] = useState<Set<string>>(new Set());
 	const { collapsed, userCollapsed } = collapseState;
 
-	const collapsedRef = useRef(collapsed);
-	collapsedRef.current = collapsed;
+	const stateRef = useRef(collapseState);
+	stateRef.current = collapseState;
 
 	const dragLeaveTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -98,8 +114,8 @@ export function useColumnCollapse(projectId: string): ColumnCollapseState {
 	useEffect(() => {
 		setCollapseState(loadCollapsed(projectId));
 		setDragExpanded(new Set());
-		return subscribeProject(projectId, () => {
-			setCollapseState(loadCollapsed(projectId));
+		return subscribeProject(projectId, (next) => {
+			setCollapseState(next);
 		});
 	}, [projectId]);
 
@@ -121,8 +137,12 @@ export function useColumnCollapse(projectId: string): ColumnCollapseState {
 	}, [dragExpanded, userCollapsed]);
 
 	const setCollapsed = useCallback((columnId: string, shouldCollapse: boolean) => {
-		const prev = loadCollapsed(projectId);
-		if (prev.collapsed.has(columnId) === shouldCollapse) return;
+		const prev = stateRef.current;
+		// Check both sets: a default-collapsed column (completed/cancelled) is in `collapsed`
+		// but not `userCollapsed`, so hiding it from the mobile carousel still needs to record it.
+		if (prev.collapsed.has(columnId) === shouldCollapse && prev.userCollapsed.has(columnId) === shouldCollapse) {
+			return;
+		}
 		const nextCollapsed = new Set(prev.collapsed);
 		const nextUserCollapsed = new Set(prev.userCollapsed);
 		if (shouldCollapse) {
@@ -132,15 +152,16 @@ export function useColumnCollapse(projectId: string): ColumnCollapseState {
 			nextCollapsed.delete(columnId);
 			nextUserCollapsed.delete(columnId);
 		}
+		const next: LoadedCollapseState = { collapsed: nextCollapsed, userCollapsed: nextUserCollapsed };
 		saveCollapsed(projectId, nextCollapsed);
 		saveUserCollapsed(projectId, nextUserCollapsed);
-		notifyProject(projectId);
+		notifyProject(projectId, next);
 	}, [projectId]);
 
 	const toggle = useCallback((columnId: string) => {
-		const prev = loadCollapsed(projectId);
+		const prev = stateRef.current;
 		setCollapsed(columnId, !prev.collapsed.has(columnId));
-	}, [projectId, setCollapsed]);
+	}, [setCollapsed]);
 
 	const dragExpandHandlers = useCallback((columnId: string) => ({
 		onDragEnter: () => {
@@ -151,7 +172,7 @@ export function useColumnCollapse(projectId: string): ColumnCollapseState {
 				dragLeaveTimers.current.delete(columnId);
 			}
 
-			if (!collapsedRef.current.has(columnId)) return;
+			if (!stateRef.current.collapsed.has(columnId)) return;
 			setDragExpanded((prev) => new Set(prev).add(columnId));
 		},
 		onDragLeave: () => {

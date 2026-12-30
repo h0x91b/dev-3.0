@@ -154,6 +154,9 @@ function KanbanColumn({
 	const taskListRef = useRef<HTMLDivElement>(null);
 	const compactDwellTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const resizeCleanupRef = useRef<(() => void) | null>(null);
+	const isResizingRef = useRef(false);
+	const onWidthCommitRef = useRef(onWidthCommit);
+	onWidthCommitRef.current = onWidthCommit;
 
 	const isNarrowViewport = useNarrowViewport(COMPACT_VIEWPORT_PX);
 	const isAnyDragActive =
@@ -212,6 +215,7 @@ function KanbanColumn({
 	}
 
 	function handleCompactPointerLeave() {
+		if (isResizingRef.current) return;
 		if (compactDwellTimer.current) {
 			clearTimeout(compactDwellTimer.current);
 			compactDwellTimer.current = null;
@@ -261,6 +265,7 @@ function KanbanColumn({
 
 	useEffect(() => {
 		function handleDragEnd() {
+			_activeDragColumnId = null;
 			columnDragSideRef.current = null;
 			setColumnDragSide(null);
 		}
@@ -328,6 +333,7 @@ function KanbanColumn({
 		// Column reorder drop (use module var + ref so fast drops never race React state)
 		const dropSide = columnDragSideRef.current ?? columnDragSide;
 		if (_activeDragColumnId && _activeDragColumnId !== myDragId && onColumnDrop && dropSide) {
+			_activeDragColumnId = null;
 			columnDragSideRef.current = null;
 			setColumnDragSide(null);
 			onColumnDrop(dropSide);
@@ -349,15 +355,24 @@ function KanbanColumn({
 	}
 
 	function handleResizePointerDown(e: React.PointerEvent<HTMLDivElement>) {
-		if (!onWidthCommit || e.button !== 0) return;
+		if (!onWidthCommitRef.current || e.button !== 0) return;
 		e.preventDefault();
 		e.stopPropagation();
 		resizeCleanupRef.current?.();
 
+		const handleEl = e.currentTarget;
+		const pointerId = e.pointerId;
 		const startX = e.clientX;
 		const startWidth = effectiveWidth;
 		let latestWidth = startWidth;
+		isResizingRef.current = true;
 		setResizingWidth(startWidth);
+
+		try {
+			handleEl.setPointerCapture?.(pointerId);
+		} catch {
+			// Synthetic PointerEvents in tests or detached nodes may refuse capture.
+		}
 
 		const prevCursor = document.body.style.cursor;
 		const prevUserSelect = document.body.style.userSelect;
@@ -365,6 +380,7 @@ function KanbanColumn({
 		document.body.style.userSelect = "none";
 
 		const onPointerMove = (moveEvent: PointerEvent) => {
+			if (moveEvent.pointerId !== pointerId) return;
 			latestWidth = clampColumnWidth(startWidth + (moveEvent.clientX - startX));
 			setResizingWidth(latestWidth);
 		};
@@ -372,19 +388,34 @@ function KanbanColumn({
 			window.removeEventListener("pointermove", onPointerMove);
 			window.removeEventListener("pointerup", onPointerUp);
 			window.removeEventListener("pointercancel", onPointerCancel);
+			window.removeEventListener("blur", onWindowBlur);
+			try {
+				handleEl.releasePointerCapture?.(pointerId);
+			} catch {
+				// Ignore if capture was already released.
+			}
 			document.body.style.cursor = prevCursor;
 			document.body.style.userSelect = prevUserSelect;
+			isResizingRef.current = false;
 			resizeCleanupRef.current = null;
 			setResizingWidth(null);
-			if (commit && latestWidth !== startWidth) onWidthCommit(latestWidth);
+			if (commit && latestWidth !== startWidth) onWidthCommitRef.current?.(latestWidth);
 		};
-		const onPointerUp = () => finish(true);
-		const onPointerCancel = () => finish(false);
+		const onPointerUp = (upEvent: PointerEvent) => {
+			if (upEvent.pointerId !== pointerId) return;
+			finish(true);
+		};
+		const onPointerCancel = (cancelEvent: PointerEvent) => {
+			if (cancelEvent.pointerId !== pointerId) return;
+			finish(false);
+		};
+		const onWindowBlur = () => finish(false);
 
 		resizeCleanupRef.current = () => finish(false);
 		window.addEventListener("pointermove", onPointerMove);
 		window.addEventListener("pointerup", onPointerUp);
 		window.addEventListener("pointercancel", onPointerCancel);
+		window.addEventListener("blur", onWindowBlur);
 	}
 
 	const showDropHighlight = dragOver && isCrossColumnTarget;
@@ -428,7 +459,6 @@ function KanbanColumn({
 				onDragEnd={finishColumnDrag}
 				onClick={onCollapseToggle}
 				title={t("kanban.expandColumn")}
-				aria-label={`${label} — ${t("kanban.expandColumn")}`}
 				onDragOver={handleDragOver}
 				onDragEnter={(e) => {
 					handleDragEnter(e);
@@ -440,8 +470,9 @@ function KanbanColumn({
 					if (_activeDragColumnId === null) collapseDragHandlers?.onDragLeave();
 				}}
 				onDrop={(e) => {
+					const wasColumnDrag = _activeDragColumnId !== null;
 					handleDrop(e);
-					if (_activeDragColumnId === null) collapseDragHandlers?.onDragEnd();
+					if (!wasColumnDrag) collapseDragHandlers?.onDragEnd();
 				}}
 				data-collapsed-column
 				data-column-id={myDragId}
@@ -464,34 +495,42 @@ function KanbanColumn({
 					</div>
 				)}
 
-				{/* Color dot */}
-				<div className={`flex justify-center pb-2 ${onColumnDragStart ? "pt-2" : "pt-4"}`}>
-					<div
-						className="w-3 h-3 rounded-full flex-shrink-0"
-						style={{ background: color }}
-					/>
-				</div>
+				{/* Keyboard-accessible expand trigger covering the dot, count, and vertical label */}
+				<button
+					type="button"
+					onClick={(e) => { e.stopPropagation(); onCollapseToggle?.(); }}
+					aria-label={`${label} — ${t("kanban.expandColumn")}`}
+					className="flex-1 flex flex-col items-center w-full min-h-0 bg-transparent border-0 p-0 cursor-pointer outline-none"
+				>
+					{/* Color dot */}
+					<div className={`flex justify-center pb-2 ${onColumnDragStart ? "pt-2" : "pt-4"}`}>
+						<div
+							className="w-3 h-3 rounded-full flex-shrink-0"
+							style={{ background: color }}
+						/>
+					</div>
 
-				{/* Task count badge — uses ink colour for text contrast */}
-				{tasks.length > 0 && (
-					<div className="flex justify-center pb-2">
+					{/* Task count badge — uses ink colour for text contrast */}
+					{tasks.length > 0 && (
+						<div className="flex justify-center pb-2">
+							<span
+								className="text-xs font-bold px-1.5 py-0.5 rounded-full"
+								style={{ color: inkColor, background: `${color}18` }}
+							>
+								{tasks.length}
+							</span>
+						</div>
+					)}
+
+					{/* Vertical label */}
+					<div className="flex-1 flex justify-center items-start pt-1 overflow-hidden">
 						<span
-							className="text-xs font-bold px-1.5 py-0.5 rounded-full"
-							style={{ color: inkColor, background: `${color}18` }}
+							className="kanban-col-vertical-label text-fg-3 text-xs font-semibold whitespace-nowrap"
 						>
-							{tasks.length}
+							{label}
 						</span>
 					</div>
-				)}
-
-				{/* Vertical label */}
-				<div className="flex-1 flex justify-center items-start pt-1 overflow-hidden">
-					<span
-						className="kanban-col-vertical-label text-fg-3 text-xs font-semibold whitespace-nowrap"
-					>
-						{label}
-					</span>
-				</div>
+				</button>
 
 				{/* New Task button (Todo column only) */}
 				{ownsAddTask && (
@@ -513,14 +552,15 @@ function KanbanColumn({
 		);
 	}
 
-	const showResizeHandle = !fullWidth && !isCompactNarrow && Boolean(onWidthCommit);
+	const hasResizeWrapper = !fullWidth && Boolean(onWidthCommit);
+	const showResizeHandle = hasResizeWrapper && !isCompactNarrow;
 	const transitionClass = resizingWidth !== null
 		? "transition-[background-color,border-color,box-shadow,opacity]"
 		: "transition-[background-color,border-color,box-shadow,opacity,width]";
 
 	const columnBody = (
 		<div
-			className={`group/col relative flex flex-col flex-shrink-0 glass-column column-glow rounded-2xl border ${transitionClass} duration-150 ease-out ${
+			className={`group/col relative flex flex-col flex-shrink-0 h-full min-h-0 glass-column column-glow rounded-2xl border ${transitionClass} duration-150 ease-out ${
 				fullWidth ? "w-full" : isCompactNarrow ? "w-[6.125rem]" : ""
 			} ${
 				showDropHighlight
@@ -538,8 +578,8 @@ function KanbanColumn({
 				...(columnDragSide === "after" && { boxShadow: "4px 0 0 0 rgb(var(--accent))" }),
 			} as React.CSSProperties}
 			data-column-id={myDragId}
-			onPointerEnter={handleCompactPointerEnter}
-			onPointerLeave={handleCompactPointerLeave}
+			onPointerEnter={hasResizeWrapper ? undefined : handleCompactPointerEnter}
+			onPointerLeave={hasResizeWrapper ? undefined : handleCompactPointerLeave}
 			onDragOver={handleDragOver}
 			onDragEnter={(e) => {
 				handleDragEnter(e);
@@ -550,8 +590,9 @@ function KanbanColumn({
 				if (_activeDragColumnId === null) collapseDragHandlers?.onDragLeave();
 			}}
 			onDrop={(e) => {
+				const wasColumnDrag = _activeDragColumnId !== null;
 				handleDrop(e);
-				if (_activeDragColumnId === null) collapseDragHandlers?.onDragEnd();
+				if (!wasColumnDrag) collapseDragHandlers?.onDragEnd();
 			}}
 		>
 			{/* Column header */}
@@ -762,50 +803,57 @@ function KanbanColumn({
 		</div>
 	);
 
-	if (!showResizeHandle) return columnBody;
+	if (!hasResizeWrapper) return columnBody;
 
-	// Outer wrapper keeps the resize handle outside `.column-glow`'s `overflow: hidden`
-	// and `.column-glow > *`'s `position: relative`, positioned neatly in the column gap.
+	// Outer wrapper stays stable across compact-empty hover-expand so columnBody never
+	// remounts, keeps pointer leave/enter spanning the resize handle, and keeps the
+	// handle outside `.column-glow`'s `overflow: hidden` and `> *` relative rule.
 	return (
-		<div className="relative flex flex-shrink-0">
+		<div
+			className="relative flex flex-shrink-0 h-full min-h-0"
+			onPointerEnter={handleCompactPointerEnter}
+			onPointerLeave={handleCompactPointerLeave}
+		>
 			{columnBody}
-			<div
-				role="separator"
-				aria-orientation="vertical"
-				aria-label={t("kanban.resizeColumn", { name: label })}
-				aria-valuemin={MIN_COLUMN_WIDTH}
-				aria-valuemax={MAX_COLUMN_WIDTH}
-				aria-valuenow={effectiveWidth}
-				tabIndex={0}
-				draggable={false}
-				data-column-resize-handle
-				title={t("kanban.resizeColumnHint")}
-				onDragStart={(e) => e.preventDefault()}
-				onPointerDown={handleResizePointerDown}
-				onDoubleClick={(e) => { e.stopPropagation(); onWidthCommit?.(null); }}
-				onKeyDown={(e) => {
-					if (e.key === "ArrowLeft") {
-						e.preventDefault();
-						onWidthCommit?.(clampColumnWidth(effectiveWidth - COLUMN_WIDTH_STEP));
-					} else if (e.key === "ArrowRight") {
-						e.preventDefault();
-						onWidthCommit?.(clampColumnWidth(effectiveWidth + COLUMN_WIDTH_STEP));
-					} else if (e.key === "Home") {
-						e.preventDefault();
-						onWidthCommit?.(null);
-					}
-				}}
-				className="group/resize absolute top-3 bottom-3 -right-3 w-3.5 cursor-col-resize z-10 flex items-center justify-center touch-none"
-			>
-				<span
-					aria-hidden
-					className={`w-0.5 rounded-full transition-[height,background-color,opacity] duration-150 ${
-						resizingWidth !== null
-							? "h-full bg-accent opacity-100"
-							: "h-10 bg-accent/70 opacity-0 group-hover/resize:opacity-100 group-focus-visible/resize:opacity-100"
-					}`}
-				/>
-			</div>
+			{showResizeHandle && (
+				<div
+					role="separator"
+					aria-orientation="vertical"
+					aria-label={t("kanban.resizeColumn", { name: label })}
+					aria-valuemin={MIN_COLUMN_WIDTH}
+					aria-valuemax={MAX_COLUMN_WIDTH}
+					aria-valuenow={effectiveWidth}
+					tabIndex={0}
+					draggable={false}
+					data-column-resize-handle
+					title={t("kanban.resizeColumnHint")}
+					onDragStart={(e) => e.preventDefault()}
+					onPointerDown={handleResizePointerDown}
+					onDoubleClick={(e) => { e.stopPropagation(); onWidthCommit?.(null); }}
+					onKeyDown={(e) => {
+						if (e.key === "ArrowLeft") {
+							e.preventDefault();
+							onWidthCommit?.(clampColumnWidth(effectiveWidth - COLUMN_WIDTH_STEP));
+						} else if (e.key === "ArrowRight") {
+							e.preventDefault();
+							onWidthCommit?.(clampColumnWidth(effectiveWidth + COLUMN_WIDTH_STEP));
+						} else if (e.key === "Home") {
+							e.preventDefault();
+							onWidthCommit?.(null);
+						}
+					}}
+					className="group/resize absolute top-3 bottom-3 -right-3 w-3.5 cursor-col-resize z-10 flex items-center justify-center touch-none"
+				>
+					<span
+						aria-hidden
+						className={`w-0.5 rounded-full transition-[height,background-color,opacity] duration-150 ${
+							resizingWidth !== null
+								? "h-full bg-accent opacity-100"
+								: "h-10 bg-accent/70 opacity-0 group-hover/resize:opacity-100 group-focus-visible/resize:opacity-100"
+						}`}
+					/>
+				</div>
+			)}
 		</div>
 	);
 }
