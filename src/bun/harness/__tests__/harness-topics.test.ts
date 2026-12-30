@@ -217,7 +217,7 @@ describe("whose turn a topic is", () => {
 		["7 an open action outlasts a dismissed question", [...open, action("d-1", 2), dismissed], idle, user],
 		["7 an open action outlasts an answered question", [...open, action("d-1", 2), answered()], idle, user],
 		["7 a dismissed question leaves the topic in progress", [news("agent"), asked("q-1", 2, "d-1"), dismissed], idle, agent],
-		["7 a withdrawn question after an answered one leaves what was said since", [...open, answered(), ...took, post("d-1", 5), asked("q-2", 6, "d-1"), { type: "question-closed", at: at(7), id: "q-2", by: "agent", reason: "Moot", notice: "n2" } as LedgerRecord], idle, agent],
+		["7 what the agent asked of the user during a dismissed question goes with it", [news("agent"), asked("q-1", 2, "d-1"), post("d-1", 3, "user"), { ...dismissed, at: at(4) } as LedgerRecord], idle, agent],
 		["7 reopened only for a question, dismissed: closed as before", [news("agent"), resolved("d-1", 2), resolved("d-1", 3, { resolved: false, forQuestion: true }), asked("q-1", 4, "d-1"), { ...dismissed, at: at(5) } as LedgerRecord], idle, none(2)],
 		["8 the agent goes on", [news("agent")], idle, agent],
 		["8 the agent needs the user", [news("user")], idle, user],

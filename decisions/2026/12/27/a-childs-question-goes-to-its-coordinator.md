@@ -1,6 +1,6 @@
 # A child's question goes to its coordinator first
 
-Superseded in part on 2026-12-30: words typed beside an answer are also held when the copy's topic had anything before the copy was asked (a message, or a question of another source, also a settled one), since a question now joins its task's open topic.
+Superseded in part on 2026-12-30: words typed beside an answer are also held when the copy's topic holds other talk: a message of the person's from before the copy was asked, a message or an action of the agent's from before the answer, or a question of another source, also a settled one. A question now joins its task's open topic.
 
 Part of `human-attention-is-the-scarcest-resource.md`. dev3 Agent only, on both sides.
 

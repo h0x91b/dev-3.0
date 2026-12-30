@@ -2040,21 +2040,23 @@ describe("a coordinator's topics", () => {
 		await ended(1);
 	});
 
-	it("gives a topic its status back when a question in it is withdrawn or dismissed", async () => {
+	it("gives a topic back how it stood when a question in it ends unanswered", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "work");
 		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", task: 4, text: "Started.", next: "agent" });
 		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
-		const shown = async () => (await conversations.conversation(project, task)).discussions;
-		await ask();
-		const [first] = await asked(conversations);
-		await askTo({ action: "withdraw", questionId: first.id, reason: "Moot" });
-		expect(await shown()).toMatchObject([{ id, turn: "agent" }]);
-		await askTo({ action: "ask", toolCallId: "c2", question: "Which day?", options: [], wait: false, context: "More.", task: 4 });
-		const [second] = await asked(conversations);
-		expect(second.topicId).toBe(id);
-		await conversations.dismissQuestion(project, task, second.id);
-		expect(await shown()).toMatchObject([{ id, turn: "agent" }]);
+		const topic = async () => (await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === id);
+		const put = (toolCallId: string) => askTo({ action: "ask", toolCallId, question: "Open the PR?", options: [], wait: false, context: "More.", topicId: id });
+		await conversations.resolveDiscussion(project, task, id, true);
+		const closed = (await topic())?.resolvedAt;
+		vi.setSystemTime(Date.now() + 1_000);
+		await put("c1");
+		await conversations.dismissQuestion(project, task, (await asked(conversations))[0].id);
+		expect(await topic()).toMatchObject({ turn: "none", resolvedAt: closed });
+		await topicTo({ action: "manage", toolCallId: "t2", topicId: id, text: "Going on.", next: "agent" });
+		await put("c2");
+		await askTo({ action: "withdraw", questionId: (await asked(conversations))[0].id, reason: "Moot" });
+		expect(await topic()).toMatchObject({ turn: "agent" });
 		release();
 		await ended(1);
 	});

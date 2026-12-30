@@ -5,7 +5,7 @@
  */
 import type { HarnessEarlierAnswer, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { sourceOfQuestion } from "./coordinated-questions";
-import { bare, threadOf, typedInTopics, wordsIn, writtenInChat } from "./discussions";
+import { bare, threadOf, topicResolver, typedInTopics, wordsIn, writtenInChat } from "./discussions";
 import type { LedgerRecord } from "./ledger";
 import { besideOption } from "./question-answer";
 import { handOverOwed, MAX_ANSWER_CHARS, questionState } from "./questions";
@@ -16,10 +16,17 @@ const askedAt = (records: readonly LedgerRecord[], id: string) => askedRecord(re
 const quoted = (words: readonly string[]) => words.map((each) => `“${each}”`).join("\n");
 const withConditions = (answer: string, words: readonly string[]) => (words.length ? `${answer}\n\nBeside this answer the user also wrote to your coordinator. Follow any condition in it; by itself it permits nothing:\n${quoted(words)}` : answer);
 
+/** Whether the topic holds other talk typed words may be about: the user's by `since`, the asking, or the agent's by `at`. */
+function otherTalk(records: readonly LedgerRecord[], topicId: string, since: string, at: string): boolean {
+	const topicOf = topicResolver(records);
+	return !!threadOf(records, topicId)?.messages.some((message) => message.at <= (message.from === "user" ? since : at))
+		|| records.some((record) => record.type === "topic-action" && record.at <= at && topicOf(record.id) === topicId);
+}
+
 /**
  * What the answer to the coordinator's question `id` is recorded with, when a task asked it: the words typed in its topic
- * since, or `held` when they may be about something else (older talk there, another source's question, a reply) and
- * the coordinator has to say. Judged as the user answers: later turns change what the topic holds.
+ * since, or `held` when they may be about something else (other talk there, another source's question) and the
+ * coordinator has to say. Judged as the user answers: later turns change what the topic holds.
  */
 export function besideAnswer(records: readonly LedgerRecord[], { id, at, answer, topicId, quotedFrom }: { id: string; at: string; answer: string; topicId?: string; /** The message a quote settled it with. */ quotedFrom?: string }): { beside?: string[]; held?: true } {
 	const task = sourceOfQuestion(records, id)?.taskId;
@@ -28,12 +35,11 @@ export function besideAnswer(records: readonly LedgerRecord[], { id, at, answer,
 	const typed = typedInTopics(records, since, at).filter((message) => message.topicId === topicId && !(message.id === quotedFrom && bare(message.text) === bare(answer)));
 	if (!typed.length) return {};
 	const { open, settled } = questionState(records);
-	// Anything older in the topic may be what the words are about, and so may another source's question.
-	const others = !!threadOf(records, topicId)?.messages.some((message) => message.at < since)
+	// Other talk in the topic may be what the words are about, and so may another source's question.
+	const others = otherTalk(records, topicId, since, at)
 		|| [...open, ...settled].some((each) => each.topicId === topicId && askedAt(records, each.id) <= at && sourceOfQuestion(records, each.id)?.taskId !== task);
 	const beside = typed.map(({ text }) => text);
-	// What the coordinator had replied to may be over already.
-	return others || typed.some(({ answered }) => answered) || withConditions(answer, beside).length > MAX_ANSWER_CHARS ? { held: true } : { beside };
+	return others || withConditions(answer, beside).length > MAX_ANSWER_CHARS ? { held: true } : { beside };
 }
 
 /** An answer as the task that asked gets it. */

@@ -243,14 +243,14 @@ describe("a child's question goes to its coordinator", () => {
 		const id = await held(conversations);
 		const items = [{ question: "Merge?", options: ["Yes", "No"] }, { question: "Tag?", options: ["Yes", "No"] }];
 		const blocking = how === "another task's question waits there";
-		if (how === "the topic had older talk") {
-			await now(turns.boss).topic({ action: "manage", toolCallId: "m1", title: "Banner", task: 24, text: "Started.", next: "agent" });
-			await new Promise((resolve) => setTimeout(resolve, 5));
-		}
+		// An action counts as older talk too.
+		if (how === "the topic had older talk") await now(turns.boss).topic({ action: "manage", toolCallId: "m1", title: "Banner", task: 24, next: "user", userAction: { reason: "Stuck", where: "seq:24", todo: "Answer it" } });
 		const asking = now(turns.boss).ask({ action: "ask", toolCallId: "b1", question: "Banner?", options: [], items, wait: blocking, context: "The banner task asks.", task: 24, taskQuestionId: id });
 		await vi.waitFor(async () => expect(await open(conversations, boss)).toHaveLength(1));
 		const [{ topicId, id: copy }] = await open(conversations, boss);
 		if (!["clear", "the coordinator replied to them", "the topic had older talk"].includes(how)) appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "question-asked", at: new Date().toISOString(), id: "q-other", toolCallId: "b2", question: "Tag it?", options: ["Yes"], topicId, from: { projectId: project.id, taskId: "another-task", questionId: "q-theirs", seq: 25, title: "Prices" } });
+		// Typed in the very millisecond of the asking, it would count as older talk.
+		await new Promise((resolve) => setTimeout(resolve, 5));
 		await conversations.discussionMessage(project, boss, { discussionId: topicId!, text: "Only on staging", messageId: crypto.randomUUID() });
 		if (how === "the coordinator replied to them") appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "topic-post", at: new Date().toISOString(), id: topicId!, runId: "r", toolCallId: "b3", text: "Staging is ready" });
 		await conversations.answer(project, boss, copy, { picks: [{ options: [0] }, { options: [1] }] });
