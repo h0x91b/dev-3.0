@@ -176,7 +176,7 @@ const SKILL_CUSTOM_COLUMNS = `
 // Codex read a bare "allowed" as "wait for the user", then "run it yourself" as "in the turn that answers". `dev3 current` prints the
 // Manual completion line only when the user owns completion (self-completion wins).
 const SKILL_COMPLETION_OWNER =
-	"**An answer or report for the user is not done until they react:** deliver it and end the turn, never ask in it. Their next message closes it → add `--user-asked \"<their words>\"`. Otherwise gate met → run it yourself; never tell the user to close it by hand. Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. `dev3 current` shows `Manual completion: on` → the user closes it. `cancelled` asks the same way, only if the user wants it dropped.";
+	"**Reporting to the user?** Deliver and end the turn. Wait for their reaction. They close it → add `--user-asked \"<their words>\"`. Reporting to your launcher? Follow dev3's handoff for granted self-completion. Otherwise gate met → ask via CLI yourself. Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. `dev3 current` shows `Manual completion: on` → the user closes it. `cancelled` asks the same way, only if the user wants it dropped.";
 
 // What approval destroys, what must be preserved first, and whether a PR is the
 // expected route all depend on where the task runs.
@@ -258,7 +258,7 @@ const harnessDelivery = (mode: ProtocolMode): string => `
 
 dev3 gives you the full rules with your first PR command, and instead of running your first merge or completion request. Until then:
 
-- **Finish** with \`dev3 task move --status completed\`, which asks the user to approve. ${HARNESS_DELIVERY[mode].gate}. **An answer or report is not done until the user reacts**: deliver it and end the turn. Once it is done, request it yourself; never tell the user to close it by hand.
+- **Finish** with \`dev3 task move --status completed\`, which asks the user to approve. ${HARNESS_DELIVERY[mode].gate}. **A direct answer or report is not done until the user reacts**: deliver it and end the turn. For a report to your launcher, follow dev3's handoff for granted self-completion instead. Otherwise, once done, request it yourself; never tell the user to close it by hand.
 - ${HARNESS_DELIVERY[mode].open}
 - **Merging and auto-merge need the user's or a coordinator's explicit word to ship or merge this work**; "open a PR" or "push" is not it, and a hold wins. Given it, never re-ask. No bypass of red or missing checks unless the user explicitly says so, or a coordinator quotes them.
 `;
