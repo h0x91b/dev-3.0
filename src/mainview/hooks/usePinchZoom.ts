@@ -23,8 +23,8 @@ export const IDENTITY: ZoomTransform = { scale: 1, x: 0, y: 0 };
  * Clamp the scale, and the translation so the picture (`content`, unzoomed; the whole `rectW` x `rectH`
  * element by default) stops at the element's edges, or `below` px past the bottom one. Origin: the centre.
  */
-export function clampTransform(t: ZoomTransform, rectW: number, rectH: number, maxScale = MAX_SCALE, content: { width: number; height: number; below?: number } = { width: rectW, height: rectH }): ZoomTransform {
-	const scale = Math.min(maxScale, Math.max(MIN_SCALE, t.scale));
+export function clampTransform(t: ZoomTransform, rectW: number, rectH: number, maxScale = MAX_SCALE, content: { width: number; height: number; below?: number } = { width: rectW, height: rectH }, minScale = MIN_SCALE): ZoomTransform {
+	const scale = Math.min(maxScale, Math.max(minScale, t.scale));
 	if (scale <= MIN_SCALE) return { scale, x: 0, y: 0 };
 	const maxX = Math.max(0, (content.width * scale - rectW) / 2);
 	const maxY = Math.max(0, (content.height * scale - rectH) / 2);
@@ -70,6 +70,17 @@ export interface PinchZoom {
 	animated: boolean;
 }
 
+export interface PictureScales {
+	min: number;
+	fit: number;
+	fill: number;
+	axis: "width" | "height" | null;
+}
+
+export function fillNext({ t, scales }: SharedZoom): boolean {
+	return !!scales && scales.fill > scales.fit * 1.001 && Math.abs(t.scale - scales.fit) < scales.fit * 0.001;
+}
+
 /** One zoom shared by several {@link usePinchZoom} surfaces — the compare panes, which must move as one. */
 export interface SharedZoom {
 	t: ZoomTransform;
@@ -82,6 +93,7 @@ export interface SharedZoom {
 	clamp?: (t: ZoomTransform, rectW: number, rectH: number) => ZoomTransform;
 	/** The largest scale `clamp` allows; {@link MAX_SCALE} when absent. */
 	maxScale?: number;
+	scales?: PictureScales;
 	/** Given, the surface pans by native scrolling and this reads the live view back from it. */
 	read?: () => ZoomTransform;
 }
@@ -105,7 +117,11 @@ function zoomedTo(zoom: SharedZoom, node: HTMLElement, scale: number, px: number
 export function stepZoom(zoom: SharedZoom, factor: number | null): void {
 	const node = zoom.nodeRef.current;
 	if (!node) return;
-	const next = zoomedTo(zoom, node, factor === null ? MIN_SCALE : zoom.t.scale * factor, 0, 0);
+	const { fit = 1, fill = 1 } = zoom.scales ?? {};
+	let target = factor === null ? (fillNext(zoom) ? fill : fit) : zoom.t.scale * factor;
+	// Stop on the whole picture before continuing down to native size.
+	if (factor !== null && zoom.t.scale > fit * 1.001 && target < fit) target = fit;
+	const next = zoomedTo(zoom, node, target, 0, 0);
 	// A stage that grew can leave the scale past the new maximum: zooming in must not shrink the picture.
 	if (factor !== null && factor > 1 && next.scale <= zoom.t.scale) return;
 	zoom.setAnimated(true);
@@ -222,7 +238,7 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 				setAnimated(false);
 			} else if (pointers.size === 1) {
 				tapStart = { x: e.clientX, y: e.clientY, time: performance.now() };
-				if (tRef.current.scale > MIN_SCALE && pansHere(e)) startPan(e.clientX, e.clientY);
+				if ((zoomRef.current.read || tRef.current.scale > MIN_SCALE) && pansHere(e)) startPan(e.clientX, e.clientY);
 			}
 		};
 
@@ -258,7 +274,7 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 				setAnimated(true);
 				const { scale } = tRef.current;
 				const deeper = clamp({ ...view(), scale: scale * DOUBLE_TAP_FACTOR }).scale;
-				zoomTo(deeper > scale * 1.01 ? deeper : MIN_SCALE, e.clientX, e.clientY);
+				zoomTo(deeper > scale * 1.01 ? deeper : zoomRef.current.scales?.fit ?? 1, e.clientX, e.clientY);
 			} else {
 				lastTap = { x: e.clientX, y: e.clientY, time: now };
 			}
@@ -268,7 +284,7 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 			if (!pointers.delete(e.pointerId)) return;
 			if (node.hasPointerCapture?.(e.pointerId)) node.releasePointerCapture(e.pointerId);
 			if (pointers.size < 2) pinch = null;
-			if (pointers.size === 1 && tRef.current.scale > MIN_SCALE && pansHere(e)) {
+			if (pointers.size === 1 && (zoomRef.current.read || tRef.current.scale > MIN_SCALE) && pansHere(e)) {
 				// Hand the surviving finger a fresh pan anchor after a pinch ends.
 				const [pt] = [...pointers.values()];
 				startPan(pt.x, pt.y);

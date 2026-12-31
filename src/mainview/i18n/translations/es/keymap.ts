@@ -88,7 +88,7 @@ const keymap = {
 	"keymap.shortcut.mediaSeekEnd": "Visor de medios: ir al final de un vídeo",
 	"keymap.shortcut.mediaZoomIn": "Visor de medios: acercar",
 	"keymap.shortcut.mediaZoomOut": "Visor de medios: alejar",
-	"keymap.shortcut.mediaZoomReset": "Visor de medios: restablecer zoom",
+	"keymap.shortcut.mediaZoomFit": "Visor de medios: restablecer zoom o alternar entre ajustar y rellenar",
 	"keymap.shortcut.modelViewFront": "Visor de medios, modelo 3D, vista frente",
 	"keymap.shortcut.modelViewBack": "Visor de medios, modelo 3D, vista atrás",
 	"keymap.shortcut.modelViewLeft": "Visor de medios, modelo 3D, vista izquierda",

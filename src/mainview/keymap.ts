@@ -295,7 +295,7 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "media-seek-end", primary: [{ code: "End", mods: [] }], descKey: "keymap.shortcut.mediaSeekEnd", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-zoom-in", primary: [{ code: "Equal", mods: [] }], alias: [{ code: "Equal", mods: ["Shift"] }], descKey: "keymap.shortcut.mediaZoomIn", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-zoom-out", primary: [{ code: "Minus", mods: [] }], alias: [{ code: "NumpadSubtract", mods: [] }], descKey: "keymap.shortcut.mediaZoomOut", category: "view", conflictGroup: "media-viewer" },
-	{ id: "media-zoom-reset", primary: [{ code: "Digit0", mods: [] }], alias: [{ code: "Numpad0", mods: [] }], descKey: "keymap.shortcut.mediaZoomReset", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-zoom-reset", primary: [{ code: "Digit0", mods: [] }], alias: [{ code: "Numpad0", mods: [] }], descKey: "keymap.shortcut.mediaZoomFit", category: "view", conflictGroup: "media-viewer" },
 	// A/B compare (`dev3 show-media a --vs b`): V for versus; the rest act only while comparing.
 	{ id: "media-compare", primary: [{ code: "KeyV", mods: [] }], descKey: "keymap.shortcut.mediaCompare", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-compare-layout", primary: [{ code: "KeyW", mods: [] }], descKey: "keymap.shortcut.mediaCompareLayout", category: "view", conflictGroup: "media-viewer" },
