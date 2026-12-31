@@ -25,6 +25,8 @@ export interface StoredCompletionRequest {
 	description: string;
 	/** The task went to Has Questions for this request, so a decline moves it back out. */
 	parked: boolean;
+	/** The task whose agent asked; absent when a person typed the command. */
+	sourceTaskId?: string;
 }
 
 const storeDir = () => join(DEV3_HOME, "completion-requests");

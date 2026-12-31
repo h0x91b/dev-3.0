@@ -23,7 +23,12 @@ export async function maybeInvitePushEnrollment(t: TFunction): Promise<void> {
 	if (!pushReadiness().ready) return;
 	// A browser-level denial cannot be requested again from the page.
 	if (typeof Notification === "undefined" || Notification.permission === "denied") return;
-	if (await isSubscribed()) return;
+	try {
+		if (await isSubscribed()) return;
+	} catch {
+		// An inactive document can expose the API but reject the lookup. Try again next visit.
+		return;
+	}
 
 	toast.info(t("push.inviteBody"), {
 		background: true,

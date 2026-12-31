@@ -97,6 +97,8 @@ export interface HarnessSubagentStart {
 	label: string;
 	role: HarnessSubagentRole;
 	own?: OwnSubagentRef;
+	/** It started with a copy of the parent's conversation. */
+	fork?: boolean;
 	/** From 2 on: it goes on with what it did before, on a new message of its parent's. */
 	run?: number;
 	/** What the call did when it started none: wrote to one that had not ended, or stopped it. */
@@ -150,6 +152,16 @@ export interface HarnessActiveCommand {
 	elsewhere?: true;
 	/** Silent or running for so long that dev3 no longer waits for its end: it may hang. */
 	stuck?: true;
+	/** A server or a watcher, as the agent said: it need not end. */
+	service?: true;
+}
+
+/** A look at a running background command. */
+export interface HarnessCommandOutput {
+	/** The end of its output so far; null once it has ended, or when this dev3 does not run it. */
+	output: string | null;
+	/** Since its last output; null when it printed nothing yet, absent when dev3 cannot tell. */
+	quietMs?: number | null;
 }
 
 /** A background command that ended badly while others run on: the views name it until the user has seen it or written. */
@@ -266,6 +278,8 @@ export interface HarnessSubagentSummary {
 	label: string;
 	role: HarnessSubagentRole;
 	own?: OwnSubagentRef;
+	/** It started with a copy of the parent's conversation. */
+	fork?: boolean;
 	model: string | null;
 	/** The model's display name, when the account knew it. */
 	modelLabel: string | null;
@@ -518,7 +532,7 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				error?: string;
 				/** Why the provider did not answer, when dev3 could tell. */
 				failure?: HarnessProviderFailure;
-				/** Set when the user stopped it: whatever it has is all it wrote. */
+				/** pi cut this reply short. Only the run ledger says who stopped it. */
 				stopped?: true;
 				/** The agent dropped this reply, with its tool results, from its own context (H10a); it stays here. */
 				dropped?: true;
@@ -790,6 +804,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 	contextWindow?: number;
 	/** The effort levels pi offers for it, `off` first; absent for a model without reasoning. */
 	thinkingLevels?: HarnessThinkingLevel[];
+	/** Resolved for this account's model list only, never a user pick. */
+	defaultEffort?: HarnessThinkingLevel;
 	/** The model reads images; absent: pi swaps an attached image for a note that it was left out. */
 	images?: true;
 	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */

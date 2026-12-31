@@ -62,7 +62,8 @@ import type { SplitDirection } from "../shared/split-tree";
 import { matchesShortcut } from "./keymap";
 import { closeFocusedPane } from "./close-pane-shortcut";
 import { uploadDroppedFile } from "./utils/uploadDroppedFile";
-import { uploadOrHostPath } from "./utils/droppedFiles";
+import type { PathShell } from "../shared/terminal-paths";
+import { terminalPaths, uploadOrHostPath } from "./utils/droppedFiles";
 import { writeClipboardText } from "./utils/clipboard-write";
 import { isLargeTextPaste, uploadPastedText } from "./utils/uploadPastedText";
 import { imageFilesFromClipboard } from "./utils/clipboardImageFiles";
@@ -235,6 +236,7 @@ export function clearStaleSelectionOnWrite(term: {
 }
 
 export interface TerminalHandle {
+	readonly pathShell: PathShell;
 	sendInput: (data: string) => void;
 	/** Paste text as one bracketed paste (DEC 2004) when the app asked for it — see pasteIntoTerminal(). */
 	paste: (data: string) => void;
@@ -389,6 +391,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 	const nativeTextRef = useRef<{ dispose(): void } | null>(null);
 	// Native backend only. The watermark is what a reconnect resumes from, so it
 	// must survive the socket — a tmux session never sets either of these.
+	const pathShellRef = useRef<PathShell>(native ? "unknown" : "posix");
 	const nativeSeqRef = useRef<number | null>(null);
 	const nativeRoleRef = useRef<NativeStreamRole | null>(null);
 	/** The socket delivered bare (unframed) output, which only a tmux session sends. */
@@ -836,6 +839,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				else if (!tmuxCopyModeMayBeActiveRef.current) setScrolledIntoHistory(false);
 			} catch { /* disposed */ }
 		}
+		pathShellRef.current = native ? "unknown" : "posix";
 		tmuxStreamRef.current = false;
 		let fitAddon: FitAddon | null = null;
 		let reportedFit = "";
@@ -1524,6 +1528,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 
 							// Expose terminal handle for external input (ExtraKeyBar, TerminalComposer)
 							onReady?.({
+								get pathShell() { return pathShellRef.current; },
 								dropFiles: (files: File[]) => void dropFilesRef.current(files),
 								scrollToBottom: () => {
 									void exitCopyModeIfNeeded();
@@ -2074,6 +2079,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 		 */
 		function handleNativeFrame(header: NativeStreamHeader, payload: string): void {
 			if (header.t === "role") {
+				if (header.pathShell) pathShellRef.current = header.pathShell;
 				reportNativeRole({
 					role: header.role,
 					refused: header.refused === true,
@@ -2085,6 +2091,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			}
 			let reset = "";
 			if (header.t === "attach") {
+				pathShellRef.current = header.pathShell ?? "unknown";
 				nativeSeqRef.current = header.seq;
 				// A resumed attach can carry an empty delta — the screen is already
 				// correct, so the gate has to lift here rather than wait for output.
@@ -2776,8 +2783,8 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 
 		function sendPathToPty(...paths: string[]) {
 			if (wsRef.current?.readyState === WebSocket.OPEN) {
-				const escaped = paths.map((path) => path.replace(/ /g, "\\ ")).join(" ");
-				sendPlacedInput(escaped);
+				const escaped = terminalPaths(paths, pathShellRef.current, t, taskId);
+				if (escaped.length) sendPlacedInput(escaped.join(" "));
 			}
 			try { termRef.current?.focus(); } catch { /* disposed */ }
 		}
@@ -2909,14 +2916,14 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 	async function dropFiles(files: File[]) {
 		if (files.length === 0) return;
 
-		const paths = await Promise.all(
-			files.map(async (f) => {
-				const dropped = await uploadOrHostPath(projectId, f, true, t, taskId);
-				if (dropped.kind === "uploaded") return dropped.path.replace(/ /g, "\\ ");
-				return dropped.kind === "host" ? dropped.path : null;
-			}),
-		);
-		const text = paths.filter((path): path is string => Boolean(path)).join(" ");
+		const dropped = await Promise.all(files.map((file) => uploadOrHostPath(projectId, file, true, t, taskId)));
+		const uploaded = dropped.flatMap((file) => file.kind === "uploaded" ? [file.path] : []);
+		const quoted = terminalPaths(uploaded, pathShellRef.current, t, taskId);
+		let index = 0;
+		const text = dropped.flatMap((file) => {
+			if (file.kind === "host") return [file.path]; // Already quoted by the macOS pasteboard fallback.
+			return file.kind === "uploaded" && quoted.length ? [quoted[index++]] : [];
+		}).join(" ");
 
 		if (!text) {
 			try { termRef.current?.focus(); } catch { /* disposed */ }

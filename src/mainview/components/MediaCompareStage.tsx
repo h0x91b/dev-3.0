@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SharedImage } from "../../shared/types";
 import { useT } from "../i18n";
 import { paletteShortcutKeys } from "../keymap";
 import { isMac, isRemote } from "../utils/platform";
-import { clampTransform, MIN_SCALE, usePinchZoom, type SharedZoom } from "../hooks/usePinchZoom";
-import { zoomedBox } from "../hooks/useStageZoom";
+import { clampTransform, MIN_SCALE, usePinchZoom, type PictureScales, type SharedZoom } from "../hooks/usePinchZoom";
+import { pictureScales, zoomedBox } from "../hooks/useStageZoom";
 import { primeFirstFrame } from "../utils/video-first-frame";
 import type { ReviewMarker, ReviewMarkerKind } from "../../shared/review";
 import ReviewMarkerLayer, { containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
@@ -117,6 +117,10 @@ function useCompareAudio(master: HTMLVideoElement | null, follower: HTMLVideoEle
 	}, [master, follower, audible, muted]);
 }
 
+export interface CompareScales extends PictureScales {
+	content: { width: number; height: number };
+}
+
 interface MediaCompareStageProps {
 	kind: "video" | "image";
 	a: SharedImage;
@@ -135,6 +139,7 @@ interface MediaCompareStageProps {
 	/** `onLoadedMetadata` of the master: puts it back on the playhead the stage had before it mounted. */
 	resumeMaster: (video: HTMLVideoElement) => void;
 	zoom: SharedZoom;
+	onScales: (scales?: CompareScales) => void;
 	onDurations: (durations: { a: number; b: number } | null) => void;
 	/** Review markers over each version; absent where comments cannot be stored. */
 	marking?: CompareMarking;
@@ -189,7 +194,7 @@ function useElementSize(): [(node: HTMLElement | null) => void, { width: number;
  * zoom and pan as one, or stacked in one frame with B clipped right of a
  * draggable divider. Videos follow A's clock (see {@link useCompareSync}).
  */
-export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audible, muted, loop, onLoopEnd, attachMaster, resumeMaster, zoom, onDurations, marking, wipe: wipeProp, onWipe }: MediaCompareStageProps) {
+export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audible, muted, loop, onLoopEnd, attachMaster, resumeMaster, zoom, onScales, onDurations, marking, wipe: wipeProp, onWipe }: MediaCompareStageProps) {
 	const t = useT();
 	const [master, setMaster] = useState<HTMLVideoElement | null>(null);
 	const [follower, setFollower] = useState<HTMLVideoElement | null>(null);
@@ -223,6 +228,25 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 	useLayoutEffect(() => { dropA(); dropB(); }, [a.id, b.id, dropA, dropB]);
 	// The comments panel, the layout switch and fullscreen resize the panes: keep the zoom within their edges.
 	const surface = layout === "side" ? paneA : frame;
+	// A pair has one transform. Fit both, allow the smaller native scale, and fill
+	// only a common axis: filling a panorama and a portrait together crops both.
+	const scales = useMemo(() => {
+		const { width, height } = surface;
+		if (kind !== "image" || !natural.a || !natural.b || !width || !height) return;
+		const first = pictureScales(natural.a, width, height, false);
+		const second = pictureScales(natural.b, width, height, false);
+		const axis = first.axis === second.axis ? first.axis : null;
+		const fill = axis ? Math.min(first.fill, second.fill) : 1;
+		const opening = Math.min(fill, first.opening, second.opening);
+		const min = Math.min(first.min, second.min);
+		const pane = { left: 0, top: 0, width, height };
+		const left = containedPictureBox(pane, natural.a);
+		const right = containedPictureBox(pane, natural.b);
+		const content = { width: Math.max(left.width, right.width), height: Math.max(left.height, right.height) };
+		return { axis, opening, fill, fit: 1, min, content };
+	}, [kind, natural, surface]);
+	useLayoutEffect(() => onScales(scales), [scales, onScales]);
+	const previousScales = useRef<CompareScales | undefined>(undefined);
 	const surfaceRef = useRef(surface);
 	const anchorRef = useRef<{ side: CompareSide; x: number; y: number; left: number; top: number } | null>(null);
 	const drawnBox = (side: CompareSide, size: { width: number; height: number }) => (
@@ -234,29 +258,41 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 		return { left: box.left + spot.x * box.width, top: box.top + spot.y * box.height };
 	};
 	useLayoutEffect(() => {
+		if (!surface.width || scales !== zoom.scales) return;
 		const before = surfaceRef.current;
 		const resized = before.width !== surface.width || before.height !== surface.height;
 		surfaceRef.current = surface;
 		const anchor = anchorRef.current;
 		anchorRef.current = null;
-		if (zoom.t.scale <= MIN_SCALE || surface.width === 0) return;
-		let { x, y } = zoom.t;
+		let { scale, x, y } = zoom.t;
+		const prior = previousScales.current;
+		previousScales.current = scales;
+		if (scales && scales !== prior) {
+			const atOpening = prior ? prior.opening < prior.fill && scale === prior.opening : scale === 1;
+			const atFill = prior && prior.fill > 1 && scale === prior.fill;
+			const atNative = prior && prior.min < 1 && zoom.t.scale === prior.min;
+			scale = atOpening ? scales.opening : atFill ? scales.fill : atNative ? scales.min : Math.max(scales.min, scale);
+		}
+		if (scale <= MIN_SCALE) {
+			if (scale !== zoom.t.scale) zoom.setT({ scale, x: 0, y: 0 });
+			return;
+		}
 		if (anchor && resized) {
 			const now = placeOf(anchor.side, anchor);
-			x += anchor.left - now.left;
-			y += anchor.top - now.top;
+			x = anchor.left - surface.width / 2 - (now.left - surface.width / 2 - x) * scale / zoom.t.scale;
+			y = anchor.top - surface.height / 2 - (now.top - surface.height / 2 - y) * scale / zoom.t.scale;
 		} else if (resized && before.width > 0) {
 			// Keep the same part of the picture in the middle.
 			const fitted = (size: { width: number; height: number }) => containedPictureBox({ left: 0, top: 0, ...size }, natural.a ?? null).width;
-			const grown = fitted(surface) / fitted(before);
+			const grown = fitted(surface) / fitted(before) * scale / zoom.t.scale;
 			x *= grown;
 			y *= grown;
 		}
-		const next = (zoom.clamp ?? clampTransform)({ scale: zoom.t.scale, x, y }, surface.width, surface.height);
-		if (next.x !== zoom.t.x || next.y !== zoom.t.y) zoom.setT(next);
+		const next = (zoom.clamp ?? clampTransform)({ scale, x, y }, surface.width, surface.height);
+		if (next.scale !== zoom.t.scale || next.x !== zoom.t.x || next.y !== zoom.t.y) zoom.setT(next);
 	// `placeOf` only reads what is listed here and the pictures' fixed sizes.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [surface.width, surface.height, zoom]);
+	}, [surface.width, surface.height, scales, zoom]);
 	const bindMaster = useCallback((node: HTMLVideoElement | null) => {
 		setMaster(node);
 		attachMaster(node);

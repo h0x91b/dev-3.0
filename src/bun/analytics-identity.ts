@@ -9,6 +9,9 @@
  * See decisions/2026/08/08/first-posthog-feature-flag.md.
  */
 import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { DEV3_HOME, freshDataHome } from "./paths";
+import { isRemoteRpcCall } from "./rpc-origin";
 import { tmpdir } from "node:os";
 import { resolve, sep } from "node:path";
 import { resolveUserHome } from "../shared/user-home";
@@ -23,6 +26,34 @@ function temporaryHome(): boolean {
 	const home = resolve(resolveUserHome());
 	const roots = process.platform === "win32" ? [tmpdir()] : [tmpdir(), "/tmp", "/var/tmp", "/private/tmp"];
 	return roots.some((root) => home.startsWith(resolve(root) + sep));
+}
+
+const gaUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+// A remote origin can neither seed nor replace the desktop's GA identity. Do not
+// put it in the unauthenticated HTML shell or link it to PostHog's identifier.
+export function resolveGaIdentity(seed?: string): { clientId: string; firstRun: boolean } | null {
+	if (telemetryOptOutSync()) return null;
+	const file = `${DEV3_HOME}/ga-client-id`;
+	// A headless host mints its own UUID, never one supplied by a browser.
+	const desktopId = isRemoteRpcCall() ? undefined : seed;
+	if (desktopId && !gaUuid.test(desktopId)) return null;
+	try {
+		const stored = readFileSync(file, "utf8");
+		if (!gaUuid.test(stored)) return null;
+		// A desktop returning after a headless upgrade keeps its own history.
+		return { clientId: desktopId || stored, firstRun: false };
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") return null;
+	}
+	const clientId = desktopId || randomUUID();
+	try {
+		writeFileSync(file, clientId, { flag: "wx", mode: 0o600 });
+		return { clientId, firstRun: freshDataHome && !desktopId };
+	} catch {
+		// A competing writer or an unwritable home: skip this launch rather than split the install.
+		return null;
+	}
 }
 
 /** Read without minting: callers that only render the HTML shell. */

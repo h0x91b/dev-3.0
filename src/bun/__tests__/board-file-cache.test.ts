@@ -2,41 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import type { Project, Task } from "../../shared/types";
 
-const { home, reads, frozenStat, folderFs, renamed } = vi.hoisted(() => ({
-	home: `${process.env.DEV3_TEST_ROOT}/board-file-cache`,
-	reads: { parses: 0, disk: 0 },
-	frozenStat: { value: null as unknown },
-	/** What `statfs` says of every folder; the root answers 26, as APFS does. */
-	folderFs: { type: 0 },
-	/** Runs after a rename reached the board file, before the writer hears of it. */
-	renamed: { then: null as (() => Promise<void>) | null },
-}));
+const { home } = vi.hoisted(() => ({ home: `${process.env.DEV3_TEST_ROOT}/board-file-cache` }));
 vi.mock("../paths", () => ({ DEV3_HOME: home, OPS_DIR: `${home}/ops`, SANDBOX_DIR: `${home}/sandbox` }));
-vi.mock("../logger", () => ({
-	createLogger: () => ({
-		debug: (message: string) => { if (message === "Loading tasks") reads.parses++; },
-		info: vi.fn(), warn: vi.fn(), error: vi.fn(),
-	}),
+vi.mock("node:fs/promises", async (original) => ({
+	...await original<typeof import("node:fs/promises")>(),
+	// Exercise the byte comparison on non-APFS volumes even on a Mac.
+	statfs: async (path: string) => ({ type: path === "/" ? 26 : 0 }),
 }));
-vi.mock("node:fs", async (original) => {
-	const actual = await original<typeof import("node:fs")>();
-	return {
-		...actual,
-		statSync: (path: string, options?: object) => (frozenStat.value && path.endsWith("/tasks.json") ? frozenStat.value : actual.statSync(path, options as never)),
-		statfsSync: (path: string) => ({ type: path === "/" ? 26 : folderFs.type }),
-	};
-});
-vi.mock("node:fs/promises", async (original) => {
-	const actual = await original<typeof import("node:fs/promises")>();
-	return {
-		...actual,
-		rename: async (from: string, to: string) => {
-			await actual.rename(from, to);
-			if (to.endsWith("/tasks.json")) await renamed.then?.();
-		},
-		readFile: (path: string, options?: object) => { if (path.endsWith("/tasks.json")) reads.disk++; return actual.readFile(path, options as never); },
-	};
-});
 
 import { _resetDataCaches, addTask, DataFileReadError, deleteTask, loadTasks, saveTasks, updateTask, updateTaskWith } from "../data";
 
@@ -52,11 +24,6 @@ beforeEach(() => {
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(file, JSON.stringify([task("aaa", 1), task("bbb", 2), task("ccc", 3)]));
 	_resetDataCaches();
-	frozenStat.value = null;
-	folderFs.type = 0;
-	renamed.then = null;
-	reads.parses = 0;
-	reads.disk = 0;
 });
 
 describe("reuse between changes", () => {

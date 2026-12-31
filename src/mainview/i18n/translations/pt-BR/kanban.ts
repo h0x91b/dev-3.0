@@ -72,6 +72,8 @@ const kanban = {
 	"createTask.generatedTitle": "Título:",
 	"createTask.statusLabel": "Status",
 	"createTask.create": "Salvar",
+	"createTask.noAnswer": "Ainda não houve resposta. Seu texto continua aqui. Tente de novo nesta janela sem duplicar a tarefa.",
+	"createTask.alreadySaved": "A tarefa anterior foi salva. Suas alterações continuam aqui. Edite a tarefa no quadro.",
 	"createTask.creating": "Salvando...",
 	"createTask.submitHint": "\u2318Enter para salvar",
 	"createTask.createAndRun": "Salvar e iniciar",

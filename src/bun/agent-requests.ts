@@ -229,7 +229,7 @@ export function createAgentRequest(
 		/** Lets a renderer that connects later be handed this dialog. */
 		dialog?: AgentRequestDialog;
 		/** `complete` with a `dialog` only: the request is kept on disk, so it survives a restart. */
-		persist?: Pick<StoredCompletionRequest, "run" | "description">;
+		persist?: Pick<StoredCompletionRequest, "run" | "description" | "sourceTaskId">;
 	} = {},
 ): { requestId: string; decision: Promise<AgentRequestDecision>; autoApproveAt: number | null; dialog?: AgentRequestDialog } {
 	const key = dedupKey(kind, taskId);

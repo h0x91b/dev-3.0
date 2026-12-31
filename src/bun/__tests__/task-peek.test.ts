@@ -92,6 +92,7 @@ vi.mock("../harness/ledger", async (importOriginal) => ({ ...(await importOrigin
 
 import { _resetBackendForTests } from "../native-task-panes";
 import { readHarnessTranscript } from "../harness/transcript";
+import { readLedger } from "../harness/ledger";
 import { taskPeek } from "../task-peek";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -309,6 +310,21 @@ describe("a dev3 task: its conversation is the tail", () => {
 	];
 
 	beforeEach(() => vi.mocked(readHarnessTranscript).mockResolvedValue({ messages: transcript, truncated: false } as never));
+
+	it("only tells the coordinator the user stopped a reply when its run confirms Stop", async () => {
+		const at = (n: number) => `2026-12-31T06:48:5${n}.000Z`;
+		const start = { type: "run-start", instance: "i", pid: 1 } as const;
+		const end = { type: "run-end", outcome: "aborted", piVersion: "1" } as const;
+		vi.mocked(readLedger).mockReturnValueOnce([
+			{ ...start, runId: "a", at: at(0) }, { ...end, runId: "a", at: at(2), stopCause: "idle-deadline" },
+			{ ...start, runId: "b", at: at(3) }, { ...end, runId: "b", at: at(5), stoppedBy: "user" },
+		]);
+		vi.mocked(readHarnessTranscript).mockResolvedValueOnce({ truncated: false, messages: [1, 4].map((n) => ({
+			id: String(n), at: at(n), role: "assistant", blocks: [], stopped: true,
+		})) });
+		const snapshot = await taskPeek({ task: task({ agentId: "builtin-dev3", worktreePath: "/wt", projectId: "p1" }) });
+		expect(snapshot.tail?.text).toBe("[interrupted]\n\n[stopped by the user]");
+	});
 
 	it("reads one conversation pane with its last message's time, never the terminal", async () => {
 		const snapshot = await taskPeek({ task: task({ agentId: "builtin-dev3", worktreePath: "/wt", projectId: "p1" }) });

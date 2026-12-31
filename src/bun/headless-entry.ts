@@ -30,8 +30,9 @@ import { codexTurnWatches } from "./codex-turn-watch";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { initWorkHistory } from "./work-history";
 import { handlers, setPushMessage, getPushMessage, setAppForeground, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, routePaneKilled, setFocusMode } from "./rpc-handlers";
-import { closeAwsSignIns } from "./rpc-handlers/harness-conversation";
+import { closeAwsSignIns, parkCommandsForQuit } from "./rpc-handlers/harness-conversation";
 import { createLogger, getLogPath, writeLogOffThread, writeLogOnTheSpot } from "./logger";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { DEV3_HOME } from "./paths";
@@ -50,7 +51,7 @@ import { BUILD_COMMIT, BUILD_TIME, BUILD_VERSION } from "../shared/build-info.ge
 import { describeViewsDir, headlessViewsCandidates, readBundleSidecarViewsDir, resolveHeadlessViews, type HeadlessViews } from "./headless-views";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
 import { startSelfUpdateWatch, stopSelfUpdateWatch } from "./self-update-watch";
-import { VIEWS_DIR_AUTO_ENV } from "./self-update";
+import { UPDATE_RESTART_EXIT_CODE, VIEWS_DIR_AUTO_ENV } from "./self-update";
 import { configureAgentUsageWorker } from "./agent-usage-scan-runner";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
@@ -339,6 +340,8 @@ const { startRateLimitMonitor, stopRateLimitMonitor } = await import("./rate-lim
 	});
 }
 
+initWorkHistory();
+
 // ── Wire push messages (browser clients only — no Electrobun webview here) ──
 setPushMessage((name, payload) => {
 	if (name === "qrTokenConsumed") {
@@ -589,7 +592,8 @@ startMemoryLog(harnessWorkerHeapsHereMb);
 // ── Model proxy: the catalog's providers are served as in the desktop app ──
 // On every exit, a self-update's included: an orphan would keep the user's provider keys in memory.
 process.on("exit", killModelSidecarNow);
-process.on("exit", () => {
+process.on("exit", (code) => {
+	if (code === 0 || code === UPDATE_RESTART_EXIT_CODE) parkCommandsForQuit();
 	flushUnsentTextNow();
 	flushUsageReadingsNow();
 });

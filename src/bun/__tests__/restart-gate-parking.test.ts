@@ -164,9 +164,9 @@ describe("an automatic update waits for background commands, ten minutes at most
 		const stop = vi.fn();
 		const desk = new CommandDesk({ now: () => Date.now(), runner: { start: async (spec, onEnd) => void ends.set(spec.command, onEnd), stop, read: async () => null, check: async () => ({ quietMs: null }), detach: (_, moved) => moved({ text: "", bytes: 0, dropped: 0 }) }, holdMs: 0, serviceHoldMs: 0 });
 		gate.subscribe(() => desk.restartChanged(gate.commandMode(), (id) => gate.cutsCommand(id)));
-		const start = (command: string, service = false) => desk.run(
+		const start = (command: string, service = false, restartable = false) => desk.run(
 			{ projectId: "p2", owner: { projectId: "p", taskId: "t", chatId: null }, key: "t2", dir, lease: () => gate.holdCommand("harness:p2:t2"), changed: () => {}, ended: async () => {} },
-			"run", { action: "run", id: `id-${command}`, background: true, ...(service ? { service: true as const } : {}), toolCallId: command, command, cwd: dir, env: {}, shell: { shell: "sh", args: [] }, feed: { channel: "c", unread: new Int32Array(1) } },
+			"run", { action: "run", id: `id-${command}`, background: true, ...(service ? { service: true as const } : {}), ...(restartable ? { restartable: true as const } : {}), toolCallId: command, command, cwd: dir, env: {}, shell: { shell: "sh", args: [] }, feed: { channel: "c", unread: new Int32Array(1) } },
 		);
 		const end = (command: string) => ends.get(command)!({ cause: "exited", exitCode: 0, durationMs: 1, output: { text: "", bytes: 0, dropped: 0 } });
 		await start("build");
@@ -270,8 +270,9 @@ describe("an automatic update waits for background commands, ten minutes at most
 	it("Restart Now cuts off only the commands it named, and a service holds nothing", async () => {
 		const { gate, desk, start, end, perform } = await building(null);
 		await start("server", true);
+		await start("wait", false, true);
 		await start("unseen");
-		expect(desk.restartCommands()).toMatchObject({ commands: [{ id: "id-build" }, { id: "id-unseen" }], services: [{ id: "id-server" }] });
+		expect(desk.restartCommands()).toMatchObject({ commands: [{ id: "id-build" }, { id: "id-unseen" }], services: [] });
 		gate.requestRestart({ source: "update", perform, cutCommands: ["id-build"] });
 		await wait(5 * MIN);
 		expect(gate.state()).toMatchObject({ commands: 1, turnsWait: true });

@@ -1517,7 +1517,8 @@ function applyNativeGeometry(session: PtySession, size: { cols: number; rows: nu
 
 /** Re-issue every viewer's role after the host's verdict becomes known. */
 function broadcastNativeRoles(session: PtySession): void {
-	const extra = nativePtyGeometry(session);
+	// A viewer can attach before the native bind finishes. Send the shell again on bind.
+	const extra = { ...nativePtyGeometry(session), pathShell: session.native?.pathShell };
 	for (const client of session.clients) {
 		sendToClient(client, roleMessage(effectiveNativeRole(session, client), false, extra));
 	}
@@ -1544,6 +1545,7 @@ function attachNativeClient(session: PtySession, ws: any, since: number | null):
 				paneId: session.native?.paneId ?? "pane-1",
 				hostPid: session.native?.hostPid ?? -1,
 				shellPid: session.native?.shellPid ?? -1,
+				pathShell: session.native?.pathShell,
 				resumed: replay.resumed,
 				...(replay.reset ? { reset: replay.reset } : {}),
 				...nativePtyGeometry(session),

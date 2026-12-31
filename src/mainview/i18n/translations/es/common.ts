@@ -906,7 +906,7 @@ const common = {
 	"imageViewer.zoom": "Zoom",
 	"imageViewer.zoomIn": "Acercar",
 	"imageViewer.zoomOut": "Alejar",
-	"imageViewer.zoomReset": "Restablecer zoom",
+	"imageViewer.fitHeight": "Ajustar al alto",
 	"imageViewer.compareToolbar": "Controles de comparación",
 	"imageViewer.compareLengths": "A dura {a} y B {b}: la reproducción sigue a A",
 	"imageViewer.compareCommentHint": "Marca A y B donde difieren: cada marcador pertenece a la versión en la que lo colocas y la numeración es común. El agente recibe ambas versiones, cada una con sus marcadores.",

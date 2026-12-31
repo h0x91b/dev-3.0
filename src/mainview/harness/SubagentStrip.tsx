@@ -5,8 +5,8 @@ import { plainRefs } from "../../shared/task-refs";
 import { TaskRefText } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { SubagentAwsSignIn } from "./AwsSignIn";
-import type { SharedRow } from "./ChatStack";
-import { CommandList, useCommandLine } from "./CommandList";
+import Tooltip from "../components/Tooltip";
+import { CommandList } from "./CommandList";
 import { useDockTabIcon } from "../task-panels/dock-store";
 import { HARNESS_COLUMN } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
@@ -14,7 +14,7 @@ import { childItemId, itemPanelId, openHarnessItem, useItemInFront, useItemTabsA
 import { SMALL_ACTION } from "./small-action";
 import { StopAllButton, StopSubagentButton } from "./StopSubagentButton";
 import { SubagentStateMark } from "./SubagentStateMark";
-import { activeSubagentItem, SubagentDetail } from "./SubagentCard";
+import { activeSubagentItem, ForkMark, SubagentDetail } from "./SubagentCard";
 import { RouteSummary, ROLE_NAME } from "./subagent-roles";
 import { SUBAGENT_STATE } from "./subagent-words";
 
@@ -22,7 +22,7 @@ const STATE_TONE = { setup: "text-fg-3", choosing: "text-warning-strong", queued
 
 function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: HarnessActiveSubagent; projectId: string; taskId: string; open: boolean; onToggle: () => void }) {
 	const t = useT();
-	const { subagentId, label, role, own, state, elsewhere, route } = child;
+	const { subagentId, label, role, own, fork, state, elsewhere, route } = child;
 	const asTab = useItemTabsAvailable(taskId);
 	const tabIcon = useDockTabIcon();
 	const itemId = childItemId(subagentId);
@@ -40,9 +40,10 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 				<SubagentStateMark state={state} />
 				{/* One line; in a narrow pane the role and status go under the task. */}
 				<div className="flex min-w-0 flex-1 flex-col [@container(min-width:36rem)]:flex-row [@container(min-width:36rem)]:items-center [@container(min-width:36rem)]:gap-2">
-					<span className="min-w-0 truncate text-xs font-semibold text-fg [@container(min-width:36rem)]:order-2 [@container(min-width:36rem)]:flex-1" title={plainRefs(label)} data-testid="harness-active-label"><TaskRefText text={label} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></span>
+					<Tooltip aboveOnly content={plainRefs(label)}><span className="min-w-0 truncate text-xs font-semibold text-fg [@container(min-width:36rem)]:order-2 [@container(min-width:36rem)]:flex-1" data-testid="harness-active-label"><TaskRefText text={label} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></span></Tooltip>
 					<span className="flex min-w-0 items-center gap-1.5 text-micro [@container(min-width:36rem)]:contents">
-						<span className="max-w-40 shrink-0 truncate text-agent [@container(min-width:36rem)]:order-1 [@container(min-width:36rem)]:rounded-full [@container(min-width:36rem)]:bg-agent/15 [@container(min-width:36rem)]:px-2 [@container(min-width:36rem)]:py-px [@container(min-width:36rem)]:font-semibold" data-testid="harness-active-role" title={own?.name}>{own?.name ?? t(ROLE_NAME[role])}</span>
+						<span className="max-w-40 shrink-0 truncate text-agent [@container(min-width:36rem)]:order-1 [@container(min-width:36rem)]:rounded-full [@container(min-width:36rem)]:bg-agent/15 [@container(min-width:36rem)]:px-2 [@container(min-width:36rem)]:py-px [@container(min-width:36rem)]:font-semibold" data-testid="harness-active-role" title={own?.name}>{own?.name ?? t(role === "reviewer" ? "subagentRoles.builtInReviewer" : ROLE_NAME[role])}</span>
+						{fork && <ForkMark className="[@container(min-width:36rem)]:order-1" />}
 						<span aria-hidden="true" className="text-fg-muted [@container(min-width:36rem)]:hidden">·</span>
 						{route && <RouteSummary route={route} className="min-w-0 truncate text-fg-3 [@container(min-width:36rem)]:order-3 [@container(min-width:36rem)]:max-w-[45%] [@container(min-width:36rem)]:text-xs" />}
 						{route && <span aria-hidden="true" className="text-fg-muted [@container(min-width:36rem)]:hidden">·</span>}
@@ -87,7 +88,7 @@ const NO_FAILED: readonly HarnessFailedCommand[] = [];
  * whatever the reader scrolled to. Several commands are one line until the user opens it. One that ends leaves at once:
  * its result is in the conversation. `tight`: a decision is docked above and needs the height.
  */
-export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAILED, projectId, taskId, tight, sharedRow, onEmpty }: { active: readonly HarnessActiveSubagent[]; commands?: readonly HarnessActiveCommand[]; failed?: readonly HarnessFailedCommand[]; projectId: string; taskId: string; tight: boolean; sharedRow?: SharedRow; onEmpty: () => void }) {
+export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAILED, projectId, taskId, tight, onEmpty }: { active: readonly HarnessActiveSubagent[]; commands?: readonly HarnessActiveCommand[]; failed?: readonly HarnessFailedCommand[]; projectId: string; taskId: string; tight: boolean; onEmpty: () => void }) {
 	const t = useT();
 	const [openId, setOpenId] = useState<string | null>(null);
 	const root = useRef<HTMLElement>(null);
@@ -105,11 +106,6 @@ export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAIL
 		onEmpty();
 	}, [ids, onEmpty]);
 	const inlineOpen = openId !== null && ids.split("\n").includes(openId);
-	const closed = useCommandLine(taskId, commands, failed);
-	const line = active.length === 0 && commands.length > 0 && !inlineOpen && !closed.listed;
-	const onLine = sharedRow?.onLine;
-	useLayoutEffect(() => onLine?.(line), [onLine, line]);
-	const shared = line && !!sharedRow?.shared;
 	if (active.length + commands.length === 0) return null;
 	const children = active.filter((child) => !child.elsewhere);
 	const toggle = (id: string) => () => setOpenId((current) => (current === id ? null : id));
@@ -121,7 +117,7 @@ export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAIL
 		<section
 			ref={root}
 			aria-label={t(commands.length === 0 ? "harnessSubagent.active" : "harnessCommand.active")}
-			className={shared ? "flex min-w-[20rem] flex-1 flex-col" : `${HARNESS_COLUMN} flex min-h-0 shrink-0 flex-col pt-1.5 ${inlineOpen ? "max-h-[55%]" : tight ? "max-h-[18%]" : "max-h-[34%]"}`}
+			className={`${HARNESS_COLUMN} flex min-h-0 shrink-0 flex-col pt-1.5 ${inlineOpen ? "max-h-[55%]" : tight ? "max-h-[18%]" : "max-h-[34%]"}`}
 			onFocus={(event) => {
 				const row = event.target.closest("[data-active-row]");
 				held.current = { testId: event.target.dataset.testid ?? "", index: row ? [...(root.current?.querySelectorAll("[data-active-row]") ?? [])].indexOf(row) : 0 };
@@ -149,7 +145,7 @@ export function SubagentStrip({ active, commands = NO_COMMANDS, failed = NO_FAIL
 						<SubagentRow key={child.subagentId} child={child} projectId={projectId} taskId={taskId} open={openId === child.subagentId} onToggle={toggle(child.subagentId)} />
 					))}
 				</ul>}
-				{commands.length > 0 && <CommandList commands={commands} failed={failed} projectId={projectId} taskId={taskId} lean={shared} openId={openId} onToggle={toggle} />}
+				{commands.length > 0 && <CommandList commands={commands} failed={failed} projectId={projectId} taskId={taskId} openId={openId} onToggle={toggle} />}
 			</div>
 		</section>
 	);

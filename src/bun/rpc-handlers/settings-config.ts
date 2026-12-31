@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync } from "node:
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PATHS } from "../electrobun-platform";
-import type { AgentCheckResult, AgentModelAvailability, BedrockProfile, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TelemetryProfile, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
+import type { AgentCheckResult, AgentModelAvailability, BedrockProfile, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
 import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { SHELL_FALLBACK_ORDER, type ShellFlavor, shellCandidatePaths } from "../../shared/posix-shell";
 import { getUserShell, resolveUserShell, setShellPreference } from "../shell-env";
@@ -44,8 +44,10 @@ import { spawn } from "../spawn";
 import { getRuntimeVersions } from "../runtime-versions";
 import { getCurrentUiTheme, setCurrentUiTheme } from "../theme-state";
 import { getAllFeatureFlags, setFeatureFlags as cacheFeatureFlags } from "../feature-flags";
-import { resolveAnalyticsDistinctId as resolveDistinctId } from "../analytics-identity";
+import { resolveAnalyticsDistinctId as resolveDistinctId, resolveGaIdentity } from "../analytics-identity";
 import { collectTelemetryProfile } from "../telemetry-profile";
+import { onWorkAvailable, takeWorkEvents } from "../work-events";
+import { initWorkHistory } from "../work-history";
 import { takeAttentionEvents } from "../attention-counts";
 import { runBoardCopy } from "../board-copy";
 import { ensureInProjectStorageDirs } from "../in-project-storage";
@@ -487,12 +489,19 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		experimentalOwnHarness: typeof params.experimentalOwnHarness === "boolean"
 			? params.experimentalOwnHarness
 			: stored.experimentalOwnHarness,
+		codexChatWithPermissionHooks: typeof params.codexChatWithPermissionHooks === "boolean"
+			? params.codexChatWithPermissionHooks
+			: stored.codexChatWithPermissionHooks,
 		// Same reason: a page older than the switch must not put the app back on the network.
 		localNetworkAccess: typeof params.localNetworkAccess === "boolean"
 			? params.localNetworkAccess
 			: stored.localNetworkAccess,
 	};
 	await saveSettings(next);
+	if (next.telemetryDisabled) {
+		takeWorkEvents();
+		initWorkHistory();
+	}
 	await applyOwnHarnessSetting(ownHarnessOn(next), getPushMessage());
 	await noteInterfaceModeChange(stored.simplifiedMode === true, next.simplifiedMode === true, stored.simplifiedModeSource === "fresh");
 	// Turning the artifact popup off after a freeze recovery turned it on is the
@@ -810,6 +819,8 @@ function cancelPendingRestart(): { cancelled: boolean } {
 	return { cancelled: restartGate.cancel() };
 }
 
+onWorkAvailable(() => getPushMessage()?.("workEventsAvailable", {}));
+
 // Every window follows the gate: the update chip says what the restart waits for, and a failed one is shown.
 restartGate.subscribe((state) => getPushMessage()?.("restartWaitChanged", state));
 // A restart that waited, or that nobody clicked for, also waits until no window or remote tab has typed for 30 s,
@@ -884,8 +895,10 @@ async function getAppVersion(): Promise<{ version: string; channel: string; buil
 	return result;
 }
 
-async function getTelemetryProfile(): Promise<TelemetryProfile> {
-	return collectTelemetryProfile();
+async function getTelemetryProfile(params: { desktopClientId?: string }) {
+	const profile = await collectTelemetryProfile();
+	const identity = resolveGaIdentity(params?.desktopClientId);
+	return identity ? { profile, identity } : null;
 }
 
 /**
@@ -1391,6 +1404,7 @@ export const settingsConfigHandlers = {
 	getAppVersion,
 	getRuntimeVersions,
 	getTelemetryProfile,
+	takeWorkEvents,
 	takeAttentionEvents: () => takeAttentionEvents(),
 	checkSystemRequirements,
 	getRosettaWarning,

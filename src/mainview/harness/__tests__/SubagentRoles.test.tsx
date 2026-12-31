@@ -29,14 +29,14 @@ const model = (provider: string, id: string, name: string, images = true) => ({ 
 const OPUS = { model: { provider: "anthropic", id: "opus" }, thinkingLevel: null };
 const terra: SubagentRoleChoice = { accountId: "a3", accountLabel: "Work", model: { provider: "openai", id: "terra" }, modelLabel: "Terra", thinkingLevel: "high", payment: "subscription" };
 const openai: SubagentProvider = { provider: "openai", chosen: null, options: [{ accountId: "a2", label: "Work", payment: "subscription" }, { accountId: "a3", label: "Work", payment: "subscription" }] };
-const view = (over: Partial<SubagentRoleView> = {}): SubagentRoleView => ({ shared: {}, chat: {}, providers: [], ...over });
+const view = (over: Partial<SubagentRoleView> = {}): SubagentRoleView => ({ shared: {}, chat: {}, providers: [], chatKeys: [], ...over });
 const accountItem = (question: Partial<SubagentAccountQuestion> = {}): SubagentSetupItem => ({
 	key: "account:openai", role: "worker", jobs: [{ id: "c1", label: "Fix the parser" }],
 	account: { provider: "openai", why: { code: "limit", account: "Work", until: null }, options: [openai.options[0]], waits: true, ...question },
 });
 const items: SubagentSetupItem[] = [
-	{ key: "role:worker", role: "worker", jobs: [{ id: "c1", label: "Fix the parser" }, { id: "c2", label: "Add export" }, { id: "c3", label: "Rename a key" }] },
-	{ key: "role:scout", role: "scout", jobs: [{ id: "c4", label: "Find callers" }, { id: "c5", label: "Read notes" }] },
+	{ key: "role:vision", role: "vision", jobs: [{ id: "c1", label: "Read a screenshot" }, { id: "c2", label: "Compare two" }], images: { model: "Terra", usable: [{ model: OPUS.model, name: "Opus" }] } },
+	{ key: "attempt:c9", role: "scout", jobs: [{ id: "c4", label: "Find callers" }], replaces: { problem: { code: "refused", account: "Work" }, current: OPUS } },
 ];
 
 beforeEach(() => {
@@ -54,12 +54,27 @@ const start = () => screen.getByTestId("subagent-setup-start");
 const roleList = (ids: { projectId: string; taskId: string } | null = null) => render(<I18nProvider><SubagentRoleList ids={ids} /></I18nProvider>);
 
 describe("SubagentSetupCard", () => {
-	it("asks once per role for five subagents and saves for every chat unless told otherwise", async () => {
-		card();
-		expect(screen.getAllByTestId("subagent-setup-item")).toHaveLength(2);
+	it("offers Vision only what can run now, and saves the pick for every chat unless told otherwise", async () => {
+		request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => [accountId === "a1" ? model("anthropic", "opus", "Opus") : model("openai", "spent", "Spent")]);
+		card([items[0]]);
 		await waitFor(() => expect(start()).toBeEnabled());
+		await userEvent.click(screen.getByLabelText("Model"));
+		await waitFor(() => expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([expect.stringContaining("Opus")]));
+		await userEvent.keyboard("{Escape}");
 		await userEvent.click(start());
-		expect(request.answerHarnessSubagentSetup).toHaveBeenCalledExactlyOnceWith({ projectId: "p", taskId: "t", scope: "shared", answers: [{ key: "role:worker", pick: OPUS }, { key: "role:scout", pick: OPUS }] });
+		expect(request.answerHarnessSubagentSetup).toHaveBeenCalledExactlyOnceWith({ projectId: "p", taskId: "t", scope: "shared", answers: [{ key: "role:vision", pick: expect.objectContaining(OPUS) }] });
+	});
+
+	it("drops a picked model once another job joined that it cannot do", async () => {
+		request.listHarnessModels.mockResolvedValue([model("anthropic", "opus", "Opus"), model("anthropic", "deep", "Deep")]);
+		const offer = (...names: string[]): SubagentSetupItem => ({ ...items[0], images: { model: "Terra", usable: names.map((name) => ({ model: { provider: "anthropic", id: name.toLowerCase() }, name })) } });
+		const { rerender } = card([offer("Deep", "Opus")]);
+		await waitFor(() => expect(start()).toBeEnabled());
+		await userEvent.click(screen.getByLabelText("Model"));
+		await userEvent.click(await screen.findByRole("option", { name: /Opus/ }));
+		rerender(<I18nProvider><SubagentSetupCard projectId="p" taskId="t" items={[offer("Deep")]} /></I18nProvider>);
+		await userEvent.click(start());
+		expect(request.answerHarnessSubagentSetup.mock.calls[0]?.[0].answers).toEqual([{ key: "role:vision", pick: expect.objectContaining({ model: { provider: "anthropic", id: "deep" } }) }]);
 	});
 
 	it("keeps the choice in this chat when that is ticked", async () => {
@@ -70,11 +85,11 @@ describe("SubagentSetupCard", () => {
 		expect(request.answerHarnessSubagentSetup.mock.calls[0]?.[0].scope).toBe("chat");
 	});
 
-	it("cancels one role's subagents only", async () => {
+	it("cancels one question's subagents only", async () => {
 		card();
-		const [worker] = screen.getAllByTestId("subagent-setup-item");
-		await userEvent.click(within(worker).getByTestId("subagent-setup-cancel"));
-		expect(request.answerHarnessSubagentSetup.mock.calls[0]?.[0].answers).toEqual([{ key: "role:worker" }]);
+		const [vision] = screen.getAllByTestId("subagent-setup-item");
+		await userEvent.click(within(vision).getByTestId("subagent-setup-cancel"));
+		expect(request.answerHarnessSubagentSetup.mock.calls[0]?.[0].answers).toEqual([{ key: "role:vision" }]);
 	});
 
 	it("says that a key costs money, and gives it no main button", () => {
@@ -103,7 +118,7 @@ describe("useSubagentSetup", () => {
 		push("other", items);
 		expect(screen.getByTestId("probe")).toHaveTextContent("");
 		push("t", items);
-		expect(screen.getByTestId("probe")).toHaveTextContent("role:worker,role:scout");
+		expect(screen.getByTestId("probe")).toHaveTextContent("role:vision,attempt:c9");
 	});
 });
 

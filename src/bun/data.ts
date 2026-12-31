@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { cp, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { HARNESS_TASKS_FILE_NAME, TASKS_FILE_NAME, storesInProject } from "../shared/project-storage";
 import { qualifyRefsFor, renumberSelfRefs } from "../shared/task-refs";
@@ -33,6 +33,8 @@ import { coordinatorDev3Config } from "../shared/coordinator-launch";
 import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
 import { loadSettingsSync } from "./settings";
 import { traceBlocking } from "./stall-breadcrumbs";
+import { recordProjectAdded, recordTaskCompleted, recordTaskCreated } from "./work-events";
+import type { LaunchSource, TaskSource } from "../shared/telemetry-agent";
 import { OWN_AGENT_FULL_NAME, OWN_AGENT_OFF } from "../shared/own-agent-name";
 
 const log = createLogger("data");
@@ -171,21 +173,20 @@ function sameFileIdentity(a: FileIdentity, b: FileIdentity): boolean {
 	return a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.size === b.size;
 }
 
-/** The stat is synchronous for the reason given at `identityOf` in board-file-cache.ts. */
-function fileIdentity(file: string): FileIdentity | null {
+async function fileIdentity(file: string): Promise<FileIdentity | null> {
 	try {
-		const { mtimeNs, size, ino } = statSync(file, { bigint: true });
+		const { mtimeNs, size, ino } = await stat(file, { bigint: true });
 		return { mtimeNs, size, ino };
 	} catch {
 		return null;
 	}
 }
 
-function cacheLookup<T>(
+async function cacheLookup<T>(
 	cache: Map<string, FileCacheEntry<T>>,
 	file: string,
-): { hit: T[] | null; stat: FileIdentity | null } {
-	const fileStat = fileIdentity(file);
+): Promise<{ hit: T[] | null; stat: FileIdentity | null }> {
+	const fileStat = await fileIdentity(file);
 	if (!fileStat) return { hit: null, stat: null };
 	const entry = cache.get(file);
 	if (entry && sameFileIdentity(entry, fileStat)) {
@@ -225,7 +226,7 @@ async function rawLoadAllProjects(options?: { strict?: boolean; persistMigration
 	const useCache = !options?.strict && !options?.persistMigrations;
 	let preReadStat: FileIdentity | null = null;
 	if (useCache) {
-		const { hit, stat: st } = cacheLookup(projectsCache, PROJECTS_FILE);
+		const { hit, stat: st } = await cacheLookup(projectsCache, PROJECTS_FILE);
 		if (hit) return hit;
 		preReadStat = st;
 	}
@@ -377,7 +378,7 @@ async function rawLoadAllVirtualProjects(options?: { strict?: boolean }): Promis
 	const useCache = !options?.strict;
 	let preReadStat: FileIdentity | null = null;
 	if (useCache) {
-		const { hit, stat: st } = cacheLookup(virtualProjectsCache, VIRTUAL_PROJECTS_FILE);
+		const { hit, stat: st } = await cacheLookup(virtualProjectsCache, VIRTUAL_PROJECTS_FILE);
 		if (hit) return hit;
 		preReadStat = st;
 	}
@@ -468,6 +469,7 @@ async function createVirtualProjectUnlocked(projects: Project[], name: string, b
 	};
 	projects.push(project);
 	await rawSaveVirtualProjects(projects);
+	if (!builtin) recordProjectAdded();
 	log.info("Virtual project added", { id: project.id, name, slug, builtin });
 	return project;
 }
@@ -575,6 +577,7 @@ export async function addProject(
 		};
 		projects.push(project);
 		await rawSaveProjects(projects);
+		recordProjectAdded();
 		log.info("Project added", { id: project.id, name });
 		return project;
 	});
@@ -939,7 +942,7 @@ function parseLegacyHarnessFile(text: string): LegacyHarnessFile {
 /** The legacy harness file, or null without one. Parsed once per state of the file: every board change asks for it. */
 async function readLegacyHarnessFile(project: Project): Promise<LegacyHarnessFile | null> {
 	const file = harnessTasksFile(project);
-	const stat = fileIdentity(file);
+	const stat = await fileIdentity(file);
 	if (!stat) return null;
 	const known = legacyHarnessCache.get(file);
 	if (known && sameFileIdentity(known, stat)) return known.legacy;
@@ -1197,6 +1200,23 @@ export function newTaskTerminalBackend(
 	return preference === "native" ? "native" : null;
 }
 
+/** Counted here, after the read-back, so every insert counts once and a repeated intent does not count. */
+function countCreatedTask(task: Task, extras: Parameters<typeof addTask>[3]): void {
+	const variant = extras?.autoVariantIndex === true || (task.variantIndex ?? 0) > 1;
+	// A variant inherits its source's origin, which says nothing about who asked for this copy.
+	const origin = variant ? undefined : extras?.origin?.kind;
+	recordTaskCreated(
+		extras?.actor ?? (origin === "task" ? "agent" : origin === "automation" ? "automation" : "person"),
+		extras?.createSource ?? (variant ? "variant"
+			: origin === "import" ? "import"
+			: task.automationId ? "automation"
+			: task.draft ? "draft"
+			: task.scratch ? "scratch"
+			: task.coordinatorJob ? "coordinator"
+			: "standard"),
+	);
+}
+
 export async function addTask(
 	project: Project,
 	description: string,
@@ -1259,6 +1279,10 @@ export async function addTask(
 		relations?: Task["relations"];
 		/** Overrides the derived base branch — the imported conversation's own branch. */
 		baseBranch?: string;
+		createIntentId?: string;
+		/** Who and what made this task, for the usage count; never stored. Only where the fields here cannot tell. */
+		actor?: LaunchSource;
+		createSource?: TaskSource;
 		/** See Task.importedSessionId. */
 		importedSessionId?: string;
 		/** Who created the task; a user origin is stored as the absent field. See Task.origin. */
@@ -1272,6 +1296,11 @@ export async function addTask(
 		const title = extras?.title?.trim() || titleFromDescription(description);
 		log.info("Creating task", { projectId: project.id, title, status });
 		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true });
+		// Check under the same file lock as insertion, including retries from another process.
+		if (extras?.createIntentId) {
+			const existing = tasks.find(task => task.createIntentId === extras.createIntentId);
+			if (existing) return { ...existing };
+		}
 		const now = new Date().toISOString();
 		// Race-safe variant index allocation — see `autoVariantIndex` above. The
 		// scan runs against the under-lock snapshot, so it reflects any variants a
@@ -1325,6 +1354,7 @@ export async function addTask(
 			...(extras?.preparingStartedAt ? { preparingStartedAt: extras.preparingStartedAt } : {}),
 			...(extras?.runtimeState ? { runtimeState: extras.runtimeState } : {}),
 			...(extras?.watched ? { watched: true } : {}),
+			...(extras?.createIntentId ? { createIntentId: extras.createIntentId } : {}),
 			...(extras?.scratch ? { scratch: true } : {}),
 			...(extras?.draft ? { draft: true } : {}),
 			...(extras?.foreignCode ? { foreignCode: true } : {}),
@@ -1379,6 +1409,7 @@ export async function addTask(
 		}
 
 		log.info("Task created", { taskId: task.id, seq: task.seq, title });
+		countCreatedTask(task, extras);
 		return task;
 	});
 }
@@ -1404,18 +1435,25 @@ export async function updateTask(
 		ifStatusNot?: string;
 		/** Asked under the lock, on the card as every write before this one left it. False writes nothing. */
 		stillWanted?: (task: Task) => boolean;
+		completedBy?: LaunchSource;
 	},
 ): Promise<Task> {
-	return withSharedTasksWrite(project, async (unsaved) => {
+	let completed = false;
+	const saved = await withSharedTasksWrite(project, async (unsaved) => {
 		log.info("Updating task", summarizeTaskUpdate(taskId, updates));
 		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true, unsaved });
 		const idx = tasks.findIndex((t) => t.id === taskId);
 		if (idx === -1) throw new Error(`Task not found: ${taskId}`);
 		if (options?.stillWanted && !options.stillWanted(tasks[idx])) return { ...tasks[idx] };
+		const previous = tasks[idx].status;
 		const { task: updatedTask, changed } = applyTaskUpdate(tasks, idx, updates, options);
+		completed = changed && previous !== "completed" && updatedTask.status === "completed";
 		if (changed) await rawSaveTasks(project, tasks, unsaved);
 		return updatedTask;
 	});
+	// Compare under the lock, count only after the shared write succeeds.
+	if (completed) recordTaskCompleted(options?.completedBy ?? "person");
+	return saved;
 }
 
 export async function updateTaskWith<T>(
@@ -1429,18 +1467,24 @@ export async function updateTaskWith<T>(
 	options?: {
 		ifStatus?: string;
 		ifStatusNot?: string;
+		completedBy?: LaunchSource;
 	},
 ): Promise<{ task: Task; result: T }> {
-	return withSharedTasksWrite(project, async (unsaved) => {
+	let completed = false;
+	const saved = await withSharedTasksWrite(project, async (unsaved) => {
 		log.info("Updating task with mutator", { projectId: project.id, taskId });
 		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true, unsaved });
 		const idx = tasks.findIndex((t) => t.id === taskId);
 		if (idx === -1) throw new Error(`Task not found: ${taskId}`);
+		const previous = tasks[idx].status;
 		const { updates, result } = mutator(tasks[idx], tasks);
 		const { task, changed } = applyTaskUpdate(tasks, idx, updates, options);
+		completed = changed && previous !== "completed" && task.status === "completed";
 		if (changed) await rawSaveTasks(project, tasks, unsaved);
 		return { task, result };
 	});
+	if (completed) recordTaskCompleted(options?.completedBy ?? "person");
+	return saved;
 }
 
 /**
@@ -2051,9 +2095,7 @@ const DEFAULT_TIP_STATE: TipState = {
 
 async function rawLoadTipState(): Promise<TipState> {
 	try {
-		const file = Bun.file(TIP_STATE_FILE);
-		if (!(await file.exists())) return { ...DEFAULT_TIP_STATE };
-		const data = await file.json();
+		const data = JSON.parse(await readFile(TIP_STATE_FILE, "utf8"));
 		return { ...DEFAULT_TIP_STATE, ...data };
 	} catch {
 		return { ...DEFAULT_TIP_STATE };

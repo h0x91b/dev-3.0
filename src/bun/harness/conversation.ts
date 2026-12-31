@@ -7,7 +7,7 @@ import { type ChatExtensionFault, countsToPause } from "../../shared/extension-f
 import type { ExtensionFault } from "./extension-guard";
 import { extensionNote } from "./extension-guard";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { releasedWork, workBeside, type WorkBeside } from "./beside";
 import { LongRetryClock, longRetryDue, type LongRetryPlan, longRetryPlan } from "./long-retry";
 import { filedRepliesAfter, matterAsk, type Reply, replyRecords, storedReplies, unfiledRuns } from "./reply-filing";
@@ -56,6 +56,7 @@ import type {
 	HarnessSteerResult,
 	HarnessUserPart,
 	HarnessSubagents,
+	HarnessCommandOutput,
 	HarnessCommands,
 	HarnessSubagentTranscript,
 	HarnessQuestionPart,
@@ -75,7 +76,7 @@ import { harnessTaskDataDir, type StorageProject } from "../../shared/project-st
 import { assertAutoPays, runnableModel } from "./account-model";
 import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, effectiveDev3Mode, foreignBypassFor, onAutoSubscription, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import type { HarnessAccountWorker } from "./account-worker";
+import { type HarnessAccountWorker, harnessToolEnv, harnessWorkerEnv, piOnlyEnvKeys } from "./account-worker";
 import { type HarnessTurnChange, SUBAGENT_AWS_REASON } from "./board";
 import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, EXTENSION_FAULT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_DIR, USAGE_LIMITS_EVENT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
 import { TopicLineFilter, withoutTopicLine } from "../../shared/harness-answer-topics";
@@ -986,6 +987,10 @@ export class HarnessConversations {
 	}
 
 	/** The background commands that end with this dev3. */
+	parkCommandsForQuit(): void {
+		this.commands.parkForQuit(this.deps.dev3Home);
+	}
+
 	restartCommands(): RestartCommands {
 		return this.commands.restartCommands();
 	}
@@ -2571,7 +2576,7 @@ export class HarnessConversations {
 	}
 
 	/** The running turn's `subagent` call: the child is a run of its own from here, with this turn's extensions, on the account of its role. */
-	private async onSubagent(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, request: HarnessTurnRequest, call: HarnessSubagentCall): Promise<HarnessSubagentReply> {
+	private async onSubagent(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, request: HarnessTurnRequest, call: HarnessSubagentCall, accountId: string): Promise<HarnessSubagentReply> {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
 		const routes = this.subagentRoutes(project, task, entry.extensions.set);
 		if (!routes) return { ok: false, error: "not started: dev3 has no accounts to run it on" };
@@ -2582,10 +2587,10 @@ export class HarnessConversations {
 		if (!what.ok) return what;
 		const { role, kind } = what;
 		if (kind && images?.length && role !== "vision") return { ok: false, error: `not started: "${kind.name}" takes no chat images` };
-		const named = await routes.named({ role, ...(kind ? { own: kind } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+		const named = await routes.named({ role, ...(kind ? { own: kind } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(call.session ? { session: { ...call.session, accountId } } : {}) });
 		if (!named.ok) return named;
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
-		return this.subagents.answered(chat, this.subagents.launch(chat, request, { ...call, params: { ...call.params, role } }, routes, named.asked, kind));
+		return this.subagents.answered(chat, this.subagents.launch(chat, request, { ...call, accountId, params: { ...call.params, role } }, routes, named.asked, kind));
 	}
 
 	/** The turn's word to a subagent it has: into the run it is in, or as one more run of one that ended. */
@@ -2674,7 +2679,7 @@ export class HarnessConversations {
 			this.subagents.adopt(chat, (held) => held.request.foreignCode !== !!live.foreignCode ? { error: "the task's code ownership changed" } : !routes ? { error: "dev3 has no accounts to run it on" } : {
 				routes,
 				request: {
-					cwd, taskEnv: { DEV3_TASK_ID: task.id, ...context?.taskEnv, DEV3_SUBAGENT: "1" }, claudeDir: context?.claudeDir,
+					cwd, taskEnv: { DEV3_TASK_ID: task.id, ...context?.taskEnv, DEV3_SUBAGENT: "1", ...(held.request.subagent?.fork ? { DEV3_FORK: "1" } : {}) }, claudeDir: context?.claudeDir,
 					trustedExtensions: trustedRefs(extensions),
 				},
 				approvals: this.approvalsOn(live),
@@ -2769,14 +2774,17 @@ export class HarnessConversations {
 	 * The running turn's command. One of a codemode script stays the script's: it would lose track of a handle, and a
 	 * result that is none would pass for one.
 	 */
-	private async onCommand(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, call: HarnessCommandCall): Promise<HarnessCommandReply> {
+	private async onCommand(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, runId: string, call: HarnessCommandCall, accountId: string): Promise<HarnessCommandReply> {
 		const chat = this.commandChat(project, task);
 		if (call.action === "look") return this.commands.look(chat, call);
 		const ending = entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id);
 		if (ending || call.action !== "run") return this.endCall(task.id, call);
 		const fromScript = !entry.running.has(call.toolCallId);
 		if (call.background && fromScript) return { ok: false, error: "not started: call bash with background: true directly, not from a script" };
-		return this.commands.run(chat, runId, call, fromScript);
+		// The worker knows the mode of the approved batch. The host also checks the live switch at launch.
+		const replay = call.restartable && call.neverAsk && !entry.foreignCode && Atomics.load(entry.approvals, 0) === 0 &&
+			!call.toolCallId.endsWith(":approved") && call.cwd === task.worktreePath;
+		return this.commands.run(chat, runId, call, fromScript, replay ? accountId : undefined);
 	}
 
 	/** The user's Stop of background command `commandId`, or of every one. With no turn running nobody is woken for it. */
@@ -2785,8 +2793,7 @@ export class HarnessConversations {
 		return { stopped: this.commands.stop(task.id, "user", { ...(commandId !== undefined ? { id: commandId } : {}), quiet: !this.turns.has(task.id) }) };
 	}
 
-	/** The end of a running command's output so far; null once it has ended. */
-	commandOutput(task: ConversationTask, commandId: string): Promise<string | null> {
+	commandOutput(task: ConversationTask, commandId: string): Promise<HarnessCommandOutput> {
 		this.assertEnabled();
 		return this.commands.output(task.id, commandId);
 	}
@@ -4332,11 +4339,46 @@ export class HarnessConversations {
 		return this.endRetryWait(project, task, runId, "user", { kind: "ended", outcome: "aborted" });
 	}
 
+	/** Refresh the same shell and task environment as a turn, without starting a worker or persisting credentials. */
+	private async recoverCommands(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		const chat = this.commandChat(project, task);
+		const dead = this.commands.dead(chat);
+		if (!dead.length) return;
+		if (!this.commands.hasHandoff(this.deps.dev3Home, chat, dead)) return this.commands.reconcile(chat);
+		const ids = { projectId: project.id, taskId: task.id };
+		const allowed = (live: ConversationTask | null) => live && live.id === task.id && live.worktreePath === task.worktreePath &&
+			live.accountId === task.accountId && !live.foreignCode && this.mode(live) === DEV3_MODE_NEVER_ASK;
+		let env: Record<string, string> | undefined;
+		try {
+			if (allowed(task) && task.accountId && task.worktreePath && isOwnHarnessEnabled()) {
+				const [account, context] = await Promise.all([this.deps.account(task.accountId), this.deps.turnContext?.(ids)]);
+				const shell = harnessWorkerEnv(process.env, undefined, account.agentDir);
+				for (const key of piOnlyEnvKeys(account.env)) delete shell[key];
+				const bin = join(account.agentDir, "bin");
+				if (!shell.PATH?.split(delimiter).includes(bin)) shell.PATH = [bin, shell.PATH].filter(Boolean).join(delimiter);
+				if (allowed(await this.deps.liveTask(ids))) env = { ...shell, ...harnessToolEnv(process.env), DEV3_TASK_ID: task.id, ...context?.taskEnv };
+			}
+		} catch {
+			log.warn("Could not restore a command's environment", { taskId: task.id.slice(0, 8) });
+		}
+		if (this.closing.has(task.id) || this.gate.isSealed()) return;
+		const acquired = acquireRunLock(chat.dir, randomUUID());
+		if (!acquired.ok) return;
+		try {
+			const launch = env && task.worktreePath && task.accountId && isOwnHarnessEnabled() && !this.runState(project, task).newerVersion
+				? { cwd: task.worktreePath, accountId: task.accountId, env } : undefined;
+			this.commands.resume(this.deps.dev3Home, chat, launch);
+			this.commands.reconcile(chat);
+		} finally {
+			acquired.lock.release();
+		}
+	}
+
 	async recoverAtBoot(project: StorageProject & { id: string }, task: ConversationTask): Promise<boolean> {
 		// Before anything runs again: an overdue wait is over once, and one with time left keeps it.
 		this.reconcileQuestions(project, task);
 		await this.subagents.reconcile(this.subagentChat(project, task));
-		this.commands.reconcile(this.commandChat(project, task));
+		await this.recoverCommands(project, task);
 		await this.startHeldSubagents(project, task).catch((error) => log.warn("The subagents of the last dev3 did not go on", { taskId: task.id.slice(0, 8), error: String(error) }));
 		const dir = this.dir(project, task.id);
 		const latest = latestRun(readLedger(dir));
@@ -4858,8 +4900,8 @@ export class HarnessConversations {
 			onAskUser: (runId, call) => this.onAskUser(project, task, entry, runId, call),
 			onDiscussion: (runId, call) => this.onDiscussion(project, task, entry, runId, call),
 			onTopic: (runId, call) => this.onTopic(project, task, entry, runId, call),
-			onSubagent: (request, call) => this.onSubagent(project, task, entry, request, call),
-			onCommand: (runId, call) => this.onCommand(project, task, entry, runId, call),
+			onSubagent: (request, call) => this.onSubagent(project, task, entry, request, call, choice.accountId),
+			onCommand: (runId, call) => this.onCommand(project, task, entry, runId, call, choice.accountId),
 			decide,
 			question,
 			headSha: this.deps.headSha,

@@ -121,6 +121,7 @@ function announce(source: PermissionCardSource, cardId: string): void {
 const storedItem = (request: PermissionRequest): StoredItem => ({
 	requestId: request.id, projectId: request.projectId, taskId: request.taskId, agent: PERMISSION_HARNESSES[request.harness], subagent: request.agentId !== null, denyStops: request.harness === "claude", since: request.since,
 	...describePermission(request.toolName, request.toolInput),
+	...(request.outcome ? { outcome: request.outcome } : {}),
 });
 
 async function findTask(source: PermissionCardSource, ref: unknown): Promise<{ project: Project; task: Task }> {
@@ -145,9 +146,10 @@ export async function createPermissionCard(source: PermissionCardSource, call: H
 		const name = formatTaskRefFor(task.seq, project.id, source.projectId);
 		if (task.id === own) throw new Error("That is this very task: ask the user here instead");
 		names.set(task.id, name);
-		const open = permissionRegistry.open(task.id);
-		for (const request of open) requests.set(request.id, request);
-		if (open.length === 0) without.push(`${name} ${agentPromptLedger.openPromptSummaries(task.id).length > 0 ? "waits on something that only its terminal can answer: ask the user to open that task" : "has no permission request dev3 can show now"}`);
+		const terminal = permissionRegistry.terminalOnly(task.id).filter((request) => agentPromptLedger.hasPermissionPrompt(request));
+		const visible = [...permissionRegistry.open(task.id), ...terminal];
+		for (const request of visible) requests.set(request.id, request);
+		if (!visible.length) without.push(`${name} ${agentPromptLedger.openPromptSummaries(task.id).length ? "waits on something that only its terminal can answer: tell the user to answer in that task's terminal" : "has no permission request dev3 can show now"}`);
 	}
 	if (requests.size === 0) throw new Error(without.join("; "));
 	const shown = [...requests.values()].sort((a, b) => a.since.localeCompare(b.since)).slice(0, MAX_PERMISSIONS_PER_CARD);
@@ -155,14 +157,16 @@ export async function createPermissionCard(source: PermissionCardSource, call: H
 	await atomicWriteFile(await cardPath(source, card.id), JSON.stringify(card));
 	for (const request of shown) link(request.id, card.source, card.id);
 	announce(card.source, card.id);
-	const list = shown.map((request) => `${names.get(request.taskId)} (${request.toolName})`).join(", ");
+	const label = (request: PermissionRequest) => `${names.get(request.taskId)} (${request.toolName})`;
+	const interactive = shown.filter((request) => !request.outcome).map(label).join(", ");
+	const terminal = shown.filter((request) => request.outcome?.kind === "moved").map(label).join(", ");
 	const left = requests.size - shown.length;
 	return {
 		ok: true,
 		offerId: card.id,
 		text: [
-			`The user now sees ${shown.length === 1 ? "the permission request" : `${shown.length} permission requests`} of ${list}, with buttons to allow it once or to deny it.`,
-			"Only their click answers; you cannot, and you will not hear what they chose. Do not tell them which to pick unless they ask.",
+			...(interactive ? [`The user can allow once or deny: ${interactive}. Only their click answers; you cannot, and you will not hear what they chose. Do not tell them which to pick unless they ask.`] : []),
+			...(terminal ? [`Tell the user to answer in the task terminal for ${terminal}. Another permission hook may decide; the card explains why there are no answer buttons.`] : []),
 			...(left > 0 ? [`${left} more wait and are not on the card.`] : []),
 			...(without.length ? [`${without.join("; ")}.`] : []),
 		].join(" "),

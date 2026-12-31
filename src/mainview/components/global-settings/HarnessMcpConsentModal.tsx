@@ -62,6 +62,7 @@ export default function HarnessMcpConsentModal({ server, baseEnv, chatOnly = fal
 				ref={trapRef}
 				role="dialog"
 				aria-modal="true"
+				data-confirm-panel
 				aria-labelledby="harness-mcp-consent-title"
 				aria-describedby="harness-mcp-consent-intro"
 				tabIndex={-1}

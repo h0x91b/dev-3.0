@@ -1830,7 +1830,7 @@ describe("handlers.moveTask", () => {
 			branchName: null,
 			customColumnId: null,
 			runtimeState: expect.objectContaining({ runtime: "idle" }),
-		}));
+		}), { completedBy: "person" });
 	});
 });
 

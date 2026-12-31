@@ -19,6 +19,8 @@ import { detectRosetta } from "./rosetta";
 import { resolveInstallMethod } from "./self-update";
 import { resolveInstallDate } from "./install-date";
 import { createLogger } from "./logger";
+import { DEV3_AGENT_ID, launchDefault } from "../shared/dev3-agent";
+import { ownHarnessOn } from "../shared/own-harness";
 import { agentTelemetryId } from "../shared/telemetry-agent";
 import {
 	cpuArchLabel,
@@ -45,11 +47,11 @@ async function safe<T>(what: string, fn: () => Promise<T> | T, fallback: T): Pro
 
 /** The agent preset new tasks launch with, resolved the way a launch resolves it. */
 async function resolveDefaultAgentId(): Promise<string> {
-	const [settings, agents] = await Promise.all([loadSettings(), getAllAgents()]);
-	const agent =
-		agents.find((a) => a.id === settings.defaultAgentId) ??
-		agents.find((a) => a.isDefault) ??
-		agents[0];
+	const settings = await loadSettings();
+	const { agentId } = launchDefault(settings, ownHarnessOn(settings));
+	if (agentId === DEV3_AGENT_ID) return agentTelemetryId(agentId);
+	// resolveCommandForProject falls back to a shell, not another agent, for a missing preset.
+	const agent = (await getAllAgents()).find((a) => a.id === agentId);
 	return agentTelemetryId(agent?.id);
 }
 

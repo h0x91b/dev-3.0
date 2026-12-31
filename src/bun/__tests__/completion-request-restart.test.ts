@@ -431,6 +431,8 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		await vi.waitFor(() => expect(task(FIRST).status).toBe("completed"));
 		expect(completedIds()).toEqual([FIRST]);
 		expect(task(SECOND).status).toBe("review-by-user");
+		// Counted as the agent's completion, as without the restart.
+		expect(spies.moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "completed", launchSource: "agent" }));
 	});
 
 	it("takes the card out of Has Questions on a late decline, though another task's agent asked first", async () => {

@@ -89,6 +89,7 @@ function SuggestionDialog({ suggestion, onPresent, onHold, onRespond }: AutoHibe
 				ref={trapRef}
 				role="dialog"
 				aria-modal="true"
+				data-confirm-panel
 				aria-labelledby="auto-hibernate-suggestion-title"
 				aria-describedby="auto-hibernate-suggestion-consequences"
 				tabIndex={-1}

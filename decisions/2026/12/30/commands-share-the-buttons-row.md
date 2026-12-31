@@ -1,3 +1,7 @@
+Superseded on 2026-12-31 by `decisions/2026/12/31/command-line-above-the-composer.md`: commands no longer share the buttons’ row.
+
+Superseded on 2026-12-31 by `decisions/2026/12/31/message-jumps-share-the-chat-edge.md`: jump placement and the order in which row labels fold.
+
 # Background commands share the row of the closed buttons
 
 ## Context

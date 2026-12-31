@@ -1,3 +1,4 @@
+import type { LaunchSource, TaskSource } from "../../shared/telemetry-agent";
 import type { StartAsker } from "../../shared/pending-start";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { soundBatchField } from "../../shared/approval-batch";
@@ -259,7 +260,7 @@ async function resolveOwnWorktree(project: Project, requested: boolean | undefin
 	return true;
 }
 
-export async function createTask(params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; coordinatorJob?: boolean; quietStart?: boolean }): Promise<Task> {
+export async function createTask(params: { projectId: string; intentId?: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; coordinatorJob?: boolean; quietStart?: boolean; createAndRun?: boolean; actor?: LaunchSource; createSource?: TaskSource }): Promise<Task> {
 	log.info("→ createTask", {
 		projectId: params.projectId,
 		requestedStatus: params.status ?? "todo",
@@ -309,9 +310,13 @@ export async function createTask(params: { projectId: string; description: strin
 		: null;
 	const reviewTitle = reviewIdentity?.title ?? "";
 	const { attachedRepo, opsWorktree, baseBranch } = await resolveOpsRepo(project, params.opsWorkDir, params.opsWorktree);
+	const createSource = params.createSource ?? (params.createAndRun === true && !isDraft && !isScratch ? "create_and_run" : undefined);
 	const extras: Parameters<typeof data.addTask>[3] = {
 		...(params.existingBranch ? { existingBranch: params.existingBranch } : {}),
 		...(foreignCode ? { foreignCode: true } : {}),
+		...(params.intentId ? { createIntentId: params.intentId } : {}),
+		...(params.actor ? { actor: params.actor } : {}),
+		...(createSource ? { createSource } : {}),
 		...(isScratch ? { scratch: true } : {}),
 		...(isDraft ? { draft: true } : {}),
 		...(isDraft && !params.description.trim() ? { title: draftPlaceholderTitle() } : {}),
@@ -416,6 +421,7 @@ interface MoveTaskParams {
 	enforceAllowedTransition?: boolean;
 	/** A deliberate start from outside the task — see `explicitLaunch` on the event. */
 	explicitLaunch?: boolean;
+	launchSource?: LaunchSource;
 }
 
 function moveRequest(params: MoveTaskParams): Extract<LifecycleEvent, { type: "moveRequested" }> {
@@ -445,6 +451,7 @@ function moveRequest(params: MoveTaskParams): Extract<LifecycleEvent, { type: "m
 		usageLimit: params.usageLimit,
 		enforceAllowedTransition: params.enforceAllowedTransition,
 		explicitLaunch: params.explicitLaunch,
+		launchSource: params.launchSource,
 	};
 }
 
@@ -501,6 +508,7 @@ export async function launchTaskWithAgentChoice(params: {
 	projectId: string;
 	targetStatus: TaskStatus;
 	choice: AgentLaunchChoice;
+	launchSource?: LaunchSource;
 	/** The agent that asked, kept with the start so a restart does not lose it. */
 	asker?: StartAsker;
 }): Promise<Task[]> {
@@ -550,6 +558,7 @@ async function launchOnAccounts(
 			projectId: project.id,
 			targetStatus: params.targetStatus,
 			variants,
+			launchSource: params.launchSource,
 			asker: params.asker,
 		});
 		log.info("← launchTaskWithAgentChoice spawned variants", { taskId: task.id.slice(0, 8), count: spawned.length });
@@ -562,6 +571,7 @@ async function launchOnAccounts(
 
 	const launched = await dispatchLifecycleEvent(project.id, task.id, {
 		type: "moveRequested",
+		launchSource: params.launchSource,
 		runId: crypto.randomUUID(),
 		target: { status: params.targetStatus, customColumnId: null },
 		enforceAllowedTransition: true,
@@ -712,6 +722,7 @@ async function spawnVariants(params: {
 	projectId: string;
 	targetStatus: TaskStatus;
 	variants: LaunchVariant[];
+	launchSource?: LaunchSource;
 	asker?: StartAsker;
 }): Promise<Task[]> {
 	log.info("→ spawnVariants", { taskId: params.taskId, count: params.variants.length });
@@ -739,7 +750,7 @@ async function spawnVariants(params: {
 
 /** Starts the group on variants whose dev3 accounts are settled. */
 async function startVariantGroup(
-	params: { targetStatus: TaskStatus; variants: RoutedVariant[]; asker?: StartAsker },
+	params: { targetStatus: TaskStatus; variants: RoutedVariant[]; launchSource?: LaunchSource; asker?: StartAsker },
 	project: Project,
 	sourceTask: Task,
 ): Promise<Task[]> {
@@ -765,6 +776,7 @@ async function startVariantGroup(
 	const launchedSource = await dispatchLifecycleEvent(project.id, sourceTask.id, {
 		type: "moveRequested",
 		runId: sourceRunId,
+		launchSource: params.launchSource,
 		target: { status: targetStatus, customColumnId: null },
 		taskPatch: {
 			groupId,
@@ -855,6 +867,7 @@ async function startVariantGroup(
 				...(sourceTask.opsWorkDir ? { opsWorkDir: sourceTask.opsWorkDir } : {}),
 				...(sourceTask.attachedRepo ? { attachedRepo: sourceTask.attachedRepo, baseBranch: sourceTask.baseBranch } : {}),
 				...(sourceTask.opsWorktree ? { opsWorktree: true } : {}),
+				...(params.asker ? { actor: "agent" as const } : params.launchSource ? { actor: params.launchSource } : {}),
 			},
 		);
 
@@ -874,6 +887,7 @@ async function startVariantGroup(
 			: undefined;
 		resultTasks.push(await dispatchLifecycleEvent(project.id, pendingTask.id, {
 			type: "moveRequested",
+			launchSource: params.launchSource,
 			target: { status: targetStatus, customColumnId: null },
 			taskPatch: {
 				groupId,
@@ -1504,6 +1518,7 @@ export async function createAutomationTask(
 	return dispatchLifecycleEvent(project.id, task.id, {
 		type: "moveRequested",
 		target: { status: "in-progress", customColumnId: null },
+		launchSource: "automation",
 		preparation: {
 			launch: {
 				label: "automation",
@@ -1579,7 +1594,7 @@ async function cancelScheduledLaunch(params: { taskId: string; projectId: string
  * its id). The lifecycle actor broadcasts the server-initiated changes through
  * its declared `taskUpdated` effects.
  */
-export async function fireScheduledLaunch(project: Project, task: Task): Promise<Task[]> {
+export async function fireScheduledLaunch(project: Project, task: Task, launchSource: "automation" | "person" = "automation"): Promise<Task[]> {
 	const sched = task.scheduledLaunch;
 	if (!sched) throw new Error("Task has no scheduled launch");
 	const spawned = await spawnVariants({
@@ -1587,6 +1602,7 @@ export async function fireScheduledLaunch(project: Project, task: Task): Promise
 		projectId: project.id,
 		targetStatus: sched.targetStatus,
 		variants: sched.variants.map(pickedEarlier),
+		launchSource,
 	});
 	log.info("Scheduled launch fired", {
 		taskId: task.id.slice(0, 8),
@@ -1600,7 +1616,7 @@ async function startScheduledLaunchNow(params: { taskId: string; projectId: stri
 	log.info("→ startScheduledLaunchNow", { taskId: params.taskId });
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
-	return fireScheduledLaunch(project, task);
+	return fireScheduledLaunch(project, task, "person");
 }
 
 /** Arm a "start after" condition from the board's launch modal. A person at the board: no requester is recorded. */
@@ -1696,10 +1712,13 @@ export const taskLifecycleHandlers = {
 	openQuickShell,
 	// A GUI create is the user's by definition; only the CLI socket records a parent.
 	// A picked epic is re-checked here: the picker may be stale, and an archived epic takes no new work.
-	// The push lets every window's epic counts see the new member; a plain To Do create sends none.
-	createTask: async ({ origin: _origin, epicId, ...params }: Parameters<typeof createTask>[0]) => {
+	// Publish independently of the reply: the dialog may be gone or its request timed out.
+	createTask: async ({ origin: _origin, actor: _actor, createSource: _createSource, epicId, ...params }: Parameters<typeof createTask>[0]) => {
+		if (params.intentId !== undefined && (typeof params.intentId !== "string" || !/^[a-f0-9-]{36}$/i.test(params.intentId) || (params.status && params.status !== "todo"))) {
+			throw new Error("Invalid New Task intent");
+		}
 		const task = await createTask({ ...params, epicId: await epicForNewTask({ epic: epicId, creator: null }) });
-		if (task.epicId) getPushMessage()?.("taskUpdated", { projectId: task.projectId, task });
+		if (params.intentId || task.epicId) getPushMessage()?.("taskUpdated", { projectId: task.projectId, task });
 		return task;
 	},
 	moveTask,

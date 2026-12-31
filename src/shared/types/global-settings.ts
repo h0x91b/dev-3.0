@@ -187,6 +187,8 @@ export interface GlobalSettings {
 	 * notifications — and nothing runs for them; their data stays on disk.
 	 */
 	experimentalOwnHarness?: boolean;
+	/** Opt in to holding other Codex permission hooks for a chat reply. Never applies to Claude. */
+	codexChatWithPermissionHooks?: boolean;
 	/** How much dev3's own harness agent uses inline UI blocks; absent = Balanced. Applies from the next turn. */
 	harnessResponseStyle?: HarnessResponseStyle;
 	/** A finished selection of dev3 conversation text goes on the clipboard as plain text; absent = on. */

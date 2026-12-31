@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { HarnessActiveCommand, HarnessActiveSubagent, HarnessFailedCommand } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
 import { _reloadCommandListMemory } from "../command-list-memory";
@@ -66,6 +67,20 @@ describe("background commands above the composer", () => {
 		expect(toggle()).toHaveAttribute("aria-expanded", "true");
 		fireEvent.click(toggle());
 		expect(toggle()).toHaveAccessibleName("3 background commands running, serve --port 2, may be stuck");
+	});
+
+	it("keeps credentials and earlier output out of the preview, and consumes Escape before it can stop the turn", async () => {
+		request.getHarnessCommandOutput.mockResolvedValue({ output: "earlier line\nready API_KEY=private-output\n", quietMs: 1234 });
+		const stop = vi.fn();
+		render(<div onKeyDown={stop}>{strip([command(1, { title: "Check", command: "run TOKEN=private-command" })])}</div>);
+		await userEvent.tab();
+		const preview = await screen.findByRole("tooltip");
+		expect(preview).toHaveTextContent("ready");
+		expect(preview).not.toHaveTextContent(/earlier line|private-output|private-command/);
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("tooltip")).toBeNull();
+		expect(stop).not.toHaveBeenCalled();
+		expect(screen.getByTestId("harness-command-details")).toHaveFocus();
 	});
 
 	it("offers no Stop for one another dev3 runs", () => {

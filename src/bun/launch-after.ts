@@ -200,12 +200,12 @@ export async function setLaunchAfterPreApproved(project: Project, taskId: string
 }
 
 /** A person's start: no dialog. With no variant, the task's own default launch. */
-async function launchDirectly(project: Project, task: Task, variant: LaunchVariant | null): Promise<void> {
+async function launchDirectly(project: Project, task: Task, variant: LaunchVariant | null, launchSource?: "automation"): Promise<void> {
 	const { launchTaskWithAgentChoice, moveTask } = await loadLifecycle();
 	if (variant) {
-		await launchTaskWithAgentChoice({ taskId: task.id, projectId: project.id, targetStatus: "in-progress", choice: { variants: [variant] } });
+		await launchTaskWithAgentChoice({ taskId: task.id, projectId: project.id, targetStatus: "in-progress", launchSource, choice: { variants: [variant] } });
 	} else {
-		await moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress", enforceAllowedTransition: true, explicitLaunch: true });
+		await moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress", enforceAllowedTransition: true, explicitLaunch: true, launchSource });
 	}
 }
 
@@ -371,7 +371,7 @@ async function fire(project: Project, task: Task, cond: LaunchAfter, satisfiedBy
 				...(cond.preApproved ? { preApproved: true } : {}),
 			}).catch((err) => recordFailure(project, task, err));
 		} else {
-			await launchDirectly(project, task, variant);
+			await launchDirectly(project, task, variant, "automation");
 		}
 	} catch (err) {
 		await recordFailure(project, task, err);

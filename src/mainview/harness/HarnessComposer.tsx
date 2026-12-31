@@ -36,7 +36,7 @@ import type { StrayDropPlace } from "./stray-drop";
 import type { OpenChatSearch } from "./ChatSearch";
 import { subscribeTerminalPaste } from "../terminal-paste-request";
 import { toast } from "../toast";
-import { selectingElsewhere } from "./composer-entry-focus";
+import { selectingElsewhere } from "../utils/popup-focus";
 import { uploadOrHostPath } from "../utils/droppedFiles";
 import { quoteForShell } from "../utils/quoteForShell";
 import { trapCovers } from "../utils/useFocusTrap";
@@ -1888,7 +1888,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const startsWithNote = newerVersion || (!hibernated && (!choice || (pickModel && !running) || !!editing));
 	return (
 		<div
-			className="dev3-ui harness-composer bg-base pb-5 pt-1.5 max-sm:pb-3 [@media(pointer:coarse)]:pb-3"
+			className="dev3-ui harness-composer bg-base py-1.5"
 			data-testid="harness-composer"
 			data-chat-edge={startsWithNote ? "line" : "frame"}
 			onDragOver={onDragOver}

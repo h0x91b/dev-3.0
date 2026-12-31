@@ -40,12 +40,13 @@ function defaultAgent(launch: PreparationLaunch | null, task: Task): string | nu
 export function recordStart(
 	task: Task,
 	runId: string,
-	start: { launch: PreparationLaunch | null; origin: LifecycleColumn; asker?: StartAsker },
+	start: { launch: PreparationLaunch | null; origin: LifecycleColumn; asker?: StartAsker; launchSource?: PendingStart["launchSource"] },
 ): { pendingStart: PendingStart; pendingHandoff: PendingHandoff | null } {
 	const { launch, origin, asker } = start;
 	return {
 		pendingStart: {
 			runId, tries: 1, launch, origin,
+			...(start.launchSource ? { launchSource: start.launchSource } : {}),
 			approved: {
 				task: taskDigest(task),
 				agentId: task.agentId ?? null,

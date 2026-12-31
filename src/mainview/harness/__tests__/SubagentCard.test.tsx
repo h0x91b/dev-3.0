@@ -127,6 +127,17 @@ describe("SubagentCard (H9 slice 4)", () => {
 		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent(/^m · 1 tool · 2 sec · 1.5k tok$/);
 	});
 
+	it("names a sum on the collapsed card for a billed run, and on a subscription only as a copy's estimate", () => {
+		const { rerender } = render(resultCard(result()));
+		expect(screen.getByTestId("harness-subagent-cost")).toHaveTextContent("$0.50");
+		rerender(resultCard(result({}, { usage: { ...usage, billing: "subscription" } })));
+		expect(screen.queryByTestId("harness-subagent-cost")).not.toBeInTheDocument();
+		rerender(resultCard(result({}, { fork: true, usage: { ...usage, billing: "subscription" } })));
+		expect(screen.getByTestId("harness-subagent-cost")).toHaveTextContent("on a subscription · ≈$0.50 list price");
+		rerender(resultCard(result({}, { usage: { ...usage, priced: false } })));
+		expect(screen.queryByTestId("harness-subagent-cost")).not.toBeInTheDocument();
+	});
+
 	it("follows a child at work live from the pushes, without reading its file", () => {
 		started();
 		render(detail(working()));

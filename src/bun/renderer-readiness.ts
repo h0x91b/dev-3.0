@@ -60,15 +60,18 @@ export function resolveRendererReadyTimeoutMs(
 	return parsed === 0 ? null : parsed;
 }
 
-/**
- * The actionable diagnostic. No native dialog and no `window.alert`: the renderer
- * that would host in-app UI is exactly what is missing, so the console and the
- * log file are the only channels that exist here.
- */
+/** A missing runtime is known before window creation; a timeout alone cannot prove that cause. */
 export function buildRendererUnavailableDiagnostic(
-	timeoutMs: number,
+	timeoutMs: number | "missing-webview2",
 	platform: NodeJS.Platform = process.platform,
 ): string {
+	if (timeoutMs === "missing-webview2") {
+		return [
+			`${RENDERER_UNAVAILABLE_MARKER}: WebView2 runtime not found (0x80070002).`,
+			"Run dev3 Setup again or use: winget install --id Microsoft.EdgeWebView2Runtime -e",
+			`Exiting with code ${CLI_EXIT_CODE_RENDERER_UNAVAILABLE} instead of running without a UI.`,
+		].join("\n");
+	}
 	const lines = [
 		`${RENDERER_UNAVAILABLE_MARKER}: the desktop window never produced a renderer within ${timeoutMs}ms.`,
 		"The native window was created but its webview never reported dom-ready, so this process has no UI.",

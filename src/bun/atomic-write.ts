@@ -17,7 +17,7 @@ const TRANSIENT_WRITE_ERROR_CODES = new Set(["ENOENT", "EPERM", "EACCES", "EBUSY
 
 export interface AtomicWriteOptions {
 	draft?: (tmpPath: string) => Promise<boolean>;
-	beforeRename?: (tmpPath: string) => void;
+	beforeRename?: (tmpPath: string) => Promise<void>;
 }
 
 /**
@@ -41,7 +41,7 @@ export async function atomicWriteFile(filePath: string, content: string | Uint8A
 		try {
 			const drafted = attempt === 0 && (await options.draft?.(tmpPath));
 			if (!drafted) await (typeof content === "function" ? content(tmpPath) : writeFile(tmpPath, content));
-			options.beforeRename?.(tmpPath);
+			if (options.beforeRename) await options.beforeRename(tmpPath);
 			await rename(tmpPath, filePath);
 			return;
 		} catch (err: any) {

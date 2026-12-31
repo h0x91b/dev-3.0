@@ -3,6 +3,7 @@ import { misreadsClaudeSavedOutput } from "../../shared/claude-saved-output";
 import type { PermissionDecision } from "../../shared/permission-requests";
 import { claudeToolHookFields, toolInputDigest } from "./claude-tool-fields";
 import { waitForPermission } from "./permission-wait";
+import { claudeHasOtherPermissionHooks } from "./claude-permission-sources";
 
 /** Claude answers these with more than a yes: a bare allow means nothing there. */
 const NOT_A_PERMISSION = new Set(["AskUserQuestion", "ExitPlanMode"]);
@@ -43,7 +44,8 @@ export async function handleClaudePermissionWait(
 	}
 	const { tool_input: toolInput } = payload;
 	if (!mayWait(payload, env) || !toolInput || typeof toolInput !== "object") return;
+	const otherHooks = claudeHasOtherPermissionHooks(env, payload.cwd);
 	const fields = claudeToolHookFields(rawInput, env);
 	// A background subagent's menu shows only once its hooks are done, and the payload does not say which kind it is.
-	await waitForPermission(socketPath, context, { harness: "claude", fields, toolInput, inputDigest: toolInputDigest(toolInput), menuHidden: Boolean(fields.agentId), output: permissionOutput });
+	await waitForPermission(socketPath, context, { harness: "claude", otherHooks, fields, toolInput, inputDigest: toolInputDigest(toolInput), menuHidden: Boolean(fields.agentId), output: permissionOutput });
 }

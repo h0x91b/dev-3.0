@@ -88,7 +88,7 @@ const keymap = {
 	"keymap.shortcut.mediaSeekEnd": "Просмотр медиа: в конец видео",
 	"keymap.shortcut.mediaZoomIn": "Просмотр медиа: увеличить",
 	"keymap.shortcut.mediaZoomOut": "Просмотр медиа: уменьшить",
-	"keymap.shortcut.mediaZoomReset": "Просмотр медиа: сбросить масштаб",
+	"keymap.shortcut.mediaZoomFit": "Просмотр медиа: сбросить масштаб или переключить между целиком и по размеру окна",
 	"keymap.shortcut.modelViewFront": "Просмотр медиа, 3D-модель, вид спереди",
 	"keymap.shortcut.modelViewBack": "Просмотр медиа, 3D-модель, вид сзади",
 	"keymap.shortcut.modelViewLeft": "Просмотр медиа, 3D-модель, вид слева",

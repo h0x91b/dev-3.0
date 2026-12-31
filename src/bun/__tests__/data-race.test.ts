@@ -58,6 +58,18 @@ describe("data race-safe mutators", () => {
 		rmSync(tempHome, { recursive: true, force: true });
 	});
 
+	it("persists one task per create intent, not one per delivery or description", async () => {
+		const data = await import("../data");
+		const project = makeProject();
+		const create = (createIntentId: string) => data.addTask(project, "Same text", "todo", { createIntentId });
+		const id = crypto.randomUUID();
+		const [first, duplicate] = await Promise.all([create(id), create(id)]);
+		expect(duplicate.id).toBe(first.id);
+		const second = await create(crypto.randomUUID());
+		expect(second.id).not.toBe(first.id);
+		expect((await data.loadTasks(project)).map(task => task.id)).toEqual([first.id, second.id]);
+	});
+
 	it("preserves both concurrent project label appends", async () => {
 		const data = await import("../data");
 		const project = makeProject({

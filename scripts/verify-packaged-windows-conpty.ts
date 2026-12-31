@@ -197,6 +197,7 @@ const keepProofFiles = process.env.DEV3_KEEP_CONPTY_PROOF_FILES === "1";
 const sessionDir = join(cleanDir, "session");
 const stagingRoot = join(cleanDir, "native-host-images");
 const cleanEnv: NodeJS.ProcessEnv = {
+	DEV3_TELEMETRY: "off",
 	SystemRoot: systemRoot,
 	WINDIR: process.env.WINDIR ?? systemRoot,
 	ComSpec: process.env.ComSpec ?? join(system32, "cmd.exe"),

@@ -1,5 +1,7 @@
 # In a dev3 Agent task an artifact opens as the popup
 
+Focus return superseded on 2026-12-31 by `decisions/2026/12/31/bobr-popup-focus.md`: the shared trap and interrupted draft own it, not a viewer-specific fallback.
+
 ## Context
 User request: a side panel beside dev3's own chat makes no sense, an artifact there should open large at once. The dock beside that chat is 400 px wide by default, and on a laptop it is a closed drawer, so a published artifact was not visible at all. `openArtifactsInPopup` is one global switch and means "terminal agents too".
 

@@ -337,6 +337,8 @@ const terminal = {
 	// Quick Shell (встроенная Operations-консоль в $HOME)
 	"quickShell.open": "Быстрая консоль",
 	"quickShell.tooltipWithShortcut": "Быстрая консоль — новый scratch в Operations (⌘⇧`)",
+	"fileDrop.shellChanged": "В черновике есть пути для другой оболочки. Вернитесь к исходной панели или очистите черновик.",
+	"fileDrop.unsafePath": "Пути не вставлены: оболочка может неверно прочитать имена файлов. Попробуйте другое имя или оболочку.",
 	"fileDrop.uploadFailed": "Ошибка загрузки файла: {error}",
 	"fileDrop.tooLargePathInserted": "{name} больше 100 МБ, поэтому не загружен. Вместо него вставлен исходный путь к файлу.",
 	"imagePaste.failed": "Не удалось вставить картинку из буфера. Сохраните её в файл и перетащите сюда.",

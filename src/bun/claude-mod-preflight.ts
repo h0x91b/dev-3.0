@@ -5,9 +5,9 @@
  * engine refuses to run, so `plugin validate` answers for the code, once per Claude binary and mod. Neither starts a
  * session; each takes about 0.1 s.
  */
-import { readdirSync, readFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { claudePolicyFiles } from "../shared/claude-policy-files";
 import { launchClaudeConfigLocation } from "../shared/claude-config-dir";
 import { binaryFingerprint } from "./binary-fingerprint";
 import { createLogger } from "./logger";
@@ -16,27 +16,6 @@ import { spawn, spawnSync } from "./spawn";
 const log = createLogger("claude-mod");
 const PREFLIGHT_TIMEOUT_MS = 3_000;
 const POLICY_KEY = "disableSideloadFlags";
-
-function managedFolder(platform: NodeJS.Platform): string {
-	if (platform === "darwin") return "/Library/Application Support/ClaudeCode";
-	return platform === "win32" ? "C:\\Program Files\\ClaudeCode" : "/etc/claude-code";
-}
-
-/** Policy files that can carry the key: the machine's, the device manager's and the account's downloaded one. */
-export function claudePolicyFiles(configDir: string, platform: NodeJS.Platform = process.platform, managed = managedFolder(platform)): string[] {
-	const dropIns = join(managed, "managed-settings.d");
-	const files = [join(managed, "managed-settings.json"), join(configDir, "remote-settings.json")];
-	try {
-		files.push(...readdirSync(dropIns).map((name) => join(dropIns, name)));
-	} catch {
-		// No drop-ins.
-	}
-	if (platform === "darwin") {
-		const plist = "com.anthropic.claudecode.plist";
-		files.push(join("/Library/Managed Preferences", plist), join("/Library/Managed Preferences", userInfo().username, plist));
-	}
-	return files;
-}
 
 const EXPLICITLY_ALLOWED = new RegExp(`"${POLICY_KEY}"\\s*:\\s*false\\b|<key>${POLICY_KEY}</key>\\s*<false\\s*/>`, "g");
 

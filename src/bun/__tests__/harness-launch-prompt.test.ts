@@ -14,6 +14,7 @@ vi.mock("../harness-turn-status", () => ({
 	applyHarnessTurnChange: (...args: unknown[]) => applyHarnessTurnChange(...args),
 }));
 
+import { takeWorkEvents } from "../work-events";
 import type { Task } from "../../shared/types";
 import { queueHarnessLaunchPrompt, takeLaunchPrompt } from "../harness-launch-prompt";
 
@@ -37,7 +38,14 @@ describe("launch prompt outcome of a preparation run", () => {
 
 	it("is failed when queueing throws, and the card says so", async () => {
 		enqueueHarnessPrompt.mockRejectedValue(new Error("too long"));
-		await settle("failed-run");
+		vi.stubEnv("DEV3_TELEMETRY", "on");
+		vi.stubEnv("DO_NOT_TRACK", "");
+		try {
+			await settle("failed-run");
+			expect(takeWorkEvents()).toEqual([]);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 		await vi.waitFor(() => expect(applyHarnessTurnChange).toHaveBeenCalledTimes(1));
 		expect(takeLaunchPrompt("failed-run")).toBe("failed");
 	});

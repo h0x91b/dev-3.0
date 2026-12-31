@@ -196,8 +196,11 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 	}
 
 	const [answered, setAnswered] = useState(false);
+	// A double click lands before the disabled state renders.
+	const answeredRef = useRef(false);
 	function finish(approveIncluded: boolean) {
-		if (answered) return;
+		if (answeredRef.current) return;
+		answeredRef.current = true;
 		setAnswered(true);
 		const approvedRows: BatchRow[] = [];
 		for (const row of batch.rows) {

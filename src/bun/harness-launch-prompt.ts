@@ -1,3 +1,6 @@
+import { recordAgentLaunch } from "./work-events";
+import { DEV3_AGENT_ID } from "../shared/dev3-agent";
+import type { LaunchSource } from "../shared/telemetry-agent";
 import type { Task } from "../shared/types";
 import { isScratchPlaceholderDescription } from "./board-operations/task-metadata";
 import { firstWords } from "./first-words";
@@ -29,9 +32,11 @@ function recordLaunchPrompt(runId: string, outcome: LaunchPromptOutcome): void {
  * (decision B), ahead of anything a peer queued while it started. A scratch placeholder sends
  * nothing. A coordinator dev3 opened takes it as the user's own message, whose words may start a job. A failure leaves the task started and says on its card that the description never went out.
  */
-export async function queueHarnessLaunchPrompt(task: Task, run: { runId: string; withDescription: boolean }): Promise<void> {
+export async function queueHarnessLaunchPrompt(task: Task, run: { runId: string; withDescription: boolean; launchSource?: LaunchSource }): Promise<void> {
 	const outcome = await sendLaunchPrompt(task, run.withDescription);
 	recordLaunchPrompt(run.runId, outcome);
+	// A scratch chat starts empty. A reopen keeps the same chat.
+	if (run.withDescription && outcome !== "failed") recordAgentLaunch(DEV3_AGENT_ID, run.launchSource ?? "person");
 }
 
 async function sendLaunchPrompt(task: Task, withDescription: boolean): Promise<LaunchPromptOutcome> {
