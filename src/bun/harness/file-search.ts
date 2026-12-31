@@ -148,6 +148,7 @@ async function* fileGroups(pi: PiModule, dir: string, glob: string | undefined, 
 	let folder = "";
 	let files: string[] = [];
 	let hidden: string[] = [];
+	let canBeWhole = true;
 	const add = (spec: string) => {
 		specs.push(spec);
 		chars += spec.length + 1;
@@ -160,10 +161,12 @@ async function* fileGroups(pi: PiModule, dir: string, glob: string | undefined, 
 		return group;
 	};
 	function* closeFolder() {
-		if (files.length > WIDE_FOLDER_FILES) {
+		if (canBeWhole && files.length > WIDE_FOLDER_FILES) {
 			if (specs.length) yield take();
 			// On Windows git reads every backslash as a slash, so only a real one is escaped with it.
-			add(`:(glob)${folder === "." ? "" : `${folder.replace(/[\\*?[]/g, (sign) => (sign === "\\" ? "\\\\" : `[${sign}]`))}/`}*`);
+			const inside = folder === "." ? "" : `${folder.replace(/[\\*?[]/g, (sign) => (sign === "\\" ? "\\\\" : `[${sign}]`))}/`;
+			add(`:(glob)${inside}*`);
+			add(`:(exclude,glob)${inside}*/**`);
 			// Spares git reading what is hidden. `allowed` is what keeps it out of the result, also past this limit.
 			for (const name of hidden) {
 				if (specs.length > WIDE_FOLDER_FILES || chars + name.length > PATH_CHARS_PER_GIT / 2) break;
@@ -180,12 +183,15 @@ async function* fileGroups(pi: PiModule, dir: string, glob: string | undefined, 
 		}
 		files = [];
 		hidden = [];
+		canBeWhole = true;
 	}
 	for await (const { path, isFile, isHidden } of walk(pi, dir, ".rgignore", report, signal, glob ? globFilter(pi, glob) : undefined)) {
 		if (dirname(path) !== folder) {
 			yield* closeFolder();
 			folder = dirname(path);
 		}
+		// Git gives such a name in pieces, and the last one may read like another file's: it must never answer with it.
+		if (path.includes("\n")) canBeWhole = false;
 		if (isHidden) hidden.push(path);
 		else if (isFile && /[\uFFFD\n]/.test(path)) report(`${JSON.stringify(path)}: git cannot be asked for this name`);
 		else if (isFile) files.push(path);
@@ -233,14 +239,10 @@ function gitGrep(pi: PiModule, cwd: string): GrepTool {
 					...specs,
 				], dir, signal, NO_REPOSITORY_ENV);
 				const errors = new Response(child.stderr).text();
-				let torn = false;
 				for await (const raw of linesOf(child.stdout)) {
 					if (++read % ENTRIES_PER_TURN === 0) await nextTurn();
 					const found = /^([^\0]+)\0(\d+)\0(?:(\d+)\0)?/.exec(raw);
-					// A name with a line break comes in pieces, and the last one may read like another file's.
-					const isRest = torn;
-					torn = !found && raw !== "--";
-					if (!found || isRest) continue;
+					if (!found) continue;
 					const [head, name, number, column] = found;
 					// As `rg`: a binary file is left out of a folder, never of a search that names it.
 					if (isDir && at.path !== name) {
