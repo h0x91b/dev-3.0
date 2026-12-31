@@ -192,6 +192,9 @@ body::after {
   opacity: 1;
   transform: translateY(0);
 }
+@media (scripting: none) {
+  .reveal { opacity: 1; transform: none; }
+}
 .reveal-delay-1 { transition-delay: 0.1s; }
 .reveal-delay-2 { transition-delay: 0.2s; }
 .reveal-delay-3 { transition-delay: 0.3s; }
@@ -464,6 +467,16 @@ nav.scrolled {
 .dl-next { color: var(--text-2); margin-bottom: 6px; }
 .dl-row + .dl-next { margin-top: 16px; }
 .dl-other { color: var(--text-3); }
+.win-help {
+  width: 100%; max-width: 520px; margin-inline: auto; padding: 12px 14px;
+  background: var(--bg-mid); border-radius: 12px; text-align: left;
+  font-size: 14px; line-height: 1.4; color: var(--text-2);
+}
+.win-help p + p { margin-top: 6px; }
+.win-help strong { color: var(--text-1); }
+.win-help p:last-child { font-size: 13px; }
+.win-help span { white-space: nowrap; }
+.dl-row + .win-help, .install-card .win-help { margin-block: 12px; }
 .btn-detail { font-weight: 500; }
 .dl-other a { color: var(--text-2); text-underline-offset: 3px; }
 #install-linux { scroll-margin-top: 130px; }
@@ -1559,6 +1572,12 @@ footer {
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>Download</span>
         </a>
+        <template id="win-help">
+          <p>The installer is new and unsigned, so you may see two prompts.</p>
+          <p><strong>1. In your browser: Downloads (Ctrl+J)</strong><br>Edge: “isn't commonly downloaded” → <strong>Keep</strong>, not Delete. If asked: <strong>Show more → <span>Keep anyway</span></strong>.</p>
+          <p><strong>2. When you open the file</strong><br>“Windows protected your PC” → <strong>More info</strong>. Check <span>dev3-setup.exe</span> and “Unknown publisher”. Trust the source? <strong><span>Run anyway</span></strong>, then <strong>Install</strong>.</p>
+          <p>Stop for any other message, malware warning or company block.</p>
+        </template>
         <span class="film-slot"></span>
       </div>
       <p class="hero-plan reveal">Have ChatGPT Plus? That is enough to start.</p>
@@ -1785,8 +1804,7 @@ dev3 remote</code>
           No installation wanted? Take <a href="https://github.com/h0x91b/dev-3.0/releases/latest/download/stable-win-x64-dev-3.0.zip">the zip</a>.
         </p>
         <p class="install-card-note">
-          Both are attached to every release, and unsigned at this time, so the first launch needs
-          two clicks past a SmartScreen warning.
+          Both files are unsigned. Stop if you see a malware warning or your organization blocks the file.
           Full steps: <a href="https://github.com/h0x91b/dev-3.0/blob/main/docs/install.md#windows" target="_blank" rel="noopener">install guide</a>.
         </p>
       </div>
@@ -2514,7 +2532,6 @@ const visitorSystem = (() => {
   const next = {
     // A browser cannot tell the two kinds of Mac apart, so both are offered.
     mac: 'Not sure which Mac? Open the Apple menu, then About This Mac: “Chip: Apple M…” means Apple Silicon. Next: open the file, drag dev-3.0 to Applications and start it.',
-    windows: 'Next: open the file. Windows warns about an unknown publisher: choose More info, Run anyway, then Install.',
     linux: 'Next: run the commands in a terminal and open the link they print.',
     handheld: 'dev-3.0 installs on a computer: Mac, Windows or Linux.',
   };
@@ -2580,6 +2597,23 @@ const visitorSystem = (() => {
       if (box.dataset.download === 'one') document.querySelector('[data-download-all]').textContent = 'For Mac, Windows and Linux';
     }
   });
+  if (system === 'windows') {
+    const steps = document.getElementById('win-help').content;
+    document.querySelectorAll(`a[href="${files}dev3-setup.exe"]`).forEach(link => {
+      // A blocked request can replace the page with a browser error. Keep the guidance here.
+      link.target = '_blank';
+      link.rel = 'noopener';
+      const help = document.createElement('div');
+      help.setAttribute('role', 'status');
+      help.className = 'win-help';
+      help.append(steps.cloneNode(true));
+      link.addEventListener('click', () => {
+        (link.closest('p, .dl-row') || link).after(help);
+        help.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      });
+    });
+    return;
+  }
   document.querySelectorAll('[data-download-next]').forEach(note => {
     note.textContent = next[system];
     note.hidden = false;
