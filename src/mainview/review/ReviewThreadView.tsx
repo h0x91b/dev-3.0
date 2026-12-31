@@ -33,7 +33,8 @@ export interface ReviewThreadViewProps {
 	compactActions?: boolean;
 }
 
-const SECONDARY_BUTTON = "dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 py-1 text-micro font-semibold transition-colors";
+// Grows for a two-line label; `min-h-7` alone would beat the 24px touch floor in index.css.
+const SECONDARY_BUTTON = "dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex min-h-7 [@media(pointer:coarse)]:min-h-[max(1.75rem,24px)] items-center gap-1.5 rounded-md border px-2 py-1 text-micro font-semibold transition-colors";
 // No border, fill or left padding: the check mark lines up with the comment text.
 const PLAIN_SENT_BUTTON = "inline-flex h-7 items-center gap-1.5 rounded-md pr-2 text-micro font-semibold text-success-strong transition-colors enabled:hover:text-fg disabled:cursor-not-allowed disabled:text-fg-muted";
 // Tailwind 3 scales through `transform`; the `after:` box widens the hit area.
