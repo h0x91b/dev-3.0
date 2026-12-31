@@ -82,7 +82,7 @@ export function SubagentMove({ item, moves, entries, launch, providers, busy, ma
 			<h5 id={id} className="text-sm font-semibold text-fg">{t.plural("subagentRoles.moveHeading", count)}</h5>
 			{count < item.jobs.length && <p className="break-words text-xs text-fg-2">{t.plural("subagentRoles.waiting", count, { jobs: item.jobs.filter((job) => moves.jobs.includes(job.id)).map((job) => job.label).join(", ") })}</p>}
 			<div className="flex min-w-0">
-				<SubagentRolePicker launch={{ ...launch, entries: offered }} role={moves.images ? "vision" : "worker"} idPrefix={id} value={account ? pick : null} providers={providers ?? []} onChange={(next) => {
+				<SubagentRolePicker launch={{ ...launch, entries: offered }} role={moves.images ? "vision" : "worker"} idPrefix={id} value={account ? pick : null} providers={account ? [{ provider, options: accounts, chosen: account.accountId }] : []} onChange={(next) => {
 					if (!next || !pick || !account || modelKey(next.model) !== modelKey(pick.model)) {
 						const to = next && entries.find((each) => each.key === modelKey(next.model));
 						setPayer(to ? accountsOf(to)[0] : null);

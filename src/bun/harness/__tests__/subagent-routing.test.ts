@@ -994,4 +994,20 @@ describe("a subagent whose provider is at its limit", () => {
 		await second;
 		expect(await two).toMatchObject({ ok: true, route: { accountId: "claude" } });
 	});
+
+	it("asks about a job the user moved to a provider, though they had said no to an earlier one there", async () => {
+		const { routing, routed, state, work } = await limited({ shared: { worker: gpt, scout: { ...gpt, model: OPUS, accountId: "unpicked", byProvider: true } } });
+		noteHarnessAccountRefused("claude", "anthropic", Date.now() + 50);
+		const refused = routing.prepare(routed, spawn("2", "scout"));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toHaveLength(2));
+		await routing.answer("chat-a", [{ key: "account:anthropic" }], "shared");
+		expect(await refused).toMatchObject({ ok: false, code: "cancelled" });
+		await vi.waitFor(() => expect(harnessAccountOut("claude", "anthropic")).toBeNull());
+		await routing.answer("chat-a", [subscription], "shared");
+		const done = await work;
+		if (!done.ok) throw new Error(done.message);
+		state.readings.claude = used(100);
+		void routing.prepare(routed, spawn("1", "worker", { queued: done.route }));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ key: "account:anthropic", jobs: [{ id: "1" }] }]));
+	});
 });

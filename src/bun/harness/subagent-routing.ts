@@ -493,6 +493,8 @@ export class SubagentRouting {
 			if (Object.keys(here).length > 0) await entry.chat.saveChoices(here);
 			for (const { item, outcome, only } of outcomes) {
 				if (outcome === "cancelled" && !item.replaces) this.declined.set(chatId, (this.declined.get(chatId) ?? new Set()).add(item.about));
+				// A "no" said earlier to that provider is not about what the user moves there now.
+				if (typeof outcome === "object" && "moved" in outcome) this.declined.get(chatId)?.delete(`account:${familyOf(outcome.picked.model)}`);
 				this.close(entry, item, outcome, only);
 				// What is left on the card waits on, and hears of a role or account like any other.
 				delete item.answering;

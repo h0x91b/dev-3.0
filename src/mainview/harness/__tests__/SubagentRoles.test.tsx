@@ -147,7 +147,7 @@ describe("a limit another provider can take over", () => {
 
 	it("names the key that pays, not the spent plan beside it, and never turns a plan's button into the key's", async () => {
 		request.listHarnessAccounts.mockResolvedValue({ accounts: [{ ...account("b", "Both", "openai-codex"), signIns: [{ provider: "openai-codex", type: "oauth", email: "plan@example.test" }, { provider: "openai", type: "api_key" }] }], defaultId: "b" });
-		request.listHarnessModels.mockResolvedValue([model("openai-codex", "terra", "Terra"), model("openai", "terra", "Terra")]);
+		request.listHarnessModels.mockResolvedValue([model("openai-codex", "terra", "Terra"), { ...model("openai", "terra", "Terra"), defaultEffort: "high" }]);
 		const pickTerra = async () => {
 			await userEvent.click(await screen.findByRole("button", { name: "Model" }));
 			await userEvent.click(await screen.findByRole("option", { name: "Terra" }));
@@ -160,6 +160,8 @@ describe("a limit another provider can take over", () => {
 		expect(screen.queryByTestId("subagent-move-start")).not.toBeInTheDocument();
 		await pickTerra();
 		expect(screen.getByTestId("subagent-move")).not.toHaveTextContent("plan@example.test");
+		// The effort the key will be charged for.
+		expect(screen.getByRole("combobox", { name: "Effort" })).toHaveTextContent("High");
 		await userEvent.click(screen.getByTestId("subagent-move-start"));
 		expect(sent()).toMatchObject([[{ pick: { model: { provider: "openai" } }, accountId: "b", payment: "api" }]]);
 	});
