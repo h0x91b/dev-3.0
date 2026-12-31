@@ -790,6 +790,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 	contextWindow?: number;
 	/** The effort levels pi offers for it, `off` first; absent for a model without reasoning. */
 	thinkingLevels?: HarnessThinkingLevel[];
+	/** Resolved for this account's model list only, never a user pick. */
+	defaultEffort?: HarnessThinkingLevel;
 	/** The model reads images; absent: pi swaps an attached image for a note that it was left out. */
 	images?: true;
 	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */
