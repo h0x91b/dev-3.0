@@ -30,6 +30,7 @@ import ArtifactFrame, { type ArtifactFrameHandle } from "./ArtifactFrame";
 import { registerOverlayLayer } from "../utils/overlay-layers";
 import { artifactInputSeen, artifactViewerClosed, artifactViewerOpened } from "../artifact-activity";
 import { useHoldUnsolicitedDialogs } from "../unsolicited-dialog-turn";
+import { useFocusTrap } from "../utils/useFocusTrap";
 import { setArtifactThemeMode, useArtifactThemeMode } from "../artifact-theme-prefs";
 import { assetFileName, downloadBase64, parseDataUrl } from "../utils/downloadBytes";
 
@@ -158,7 +159,7 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 	const [matches, setMatches] = useState<number | null>(null);
 	const [activeIndex, setActiveIndex] = useState(-1);
 	const frameRef = useRef<ArtifactFrameHandle>(null);
-	const viewerRef = useRef<HTMLElement>(null);
+	const viewerRef = useFocusTrap({ enabled: modal && dev3Agent });
 	const assetsRef = useRef<ArtifactAsset[]>([]);
 	const searchBarRef = useRef<FindBarHandle | null>(null);
 	const searchToggleRef = useRef<HTMLButtonElement>(null);
@@ -550,11 +551,6 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 	// Covering the page (popup or fullscreen), it holds unsolicited dialogs until it stops.
 	// The docked panel does not: the task beside it is live, and it can stay open for hours.
 	useHoldUnsolicitedDialogs(modal);
-
-	// Without this the composer behind the popup keeps the keyboard and types unseen.
-	useEffect(() => {
-		if (modal && dev3Agent) viewerRef.current?.focus({ preventScroll: true });
-	}, [modal, dev3Agent]);
 
 	const go = useCallback((delta: number) => {
 		// Drop the version pick with the artifact: paging back to an artifact must
