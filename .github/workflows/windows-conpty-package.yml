@@ -165,6 +165,15 @@ jobs:
         timeout-minutes: 5
         run: bun run test:dev-server-pane-e2e
 
+      - name: Bobr headless dev server (Windows Job Object and TCP listener)
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        run: |
+          bun scripts/generate-changelog.ts
+          $bun = (Get-Command bun).Source
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          & $bun src/bun/__tests__/windows-bobr-dev-server.bun-e2e.ts
+
       - name: Windows self-update swap script (pure)
         run: bun run test:windows-update
 
