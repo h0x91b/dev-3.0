@@ -2094,9 +2094,19 @@ describe("a coordinator's topics", () => {
 		await conversations.retryDiscussion(project, task, id, messageId);
 		await vi.waitFor(() => expect(requests).toHaveLength(2));
 		expect(requests[1].prompt).toContain("Ship it today?");
-		expect((await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === id)).not.toHaveProperty("resolvedAt");
+		const topic = async () => (await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === id);
+		expect(await topic()).not.toHaveProperty("resolvedAt");
+		// Closed again and reopened only for a question: asking again keeps it open once that is dismissed.
+		await conversations.resolveDiscussion(project, task, id, true);
+		await askTo({ action: "ask", toolCallId: "c1", question: "Open the PR?", options: [], wait: false, context: "More.", topicId: id });
 		release();
 		await ended(2);
+		await conversations.retryDiscussion(project, task, id, messageId);
+		await vi.waitFor(() => expect(requests).toHaveLength(3));
+		await conversations.dismissQuestion(project, task, (await asked(conversations))[0].id);
+		expect(await topic()).not.toHaveProperty("resolvedAt");
+		release();
+		await ended(3);
 	});
 
 	it("gives a topic back how it stood when a question in it ends unanswered", async () => {

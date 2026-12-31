@@ -3573,8 +3573,9 @@ export class HarnessConversations {
 		if (!message) throw new Error("That discussion is no longer part of this conversation");
 		if (!discussionNeedsRetry(message)) return;
 		const at = new Date().toISOString();
-		// Nothing goes out of a resolved thread: asking again opens it, as writing there does.
-		if (threadOf(records, id)?.resolvedAt) appendLedger(dir, { type: "discussion-resolved", at, id, resolved: false });
+		// Asking again opens a resolved thread, as writing there does; so does one whose close a question only set aside.
+		const thread = threadOf(records, id);
+		if (thread?.resolvedAt || thread?.asked?.closed) appendLedger(dir, { type: "discussion-resolved", at, id, resolved: false });
 		appendLedger(dir, { type: "discussion-notice", at, id, messageId, notice: randomUUID() });
 		this.discussionChanged(project, task);
 	}
