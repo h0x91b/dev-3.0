@@ -5,10 +5,10 @@
  * decisions/2026/12/24/background-bash-commands.md, decisions/2026/12/26/long-commands-move-to-the-background.md,
  * decisions/2026/12/29/short-background-commands-cost-no-call.md
  */
-import { randomUUID } from "node:crypto";
-import { mkdirSync, statSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { commandName } from "../../shared/background-command";
 import { AwakeTime, SAMPLE_MS } from "./awake-time";
 import type { RestartChat, RestartCommand, RestartCommands } from "../../shared/restart-wait";
@@ -17,11 +17,12 @@ import { visibleApprovalText } from "../../shared/visible-text";
 import { createLogger } from "../logger";
 import { COMMAND_UPDATE_WAIT_MS, type Lease, type RestartCommandMode } from "../restart-gate";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
-import { type CommandEnd, loggedOutput, NO_OUTPUT } from "./command-process";
+import { type CommandEnd, type CommandShell, loggedOutput, NO_OUTPUT } from "./command-process";
 import { COMMAND_REMINDER_MS, COMMAND_SILENCE_MS, COMMAND_TEXT_CHARS, COMMAND_WAIT_MS, commandAlive, type CommandEndDetails, commandNotice, type CommandRecord, commandState, type EndedCommand, keepCommandOutput, lostCommandResults, outputBlock, outputTail, readCommandOutput, spokenDuration } from "./command-state";
 import { type CommandRunner, commandThread } from "./command-thread";
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
+import { newFlag } from "./shared-flag";
 
 const log = createLogger("harness-commands");
 
@@ -80,6 +81,13 @@ export interface CommandDeskDeps {
 	reminderMs?: number;
 }
 
+interface CommandBinding {
+	cwd: string;
+	folder: string;
+	shell: CommandShell;
+	accountId: string;
+}
+
 interface LiveCommand {
 	chat: CommandChat;
 	id: string;
@@ -92,6 +100,8 @@ interface LiveCommand {
 	startedAt: string;
 	lease: Lease | null;
 	timeoutMs?: number;
+	restartable?: true;
+	replay?: { binding: CommandBinding; endedFlag: Int32Array };
 	/** It never ends by itself: the card does not wait for it. */
 	service?: true;
 	/** Only dev3 called it a service: the agent is still reminded of it. */
@@ -106,9 +116,7 @@ interface LiveCommand {
 	awaited?: boolean;
 	stop?: { by: NonNullable<CommandEndDetails["by"]>; quiet: boolean };
 	/** Set while a call waits for it: it is no background command, and on no record. */
-	call?: { answer: (reply: HarnessCommandReply) => void; awake: AwakeTime; stays: boolean; /** The agent asked for the background: so long at most. */ holdMs?: number; recorded: () => void; timer?: ReturnType<typeof setTimeout>; moving?: true };
-	/** Its start is on record: an end that came first waits for this. */
-	recorded: Promise<void>;
+	call?: { answer: (reply: HarnessCommandReply) => void; awake: AwakeTime; stays: boolean; /** The agent asked for the background: so long at most. */ holdMs?: number; timer?: ReturnType<typeof setTimeout>; moving?: true };
 	done: Promise<void>;
 	settle: () => void;
 }
@@ -129,8 +137,21 @@ interface Reminder {
 	due?: { notice: string; commands: HarnessRunningCommand[] };
 }
 
-/** One dev3 only took for a service is still work that may be lost. */
-const isService = (command: LiveCommand): boolean => command.service === true && !command.released;
+/** A service guessed from silence alone can still be important work. */
+const skipsWait = (command: LiveCommand): boolean => !!command.restartable || (!!command.service && !command.released);
+
+function folderId(cwd: string): string | null {
+	try {
+		const stat = statSync(cwd, { bigint: true });
+		return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : null;
+	} catch { return null; }
+}
+
+/** A ledger can live in a repository. Only the host's private, single-use ticket authorizes these exact bytes. */
+function ticket(home: string, chat: CommandChat, command: LiveCommand | CommandRecord, instance: string): string {
+	const key = [chat.projectId, chat.key, chat.dir, instance, command.id, command.runId, command.toolCallId, command.command, command.startedAt, command.timeoutMs];
+	return join(home, "command-restarts", createHash("sha256").update(JSON.stringify(key)).digest("hex"));
+}
 
 export class CommandDesk {
 	private readonly reminders = new Map<string, Reminder>();
@@ -146,7 +167,8 @@ export class CommandDesk {
 
 	/** An automatic update waits for each a limited time, a person's restart for each that is work and not agreed to be cut off. */
 	private holdsRestart(command: LiveCommand): boolean {
-		if (this.restart === "person") return !isService(command) && !this.cuts(command.id);
+		if (skipsWait(command)) return false;
+		if (this.restart === "person") return !this.cuts(command.id);
 		return this.restart === "none" || this.updateTimer !== null;
 	}
 
@@ -192,19 +214,15 @@ export class CommandDesk {
 		return new Date(this.deps.now()).toISOString();
 	}
 
-	private fresh(chat: CommandChat, runId: string, id: string, call: { toolCallId: string; command: string; title?: string; timeoutMs?: number; service?: true }): { command: LiveCommand; recorded: () => void } {
+	private fresh(chat: CommandChat, runId: string, id: string, call: { toolCallId: string; command: string; title?: string; timeoutMs?: number; service?: true }): LiveCommand {
 		const handle = `cmd-${id.slice(0, 8)}`;
 		const done = Promise.withResolvers<void>();
-		const recorded = Promise.withResolvers<void>();
 		return {
-			recorded: recorded.resolve,
-			command: {
-				chat, id, runId, toolCallId: call.toolCallId, handle, log: join(logFolder(), `${handle}.log`), startedAt: this.at(), known: false, lease: null,
-				command: call.command.length > COMMAND_TEXT_CHARS ? `${call.command.slice(0, COMMAND_TEXT_CHARS)}…` : call.command,
-				...(call.title ? { title: call.title } : {}),
-				...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}), ...(call.service ? { service: true } : {}),
-				recorded: recorded.promise, done: done.promise, settle: done.resolve,
-			},
+			chat, id, runId, toolCallId: call.toolCallId, handle, log: join(logFolder(), `${handle}.log`), startedAt: this.at(), known: false, lease: null,
+			command: call.command.length > COMMAND_TEXT_CHARS ? `${call.command.slice(0, COMMAND_TEXT_CHARS)}…` : call.command,
+			...(call.title ? { title: call.title } : {}),
+			...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}), ...(call.service ? { service: true } : {}),
+			done: done.promise, settle: done.resolve,
 		};
 	}
 
@@ -314,21 +332,30 @@ export class CommandDesk {
 	}
 
 	/** Runs a command its call waits for: answered with its end, or once it has moved to the background. `stays`: it never does. */
-	async run(chat: CommandChat, runId: string, call: Extract<HarnessCommandCall, { action: "run" }>, stays = false): Promise<HarnessCommandReply> {
+	async run(chat: CommandChat, runId: string, call: Extract<HarnessCommandCall, { action: "run" }>, stays = false, replayAccount?: string): Promise<HarnessCommandReply> {
 		const { id } = call;
-		const { command, recorded } = this.fresh(chat, runId, id, call);
+		const command = this.fresh(chat, runId, id, call);
+		if (call.background && call.restartable && !chat.subagent) {
+			command.restartable = true;
+			const folder = folderId(call.cwd);
+			// The ledger clips long commands. Never execute a prefix, or save a second, longer copy.
+			if (replayAccount && folder && command.command === call.command) {
+				const binding = { cwd: call.cwd, shell: call.shell, folder, accountId: replayAccount };
+				command.replay = { binding, endedFlag: newFlag() };
+			}
+		}
 		const answer = Promise.withResolvers<HarnessCommandReply>();
 		const { holdMs = BACKGROUND_HOLD_MS, serviceHoldMs = SERVICE_HOLD_MS } = this.deps;
 		if (call.background) {
 			const taken = [...this.of(chat.key), ...[...this.foreground.values()].filter((each) => each.chat.key === chat.key && each.call?.holdMs !== undefined)];
 			if (taken.length >= (this.deps.running ?? MAX_RUNNING_COMMANDS)) return { ok: false, error: `not started: ${taken.length} background commands already run in this chat (${taken.map((each) => `${each.handle} ${commandName(each)}`).join("; ")}). Stop one you no longer need first` };
 		}
-		command.call = { answer: answer.resolve, awake: new AwakeTime(), stays, recorded, ...(call.background ? { holdMs: call.service ? serviceHoldMs : holdMs } : {}) };
+		command.call = { answer: answer.resolve, awake: new AwakeTime(), stays, ...(call.background ? { holdMs: call.service ? serviceHoldMs : holdMs } : {}) };
 		this.foreground.set(id, command);
 		try {
-			await this.runner.start({ id, command: call.command, cwd: call.cwd, env: call.env, shell: call.shell, log: command.log, feed: call.feed, ...(call.background ? { own: true as const } : {}), ...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}) }, (end) => {
+			await this.runner.start({ id, command: call.command, cwd: call.cwd, env: call.env, shell: call.shell, log: command.log, feed: call.feed, endedFlag: command.replay?.endedFlag, ...(call.background ? { own: true as const } : {}), ...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}) }, (end) => {
 				if (command.call) this.answerEnd(command, end);
-				else void command.recorded.then(() => this.finish(command, end));
+				else void this.finish(command, end);
 			});
 		} catch (error) {
 			this.foreground.delete(id);
@@ -390,7 +417,6 @@ export class CommandDesk {
 				return;
 			}
 			this.settleLeases();
-			call.recorded();
 			chat.changed();
 			if (call.holdMs !== undefined) {
 				const card = command.service ? " As a service it does not keep your task in progress." : "";
@@ -596,10 +622,10 @@ export class CommandDesk {
 	restartCommands(): RestartCommands {
 		const found: RestartCommands = { commands: [], services: [] };
 		for (const command of [...this.chats.values()].flat()) {
-			if (command.ending || command.stop || this.cuts(command.id)) continue;
-			(isService(command) ? found.services : found.commands).push(this.named(command));
+			if (command.ending || command.stop || skipsWait(command) || this.cuts(command.id)) continue;
+			found.commands.push(this.named(command));
 		}
-		for (const list of [found.commands, found.services]) list.sort((a, b) => b.elapsedMs - a.elapsedMs);
+		found.commands.sort((a, b) => b.elapsedMs - a.elapsedMs);
 		return found;
 	}
 
@@ -629,6 +655,65 @@ export class CommandDesk {
 		return [...own.map((each) => shown(each, each.stop ? "stopping" : "running")), ...elsewhere.map((each) => ({ ...shown(each, "running"), elsewhere: true as const }))];
 	}
 
+	/** Only at committed shutdown, never when the gate first seals (an update can fail). */
+	parkForQuit(home: string): void {
+		for (const command of [...this.chats.values()].flat()) {
+			const { replay, chat, id } = command;
+			if (!replay || !command.known || command.stop || command.ending || (command.service && !command.released) || Atomics.load(replay.endedFlag, 0)) continue;
+			try {
+				const path = ticket(home, chat, command, DEV3_INSTANCE);
+				mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+				writeFileSync(path, JSON.stringify(replay.binding), { mode: 0o600, flag: "wx" });
+			} catch {
+				log.warn("Could not hand a command to the next dev3", { id });
+			}
+		}
+	}
+
+	hasHandoff(home: string, chat: CommandChat, dead: CommandRecord[]): boolean {
+		return dead.some((past) => existsSync(ticket(home, chat, past, past.instance)));
+	}
+
+	/** Under the chat run lock. Consume even on refusal; never retry an uncertain spawn. */
+	resume(home: string, chat: CommandChat, allowed?: { cwd: string; accountId: string; env: Record<string, string> }): void {
+		for (const past of this.dead(chat)) {
+			const { id, startedAt, timeoutMs } = past;
+			const path = ticket(home, chat, past, past.instance);
+			let parked: CommandBinding;
+			try {
+				const text = readFileSync(path, "utf8");
+				unlinkSync(path);
+				parked = JSON.parse(text);
+			} catch { continue; }
+			if (!allowed || !parked || parked.accountId !== allowed.accountId || parked.cwd !== allowed.cwd ||
+				parked.folder !== folderId(allowed.cwd) || (past.service && !past.released)) continue;
+			const { cwd, env } = allowed;
+			const command = this.fresh(chat, past.runId, id, past);
+			if (command.handle !== past.handle || command.log !== past.log || !/^cmd-[a-f0-9]{8}$/.test(command.handle)) continue;
+			const elapsed = this.deps.now() - Date.parse(startedAt);
+			if (!Number.isFinite(elapsed) || elapsed < 0) continue;
+			const remaining = timeoutMs === undefined ? undefined : timeoutMs - elapsed;
+			if (remaining !== undefined && remaining <= 0) {
+				this.interrupt(chat, past, "timed-out");
+				continue;
+			}
+			appendLedger(chat.dir, { type: "command-resumed", at: this.at(), id, pid: process.pid, instance: DEV3_INSTANCE });
+			command.startedAt = startedAt;
+			command.known = true;
+			command.released = past.released;
+			command.restartable = true;
+			command.replay = { binding: parked, endedFlag: newFlag() };
+			this.chats.set(chat.key, [...this.of(chat.key), command]);
+			const finish = (end: CommandEnd) => void this.finish(command, { ...end, durationMs: elapsed + end.durationMs });
+			void this.runner.start({ id, cwd, env, shell: parked.shell, command: past.command, log: command.log, resume: true, endedFlag: command.replay.endedFlag, timeoutMs: remaining }, finish).then(() => {
+				if (command.stop) this.runner.stop(id);
+			}, () => finish({ cause: "lost", exitCode: null, durationMs: 0, output: NO_OUTPUT }));
+			this.watchPatience(command);
+			this.planReminder(chat);
+			chat.changed();
+		}
+	}
+
 	/** Commands on record whose dev3 is gone. */
 	dead(chat: Pick<CommandChat, "key" | "dir">): CommandRecord[] {
 		const own = new Set(this.of(chat.key).map((each) => each.id));
@@ -638,12 +723,14 @@ export class CommandDesk {
 	/** Ends those: they went with their dev3, and nobody knows how. Safe from any dev3, as the first record that ends one wins. */
 	reconcile(chat: CommandChat): void {
 		const dead = this.dead(chat);
-		for (const { id, log } of dead) {
-			const { text, bytes, dropped } = loggedOutput(log);
-			keepCommandOutput(chat.dir, id, outputTail(text));
-			appendLedger(chat.dir, { type: "command-ended", at: this.at(), id, notice: randomUUID(), details: { cause: "interrupted", bytes, dropped } });
-		}
+		for (const command of dead) this.interrupt(chat, command, "interrupted");
 		if (dead.length) chat.changed();
+	}
+
+	private interrupt(chat: CommandChat, { id, log }: CommandRecord, cause: "interrupted" | "timed-out"): void {
+		const { text, bytes, dropped } = loggedOutput(log);
+		keepCommandOutput(chat.dir, id, outputTail(text));
+		appendLedger(chat.dir, { type: "command-ended", at: this.at(), id, notice: randomUUID(), details: { cause, bytes, dropped } });
 	}
 
 	/** Sends again, once, what a failed turn took and pi never stored. Only under the chat's lock, or with no turn anywhere. */

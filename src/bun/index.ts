@@ -77,7 +77,7 @@ import { startRemoteAccessServerGuarded, setRemoteAccessStatusHook } from "./rem
 import { writeSystemClipboard } from "./system-clipboard";
 import { stopTunnel } from "./cloudflare-tunnel";
 import { killModelSidecarNow } from "./model-sidecar";
-import { closeAwsSignIns } from "./rpc-handlers/harness-conversation";
+import { closeAwsSignIns, parkCommandsForQuit } from "./rpc-handlers/harness-conversation";
 import { installAgentSkills } from "./agent-skills";
 import { installAgentKillGuard } from "./agent-kill-guard";
 import { retireLowBattery } from "./low-battery";
@@ -1013,11 +1013,13 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 		e.response = { allow: false };
 		return;
 	}
+	parkCommandsForQuit();
 	runGlobalQuitCleanup();
 });
 
 // A macOS logout, restart or shutdown: never asked about and never held up.
 initNativeSessionEnd(() => quitForSessionEnd(() => {
+	parkCommandsForQuit();
 	runGlobalQuitCleanup();
 	// `Utils.quit()` would wait 5 s for an event loop that macOS holds until the app is gone.
 	void hardExit(0);

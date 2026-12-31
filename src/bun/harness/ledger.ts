@@ -316,6 +316,8 @@ export type LedgerRecord =
 	| { type: "subagent-told"; at: string; id: string }
 	/** A background command of the agent's `bash` (`command-state.ts`); `pid` and `instance` name the dev3 that runs it. */
 	| { type: "command-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; command: string; title?: string; log: string; pid: number; instance: string; service?: true; timeoutMs?: number }
+	/** A new host took the command over. Its original start still sets the deadline. */
+	| { type: "command-resumed"; at: string; id: string; pid: number; instance: string }
 	/** It never ends by itself, so the card does not wait for it. `dev3`: nobody said so, but it ran too long or too quietly. */
 	| { type: "command-service"; at: string; id: string; by: "agent" | "dev3" }
 	/** It is over, once; the end of its output is a file beside the ledger. `quiet`: the user stopped it with no turn running, so it wakes nobody. */

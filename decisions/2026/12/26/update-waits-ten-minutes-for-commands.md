@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-31 by `decisions/2026/12/31/restartable-background-waits.md`: explicit services and restartable waits never hold a restart; only the latter can start again.
+
 Partially superseded on 2026-12-30 by `decisions/2026/12/30/a-restart-names-the-commands-it-cuts.md`. A restart a person asked for waits for commands too, without a limit.
 
 Partially superseded on 2026-12-28 by `decisions/2026/12/28/automatic-restart-parks-agents.md`. Past the ten minutes the chats stay paused, whoever types or drafts, and a command that starts then lets nobody go on.

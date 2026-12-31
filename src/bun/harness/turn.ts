@@ -1175,7 +1175,7 @@ export function startHarnessTurn(
 			return;
 		}
 		const bashOptions = { spawnHook: <C extends { env: NodeJS.ProcessEnv }>(context: C) => ({ ...context, env: { ...bashEnv(context.env, request), ...(asksBeforeCommands() ? { [VENT_REMINDER_ENV]: "off" } : {}) } }) };
-		const bash = commands ? hostBash(pi, request.cwd, bashOptions, commands, { background: !request.subagent }) : pi.createBashTool(request.cwd, bashOptions);
+		const bash = commands ? hostBash(pi, request.cwd, bashOptions, commands, { background: !request.subagent, asks: asksBeforeCommands }) : pi.createBashTool(request.cwd, bashOptions);
 		const created = await pi.createAgentSession({
 			cwd: request.cwd,
 			agentDir,
