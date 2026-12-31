@@ -1010,4 +1010,18 @@ describe("a subagent whose provider is at its limit", () => {
 		void routing.prepare(routed, spawn("1", "worker", { queued: done.route }));
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ key: "account:anthropic", jobs: [{ id: "1" }] }]));
 	});
+
+	it("waits for a kept key at its limit when the subscription a job moved to is gone, and asks before that key pays", async () => {
+		const { routing, routed, state } = setup({ shared: { worker: gpt } });
+		state.accounts = [account("gpt", "openai"), account("key", "anthropic", "api_key")];
+		state.models.key = [opusOption];
+		state.chosen.anthropic = { accountId: "key", payment: "api", pinned: true };
+		noteHarnessAccountRefused("key", "anthropic", Date.now() + 100);
+		const queued: SubagentRoute = { ...claude, accountLabel: "Account claude", modelLabel: "Opus", from: "attempt" };
+		const work = routing.prepare(routed, spawn("1", "worker", { queued }));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { waits: true, options: [] } }]));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { waits: false, options: [{ accountId: "key", payment: "api" }] } }]));
+		await routing.answer("chat-a", [{ key: "account:anthropic", accountId: "key", once: true }], "shared");
+		expect(await work).toMatchObject({ ok: true, route: { accountId: "key", payment: "api" } });
+	});
 });

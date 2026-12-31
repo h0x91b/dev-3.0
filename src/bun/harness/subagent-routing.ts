@@ -786,7 +786,13 @@ export class SubagentRouting {
 		const asked: Wanted = wanted.paidBefore ? { ...wanted, picked: true } : wanted;
 		const pin = this.pin(provider, wanted.choice);
 		// The card said a subscription runs it: a key kept earlier takes over only on a new word.
-		if (pin?.payment === "api" && wanted.queued && had?.from === "attempt" && had.payment === "subscription" && !settledByUser && own && "problem" in own) return this.question(provider, wanted, own.problem, null);
+		if (pin?.payment === "api" && wanted.queued && had?.from === "attempt" && had.payment === "subscription" && !settledByUser && own && "problem" in own) {
+			const other = await this.question(provider, wanted, own.problem, null);
+			if ("ask" in other) return other;
+			// Nothing to offer: when the key is only out for now, it waits for that, and is asked about it then.
+			const key = await this.on(pin.accountId, wanted, pin.payment);
+			return "problem" in key && !PASSES.has(key.problem.code) ? other : this.question(provider, wanted, "problem" in key ? key.problem : own.problem, null);
+		}
 		if (pin) {
 			const found = own && had?.accountId === pin.accountId && had.payment === pin.payment ? own : await this.on(pin.accountId, wanted, pin.payment);
 			return "problem" in found && ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, asked, found.problem, pin.payment) : this.routed(found, wanted);
