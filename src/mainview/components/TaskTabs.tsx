@@ -286,7 +286,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, onShown, di
 							aria-selected={chatId === id}
 							aria-busy={closing === id || undefined}
 							tabIndex={chatId === id ? 0 : -1}
-							className={`${tabClass(chatId === id)} pl-2 ${close ? "pr-6" : "pr-2"} ${closing === id ? "opacity-50" : ""} ${TOUCH_TARGET}`}
+							className={`${tabClass(chatId === id)} pl-2 ${close ? "pr-6 [@media(pointer:coarse)]:pr-8" : "pr-2"} ${closing === id ? "opacity-50" : ""} ${TOUCH_TARGET}`}
 							onClick={(event) => selectChat(event, id)}
 							onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
 							onAuxClick={(event) => { if (event.button === 1) close?.(); }}
