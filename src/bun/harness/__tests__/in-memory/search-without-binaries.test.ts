@@ -40,9 +40,10 @@ it("keeps hidden what the user hides everywhere or in one repository, also when 
 	for (const said of linkedRules) expect(said).toMatch(/^\S+info\/exclude is a link/);
 });
 
-it("takes no rules from where a .git in the searched folder leads", () => {
+it("takes no rules from where a .git in the searched folder leads, and says which folder it left out", () => {
 	const [text, names] = output<Record<string, string[]>>("search-without-rg-and-fd").led;
-	expect(text).toContain("inner/ok.ts:1: needle");
-	expect(text).toMatch(/^ok\.ts:1: needle$/m);
-	expect(names.split("\n")).toEqual(expect.arrayContaining(["ok.ts", "inner/ok.ts"]));
+	expect(text.split("\n")).toContain("ok.ts:1: needle");
+	expect(text).not.toMatch(/^(inner|other)\//m);
+	expect(text).toMatch(/led\/(inner|other) cannot be shown to be its own/);
+	expect(names.split("\n")).toContain("ok.ts");
 });

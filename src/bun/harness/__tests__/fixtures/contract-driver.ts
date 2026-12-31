@@ -2303,7 +2303,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		for (const name of ["secret.ts", "secret.md", "aws-secret.ts"]) writeFileSync(join(listed, "wide", name), "needle\n");
 		writeFileSync(join(piped, ".ignore"), ".*\nsecret.ts\n");
 		execFileSync("mkfifo", [join(piped, ".gitignore")]);
-		// What the user hides everywhere, and in one repository, which has a linked worktree. `led` is a `.git` that leads to a stranger's rules.
+		// What the user hides everywhere, and in one repository, which has a linked worktree. Both folders in `led` have a `.git` that leads to a stranger's rules.
 		const [settings, kept, linked, led, stranger] = ["settings", "kept", "linked", "led", "stranger"].map((name) => join(workDir, name));
 		execFileSync("git", ["init", "-q", kept]);
 		execFileSync("git", ["-C", kept, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"]);
@@ -2315,18 +2315,18 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			[join(kept, ".git", "info", "exclude")]: "here.ts\n",
 			[join(kept, "own-list")]: "set-here.ts\n",
 			[join(stranger, "info", "exclude")]: "ok.ts\n",
-			[join(led, "fake", "commondir")]: `${stranger}\n`,
-			[join(led, ".git")]: "gitdir: ./fake\n",
+			[join(led, "other", "fake", "commondir")]: `${stranger}\n`,
+			[join(led, "other", ".git")]: "gitdir: ./fake\n",
 			[join(led, "inner", ".git")]: `gitdir: ${stranger}\n`,
 		})) {
 			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(file, content);
 		}
 		// Whole enough for git to follow `commondir` to the stranger's settings.
-		for (const name of ["objects", "refs"]) mkdirSync(join(led, "fake", name));
-		writeFileSync(join(led, "fake", "HEAD"), "ref: refs/heads/main\n");
+		for (const name of ["objects", "refs"]) mkdirSync(join(led, "other", "fake", name));
+		writeFileSync(join(led, "other", "fake", "HEAD"), "ref: refs/heads/main\n");
 		writeFileSync(join(stranger, "config"), `[core]\n\texcludesFile = ${join(stranger, "info", "exclude")}\n`);
-		for (const dir of [linked, led, join(led, "inner")]) for (const name of ["ok.ts", "everywhere.ts", "for-fd.ts", "here.ts", "set-here.ts"]) writeFileSync(join(dir, name), "needle\n");
+		for (const dir of [linked, led, join(led, "inner"), join(led, "other")]) for (const name of ["ok.ts", "everywhere.ts", "for-fd.ts", "here.ts", "set-here.ts"]) writeFileSync(join(dir, name), "needle\n");
 		execFileSync("git", ["-C", kept, "config", "core.excludesFile", join(kept, "own-list")]);
 		mkdirSync(bin);
 		writeFileSync(join(bin, "git"), `#!/bin/sh\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
