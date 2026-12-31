@@ -8,7 +8,7 @@ import { ROLE_NAME } from "./subagent-roles";
 export const ACCESS_NAME: Record<SubagentKindAccess, TranslationKey> = { read: "subagentKinds.read", images: "subagentKinds.images", write: "subagentKinds.write" };
 export const ACCESS_DESCRIPTION: Record<SubagentKindAccess, TranslationKey> = { read: "subagentKinds.readDesc", images: "subagentKinds.imagesDesc", write: "subagentKinds.writeDesc" };
 /** What a child of each role may do, in the words of the form. */
-export const ROLE_ACCESS: Record<HarnessSubagentRole, SubagentKindAccess> = { scout: "read", vision: "images", worker: "write" };
+export const ROLE_ACCESS: Record<Exclude<HarnessSubagentRole, "reviewer">, SubagentKindAccess> = { scout: "read", vision: "images", worker: "write" };
 export const KINDS_FILE_SHOWN = "~/.dev3.0/harness-subagent-kinds.json";
 
 const KINDS_EVENT = "rpc:harnessSubagentKindsChanged";

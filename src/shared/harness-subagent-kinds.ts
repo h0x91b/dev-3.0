@@ -1,5 +1,5 @@
 /**
- * Subagents the user defines beside Worker, Scout and Vision. A kind is one of those roles under the user's own name,
+ * Subagents the user defines beside the built-in roles. A kind is one of those roles under the user's own name,
  * description and instructions: its access names the role, and that role's tools and checks apply unchanged.
  * See decisions/2026/12/24/own-subagent-kinds.md.
  */
@@ -21,6 +21,7 @@ export const KIND_NAME_MIN = 2;
 export const KIND_NAME_MAX = 32;
 export const KIND_WHEN_MAX = 160;
 export const KIND_INSTRUCTIONS_MAX = 20_000;
+export const normalizeInstructions = (text: string): string => text.replace(/\r\n?/g, "\n").trim();
 
 /** The kind's own model; without one it follows the role its access names. */
 export interface SubagentKindChoice {
@@ -84,7 +85,8 @@ function nameProblem(name: string, others: readonly string[], isModelName: (name
 	if (name.length > KIND_NAME_MAX) return "long";
 	if (!NAME.test(name)) return "characters";
 	const key = kindNameKey(name);
-	if (isSubagentRole(key)) return "built-in";
+	// Reviewer was a valid user name before the built-in role (builtin:reviewer).
+	if (isSubagentRole(key) && key !== "reviewer") return "built-in";
 	if (others.some((other) => kindNameKey(other) === key)) return "taken";
 	return isModelName(name) ? "model-name" : null;
 }
@@ -114,7 +116,7 @@ export function checkKindInput(value: unknown, { others = [], isModelName = () =
 	const problems: KindProblems = {};
 	const name = oneLine(raw.name);
 	const when = oneLine(raw.when);
-	const instructions = typeof raw.instructions === "string" ? raw.instructions.replace(/\r\n?/g, "\n").trim() : "";
+	const instructions = typeof raw.instructions === "string" ? normalizeInstructions(raw.instructions) : "";
 	const wrongName = nameProblem(name, others, isModelName);
 	if (wrongName) problems.name = wrongName;
 	if (!when) problems.when = "required";

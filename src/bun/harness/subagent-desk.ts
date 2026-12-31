@@ -24,7 +24,7 @@ import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash"
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, EXTENSION_FAULT, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
-import { keepStartedKind, kindInstructions, readStartedKind } from "./subagent-kind-launch";
+import { keepStartedKind, readStartedKind } from "./subagent-kind-launch";
 import { dropHeldSubagent, type HeldSubagent, holdSubagent, isSubagentHeld, readHeldSubagent } from "./subagent-held";
 import { worktreeIdentity } from "./continuation";
 import { sessionDigest, syncFile } from "./planned-restart";
@@ -293,7 +293,7 @@ export class SubagentDesk {
 			const { params } = call;
 			const spawn = this.nextSpawn(chat.dir, parent.runId, (spawn) => !!findHarnessSessionFile(join(chat.dir, SUBAGENT_DIR), subagentSessionId(parent.sessionId, parent.runId, spawn)));
 			const approvals = approvalsOf(parent);
-			const request: HarnessTurnRequest = { ...subagentRequest(parent, spawn, params, call.parentSessionFile, kind && kindInstructions(kind)), approvals, liveConfirmMs: this.deps.liveConfirmMs() };
+			const request: HarnessTurnRequest = { ...subagentRequest(parent, spawn, params, call.parentSessionFile, kind), approvals, liveConfirmMs: this.deps.liveConfirmMs() };
 			const label = subagentLabel(params);
 			const own = kind && { id: kind.id, name: kind.name };
 			const child = this.child({
@@ -440,7 +440,7 @@ export class SubagentDesk {
 		if (live >= this.limits.outstanding) return { ok: false, error: `not sent: ${live} subagents already run or wait. Write to it once some have ended` };
 		const approvals = approvalsOf(parent);
 		const params: SubagentParams = { task: parentMessage(message.task), role: record.role };
-		const request = routedRequest(subagentRequest(parent, "", params, call.parentSessionFile, kind && kindInstructions(kind)), route, [], routes.contextLimits(route.accountId));
+		const request = routedRequest(subagentRequest(parent, "", params, call.parentSessionFile, kind), route, [], routes.contextLimits(route.accountId));
 		return this.nextRun(chat, record, {
 			runId: parent.runId, toolCallId: call.toolCallId, task: message.task, taskTruncated: message.taskTruncated === true, wallMs: subagentWallMs(message.timeoutMinutes, this.limits), routes, approvals,
 			request: { ...request, approvals, liveConfirmMs: this.deps.liveConfirmMs() }, route, unanswered: true,

@@ -11,6 +11,12 @@ describe("namedSubagent", () => {
 		expect(named("reviewer", have(kind({ access })))).toMatchObject({ ok: true, role, kind: { id: "k" } });
 	});
 
+	it("keeps a custom Reviewer distinct even when it has write access", () => {
+		const list = have(kind({ access: "write" }));
+		expect(named("builtin:reviewer", list)).toEqual({ ok: true, role: "reviewer" });
+		expect(named("Reviewer", list)).toMatchObject({ role: "worker", kind: { id: "k" } });
+	});
+
 	it("does not run one a newer dev3 made", () => {
 		expect(named("Runner", () => ({ status: "ok", kinds: [], unknown: [{ id: "n", name: "Runner" }] }))).toMatchObject({ ok: false, error: expect.stringContaining("newer dev3") });
 	});

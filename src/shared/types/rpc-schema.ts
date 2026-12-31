@@ -1265,6 +1265,10 @@ export type AppRPCSchema = {
 				params: { projectId?: string; taskId?: string };
 				response: SubagentRoleView;
 			};
+			setHarnessSubagentInstructions: {
+				params: { role: HarnessSubagentRole; text: string };
+				response: void;
+			};
 			/** One role's choice for every chat or one chat; `pick: null` clears it. Subagents already started keep theirs. */
 			setHarnessSubagentRole: {
 				params: { projectId?: string; taskId?: string; scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRoleSelection | null };

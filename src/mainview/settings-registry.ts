@@ -924,6 +924,7 @@ export const SETTINGS_ENTRIES = [
 		section: "dev3-agent",
 		titleKey: "subagentRoles.title",
 		descriptionKey: "subagentRoles.settingsDesc",
+		searchKeys: ["subagentRoles.worker", "subagentRoles.scout", "subagentRoles.vision", "subagentRoles.reviewer", "subagentRoles.yourInstructions"],
 		anchor: "harness-subagent-roles",
 		storage: "sidecar",
 		requiresFlag: "experimentalOwnHarness",
