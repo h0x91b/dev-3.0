@@ -18,25 +18,28 @@ function tabWidth(tab: HTMLElement): number {
 	return Math.min(full, px(getComputedStyle(tab).maxWidth) || full);
 }
 
-/** With its name, folded or not. */
-function buttonWidth(button: HTMLElement): number {
-	const folded = [...button.querySelectorAll<HTMLElement>(`[${FOLDS_ATTR}="folded"]`)];
-	return button.offsetWidth + folded.reduce((total, part) => total + part.offsetWidth + gapOf(button), 0);
+/** Measure either layout independently of the one currently shown. */
+function buttonWidth(button: HTMLElement, named: boolean): number {
+	const style = getComputedStyle(button);
+	const edges = px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth);
+	const parts = [...button.children].filter((part) => named || !part.hasAttribute(FOLDS_ATTR));
+	const content = sum(parts.map((part) => part.getBoundingClientRect().width), gapOf(button));
+	return Math.max(px(style.minWidth), edges + content);
 }
 
-/** What `row` takes with every name and tab in full: folding the names never changes the answer. */
-export function fullWidth(row: HTMLElement): number {
-	const parts = [...row.querySelectorAll<HTMLElement>(":scope > [data-row-part]")].filter((part) => part.offsetParent !== null).map((part) => {
+/** Width with full tabs and either named or icon-only buttons. */
+export function rowWidth(row: HTMLElement, named: boolean): number {
+	const parts = [...row.querySelectorAll<HTMLElement>("[data-row-part]")].filter((part) => part.offsetParent !== null).map((part) => {
 		// It gives way first: only the gap before it counts.
 		if (part.dataset.rowPart === "rest") return 0;
 		const inside = [...part.querySelectorAll<HTMLElement>("button")];
 		if (part.dataset.rowPart === "tabs") return sum(inside.map(tabWidth), gapOf(part));
-		return part.dataset.rowPart === "names" ? sum(inside.map(buttonWidth), gapOf(part)) : part.offsetWidth;
+		return part.dataset.rowPart === "names" ? sum(inside.map((button) => buttonWidth(button, named)), gapOf(part)) : part.offsetWidth;
 	});
 	return sum(parts, gapOf(row));
 }
 
-const namesFit = (row: HTMLElement): boolean => fullWidth(row) <= row.clientWidth;
+const namesFit = (row: HTMLElement): boolean => rowWidth(row, true) <= row.clientWidth;
 
 /**
  * Whether the names in `row` fit beside its tabs with their text in full. Asked before paint, when `content` changes

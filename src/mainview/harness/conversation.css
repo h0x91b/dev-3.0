@@ -34,6 +34,16 @@
 	border-top: 1px solid rgb(var(--border-default));
 }
 
+/* A chat without other controls moves its single row rather than adding another strip. */
+@media (min-width: 640px) and (pointer: fine) {
+	[data-chat-stack="rows"] > [data-jumps-alone]:only-child {
+		padding-top: 2px;
+	}
+	[data-chat-stack="rows"]:has(> [data-jumps-alone]:only-child) + .harness-composer {
+		padding-block: 2px 3px;
+	}
+}
+
 /* WebKit can treat both the preference and its negation as unknown. */
 @media (prefers-reduced-transparency: reduce) {
 	[data-theme="dark"] .harness-chat {
