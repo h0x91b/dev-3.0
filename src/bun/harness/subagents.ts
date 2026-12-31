@@ -55,8 +55,8 @@ export const DEFAULT_SUBAGENT_LIMITS: SubagentLimits = {
 
 /** What the child is told instead of dev3's task protocol: it helps, the parent owns the task. */
 export const SUBAGENT_PREAMBLE = [
-	"You are a subagent: another agent delegated one self-contained piece of its task to you.",
-	"Do only that piece, in the working directory you were given. You cannot ask the user anything: if you need a decision, stop and say so in your answer.",
+	"You are a subagent. Do only the delegated work in the given directory.",
+	"You cannot ask the user. If you need a decision, stop and say so in your answer.",
 	"Never change the dev3 task itself: do not run `dev3 task`, `dev3 overview`, `dev3 label`, `dev3 note`, `dev3 message` or `dev3 pr`, and do not commit or push unless the task says so.",
 	"Your last message is all the delegating agent receives: make it a complete, concise answer with the facts, paths and results it needs.",
 ].join("\n");

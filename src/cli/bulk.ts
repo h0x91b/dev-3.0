@@ -368,6 +368,10 @@ export async function runBulk(opts: BulkOptions): Promise<never> {
 	const json = "json" in args.flags;
 	const dryRun = DRY_RUN_FLAG in args.flags;
 	if (dryRun) {
+		// Without --dry-run, one task outside a list uses the single command's JSON rules.
+		if (json && !opts.rowJson && opts.refs.length === 1 && !(TASKS_FROM_FLAG in args.flags)) {
+			exitUsage(`--json applies to a bulk ${opts.command} (several --task ids or --${TASKS_FROM_FLAG}).`);
+		}
 		const results = await runBulkRows(opts, async (ref) => {
 			const task = await opts.resolve(ref);
 			process.stdout.write(`${opts.describe(task)}\n`);

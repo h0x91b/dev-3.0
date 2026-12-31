@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HarnessSignIn } from "../../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
 import type { AccountModelList, HarnessListStatus } from "../model-lists";
-import { accountOrdinal, directRoute, modelEntries, modelsForSignIn, onePerRegionModel, otherModelRegions, quickEntries, regionEntries, unroutedAccounts } from "../model-routes";
+import { accountOrdinal, directRoute, modelEntries, modelsForSignIn, modelUnder, onlyOnApiKey, onePerRegionModel, otherModelRegions, quickEntries, regionEntries, unroutedAccounts } from "../model-routes";
 
 const option = (ref: string, name: string, extra: Partial<HarnessModelOption> = {}): HarnessModelOption => {
 	const slash = ref.indexOf("/");
@@ -46,12 +46,50 @@ describe("modelEntries", () => {
 		];
 		expect(modelEntries(lists, onA).map((entry) => entry.option.id)).toEqual(["gpt-6.3-astra", "gpt-6-terra"]);
 		const entry = modelEntries([C], null)[0];
-		const unrouted = unroutedAccounts([C, ...lists], entry, "a");
+		const unrouted = unroutedAccounts([C, ...lists.slice(1)], entry);
 		expect(unrouted.loading.map((account) => account.id)).toEqual(["loading"]);
 		expect(unrouted.unknown.map((account) => account.id)).toEqual(["failed", "unsure"]);
-		expect(unrouted.without.map(({ account, reason }) => [account.id, reason])).toEqual([["out", "signed-out"], ["lacks", "no-model"]]);
-		expect(unroutedAccounts([A], entry, null).without).toEqual([{ account: A.account, reason: "no-sign-in" }]);
 	});
+});
+
+describe("modelUnder", () => {
+	const scope = (accountId: string, provider: string) => ({ accountId, provider, type: "oauth" as const });
+	const opus = option("anthropic/claude-opus-5-6", "Claude Opus 5.6", { isDefault: true });
+	const both = list("both", [oauth("anthropic"), oauth("openai-codex")], [opus, option("openai-codex/gpt-6-terra", "GPT-6 Terra")]);
+
+	it("keeps the model the account has, else starts on that sign-in's own model, never on another sign-in's", () => {
+		expect(modelUnder([A, both], scope("both", "openai-codex"), { provider: "openai", id: "gpt-6-terra" })?.provider).toBe("openai-codex");
+		expect(modelUnder([A, both], scope("both", "openai-codex"), opus)?.id).toBe("gpt-6-terra");
+		expect(modelUnder([A, both], scope("both", "anthropic"), onA.model)?.id).toBe(opus.id);
+	});
+
+	it("never leaves an account of several sign-ins to pay with the one that was not picked", () => {
+		const unsure = list("both", [key("openai"), oauth("anthropic")], [option("openai/gpt-6.2-sol", "GPT-6.2 Sol", { isDefault: true }), { ...opus, isDefault: undefined, unconfirmed: true }]);
+		const noDefault = { ...unsure, models: unsure.models!.map((model) => ({ ...model, isDefault: undefined })) };
+		for (const account of [unsure, noDefault]) expect(modelUnder([A, account], scope("both", "anthropic"), onA.model)?.id).toBe(opus.id);
+	});
+
+	it("keeps a listed model that could not be confirmed, and a Bedrock model whose region the account lacks", () => {
+		const unsure = list("unsure", [oauth("anthropic")], [option("anthropic/claude-sonnet-5-6", "Sonnet", { isDefault: true, unconfirmed: true }), { ...opus, isDefault: undefined, unconfirmed: true }]);
+		expect(modelUnder([unsure], scope("unsure", "anthropic"), opus)?.id).toBe(opus.id);
+		const aws = list("aws", [key("amazon-bedrock")], [option("amazon-bedrock/global.anthropic.claude-sonnet-5-6", "Sonnet", { isDefault: true }), option("amazon-bedrock/global.anthropic.claude-opus-5-6", "Opus")]);
+		expect(modelUnder([aws], { ...scope("aws", "amazon-bedrock"), type: "api_key" }, { provider: "amazon-bedrock", id: "us.anthropic.claude-opus-5-6" })?.id).toBe("global.anthropic.claude-opus-5-6");
+		const haiku = list("haiku", [oauth("anthropic")], [opus, option("anthropic/claude-haiku-4-5", "Haiku 4.5")]);
+		expect(modelUnder([haiku], scope("haiku", "anthropic"), { provider: "amazon-bedrock", id: "global.anthropic.claude-haiku-4-5-20251001-v1:0" })?.id).toBe("claude-haiku-4-5");
+	});
+
+	it("leaves the model to the user when the account names no default", () => {
+		const bare = list("bare", [oauth("anthropic")], [{ ...opus, isDefault: undefined }]);
+		expect(modelUnder([bare], scope("bare", "anthropic"), onA.model)).toBeNull();
+	});
+});
+
+it("marks a model as API only while no subscription can run it", () => {
+	const paid = list("key", [key("anthropic")], C.models);
+	expect(onlyOnApiKey(modelEntries([paid], null)[0])).toBe(true);
+	expect(onlyOnApiKey(modelEntries([paid, C], null)[0])).toBe(false);
+	const dropped = list("c", [oauth("anthropic")], C.models!.map((model) => ({ ...model, unlisted: true as const })));
+	expect(onlyOnApiKey(modelEntries([dropped, paid], { accountId: "c", model: C.models![0] })[0])).toBe(true);
 });
 
 describe("directRoute", () => {

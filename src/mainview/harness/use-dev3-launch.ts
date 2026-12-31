@@ -8,9 +8,9 @@ import type { HarnessAutoPreview } from "../../shared/harness-usage";
 import type { LaunchVariant } from "../../shared/types";
 import { useHarnessAccounts } from "./use-harness-accounts";
 import { useAutoPreviews } from "./auto-previews";
-import { type LaunchAccount, launchProblem, type LaunchProblem, launchRoute } from "./launch-routes";
+import { autoEntries, type LaunchAccount, launchProblem, type LaunchProblem, launchRoute } from "./launch-routes";
 import { type AccountModelList, useHarnessModelLists } from "./model-lists";
-import { modelEntries, type ModelEntry, modelKey, type ModelRoute, onePerRegionModel } from "./model-routes";
+import { modelEntries, type ModelEntry, modelKey, type ModelRoute, modelsForSignIn, type ModelScope, onePerRegionModel, scopeOf } from "./model-routes";
 
 const NO_ACCOUNTS: HarnessComposerAccount[] = [];
 
@@ -31,7 +31,7 @@ function launchAccount(accounts: readonly HarnessComposerAccount[], state: Harne
 	return { stored, account: stored ? (accounts.find((account) => account.id === stored) ?? null) : dev3FallbackAccount(accounts, state?.defaultId, (account) => account.signedIn) };
 }
 
-/** What one dev3 launch row stands on: every account's models, and how the picked one runs. */
+/** What one dev3 launch row stands on: its account, that account's models, and how the picked one runs. */
 export interface Dev3Launch {
 	/** Null until the accounts are read. */
 	accounts: HarnessComposerAccount[] | null;
@@ -41,7 +41,13 @@ export interface Dev3Launch {
 	model: HarnessModelRef | null;
 	entry: ModelEntry | null;
 	route: ModelRoute | null;
-	/** The Model field's rows; null until any account answered. */
+	/** The sign-in the launch runs on, whose models the Model field lists; null for Auto and while no account is picked. */
+	scope: ModelScope | null;
+	/** What that sign-in runs, or Auto could; every account's while none is picked. */
+	ownEntries: ModelEntry[];
+	/** `ownEntries` as the Model field's rows; null until their account answered. */
+	ownModels: LiveModel[] | null;
+	/** Every account's models as rows; null until any account answered. */
 	models: LiveModel[] | null;
 	/** The same with a Bedrock model once per region. */
 	everyModel: LiveModel[] | null;
@@ -73,11 +79,16 @@ function launchOf(state: HarnessAccountsState | null, accounts: HarnessComposerA
 			...(mine?.option.isDefault ? { isDefault: true as const } : {}),
 		};
 	};
+	const ownList = lists.find((list) => list.account.id === current.account?.id);
+	const scope = current.account && scopeOf(current.account, model?.provider ?? ownList?.models?.find((option) => option.isDefault)?.provider);
+	const ownEntries = isAutoAccountId(accountId) ? autoEntries(entries) : scope ? modelEntries(modelsForSignIn(lists, scope), { accountId: scope.accountId, model }) : entries;
+	const rowsOf = (from: ModelEntry[]) => onePerRegionModel(from, entry, current.account?.id ?? null).map(liveModel);
 	const signedIn = lists.filter((list) => list.account.signedIn);
 	const answered = signedIn.some((list) => list.status === "ready");
 	return {
-		accounts: state && accounts, lists, current, entries, model, entry, route,
-		models: answered ? onePerRegionModel(entries, entry, current.account?.id ?? null).map(liveModel) : null,
+		accounts: state && accounts, lists, current, entries, model, entry, route, scope, ownEntries,
+		ownModels: (scope ? ownList?.models : answered) ? rowsOf(ownEntries) : null,
+		models: answered ? rowsOf(entries) : null,
 		everyModel: answered ? entries.map(liveModel) : null,
 		settled: !!state && signedIn.every((list) => list.status !== "loading"),
 	};

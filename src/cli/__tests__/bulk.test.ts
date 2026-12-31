@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { handleNote } from "../commands/note";
 import { handleTask } from "../commands/task";
 import { readBulkTaskRefs } from "../bulk";
 import { parseArgs, type ParsedArgs } from "../args";
@@ -8,6 +9,7 @@ import {
 	CLI_EXIT_CODE_BULK_PARTIAL_FAILURE,
 	CLI_EXIT_CODE_CANCELLATION_DECLINED,
 	CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE,
+	CLI_EXIT_CODE_USAGE_ERROR,
 } from "../../shared/cli-exit-codes";
 import { approvalBatchFromParams, approvalQueuePositionFromParams } from "../../shared/approval-batch";
 
@@ -62,6 +64,15 @@ afterEach(() => {
 });
 
 describe("selectors", () => {
+	it("rejects single-task note JSON instead of previewing a command that cannot run", async () => {
+		mockSend.mockResolvedValue(ok(task(CTX.taskId!, 1)));
+		for (const flags of [[], ["--dry-run"]]) {
+			await expect(handleNote("add", cli(["text", "--json", ...flags]), SOCKET, CTX))
+				.rejects.toThrow(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
+		}
+		expect(mockSend).not.toHaveBeenCalled();
+	});
+
 	it("takes a repeated --task, a comma list and --tasks-from - together", async () => {
 		mockReadStdin.mockResolvedValue("seq:4\nseq:5\n");
 		expect(await readBulkTaskRefs(cli(["--task", "seq:1", "--task", "seq:2,seq:3", "--tasks-from", "-"]))).toEqual(["seq:1", "seq:2", "seq:3", "seq:4", "seq:5"]);

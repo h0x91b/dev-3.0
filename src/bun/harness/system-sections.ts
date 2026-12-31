@@ -4,10 +4,21 @@
  * ordinary chats get and a task that becomes a coordinator loses; the rest stays in pi's `addendum`, ahead of
  * the project's instruction files. A section of ours never carries more than one source.
  */
-import type { HarnessSystemPart } from "./protocol";
+import type { HarnessSystemPart, HarnessTurnRequest } from "./protocol";
 import { NOTES_SECTION, PROFILE_SECTION, PROGRESS_SECTION } from "./system-cut";
 import type { CountedMessage } from "./context-tokens";
 import type { ExtensionFactory } from "./turn";
+
+export function turnAddendum(request: HarnessTurnRequest, modelName: (provider: string, id: string) => string | undefined): HarnessSystemPart[] {
+	const parts = request.appendSystemPrompt ?? [];
+	if (!request.subagent || !request.model) return parts;
+	// Resolve on each turn, never saving a previous route's identity in the child's request.
+	const { provider, id } = request.model;
+	const name = modelName(provider, id);
+	const key = `${provider}/${id}`;
+	const identity = `Your model: ${name && name !== id ? `${name} (${key})` : key}`.replace(/[\r\n]+/g, " ");
+	return parts.map((part) => part.part === "subagent-preamble" ? { ...part, text: `${identity}\n${part.text}` } : part);
+}
 
 const OWN_SECTION: Partial<Record<HarnessSystemPart["part"], string>> = { progress: PROGRESS_SECTION, profile: PROFILE_SECTION, notes: NOTES_SECTION };
 
