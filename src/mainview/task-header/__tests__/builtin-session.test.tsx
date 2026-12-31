@@ -128,6 +128,14 @@ describe("session items", () => {
 		expect(session.hibernate).toHaveBeenCalledOnce();
 	});
 
+	it("closes the sheet before the + Agent window opens, so Enter never starts an agent from behind it", () => {
+		const closeSheet = vi.fn();
+		const session = renderSession({ layout: NARROW, surface: "sheet", closeSheet });
+		fireEvent.click(screen.getByTestId("task-actions-spawn-agent"));
+		expect(closeSheet).toHaveBeenCalledOnce();
+		expect(session.openSpawnAgent).toHaveBeenCalledOnce();
+	});
+
 	it("isolates a crashing session item: the rest of the bar keeps rendering", async () => {
 		const error = vi.spyOn(console, "error").mockImplementation(() => {});
 		function Crash(): never {
