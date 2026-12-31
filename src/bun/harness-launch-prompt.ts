@@ -1,4 +1,4 @@
-import { recordAgentLaunch } from "./agent-launch-events";
+import { recordAgentLaunch } from "./work-events";
 import { DEV3_AGENT_ID } from "../shared/dev3-agent";
 import type { LaunchSource } from "../shared/telemetry-agent";
 import type { Task } from "../shared/types";

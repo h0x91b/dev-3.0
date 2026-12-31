@@ -176,6 +176,7 @@ describe("CreateTaskModal", () => {
 			expect(mockedApi.request.createTask).toHaveBeenCalledWith({
 				intentId: expect.any(String),
 				projectId: otherProject.id,
+				createAndRun: true,
 				description: "Task for another project",
 			});
 			expect(onCreateAndRun).toHaveBeenCalledWith(otherTask, otherProject);

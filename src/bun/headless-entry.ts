@@ -30,6 +30,7 @@ import { codexTurnWatches } from "./codex-turn-watch";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { initWorkHistory } from "./work-history";
 import { handlers, setPushMessage, getPushMessage, setAppForeground, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, routePaneKilled, setFocusMode } from "./rpc-handlers";
 import { closeAwsSignIns, parkCommandsForQuit } from "./rpc-handlers/harness-conversation";
 import { createLogger, getLogPath, writeLogOffThread, writeLogOnTheSpot } from "./logger";
@@ -335,6 +336,8 @@ const { startRateLimitMonitor, stopRateLimitMonitor } = await import("./rate-lim
 		log.warn("Startup tmux binary resolution failed (non-fatal)", { err: String(err) });
 	});
 }
+
+initWorkHistory();
 
 // ── Wire push messages (browser clients only — no Electrobun webview here) ──
 setPushMessage((name, payload) => {

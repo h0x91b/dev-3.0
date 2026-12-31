@@ -52,8 +52,10 @@ function liveCoordinator(tasks: readonly Task[]): Task | null {
 const launch = (task: Task, variant: LaunchVariant, launchSource: "first_start" | "agent"): Promise<Task[]> =>
 	launchTaskWithAgentChoice({ taskId: task.id, projectId: task.projectId, targetStatus: "in-progress", launchSource, choice: { variants: [variant] } });
 
-const createJob = (project: Project, coordinatorId: string, ask: string, title: string): Promise<Task> => createTask({
+const createJob = (project: Project, coordinatorId: string, ask: string, title: string, actor: "first_start" | "agent"): Promise<Task> => createTask({
 	projectId: project.id,
+	// An asked job is told apart by its origin and `coordinatorJob`; a ready example is the first screen's.
+	...(actor === "first_start" ? { actor, createSource: "first_start" as const } : {}),
 	description: ask,
 	...(title.length >= MIN_TITLE_CHARS && title.length <= MAX_TITLE_CHARS ? { title } : {}),
 	origin: { kind: "task", taskId: coordinatorId, projectId: project.id },
@@ -62,7 +64,7 @@ const createJob = (project: Project, coordinatorId: string, ask: string, title: 
 
 /** A ready example that names a piece of work is a job, whatever the model would make of it: it runs before the coordinator reads the words. */
 async function startExample(project: Project, coordinatorId: string, ask: string): Promise<Task> {
-	const job = await createJob(project, coordinatorId, ask, ask);
+	const job = await createJob(project, coordinatorId, ask, ask, "first_start");
 	await startInTurn(project, job, "first_start");
 	return job;
 }
@@ -73,7 +75,7 @@ async function openCoordinator(project: Project, ask: string, title: string, wor
 	const configId = coordinatorDev3Default(settings);
 	const accountId = coordinatorDev3Account(settings);
 	if (!isOwnHarnessEnabled() || await readCoordinatorDev3Block(configId, accountId)) return null;
-	const task = await createTask({ projectId: project.id, description: ask, title, taskType: "coordinator", quietStart: true });
+	const task = await createTask({ projectId: project.id, description: ask, title, taskType: "coordinator", quietStart: true, actor: "first_start", createSource: "first_start" });
 	const job = work ? await startExample(project, task.id, ask) : null;
 	try {
 		await launch(task, { agentId: DEV3_AGENT_ID, configId, ...(accountId ? { accountId } : {}) }, "first_start");
@@ -107,7 +109,7 @@ export function askCoordinator(params: { projectId: string; ask: string; coordin
 }
 
 async function startAlone(project: Project, ask: string): Promise<Task> {
-	const job = await createTask({ projectId: project.id, description: ask });
+	const job = await createTask({ projectId: project.id, description: ask, actor: "first_start", createSource: "first_start" });
 	try {
 		await startTask(job, "first_start");
 		return job;
@@ -124,7 +126,7 @@ export async function startAskedJob(ids: TaskIds, { words, job: ask }: JobOrder)
 	const jobs = (await data.loadTasks(project)).filter((task) => isJobOf(task, ids.taskId));
 	const same = words.length >= MIN_TITLE_CHARS && jobs.find((task) => ["todo", "in-progress", "user-questions"].includes(task.status) && task.description.toLowerCase().includes(words.toLowerCase()));
 	if (same) return { ok: false, error: `Nothing new started: ${formatTaskRef(same.seq)} is already the job for these words, on its card here. Tell the user in one sentence and end your turn` };
-	const job = await createJob(project, ids.taskId, ask, words);
+	const job = await createJob(project, ids.taskId, ask, words, "agent");
 	const ref = formatTaskRef(job.seq);
 	if (jobs.length && !(await loadSettings()).startJobsAtOnce) {
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -183,7 +185,7 @@ export async function bringResult(project: Project, task: Task): Promise<void> {
 /** A finished job there ends without a question: there is nothing to merge or remove. */
 async function endInUsersFolder(project: Project, { id }: Task): Promise<void> {
 	const task = await data.getTask(project, id);
-	if (task.status === "review-by-user" && inUsersFolder(project, task)) await moveTask({ projectId: project.id, taskId: id, newStatus: "completed", ifStatus: "review-by-user", clientPlayedSound: true });
+	if (task.status === "review-by-user" && inUsersFolder(project, task)) await moveTask({ projectId: project.id, taskId: id, newStatus: "completed", ifStatus: "review-by-user", clientPlayedSound: true, launchSource: "automation" });
 }
 
 /** In a folder of the user's own, two jobs at once could write over each other: the later one waits. */

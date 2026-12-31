@@ -121,6 +121,9 @@ async function dev3TurnRuns(project: Project, task: Task): Promise<boolean> {
 	return runLockLive(harnessTaskDataDir(DEV3_HOME, project, harnessConversationKey(task.id, primaryChat(task) ?? null)));
 }
 
+/** An agent's request stays the agent's after the user approves it; without a source task a person typed it. */
+const completionActor = (params: Record<string, unknown>) => (params.sourceTaskId ? { launchSource: "agent" as const } : {});
+
 /** Declines whose merge check already started: every waiter of one request runs this path. */
 const declineChecksStarted = new Set<string>();
 
@@ -215,7 +218,7 @@ export async function requestDestructiveApproval(
 		if (task.selfCompletion !== true) {
 			throw new Error(SELF_COMPLETION_NOT_ALLOWED);
 		}
-		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, ...soundBatchField(params) });
+		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, ...soundBatchField(params), ...completionActor(params) });
 		await announceClosedWithoutDialog(params, forced);
 		return { approved: true, task: forced };
 	}
@@ -343,7 +346,7 @@ async function settleDestructiveRequest({ kind, params, project, task, request, 
 	// status is a no-op in the lifecycle machine.
 	try {
 		// Rows of one bulk call are answered together: they share one chime.
-		const updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null, ...soundBatchField(params) });
+		const updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null, ...soundBatchField(params), ...completionActor(params) });
 		return { approved: true, task: updated };
 	} catch (err) {
 		// The lifecycle hands back only the message, so the leftover is read off disk.
@@ -534,7 +537,7 @@ async function closeJobInUsersFolder(project: Project, task: Task, params: Recor
 	const own = params.sourceTaskId === task.id;
 	if (!task.coordinatorJob || !inUsersFolder(project, task) || (!own && task.status !== "review-by-user")) return null;
 	if (own && isDev3Variant(task)) throw new Error(JOB_CLOSES_ITSELF);
-	return moveTask({ taskId: task.id, projectId: project.id, newStatus: "completed", ...soundBatchField(params) });
+	return moveTask({ taskId: task.id, projectId: project.id, newStatus: "completed", ...soundBatchField(params), ...completionActor(params) });
 }
 
 /** Show the launch dialog and wait for the user's answer (or the unwatched auto-approval). */

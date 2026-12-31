@@ -1,3 +1,5 @@
+Superseded on 2026-12-31 by `decisions/2026/12/31/work-analytics.md`: work events now share a counted queue; 1,000 is the claim size, not a retention limit.
+
 # Count new conversations on the host, send through one window
 
 ## Context

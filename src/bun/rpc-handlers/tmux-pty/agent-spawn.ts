@@ -1,4 +1,4 @@
-import { recordAgentLaunch } from "../../agent-launch-events";
+import { recordAgentLaunch } from "../../work-events";
 import { isSetupPending } from "../../setup-failure-watch";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import { ACTIVE_STATUSES, getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";

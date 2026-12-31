@@ -556,6 +556,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 		try {
 			const created = await waitForSave(api.request.createTask({
 				intentId,
+				...(mode === "run" ? { createAndRun: true } : {}),
 				projectId: project.id,
 				// For scratch tasks the backend generates its own placeholder description —
 				// we still send an empty string here to match the RPC shape.
@@ -609,11 +610,6 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 			if (followUpError) {
 				toast.error(t("kanban.createdButFollowUpFailed", { error: String(followUpError) }), { taskId: created.id });
 			}
-			trackEvent("task_created", {
-				...(mode === "run" ? { source: "create_and_run" } : {}),
-				...(mode === "scratch" ? { source: "scratch" } : {}),
-				...(mode === "draft" ? { source: "draft" } : {}),
-			});
 			posthog.capture("task_created", {
 				...(mode === "run" ? { source: "create_and_run" } : {}),
 				...(mode === "scratch" ? { source: "scratch" } : {}),

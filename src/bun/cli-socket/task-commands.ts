@@ -374,6 +374,7 @@ export const taskHandlers: Record<string, Handler> = {
 			...(priority ? { priority } : {}),
 			...(taskType ? { taskType } : {}),
 			...(ownWorktree ? { ownWorktree } : {}),
+			createSource: "cli",
 		});
 		// If a separate title was given alongside a description, store it as customTitle.
 		// A role brief counts as a body too: without this the card would be named
@@ -807,6 +808,7 @@ export const taskHandlers: Record<string, Handler> = {
 			// a script). It keeps today's plain-move trust to start a To Do card and
 			// nothing more — it is never reset consent (that is `task.requestReset`).
 			...(sourceTaskId ? {} : { explicitLaunch: true }),
+			...(builtinStatus === "completed" && sourceTaskId ? { launchSource: "agent" as const } : {}),
 			// A bulk move into Your Review / Has Questions chimes once, not per task.
 			...soundBatchField(params),
 		});

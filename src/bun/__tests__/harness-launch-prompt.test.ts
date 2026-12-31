@@ -14,7 +14,7 @@ vi.mock("../harness-turn-status", () => ({
 	applyHarnessTurnChange: (...args: unknown[]) => applyHarnessTurnChange(...args),
 }));
 
-import { takeAgentLaunchEvents } from "../agent-launch-events";
+import { takeWorkEvents } from "../work-events";
 import type { Task } from "../../shared/types";
 import { queueHarnessLaunchPrompt, takeLaunchPrompt } from "../harness-launch-prompt";
 
@@ -42,7 +42,7 @@ describe("launch prompt outcome of a preparation run", () => {
 		vi.stubEnv("DO_NOT_TRACK", "");
 		try {
 			await settle("failed-run");
-			expect(takeAgentLaunchEvents()).toEqual([]);
+			expect(takeWorkEvents()).toEqual([]);
 		} finally {
 			vi.unstubAllEnvs();
 		}

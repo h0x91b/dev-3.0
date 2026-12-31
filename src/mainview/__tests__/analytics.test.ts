@@ -4,7 +4,7 @@ vi.mock("../rpc", () => ({
 	isElectrobun: true,
 	api: {
 		request: {
-			takeAgentLaunchEvents: vi.fn().mockResolvedValue([]),
+			takeWorkEvents: vi.fn().mockResolvedValue([]),
 			logRendererError: vi.fn().mockResolvedValue(undefined),
 		},
 	},
@@ -102,19 +102,19 @@ describe("what never leaves the machine", () => {
 	});
 
 	it("sends queued starts but drops a claim in flight when consent changes", async () => {
-		const launch = { agent_name: "builtin-dev3", permission_mode: "default", launch_source: "agent" } as const;
-		const take = vi.mocked(api.request.takeAgentLaunchEvents).mockResolvedValueOnce([launch]);
+		const launch = { name: "agent_launched", params: { agent_name: "builtin-dev3", permission_mode: "default", launch_source: "agent" } } as const;
+		const take = vi.mocked(api.request.takeWorkEvents).mockResolvedValueOnce([launch]);
 		initAnalytics("1.0.0", identity);
 		window.dispatchEvent(new CustomEvent("rpc:globalSettingsUpdated", { detail: { defaultLaunchAgentId: "builtin-dev3", defaultAgentId: "SECRET" } }));
 		await flushMicrotasks();
 		expect(gaHits(fetchMock).pop().user_properties.default_agent.value).toBe("builtin-dev3");
 		take.mockResolvedValueOnce([launch]);
-		window.dispatchEvent(new Event("rpc:agentLaunchAvailable"));
+		window.dispatchEvent(new Event("rpc:workEventsAvailable"));
 		setRuntimeTelemetryOptOut(true);
 		try {
 			await flushMicrotasks();
 			const events = gaHits(fetchMock).flatMap(hit => hit.events).filter(event => event.name === "agent_launched");
-			expect(events).toEqual([{ name: "agent_launched", params: expect.objectContaining(launch) }]);
+			expect(events).toEqual([{ name: "agent_launched", params: expect.objectContaining(launch.params) }]);
 		} finally {
 			_resetTelemetryRuntimeStateForTests();
 		}
@@ -225,7 +225,7 @@ describe("VITE_TELEMETRY=off", () => {
 		trackEvent("ping");
 		trackPageView({ screen: "dashboard" });
 		trackDiffView();
-		window.dispatchEvent(new Event("rpc:agentLaunchAvailable"));
+		window.dispatchEvent(new Event("rpc:workEventsAvailable"));
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
