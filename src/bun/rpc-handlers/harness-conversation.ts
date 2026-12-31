@@ -17,6 +17,7 @@ import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../..
 import { backgroundWorkNow, noteBackgroundWork } from "../harness-background-work";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
+import { defaultEffortOf } from "../../shared/harness-conversation";
 import type { HarnessApproval, HarnessConversation, HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPictureRead, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
@@ -738,7 +739,12 @@ export const harnessConversationHandlers = {
 		return conversations.replyMarkdown(project, task, params.sessionId, params.entryId);
 	},
 	async listHarnessModels(params: { accountId: string }) {
-		return withContextLimits(await conversations.models(params.accountId), params.accountId);
+		const models = withContextLimits(await conversations.models(params.accountId), params.accountId);
+		const defaults = harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), params.accountId));
+		return models.map((model) => {
+			const defaultEffort = defaultEffortOf(model, defaults);
+			return defaultEffort ? { ...model, defaultEffort } : model;
+		});
 	},
 	async getCoordinatorDev3Block(params: { configId: string; accountId?: string }): Promise<CoordinatorDev3Block | null> {
 		if (!isOwnHarnessEnabled() || !parseDev3ConfigId(params.configId)) return null;
