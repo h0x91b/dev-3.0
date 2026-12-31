@@ -5,7 +5,7 @@ import { approxTokens } from "../../shared/harness-context";
 import type { HarnessMcpOverview, HarnessMcpServerView } from "../../shared/harness-mcp";
 import HarnessMcpConsentModal from "../components/global-settings/HarnessMcpConsentModal";
 import HarnessMcpFiles from "../components/global-settings/HarnessMcpFiles";
-import { MCP_IMPORT_APP_NAMES, mcpSourceLine, mcpSourcePath, mcpTargetClass, mcpTargetLine } from "../components/global-settings/harness-mcp-lines";
+import { MCP_IMPORT_APP_NAMES, mcpSourceLine, mcpTargetClass, mcpTargetLine } from "../components/global-settings/harness-mcp-lines";
 import { formatTokens } from "../harness/composer-commands";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { checkMcpServer, forgetMcpCheck, type McpCheck, useMcpChecks } from "../harness/mcp-checks";
@@ -232,12 +232,11 @@ function ServerFacts({ server }: { server: HarnessMcpServerView }) {
 	const t = useT();
 	const fields = [...(server.env ?? []), ...(server.headers ?? [])];
 	const target = mcpTargetLine(server);
-	const path = mcpSourcePath(server);
 	const facts: [label: TranslationKey, value: string, className: string][] = [
 		...(target ? [[server.transport === "http" ? "harness.mcp.consent.url" : "harness.mcp.consent.runs", target, `font-mono ${mcpTargetClass(server)}`] as [TranslationKey, string, string]] : []),
 		...(server.transport === "stdio" && target ? [["harness.mcp.consent.folder", server.cwd ?? t("harness.mcp.consent.home"), "streamer-private"] as [TranslationKey, string, string]] : []),
 		...(fields.length ? [[server.transport === "http" ? "harness.mcp.consent.headers" : "harness.mcp.consent.env", fields.map((field) => `${field.name} = ${field.shown}`).join("\n"), "whitespace-pre-line font-mono streamer-private"] as [TranslationKey, string, string]] : []),
-		...(path ? [["harness.mcp.consent.source", path, "font-mono streamer-private"] as [TranslationKey, string, string]] : []),
+		...(server.sourcePath ? [["harness.mcp.consent.source", server.sourcePath, "font-mono streamer-private"] as [TranslationKey, string, string]] : []),
 	];
 	return (
 		<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-micro">

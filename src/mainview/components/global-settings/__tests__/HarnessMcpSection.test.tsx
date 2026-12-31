@@ -38,7 +38,8 @@ function server(patch: Partial<HarnessMcpServerView> = {}): HarnessMcpServerView
 		hash: "hash-1",
 		state: "off",
 		apps: ["claude-code"],
-		source: { kind: "import", app: "claude-code", path: "~/.claude.json", edited: true },
+		source: { kind: "import", app: "claude-code", path: "~/.claude.json" },
+		sourcePath: "~/.claude.json",
 		problems: [],
 		...patch,
 	};

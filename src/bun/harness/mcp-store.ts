@@ -260,12 +260,14 @@ function catalog(file: McpServersFile, foreign: readonly ForeignEntry[], wasRead
 		const newer = follows && !replaced && !same ? theirs : undefined;
 		// Gone from its app: no entry of that name is left there, wherever its file is now. An older dev3 did not store the name, so there only an app with no servers left proves it.
 		const kept = source.kind === "import" && wasRead(source.app) && !foreign.some((entry) => entry.app === source.app && (source.name === undefined || source.edited || entry.name === source.name));
-		const apps = source.kind === "import" ? [...new Set([...(kept ? [] : [source.app]), ...appsOf(alike(def))])] : [];
+		const suppliers = alike(def);
+		const apps = source.kind === "import" ? [...new Set([...(kept ? [] : [source.app]), ...appsOf(suppliers)])] : [];
+		const sourcePath = source.kind === "import" ? suppliers.find((entry) => entry.app === source.app)?.path : undefined;
 		return {
 			stored,
 			def,
 			...(newer ? { newer } : {}),
-			view: { ...viewOf(stored), ...(replaced ? { ...serverView(def), hash: definitionHash(def) } : {}), apps, ...(follows ? { trusted: true as const } : {}), ...(newer ? { newer: { target: shownTarget(newer), hash: definitionHash(newer) } } : {}) },
+			view: { ...viewOf(stored), ...(replaced ? { ...serverView(def), hash: definitionHash(def) } : {}), apps, ...(sourcePath ? { sourcePath } : {}), ...(follows ? { trusted: true as const } : {}), ...(newer ? { newer: { target: shownTarget(newer), hash: definitionHash(newer) } } : {}) },
 		};
 	});
 	const taken = file.servers.map((server) => server.def.name);
@@ -275,7 +277,7 @@ function catalog(file: McpServersFile, foreign: readonly ForeignEntry[], wasRead
 		for (const twin of twins) claimed.add(twin);
 		const name = freeHarnessMcpName(entry.name, taken);
 		taken.push(name);
-		const base = { state: "off" as const, source: { kind: "import" as const, app: entry.app, path: entry.path, name: entry.name }, apps: appsOf(twins), found: `${entry.app}:${entry.name}` };
+		const base = { state: "off" as const, source: { kind: "import" as const, app: entry.app, path: entry.path, name: entry.name }, apps: appsOf(twins), sourcePath: entry.path, found: `${entry.app}:${entry.name}` };
 		if (entry.def) {
 			const def = { ...entry.def, name };
 			rows.push({ def, view: { ...serverView(def), hash: definitionHash(def), ...base, trusted: true } });

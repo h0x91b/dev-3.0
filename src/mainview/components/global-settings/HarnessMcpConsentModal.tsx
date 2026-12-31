@@ -3,7 +3,7 @@ import type { HarnessMcpSecretField, HarnessMcpServerView } from "../../../share
 import { useT } from "../../i18n";
 import { useFocusTrap } from "../../utils/useFocusTrap";
 import { useEscapeClaim } from "../../hooks/useEscapeClaim";
-import { mcpSourceLine, mcpSourcePath, mcpTargetLine } from "./harness-mcp-lines";
+import { mcpSourceLine, mcpTargetLine } from "./harness-mcp-lines";
 
 const PRESS = "transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
 
@@ -43,7 +43,6 @@ export default function HarnessMcpConsentModal({ server, baseEnv, chatOnly = fal
 	onConfirm: () => void;
 }) {
 	const t = useT();
-	const sourcePath = mcpSourcePath(server);
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	useEscapeClaim();
 	const cancelRef = useRef<HTMLButtonElement>(null);
@@ -81,7 +80,7 @@ export default function HarnessMcpConsentModal({ server, baseEnv, chatOnly = fal
 				</h2>
 				<div className="rounded-xl bg-elevated px-3.5 py-3 space-y-2.5">
 					<Fact label={t("harness.mcp.consent.source")}>
-						<span className="font-sans streamer-private">{mcpSourceLine(server, t)}{sourcePath && ` · ${sourcePath}`}</span>
+						<span className="font-sans streamer-private">{mcpSourceLine(server, t)}{server.sourcePath && ` · ${server.sourcePath}`}</span>
 					</Fact>
 					{server.transport === "stdio" ? (
 						<>

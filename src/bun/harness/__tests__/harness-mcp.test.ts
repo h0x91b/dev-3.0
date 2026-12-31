@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -157,13 +157,19 @@ describe("servers of the user's other apps", () => {
 		expect((await store.overview({ others: true })).servers[0].apps).toEqual(["claude-code"]);
 	});
 
-	it("does not call a server gone from its app when the app's settings moved and the entry there differs", async () => {
+	it("keeps the app but not the old file of a server when the app's settings moved", async () => {
 		writeFileSync(join(dir, "cursor.json"), "{}");
 		const [found] = (await make().overview({ others: true })).servers;
 		await make().approveForChat(found);
 		const moved = join(dir, "moved.json");
+		const rows = async () => (await make(moved).overview({ others: true })).servers.map(({ url, apps, sourcePath }) => ({ url: url?.text, apps, sourcePath }));
+		renameSync(claude(), moved);
+		expect(await rows()).toEqual([{ url: unreal.url, apps: ["claude-code"], sourcePath: moved }]);
 		writeFileSync(moved, JSON.stringify({ mcpServers: { unreal: { ...unreal, url: "http://127.0.0.1:9000/mcp" } } }));
-		expect((await make(moved).overview({ others: true })).servers[0]).toMatchObject({ name: "unreal", apps: ["claude-code"] });
+		expect(await rows()).toEqual([
+			{ url: unreal.url, apps: ["claude-code"], sourcePath: undefined },
+			{ url: "http://127.0.0.1:9000/mcp", apps: ["claude-code"], sourcePath: moved },
+		]);
 	});
 
 	it("does not call a server an older dev3 stored under another name gone from its app", async () => {
