@@ -44,6 +44,7 @@ vi.mock("../git", () => ({
 	taskDir: (_project: unknown, task: { id: string }) => `/tmp/wt/${task.id.slice(0, 8)}`,
 }));
 
+import { parseArgs } from "../../cli/args";
 import { type Task } from "../../shared/types";
 import { buildHandoffMessage, deliverLaunchHandoff, HANDOFF_SUBJECT } from "../agent-launch-handoff";
 import { queueHarnessLaunchPrompt, takeLaunchPrompt } from "../harness-launch-prompt";
@@ -78,11 +79,24 @@ describe("deliverLaunchHandoff", () => {
 		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(true);
 		expect(sendMessageImmediately).toHaveBeenCalledWith(
 			expect.objectContaining({ id: "child-1234" }),
-			buildHandoffMessage("/tmp/wt/child-12/reports"),
+			buildHandoffMessage({}, "/tmp/wt/child-12/reports"),
 			null,
 			source,
 			{ hold: false, subject: HANDOFF_SUBJECT },
 		);
+	});
+
+	it("directs only an opted-in, non-manual child to bypass approval for its own task", async () => {
+		async function forcedMoves(overrides: Partial<Task>) {
+			getTask.mockResolvedValue(liveTask(overrides));
+			await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(true);
+			const body: string = sendMessageImmediately.mock.lastCall![1];
+			return Array.from(body.matchAll(/`dev3 task move ([^`]+)`/g), ([, args]) => parseArgs(args.split(/\s+/), "task").flags)
+				.filter((flags) => flags.force);
+		}
+		expect(await forcedMoves({ taskType: "pr-review", selfCompletion: true })).toEqual([{ status: "completed", force: "true" }]);
+		expect(await forcedMoves({ selfCompletion: true, manualCompletion: true })).toEqual([]);
+		expect(await forcedMoves({})).toEqual([]);
 	});
 
 	it("gives up without sending when the child is already terminal", async () => {
