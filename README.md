@@ -387,6 +387,8 @@ Neither channel sends your project names, task titles, file paths, prompts, diff
 output. Autocapture runs with element text and attributes masked and link addresses removed, and paths are stripped out of
 crash reports before they are sent — the local log file keeps the untouched text.
 
+On the first desktop launch with a new data folder, dev3 opens a thank-you page once in your default browser. The address contains only `from=app` and your operating system. The website can match this visit to a download click using its existing analytics cookie. No app identifier goes to the site, and nothing comes back to dev3. Updates and reinstalls over an existing data folder skip this step. If telemetry is disabled by the environment or policy at first launch, the page never opens, even if you enable telemetry later.
+
 ### Turning it off
 
 Any **one** of these switches off everything at once: no GA4 hits, no PostHog client, no crash

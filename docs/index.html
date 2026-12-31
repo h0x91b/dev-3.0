@@ -54,41 +54,7 @@
   "url": "https://dev3.h0x91b.com/"
 }
 </script>
-<script>
-// A trycloudflare referrer is someone's private dev3 tunnel. Hide it before any tag can read it.
-if (/^https?:\/\/([^\/?#]*\.)?trycloudflare\.com\.?([:\/?#]|$)/i.test(document.referrer)) {
-  Object.defineProperty(document, 'referrer', { configurable: true, get: () => '' });
-}
-</script>
-<!-- Google Analytics (gtag.js) -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=G-L1NSQH6FGY"></script>
-<!-- Google Ads (gtag.js) -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=AW-1005164906"></script>
-<script>
-window.dataLayer = window.dataLayer || [];
-function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());
-// GA4 reads campaign attribution from page_location. Never forward the full query or fragment.
-function campaignLocation() {
-  const page = new URL(location.origin + location.pathname);
-  const query = new URLSearchParams(location.search);
-  for (const key of [
-    'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
-    'gclid', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'gad_campaignid', 'srsltid',
-  ]) {
-    const value = query.get(key);
-    if (value && !value.includes('@')) page.searchParams.set(key, value);
-  }
-  return page.href;
-}
-gtag('set', { page_location: campaignLocation(), page_referrer: document.referrer ? new URL(document.referrer).origin : '' });
-gtag('config', 'G-L1NSQH6FGY');
-gtag('config', 'AW-1005164906');
-function track(name, params) {
-  // Do not fan out every interaction to the Ads remarketing endpoints.
-  gtag('event', name, { ...params, send_to: 'G-L1NSQH6FGY' });
-}
-</script>
+<script defer src="site-analytics.js"></script>
 <style>
 /* ======= RESET & BASE ======= */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -2515,6 +2481,9 @@ dev3 remote</code>
 
 <!-- SCRIPTS -->
 <script>
+// Keep the demo and download controls working while analytics loads or if it is blocked.
+window.track ??= () => {};
+window.gtag ??= () => {};
 // Download: start the right file. Without this script the button opens the latest release.
 const files = 'https://github.com/h0x91b/dev-3.0/releases/latest/download/';
 const visitorSystem = (() => {
