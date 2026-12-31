@@ -298,7 +298,11 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 	};
 	const asideButton = (aside: DockedAside) => {
 		const open = aside.key === active;
-		const pale = aside.count === 0 && !open;
+		const tone = open
+			? "border-accent bg-accent-fill text-white hover:bg-accent-fill-hover"
+			: aside.count === 0
+				? "border-edge/60 text-fg-3 hover:border-edge-active hover:text-fg"
+				: "border-edge-active bg-raised text-fg hover:bg-raised-hover";
 		// Its size stays the same, pale or not, so its neighbours never move when it is read.
 		const button = (
 			<button
@@ -307,11 +311,11 @@ export function DecisionDock({ taskId, decisions: ordered, away, asides = NO_ASI
 				aria-expanded={open}
 				aria-controls={`${id}-${aside.key}`}
 				aria-label={aside.count ? t("away.unread", { name: aside.label, count: String(aside.count) }) : aside.label}
-				className={`${FOCUS_RING} relative flex h-6 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs transition-colors max-sm:min-w-[44px] [@media(pointer:coarse)]:min-w-[44px] max-sm:h-[28px] [@media(pointer:coarse)]:h-[28px] after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] max-sm:after:-inset-y-[9px] [@media(pointer:coarse)]:after:-inset-y-[9px] ${pale ? "border-edge/60 text-fg-3 hover:border-edge-active hover:text-fg" : `border-edge-active bg-raised text-fg ${aside.count ? "font-medium" : ""}`}`}
+				className={`${FOCUS_RING} relative flex h-6 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs transition-colors max-sm:min-w-[44px] [@media(pointer:coarse)]:min-w-[44px] max-sm:h-[28px] [@media(pointer:coarse)]:h-[28px] after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] max-sm:after:-inset-y-[9px] [@media(pointer:coarse)]:after:-inset-y-[9px] ${tone} ${aside.count ? "font-medium" : ""}`}
 				onClick={() => setPicked(open ? resting.current : aside.key)}
 				data-testid={`${aside.key}-chip`}
 			>
-				<DecisionIcon decisionKey={aside.key} className={`size-3.5 shrink-0 ${aside.alarm && aside.count ? "text-danger" : ""}`} />
+				<DecisionIcon decisionKey={aside.key} className={`size-3.5 shrink-0 ${!open && aside.alarm && aside.count ? "text-danger" : ""}`} />
 				<span className={named ? "" : FOLDED} {...{ [FOLDS_ATTR]: named ? "" : "folded" }}>{aside.label}</span>
 				{!!aside.count && <span className="tabular-nums">{aside.count}</span>}
 				<span className={named ? "" : FOLDED} {...{ [FOLDS_ATTR]: named ? "" : "folded" }}><HarnessIcon name="chevron-right" className={`size-3 transition-transform duration-150 ${open ? "rotate-90" : ""}`} /></span>
