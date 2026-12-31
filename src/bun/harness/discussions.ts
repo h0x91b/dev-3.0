@@ -35,6 +35,10 @@ type RunEnd = Extract<LedgerRecord, { type: "run-end" }>;
 interface UserMessage extends HarnessDiscussionMessage {
 	notice: string;
 	answered?: true;
+	/** Answered only by replies written under these questions, none of them answered yet. */
+	answeredUnder?: string[];
+	/** Such a reply went away with its questions. */
+	lostAnswer?: true;
 }
 
 /** A message the user wrote in the chat and a run took. `topic`: the one an older dev3 opened for it. */
@@ -224,8 +228,26 @@ function endAction(thread: DiscussionThread): void {
 	delete thread.action;
 }
 
+/** A reply under question `id` answered `message`: for good once it is answered, not at all once the last such one is not. */
+function replyEnded(message: UserMessage, id: string, end: "question-answered" | "question-closed"): void {
+	const left = (message.answeredUnder ?? []).filter((each) => each !== id);
+	if (end === "question-closed" && left.length) message.answeredUnder = left;
+	else delete message.answeredUnder;
+	if (end === "question-answered" || left.length) return;
+	delete message.answered;
+	message.lostAnswer = true;
+}
+
+/** A genuine answer: no question takes it back. */
+function markAnswered(message: UserMessage): void {
+	message.answered = true;
+	delete message.answeredUnder;
+	delete message.lostAnswer;
+}
+
 /** Question `id` of `thread` ended. An answer moves the topic on; the last one ended unanswered gives the close back. */
 function questionEnded(thread: DiscussionThread, id: string, end: "question-answered" | "question-closed"): void {
+	for (const message of thread.messages) if (own(message) && message.answeredUnder?.includes(id)) replyEnded(message, id, end);
 	const { questions, closed } = thread.asked as NonNullable<DiscussionThread["asked"]>;
 	const open = questions.filter((each) => each !== id);
 	const kept = end === "question-closed" ? closed : undefined;
@@ -436,7 +458,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			if (!quoted) continue;
 			const holds = (message: HarnessDiscussionMessage): message is UserMessage => own(message) && message.id === quoted;
 			for (const [id, thread] of threads) {
-				if (thread.messages.some(holds)) for (const message of writable(id).messages) if (holds(message)) message.answered = true;
+				if (thread.messages.some(holds)) for (const message of writable(id).messages) if (holds(message)) markAnswered(message);
 			}
 		} else {
 			const found = "id" in record && record.type.startsWith("discussion-") ? threads.get(resolve(record.id)) : undefined;
@@ -452,15 +474,26 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				say(record.id, { id: record.notice, notice: record.notice, at: record.at, from: "user", text: record.text });
 			} else if (record.type === "discussion-notice") {
 				const message = writable(found.id).messages.find((each) => each.id === record.messageId);
-				if (message && own(message) && !message.answered) message.notice = record.notice;
+				if (message && own(message) && !message.answered) {
+					message.notice = record.notice;
+					delete message.lostAnswer;
+				}
 			} else if (record.type === "discussion-replied") {
 				const id = discussionAnswerId(record.runId, record.toolCallId);
 				if (found.messages.some((each) => each.id === id)) continue;
 				const thread = writable(found.id);
-				for (const message of thread.messages) if (own(message) && record.answers.includes(message.id)) message.answered = true;
 				const reply = { id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage;
 				thread.messages.push(reply);
 				turnTo(thread, reply);
+				const { under } = reply;
+				for (const message of thread.messages) {
+					if (!own(message) || !record.answers.includes(message.id)) continue;
+					if (!under) markAnswered(message);
+					else if (!message.answered || message.answeredUnder) {
+						message.answered = true;
+						message.answeredUnder = [...new Set([...(message.answeredUnder ?? []), ...under])];
+					}
+				}
 				if (record.next === "none") {
 					// A reply does not end a linked request.
 					if (!thread.action?.event) endAction(thread);
@@ -722,8 +755,8 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 	let index = messages.length - 1;
 	while (index >= 0 && messages[index].from !== "user") index--;
 	const said = messages[index];
-	// A quote the agent filed: once its run is over with no reply after it, the turn is as the agent said.
-	const heard = !!said && fromChat(said) && !!said.source;
+	// A quote the agent filed, or a message whose reply went with its question: with its run over, the turn is as the agent said.
+	const heard = !!said && (fromChat(said) ? !!said.source : !!(said as UserMessage).lostAnswer);
 	if (said) {
 		// Asked at or after the user's last words: it waits for them, whatever their run still does.
 		if (open.some((question) => (question.at ?? "") >= said.at)) return { turn: "user" };

@@ -2040,6 +2040,24 @@ describe("a coordinator's topics", () => {
 		await ended(1);
 	});
 
+	it("names the joined topic in what a blocking question ends with", async () => {
+		const time = handClock();
+		const { conversations } = coordinator(undefined, true, { questionClock: time.clock });
+		await conversations.send(project, task, "work");
+		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", task: 4, text: "Started.", next: "agent" });
+		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const wait = (toolCallId: string, question: string) => askTo({ action: "ask", toolCallId, question, options: [], wait: true, context: "More.", task: 4 });
+		const answered = wait("c1", "Open the PR?");
+		await conversations.answer(project, task, (await asked(conversations))[0].id, { text: "Yes, today" });
+		await expect(answered).resolves.toMatchObject({ status: "answered", answer: "Yes, today", joined: id });
+		const late = wait("c2", "Merge it?");
+		expect(await asked(conversations)).toHaveLength(1);
+		time.advance(300_000);
+		await expect(late).resolves.toMatchObject({ status: "timeout", joined: id });
+		release();
+		await ended(1);
+	});
+
 	it("gives a topic back how it stood when a question in it ends unanswered", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "work");

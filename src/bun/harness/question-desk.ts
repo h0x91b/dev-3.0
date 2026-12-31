@@ -98,7 +98,9 @@ export class QuestionDesk {
 		const about = topic ? { topicId: topic.open(id), ...(call.context ? { context: call.context } : {}), ...(call.consequences ? { consequences: call.consequences } : {}), ...(call.recommended !== undefined ? { recommended: call.recommended } : {}) } : {};
 		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}), ...(call.priority ? { priority: call.priority } : {}), ...(call.waits ? { waits: call.waits } : {}), ...(!topic && call.recommended !== undefined ? { recommended: call.recommended } : {}), ...route, ...about });
 		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id, ...(route.coordinator ? { coordinator: route.coordinator.seq } : {}), ...(topic?.joined ? { joined: topic.joined } : {}) }), asked: call.question, id };
-		const reply = new Promise<HarnessAskReply>((resolve) => this.waits.set(keyOf(chat.key, id), { runId, resolve }));
+		const joined = topic?.joined;
+		// However the wait ends, its reply names the topic the call did not.
+		const reply = new Promise<HarnessAskReply>((resolve) => this.waits.set(keyOf(chat.key, id), { runId, resolve: joined ? (outcome) => resolve(outcome.ok ? { ...outcome, joined } : outcome) : resolve }));
 		this.arm(chat, id, deadline);
 		return { reply, asked: call.question, id };
 	}

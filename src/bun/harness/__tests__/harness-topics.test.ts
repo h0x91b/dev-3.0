@@ -230,6 +230,20 @@ describe("whose turn a topic is", () => {
 		expect({ turn: thread.turn, ...(thread.turn === "none" || "turnAt" in expected ? { turnAt: thread.turnAt } : {}) }).toEqual(expected);
 	});
 
+	it("leaves the user's message without an answer when the reply to it went with a dismissed question", () => {
+		const typed = [news("agent"), wrote("d-1", 2, "And?"), start("r2", 2, [], { inbox: ["n-2"] }), end("r2")];
+		const reply = (second: number, next: string) => ({ type: "discussion-replied", at: at(second), id: "d-1", runId: "r2", toolCallId: `t-${second}`, text: "Which one?", answers: ["n-2"], next }) as LedgerRecord;
+		const under = [...typed, asked("q-1", 3, "d-1"), reply(4, "user")];
+		const gone = [...under, { ...dismissed, at: at(5) } as LedgerRecord];
+		const blocked = (records: LedgerRecord[]) => unansweredQuestionOrMessage(records, discussionThreads(records)[0]);
+		expect(blocked(under)).toContain("q-1");
+		expect(blocked(gone)).not.toBeNull();
+		expect(shownDiscussions(gone, idle, true).discussions[0].turn).toBe("agent");
+		expect(blocked([...under, { ...answered(), at: at(5) } as LedgerRecord])).toBeNull();
+		expect(blocked([...gone, reply(6, "agent")])).toBeNull();
+		expect(blocked([...typed, reply(3, "agent"), asked("q-1", 4, "d-1"), reply(5, "user"), { ...dismissed, at: at(6) } as LedgerRecord])).toBeNull();
+	});
+
 	it("goes back to finished when a question asked after its answered one is dismissed", () => {
 		const finished = [news("agent"), asked("q-1", 2, "d-1"), answered(), start("r2", 4, [], { inbox: ["n"] }), end("r2")];
 		const again = [asked("q-2", 60, "d-1"), post("d-1", 61, "user"), { ...dismissed, id: "q-2", at: at(62), notice: "n2" } as LedgerRecord];

@@ -47,12 +47,15 @@ export type HarnessAskCall =
 
 /** `notice` names the record the reply carries: once pi stored it in the tool's result, dev3 never sends it again. */
 export type HarnessAskReply =
-	/** `repeated`: the same question was already open, so nothing new was asked and nothing waits. */
-	| { ok: true; status: "pending"; questionId: string; repeated?: true; /** The coordinator that has it before the user. */ coordinator?: number; /** The open topic of its task it went to, which the call did not name. */ joined?: string }
-	| { ok: true; status: "answered"; questionId: string; notice: string; answer: string; by?: HarnessAnswerBy; /** The task's question it answers, while that task has not got it. */ heldFor?: string }
-	| { ok: true; status: "dismissed"; questionId: string; notice: string }
-	| { ok: true; status: "timeout"; questionId: string; notice: string; idleSeconds?: number }
-	| { ok: true; status: "withdrawn"; questionId: string }
+	/** `joined`: the open topic of its task the question went to, which the call did not name. */
+	| ((
+		/** `repeated`: the same question was already open, so nothing new was asked and nothing waits. */
+		| { ok: true; status: "pending"; questionId: string; repeated?: true; /** The coordinator that has it before the user. */ coordinator?: number }
+		| { ok: true; status: "answered"; questionId: string; notice: string; answer: string; by?: HarnessAnswerBy; /** The task's question it answers, while that task has not got it. */ heldFor?: string }
+		| { ok: true; status: "dismissed"; questionId: string; notice: string }
+		| { ok: true; status: "timeout"; questionId: string; notice: string; idleSeconds?: number }
+		| { ok: true; status: "withdrawn"; questionId: string }
+	  ) & { joined?: string })
 	| { ok: false; error: string };
 
 const NOT_CONSENT = "That is not an answer, and never permission or a refusal";
@@ -209,7 +212,7 @@ const TASK_QUESTION_PARAMETER = { taskQuestionId: { type: "string", minLength: 1
 export function askUserExtension(host: (call: HarnessAskCall) => Promise<HarnessAskReply>, { topics = false, coordinator = false }: { topics?: boolean; coordinator?: boolean } = {}): ExtensionFactory {
 	const result = (reply: HarnessAskReply) => {
 		if (!reply.ok) throw new Error(reply.error);
-		return { content: [replyText(reply, topics), ...(reply.status === "answered" && reply.heldFor ? [heldText(reply.heldFor).trim()] : [])].map((text) => ({ type: "text" as const, text })), details: { questionId: reply.questionId, status: reply.status, ...("notice" in reply ? { notice: reply.notice } : {}) } };
+		return { content: [replyText(reply, topics), ...(reply.status === "answered" && reply.heldFor ? [heldText(reply.heldFor).trim()] : []), ...(reply.status !== "pending" && reply.joined ? [`The question is in ${reply.joined}, the task's open topic.`] : [])].map((text) => ({ type: "text" as const, text })), details: { questionId: reply.questionId, status: reply.status, ...("notice" in reply ? { notice: reply.notice } : {}) } };
 	};
 	return (pi) => {
 		pi.on("before_agent_start", async () => {

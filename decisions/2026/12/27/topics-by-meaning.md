@@ -1,6 +1,6 @@
 # The agent opens topics by meaning, and a list shows what its counter counts
 
-Superseded in part on 2026-12-30: a dismissed or withdrawn question decides no turn. While a question is open, an agent message that asks or only tells the user sets none, and a topic reopened only for the question is closed again unless it moved on meanwhile.
+Superseded in part on 2026-12-31 by `decisions/2026/12/31/one-open-topic-takes-the-question.md`: a dismissed or withdrawn question decides no turn. While a question is open, an agent message that asks or only tells the user sets none, and a topic reopened only for the question is closed again unless it moved on meanwhile.
 
 Supersedes in part `decisions/2026/12/24/coordinator-topics.md`: who opens a topic, the copied reply, which cards stay on screen, and how a topic's questions are sent.
 
