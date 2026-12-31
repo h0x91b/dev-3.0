@@ -536,6 +536,8 @@ const harness = {
 	"harness.chatTextCopy": "Копировать",
 	"harness.chatTextCopyMarkdown": "Копировать как Markdown",
 	"harness.chatTextAsMarkdown": "Как Markdown",
+	"harness.chatTextPlainHint": "Обычный текст",
+	"harness.chatTextMarkdownHint": "С разметкой",
 	"harness.chatTextCopiedMarkdown": "Скопировано как Markdown",
 	"harness.chatTextComment": "Написать в чат",
 	"harness.chatTextCommentHint": "Ответ внизу, в чате",
