@@ -135,6 +135,8 @@ export type LifecycleEffect =
 	| ({
 		type: "persistTerminalTask";
 		status: "completed" | "cancelled";
+		/** Who asked for it; absent means a person. */
+		actor?: import("../../shared/telemetry-agent").LaunchSource;
 		completedDiffStats?: CompletedDiffStats;
 	} & EffectPolicy)
 	| ({ type: "persistPreparationStage"; stage: string; runId: string } & EffectPolicy)

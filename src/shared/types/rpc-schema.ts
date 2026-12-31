@@ -947,7 +947,7 @@ export type AppRPCSchema = {
 				 * `renameTask`'s customTitle: this does NOT mark the title user-edited,
 				 * so an agent may still rename it.
 				 */
-				params: { projectId: string; intentId?: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean };
+				params: { projectId: string; intentId?: string; createAndRun?: boolean; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean };
 				response: Task;
 			};
 			/** Stored PR a review task reviews; looks it up once for tasks created before it was stored. */
@@ -2066,9 +2066,9 @@ export type AppRPCSchema = {
 				params: { desktopClientId?: string };
 				response: { profile: TelemetryProfile; identity: { clientId: string; firstRun: boolean } } | null;
 			};
-			takeAgentLaunchEvents: {
+			takeWorkEvents: {
 				params: void;
-				response: import("../telemetry-agent").AgentLaunchEvent[];
+				response: import("../telemetry-agent").WorkEvent[];
 			};
 			/** The finished days of the attention counters, bucketed; each is handed out once. */
 			takeAttentionEvents: {
@@ -3307,7 +3307,7 @@ export type AppRPCSchema = {
 			harnessSubagentKindsChanged: Record<string, never>;
 			harnessSubagentKindProposalsChanged: { projectId: string; taskId: string; proposals: SubagentKindProposal[] };
 			harnessSubagentSetupChanged: { taskId: string; items: SubagentSetupItem[] };
-			agentLaunchAvailable: Record<string, never>;
+			workEventsAvailable: Record<string, never>;
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };

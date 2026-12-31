@@ -1,4 +1,4 @@
-import type { LaunchSource } from "../../shared/telemetry-agent";
+import type { LaunchSource, TaskSource } from "../../shared/telemetry-agent";
 import type { StartAsker } from "../../shared/pending-start";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { soundBatchField } from "../../shared/approval-batch";
@@ -260,7 +260,7 @@ async function resolveOwnWorktree(project: Project, requested: boolean | undefin
 	return true;
 }
 
-export async function createTask(params: { projectId: string; intentId?: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; coordinatorJob?: boolean; quietStart?: boolean }): Promise<Task> {
+export async function createTask(params: { projectId: string; intentId?: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; coordinatorJob?: boolean; quietStart?: boolean; createAndRun?: boolean; actor?: LaunchSource; createSource?: TaskSource }): Promise<Task> {
 	log.info("→ createTask", {
 		projectId: params.projectId,
 		requestedStatus: params.status ?? "todo",
@@ -310,10 +310,13 @@ export async function createTask(params: { projectId: string; intentId?: string;
 		: null;
 	const reviewTitle = reviewIdentity?.title ?? "";
 	const { attachedRepo, opsWorktree, baseBranch } = await resolveOpsRepo(project, params.opsWorkDir, params.opsWorktree);
+	const createSource = params.createSource ?? (params.createAndRun === true && !isDraft && !isScratch ? "create_and_run" : undefined);
 	const extras: Parameters<typeof data.addTask>[3] = {
 		...(params.existingBranch ? { existingBranch: params.existingBranch } : {}),
 		...(foreignCode ? { foreignCode: true } : {}),
 		...(params.intentId ? { createIntentId: params.intentId } : {}),
+		...(params.actor ? { actor: params.actor } : {}),
+		...(createSource ? { createSource } : {}),
 		...(isScratch ? { scratch: true } : {}),
 		...(isDraft ? { draft: true } : {}),
 		...(isDraft && !params.description.trim() ? { title: draftPlaceholderTitle() } : {}),
@@ -864,6 +867,7 @@ async function startVariantGroup(
 				...(sourceTask.opsWorkDir ? { opsWorkDir: sourceTask.opsWorkDir } : {}),
 				...(sourceTask.attachedRepo ? { attachedRepo: sourceTask.attachedRepo, baseBranch: sourceTask.baseBranch } : {}),
 				...(sourceTask.opsWorktree ? { opsWorktree: true } : {}),
+				...(params.asker ? { actor: "agent" as const } : params.launchSource ? { actor: params.launchSource } : {}),
 			},
 		);
 
@@ -1686,7 +1690,7 @@ export const taskLifecycleHandlers = {
 	// A GUI create is the user's by definition; only the CLI socket records a parent.
 	// A picked epic is re-checked here: the picker may be stale, and an archived epic takes no new work.
 	// Publish independently of the reply: the dialog may be gone or its request timed out.
-	createTask: async ({ origin: _origin, epicId, ...params }: Parameters<typeof createTask>[0]) => {
+	createTask: async ({ origin: _origin, actor: _actor, createSource: _createSource, epicId, ...params }: Parameters<typeof createTask>[0]) => {
 		if (params.intentId !== undefined && (typeof params.intentId !== "string" || !/^[a-f0-9-]{36}$/i.test(params.intentId) || (params.status && params.status !== "todo"))) {
 			throw new Error("Invalid New Task intent");
 		}

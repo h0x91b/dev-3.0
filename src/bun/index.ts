@@ -41,6 +41,7 @@ import { ownHarnessOn } from "../shared/own-harness";
 import { configureHarnessRuntime, harnessWorkerHeapsHereMb, harnessWorkerHeapsMb } from "./harness/runner";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
+import { initWorkHistory } from "./work-history";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
 import { holdQuitForCardMoves, installSignalQuitConfirmation, isQuitConfirmed, isUpdateRelaunch, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
 import { installSignalQuitWatch } from "./signal-quit-watch";
@@ -667,6 +668,7 @@ if (restoreSession.length > 1) log.info("Restoring window session", { windows: r
 // of whatever they are doing: the window opens minimized without activating the
 // app. Only these launch windows — a window the user opens later comes to the front.
 const launchInBackground = shouldOpenLaunchWindowInBackground();
+initWorkHistory();
 const primaryWindow = await openMainWindow(restoreSession[0], launchInBackground);
 log.info("Main window created", { background: launchInBackground });
 for (const state of restoreSession.slice(1)) await openMainWindow(state, launchInBackground);

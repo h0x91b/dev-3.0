@@ -33,6 +33,8 @@ import { coordinatorDev3Config } from "../shared/coordinator-launch";
 import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
 import { loadSettingsSync } from "./settings";
 import { traceBlocking } from "./stall-breadcrumbs";
+import { recordProjectAdded, recordTaskCompleted, recordTaskCreated } from "./work-events";
+import type { LaunchSource, TaskSource } from "../shared/telemetry-agent";
 import { OWN_AGENT_FULL_NAME, OWN_AGENT_OFF } from "../shared/own-agent-name";
 
 const log = createLogger("data");
@@ -467,6 +469,7 @@ async function createVirtualProjectUnlocked(projects: Project[], name: string, b
 	};
 	projects.push(project);
 	await rawSaveVirtualProjects(projects);
+	if (!builtin) recordProjectAdded();
 	log.info("Virtual project added", { id: project.id, name, slug, builtin });
 	return project;
 }
@@ -574,6 +577,7 @@ export async function addProject(
 		};
 		projects.push(project);
 		await rawSaveProjects(projects);
+		recordProjectAdded();
 		log.info("Project added", { id: project.id, name });
 		return project;
 	});
@@ -1196,6 +1200,23 @@ export function newTaskTerminalBackend(
 	return preference === "native" ? "native" : null;
 }
 
+/** Counted here, after the read-back, so every insert counts once and a repeated intent does not count. */
+function countCreatedTask(task: Task, extras: Parameters<typeof addTask>[3]): void {
+	const variant = extras?.autoVariantIndex === true || (task.variantIndex ?? 0) > 1;
+	// A variant inherits its source's origin, which says nothing about who asked for this copy.
+	const origin = variant ? undefined : extras?.origin?.kind;
+	recordTaskCreated(
+		extras?.actor ?? (origin === "task" ? "agent" : origin === "automation" ? "automation" : "person"),
+		extras?.createSource ?? (variant ? "variant"
+			: origin === "import" ? "import"
+			: task.automationId ? "automation"
+			: task.draft ? "draft"
+			: task.scratch ? "scratch"
+			: task.coordinatorJob ? "coordinator"
+			: "standard"),
+	);
+}
+
 export async function addTask(
 	project: Project,
 	description: string,
@@ -1259,6 +1280,9 @@ export async function addTask(
 		/** Overrides the derived base branch — the imported conversation's own branch. */
 		baseBranch?: string;
 		createIntentId?: string;
+		/** Who and what made this task, for the usage count; never stored. Only where the fields here cannot tell. */
+		actor?: LaunchSource;
+		createSource?: TaskSource;
 		/** See Task.importedSessionId. */
 		importedSessionId?: string;
 		/** Who created the task; a user origin is stored as the absent field. See Task.origin. */
@@ -1385,6 +1409,7 @@ export async function addTask(
 		}
 
 		log.info("Task created", { taskId: task.id, seq: task.seq, title });
+		countCreatedTask(task, extras);
 		return task;
 	});
 }
@@ -1410,18 +1435,25 @@ export async function updateTask(
 		ifStatusNot?: string;
 		/** Asked under the lock, on the card as every write before this one left it. False writes nothing. */
 		stillWanted?: (task: Task) => boolean;
+		completedBy?: LaunchSource;
 	},
 ): Promise<Task> {
-	return withSharedTasksWrite(project, async (unsaved) => {
+	let completed = false;
+	const saved = await withSharedTasksWrite(project, async (unsaved) => {
 		log.info("Updating task", summarizeTaskUpdate(taskId, updates));
 		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true, unsaved });
 		const idx = tasks.findIndex((t) => t.id === taskId);
 		if (idx === -1) throw new Error(`Task not found: ${taskId}`);
 		if (options?.stillWanted && !options.stillWanted(tasks[idx])) return { ...tasks[idx] };
+		const previous = tasks[idx].status;
 		const { task: updatedTask, changed } = applyTaskUpdate(tasks, idx, updates, options);
+		completed = changed && previous !== "completed" && updatedTask.status === "completed";
 		if (changed) await rawSaveTasks(project, tasks, unsaved);
 		return updatedTask;
 	});
+	// Compare under the lock, count only after the shared write succeeds.
+	if (completed) recordTaskCompleted(options?.completedBy ?? "person");
+	return saved;
 }
 
 export async function updateTaskWith<T>(
@@ -1435,18 +1467,24 @@ export async function updateTaskWith<T>(
 	options?: {
 		ifStatus?: string;
 		ifStatusNot?: string;
+		completedBy?: LaunchSource;
 	},
 ): Promise<{ task: Task; result: T }> {
-	return withSharedTasksWrite(project, async (unsaved) => {
+	let completed = false;
+	const saved = await withSharedTasksWrite(project, async (unsaved) => {
 		log.info("Updating task with mutator", { projectId: project.id, taskId });
 		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true, unsaved });
 		const idx = tasks.findIndex((t) => t.id === taskId);
 		if (idx === -1) throw new Error(`Task not found: ${taskId}`);
+		const previous = tasks[idx].status;
 		const { updates, result } = mutator(tasks[idx], tasks);
 		const { task, changed } = applyTaskUpdate(tasks, idx, updates, options);
+		completed = changed && previous !== "completed" && task.status === "completed";
 		if (changed) await rawSaveTasks(project, tasks, unsaved);
 		return { task, result };
 	});
+	if (completed) recordTaskCompleted(options?.completedBy ?? "person");
+	return saved;
 }
 
 /**

@@ -456,7 +456,7 @@ function moveTransition(
 			effects.push(effect({ type: "removeTaskWorkspace", allowDerivedPath: true }, "abort", teardownFailed));
 		}
 		effects.push(
-			effect({ type: "persistTerminalTask", status: terminalStatus }, "abort"),
+			effect({ type: "persistTerminalTask", status: terminalStatus, ...(event.launchSource ? { actor: event.launchSource } : {}) }, "abort"),
 			effect({ type: "push", message: "taskUpdated", view: "current" }),
 			effect({ type: "notifyStatusChange", from: oldStatus, to: terminalStatus }),
 		);
@@ -656,7 +656,7 @@ function bootTransition(
 		return {
 			next,
 			effects: [
-				effect({ type: "persistTerminalTask", status: terminalStatus }, "abort"),
+				effect({ type: "persistTerminalTask", status: terminalStatus, actor: "automation" }, "abort"),
 				effect({ type: "push", message: "taskUpdated", view: "current" }),
 			],
 		};
@@ -680,7 +680,7 @@ function bootTransition(
 						// Boot recovery has no approval to show: only an already-removed worktree is settled.
 						? [effect({ type: "removeAttachedWorktree", approvedAttachedRepo: null })]
 						: []),
-			effect({ type: "persistTerminalTask", status: terminalStatus }, "abort"),
+			effect({ type: "persistTerminalTask", status: terminalStatus, actor: "automation" }, "abort"),
 			effect({ type: "push", message: "taskUpdated", view: "current" }),
 		],
 	};

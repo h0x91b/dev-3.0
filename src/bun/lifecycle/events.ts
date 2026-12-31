@@ -110,6 +110,7 @@ export type LifecycleEvent =
 		 * with this or with `preparation`; hooks never set either.
 		 */
 		explicitLaunch?: boolean;
+		/** Who asked: for the start of an agent, or for the completion of the task. */
 		launchSource?: PendingStart["launchSource"];
 		runId?: string;
 		taskPatch?: LifecycleTaskPatch;

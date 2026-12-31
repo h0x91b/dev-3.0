@@ -7,7 +7,7 @@
  * `native` touches tmux nowhere and never silently degrades to it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { takeAgentLaunchEvents } from "../agent-launch-events";
+import { takeWorkEvents } from "../work-events";
 import { presetPromptForTaskType, withPresetPrompt } from "../../shared/types";
 import type { Project, Task } from "../../shared/types";
 
@@ -388,10 +388,10 @@ describe("OpenCode V2 launch", () => {
 		vi.stubEnv("DO_NOT_TRACK", "");
 		try {
 			const { onSuccess } = await launchSetupForOpenCode();
-			expect(takeAgentLaunchEvents()).toEqual([]);
+			expect(takeWorkEvents()).toEqual([]);
 			expect(reviewOpenCode.startPrompt).not.toHaveBeenCalled();
 			await onSuccess?.("%22");
-			expect(takeAgentLaunchEvents()).toEqual([{ agent_name: "builtin-opencode", launch_source: "person", permission_mode: "default" }]);
+			expect(takeWorkEvents().filter(event => event.name === "agent_launched")).toEqual([{ name: "agent_launched", params: { agent_name: "builtin-opencode", launch_source: "person", permission_mode: "default" } }]);
 		} finally {
 			vi.unstubAllEnvs();
 		}

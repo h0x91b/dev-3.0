@@ -202,14 +202,15 @@ function flushEngagementMs(): number {
 	return ms;
 }
 
-function sendToGA(events: Array<{ name: string; params?: Record<string, unknown> }>): void {
+function sendToGA(events: Array<{ name: string; params?: Record<string, unknown> }>, finishedDay?: number): void {
 	if (!telemetryEnabled() || !clientId) return;
 
 	// Flush once per hit and attach only to the first event — GA4 sums
 	// engagement_time_msec across events, so repeating it would multi-count the
 	// same interval. Floor at 1 so every hit carries a positive engagement.
-	const engagementMs = String(Math.max(1, flushEngagementMs()));
+	const engagementMs = finishedDay ? undefined : String(Math.max(1, flushEngagementMs()));
 	const body = {
+		...(finishedDay ? { timestamp_micros: finishedDay * 1000 } : {}),
 		client_id: clientId,
 		user_agent: navigator.userAgent,
 		// Top-level, so it costs none of the 25 user-property slots. Omitted rather
@@ -220,7 +221,7 @@ function sendToGA(events: Array<{ name: string; params?: Record<string, unknown>
 		events: events.map((e, index) => ({
 			name: e.name,
 			params: {
-				session_id: sessionId,
+				session_id: finishedDay ? undefined : sessionId,
 				// An event parameter, not a user property: the commit describes the
 				// build that emitted THIS hit, and as a dimension it is one distinct
 				// value per merge — cardinality no user-scoped report survives.
@@ -321,13 +322,14 @@ export function initAnalytics(
 	}
 	if (initEvents.length) sendToGA(initEvents);
 	window.addEventListener("rpc:globalSettingsUpdated", refreshDefaultAgent);
-	window.addEventListener("rpc:agentLaunchAvailable", drainAgentLaunches);
-	drainAgentLaunches();
+	window.addEventListener("rpc:workEventsAvailable", drainWorkEvents);
+	drainWorkEvents();
 
 	// Start heartbeat — ping every 10 minutes to keep user alive in Realtime
 	if (heartbeatInterval) clearInterval(heartbeatInterval);
 	heartbeatInterval = setInterval(() => {
 		if (!telemetryEnabled()) return;
+		drainWorkEvents(); // Also claim yesterday's work if the app stayed open overnight.
 		if (refreshSession()) {
 			sessionStartTime = Date.now();
 			trackEvent("dev3_session", { visit_type: "returning" });
@@ -343,7 +345,7 @@ export function initAnalytics(
 export function destroyAnalytics(): void {
 	clientId = "";
 	window.removeEventListener("rpc:globalSettingsUpdated", refreshDefaultAgent);
-	window.removeEventListener("rpc:agentLaunchAvailable", drainAgentLaunches);
+	window.removeEventListener("rpc:workEventsAvailable", drainWorkEvents);
 	if (heartbeatInterval) {
 		clearInterval(heartbeatInterval);
 		heartbeatInterval = null;
@@ -459,11 +461,14 @@ function refreshDefaultAgent(event: Event): void {
 }
 
 /** Only a window ready to send may claim the host's backlog. GA accepts 25 events per request. */
-function drainAgentLaunches(): void {
+function drainWorkEvents(): void {
 	if (!clientId || !telemetryEnabled()) return;
-	void api.request.takeAgentLaunchEvents().then((events) => {
-		for (let i = 0; i < events.length; i += 25) {
-			sendToGA(events.slice(i, i + 25).map((params) => ({ name: "agent_launched", params })));
+	void api.request.takeWorkEvents().then((events) => {
+		const current = events.filter(event => event.name !== "work_day" || !event.at);
+		for (let i = 0; i < current.length; i += 25) sendToGA(current.slice(i, i + 25));
+		// Backdating applies to the entire request. Never attach today's session or engagement.
+		for (const event of events) {
+			if (event.name === "work_day" && event.at) sendToGA([event], event.at);
 		}
 	}).catch(() => {});
 }

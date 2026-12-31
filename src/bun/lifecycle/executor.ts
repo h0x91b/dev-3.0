@@ -1863,13 +1863,14 @@ export async function executeLifecycleEffect(
 				codexScanFloorAt: new Date().toISOString(),
 			};
 			const detachedRepo = ctx.detachedAttachedRepo;
+			const completedBy = effect.actor ?? "person";
 			// Detach only the repo that was handled: another client may have attached a different one since.
 			const persisted = detachedRepo
 				? (await data.updateTaskWith(ctx.project, ctx.task.id, (current) => ({
 					updates: { ...taskUpdates, ...(current.attachedRepo === detachedRepo ? { attachedRepo: null } : {}) },
 					result: null,
-				}))).task
-				: await data.updateTask(ctx.project, ctx.task.id, taskUpdates);
+				}), { completedBy })).task
+				: await data.updateTask(ctx.project, ctx.task.id, taskUpdates, { completedBy });
 			ctx.task = taskAfterPersistedUpdate(ctx.task, persisted, taskUpdates);
 			ctx.stateTask = ctx.task;
 			countUnanswered(ctx.project, ctx.sourceTask);

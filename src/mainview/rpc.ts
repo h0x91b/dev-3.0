@@ -95,7 +95,7 @@ export function reconnectRpc(): void {
 const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	secretRequested: (payload) => window.dispatchEvent(new CustomEvent("rpc:secretRequested", { detail: payload })),
 	secretRequestResolved: (payload) => window.dispatchEvent(new CustomEvent("rpc:secretRequestResolved", { detail: payload })),
-	agentLaunchAvailable: () => window.dispatchEvent(new Event("rpc:agentLaunchAvailable")),
+	workEventsAvailable: () => window.dispatchEvent(new Event("rpc:workEventsAvailable")),
 	taskUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskUpdated", { detail: payload })),
 	harnessBackgroundWork: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessBackgroundWork", { detail: payload })),
 	harnessConversationEvent: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessConversationEvent", { detail: payload })),

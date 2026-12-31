@@ -1,5 +1,5 @@
 import type { LaunchSource } from "../../../shared/telemetry-agent";
-import { recordAgentLaunch } from "../../agent-launch-events";
+import { recordAgentLaunch } from "../../work-events";
 import { forgetPaneExitState } from "../../extra-agent-exit-state";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import type { AgentFamily, CodingAgent, ColumnAgentConfig, PaneSessionEntry, PermissionMode, Project, Task } from "../../../shared/types";

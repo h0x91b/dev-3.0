@@ -1,4 +1,4 @@
-import { recordAgentLaunch } from "../agent-launch-events";
+import { recordAgentLaunch } from "../work-events";
 import { paymentNow } from "../../shared/harness-accounts";
 import { randomUUID } from "node:crypto";
 import { agentPromptMayHaveLanded } from "../../shared/agent-prompt-delivery";
