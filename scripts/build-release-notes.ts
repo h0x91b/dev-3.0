@@ -11,6 +11,7 @@
 import { join } from "path";
 import { existsSync } from "fs";
 import type { ChangelogEntry } from "../src/shared/types";
+import { DEFAULT_REPO } from "../src/shared/changelog-credits";
 import { fullEntryTitle } from "../src/shared/site-changelog";
 import { buildReleaseNotesSections, changelogEntryKey, renderReleaseNotesMarkdown } from "../src/shared/update-changelog";
 import { pullRequestsByEntry, selectReleaseWindowFromGit } from "./release-window";
@@ -24,7 +25,8 @@ function escapeTags(text: string): string {
 }
 
 function releaseNoteLine(entry: ChangelogEntry, pr: string | undefined): string {
-	const number = pr ? `#${pr} - ` : "";
+	// GitHub adds the PR's title to a bare "#123" at the start of a list item; an explicit link stays a number.
+	const number = pr ? `[#${pr}](https://github.com/${DEFAULT_REPO}/pull/${pr}) - ` : "";
 	const headline = entry.type === "feature" && entry.short ? `**${entry.short.replace(/\.$/, "")}**: ` : "";
 	return `${number}${escapeTags(`${headline}${fullEntryTitle(entry)}`)}`;
 }
