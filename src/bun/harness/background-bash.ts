@@ -16,7 +16,7 @@ export { BACKGROUND_EXTENSION };
 
 export type HarnessCommandCall =
 	/** The call waits for its end, or until the host moves it to the background: soon, when the agent asked for that. */
-	| { action: "run"; id: string; toolCallId: string; command: string; title?: string; cwd: string; env: Record<string, string>; shell: CommandShell; feed: CommandFeed; timeoutMs?: number; background?: true; service?: true; restartable?: true; neverAsk?: true }
+	| { action: "run"; id: string; toolCallId: string; command: string; title?: string; cwd: string; env: Record<string, string>; shell: CommandShell | null; feed: CommandFeed; timeoutMs?: number; background?: true; service?: true; restartable?: true; neverAsk?: true }
 	| { action: "abort"; id: string }
 	/** The host's own: the turn is over, and what it waited for goes with it. */
 	| { action: "end" }
@@ -47,7 +47,9 @@ const GUIDELINES = [
 
 const plainEnv = (env: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined));
 
-function shellOf(pi: PiModule): CommandShell {
+function shellOf(pi: PiModule): CommandShell | null {
+	// The Windows host owns the live Git selection. A pooled worker's PATH can predate a settings change.
+	if (process.platform === "win32") return null;
 	const { shell, args, commandTransport } = pi.getShellConfig();
 	return { shell, args, ...(commandTransport ? { commandTransport } : {}) };
 }

@@ -293,6 +293,7 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		agentEnvDefaults: normalizeAgentEnvDefaults(d.agentEnvDefaults),
 		// Undefined is the meaningful default here ("auto-detect"), so only one of
 		// the three known flavors is ever stored.
+		windowsGit: d.windowsGit === "system" || d.windowsGit === "builtin" || d.windowsGit === "auto" ? d.windowsGit : undefined,
 		terminalShell:
 			d.terminalShell === "zsh" || d.terminalShell === "bash" || d.terminalShell === "sh"
 				? d.terminalShell

@@ -278,7 +278,9 @@ if (shellEnv.ghConfigDir) {
 }
 
 const { loadSettings } = await import("./settings");
-applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== false);
+const shellSettings = await loadSettings();
+applyFullShellEnvToProcess(shellEnv, shellSettings.importShellEnv !== false);
+if (process.platform === "win32") await (await import("./windows-git")).configureWindowsGit(shellSettings);
 
 // ── dev3 skills + agent settings, same as the GUI entry ──
 // After PATH resolution, because the Codex half probes the `codex` binary.

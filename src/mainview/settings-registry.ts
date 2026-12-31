@@ -158,6 +158,8 @@ export type SettingsEntry = {
 	readonly storage: "global" | "local" | "browser" | "surface" | "sidecar";
 	/** A beta that hides the row while off: search must not list a row its section does not render. */
 	readonly requiresFlag?: "experimentalOwnHarness";
+	/** Rendered only when dev3 itself runs on Windows. */
+	readonly windowsHostOnly?: true;
 };
 
 /**
@@ -797,6 +799,17 @@ export const SETTINGS_ENTRIES = [
 		storage: "global",
 	},
 	{
+		id: "windows-git",
+		category: "workspace",
+		section: "workspace",
+		titleKey: "settings.windowsGit",
+		descriptionKey: "settings.windowsGitDesc",
+		anchor: "windows-git",
+		globalField: "windowsGit",
+		storage: "global",
+		windowsHostOnly: true,
+	},
+	{
 		id: "update-channel",
 		category: "system",
 		section: "system",
@@ -1248,6 +1261,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"playSoundOnTaskQuestions",
 	"playSoundOnTaskReview",
 	"externalApps",
+	"windowsGit",
 	"tipsDisabled",
 	"telemetryDisabled",
 	"helpModeDiscovered",

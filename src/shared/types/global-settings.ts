@@ -347,6 +347,8 @@ export interface GlobalSettings {
 	 * Ignored on Windows, which runs PowerShell.
 	 */
 	terminalShell?: ShellFlavor;
+	/** Windows only. Auto prefers a working Git for Windows on this computer. */
+	windowsGit?: "auto" | "builtin" | "system";
 	/**
 	 * Darken every pane except the focused one in a tmux terminal, so the split
 	 * that takes the keyboard is obvious. Default on; set to `false` to give all

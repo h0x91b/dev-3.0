@@ -143,9 +143,12 @@ function GlobalSettings({
 	const filteredSettingsEntries = useMemo(
 		() =>
 			filterSettingsEntries(searchQuery, t, registeredEntries).filter(
-				(entry) => visibleCategoryIds.has(entry.category) && settingsEntryShown(entry, controller.globalSettings),
+				(entry) =>
+					visibleCategoryIds.has(entry.category) &&
+					settingsEntryShown(entry, controller.globalSettings) &&
+					(!entry.windowsHostOnly || controller.windowsGit !== null),
 			),
-		[searchQuery, t, registeredEntries, visibleCategoryIds, controller.globalSettings],
+		[searchQuery, t, registeredEntries, visibleCategoryIds, controller.globalSettings, controller.windowsGit],
 	);
 	const groupedSearchResults = useMemo(
 		() => groupSettingsEntriesByCategory(filteredSettingsEntries),

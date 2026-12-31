@@ -15,6 +15,7 @@ import type { RestartChat, RestartCommand, RestartCommands } from "../../shared/
 import type { HarnessActiveCommand, HarnessCommandOutput, HarnessRunningCommand } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { createLogger } from "../logger";
+import { windowsGit } from "../windows-git";
 import { COMMAND_UPDATE_WAIT_MS, type Lease, type RestartCommandMode } from "../restart-gate";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import { type CommandEnd, type CommandShell, loggedOutput, NO_OUTPUT } from "./command-process";
@@ -334,13 +335,16 @@ export class CommandDesk {
 	/** Runs a command its call waits for: answered with its end, or once it has moved to the background. `stays`: it never does. */
 	async run(chat: CommandChat, runId: string, call: Extract<HarnessCommandCall, { action: "run" }>, stays = false, replayAccount?: string): Promise<HarnessCommandReply> {
 		const { id } = call;
+		const git = windowsGit();
+		const shell = call.shell ?? (git && { shell: git.bash, args: ["-c"] });
+		if (!shell) return { ok: false, error: "No bash shell found. Choose a working Git in Settings or reinstall dev3." };
 		const command = this.fresh(chat, runId, id, call);
 		if (call.background && call.restartable && !chat.subagent) {
 			command.restartable = true;
 			const folder = folderId(call.cwd);
 			// The ledger clips long commands. Never execute a prefix, or save a second, longer copy.
 			if (replayAccount && folder && command.command === call.command) {
-				const binding = { cwd: call.cwd, shell: call.shell, folder, accountId: replayAccount };
+				const binding = { cwd: call.cwd, shell, folder, accountId: replayAccount };
 				command.replay = { binding, endedFlag: newFlag() };
 			}
 		}
@@ -353,7 +357,7 @@ export class CommandDesk {
 		command.call = { answer: answer.resolve, awake: new AwakeTime(), stays, ...(call.background ? { holdMs: call.service ? serviceHoldMs : holdMs } : {}) };
 		this.foreground.set(id, command);
 		try {
-			await this.runner.start({ id, command: call.command, cwd: call.cwd, env: call.env, shell: call.shell, log: command.log, feed: call.feed, endedFlag: command.replay?.endedFlag, ...(call.background ? { own: true as const } : {}), ...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}) }, (end) => {
+			await this.runner.start({ id, command: call.command, cwd: call.cwd, env: call.env, shell, log: command.log, feed: call.feed, endedFlag: command.replay?.endedFlag, ...(call.background ? { own: true as const } : {}), ...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}) }, (end) => {
 				if (command.call) this.answerEnd(command, end);
 				else void this.finish(command, end);
 			});
