@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-31 by `decisions/2026/12/31/account-switch-restart-waits.md`: a wait bound to another account holds a restart like an ordinary command.
+
 # Restart a wait, not what it waits for
 
 ## Context

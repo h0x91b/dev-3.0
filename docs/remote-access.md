@@ -107,9 +107,10 @@ background commands of the chats without that limit and pause the chats after th
 the commands and offers to cut them off instead (**Restart Now**); so does `dev3 update --now`. Servers and
 watchers marked as services are neither listed nor waited for. They stop and stay stopped.
 
-Bobr can mark a read-only background wait `restartable: true`. It then holds up neither updates nor quitting.
+Bobr can mark a read-only background wait `restartable: true`. It normally holds up neither updates nor quitting.
+If you switch the chat to another account, a wait bound to the previous account appears in the ordinary command list. Choose **Restart When Done** to let it finish or **Restart Now** to interrupt it.
 After a clean shutdown, dev3 starts it from the beginning in the same task folder with the remaining timeout,
-keeping its handle and log. This requires the same Never Ask mode on your own code. A stopped command, a crash,
+keeping its handle and log. This requires the same account and Never Ask mode on your own code. A stopped command, a crash,
 a closed or hibernated task, or a changed folder does not qualify. An interrupted command is reported to Bobr.
 
 Unsent text is saved and comes back after the restart. Only text dev3

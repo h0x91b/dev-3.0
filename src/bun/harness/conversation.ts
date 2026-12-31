@@ -212,6 +212,8 @@ function finishedText(message: unknown): string | null {
 }
 
 interface TaskTurn {
+	/** A running turn keeps its route even when the chat selects another account. */
+	selectedAccountId?: string;
 	/** The user or the account settings named the model, rather than dev3's default. */
 	modelPicked?: boolean;
 	/** Auto's turn: only a subscription may pay for it. */
@@ -1475,6 +1477,9 @@ export class HarnessConversations {
 		const leavesAuto = await this.leavesAuto(task, accountId, model);
 		const harnessPayment = await this.pickedNow(project, task, accountId, model, leavesAuto);
 		const saved = await this.deps.saveChoice({ projectId: project.id, taskId: task.id }, { accountId, accountLabel: target.label, harnessThinkingLevel: level, harnessPayment }, (current) => dev3ConfigId(this.mode(current), model), { leavesAuto });
+		const turn = this.turns.get(task.id);
+		if (turn) turn.selectedAccountId = accountId;
+		this.commands.accountChanged(task.id, accountId);
 		if (previous !== accountId) {
 			const dir = this.dir(project, task.id);
 			mkdirSync(dir, { recursive: true });
@@ -2722,6 +2727,7 @@ export class HarnessConversations {
 		return {
 			projectId: project.id,
 			owner: commandOwner(project.id, task.id),
+			accountId: this.turns.get(task.id)?.selectedAccountId ?? task.accountId ?? undefined,
 			key: task.id,
 			dir: this.dir(project, task.id),
 			lease: () => this.gate.holdCommand(this.workKey(project.id, task.id)),
