@@ -110,12 +110,12 @@ describe("a reply in a review thread", () => {
 
 		const sent = await reply(task, "t-long", "new-words one");
 
-		const typed = vi.mocked(sendPromptToAgentPane).mock.lastCall?.[1] as string;
-		if (sent.spilledPath) expect(typed).toContain(sent.spilledPath);
-		const given = sent.spilledPath ? readFileSync(sent.spilledPath, "utf8") : typed;
+		// Short messages are typed whole: no file besides the history.
+		expect(sent.spilledPath).toBeNull();
+		const given = vi.mocked(sendPromptToAgentPane).mock.lastCall?.[1] as string;
 		expect(given).toContain('<reply n="101" author="agent">turn-099.</reply>');
-		expect(given).toContain('<reply n="102" author="user">new-words one</reply>');
-		expect(given.match(/<reply n=/g)).toHaveLength(2);
+		expect(given).toContain('<reply author="user">new-words one</reply>');
+		expect(given.match(/<reply /g)).toHaveLength(2);
 		expect(given).not.toContain("ROOT-SENTENCE");
 		expect(given).toContain(`<history src="${historyPath(task, "t-long")}" messages="101"/>`);
 		const before = historyOf(task, "t-long");
@@ -124,14 +124,23 @@ describe("a reply in a review thread", () => {
 
 		// The agent's last reply landed after the user's view: it is filed, not presented as answered.
 		const longer = terminalTask([thread("t-long", [...replies, turn(100, "user"), turn(101, "agent")])]);
-		const next = await reply(longer, "t-long", "new-words two", 101);
+		await reply(longer, "t-long", "new-words two", 101);
 
 		const after = historyOf(longer, "t-long");
 		expect(after.startsWith(before)).toBe(true);
 		expect(after).toContain("turn-101.");
-		expect(readdirSync(messagesDir(longer)).filter((name) => name.startsWith("review-"))).toEqual(["review-t-long.md"]);
-		const later = next.spilledPath ? readFileSync(next.spilledPath, "utf8") : (vi.mocked(sendPromptToAgentPane).mock.lastCall?.[1] as string);
+		expect(readdirSync(messagesDir(longer)).sort()).toEqual(["review-t-long.md"]);
+		const later = vi.mocked(sendPromptToAgentPane).mock.lastCall?.[1] as string;
 		expect(later).not.toContain("turn-101.");
+
+		// A send that read an older record leaves the longer file alone; an edited root replaces the old text.
+		terminalTask([thread("t-long", replies)]);
+		await reply(task, "t-long", "new-words three");
+		expect(historyOf(task, "t-long")).toBe(after);
+		const edited = terminalTask([thread("t-long", replies, "EDITED-ROOT")]);
+		await reply(edited, "t-long", "new-words four");
+		expect(historyOf(edited, "t-long")).toContain("EDITED-ROOT");
+		expect(historyOf(edited, "t-long")).not.toContain(ROOT);
 	});
 
 	it("review reply stays small for a dev3 chat under a huge thread", async () => {
@@ -144,10 +153,10 @@ describe("a reply in a review thread", () => {
 		expect(sent.status).toBe("held");
 		const given = inboxText();
 		expect(given.length).toBeLessThan(5_000);
-		expect(given.match(/<reply n="\d+" author="\w+">(?:turn-\d{3}|short answer)/g)).toEqual([
+		expect(given.match(/<reply (?:n="\d+" )?author="\w+">(?:turn-\d{3}|short answer)/g)).toEqual([
 			'<reply n="100" author="agent">turn-098',
 			'<reply n="101" author="user">turn-099',
-			'<reply n="102" author="user">short answer',
+			'<reply author="user">short answer',
 		]);
 		expect(given).not.toContain("ROOT-SENTENCE");
 		expect(historyOf(task, "t-huge")).toContain(ROOT);
@@ -176,7 +185,7 @@ describe("a reply in a review thread", () => {
 			await reply(task, id, "first answer");
 			const given = inboxText();
 			expect(given).toContain(`<history src="${historyPath(task, id)}" messages="1"/>`);
-			expect(given).toContain('<reply n="2" author="user">first answer</reply>');
+			expect(given).toContain('<reply author="user">first answer</reply>');
 			expect(given).not.toContain("ROOT-SENTENCE");
 			expect(given.match(/review-t-\w+\.md/g)).toEqual([`review-${id}.md`]);
 		}
@@ -197,8 +206,8 @@ describe("a reply in a review thread", () => {
 			expect(historyOf(task, "t-same").match(/[ab]{8}-1/g)).toEqual(Array(earlier + 1).fill(id));
 			sizes.push(Buffer.byteLength(given));
 		}
-		// Only the message numbers got longer: 2, 3 and 2 became 102, 103 and 102.
-		expect(sizes[1] - sizes[0]).toBe(6);
+		// Only the message numbers got longer: two single digits became three.
+		expect(sizes[1] - sizes[0]).toBe(4);
 	});
 
 	it("review reply over the message limit is refused", async () => {

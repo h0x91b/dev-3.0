@@ -702,7 +702,7 @@ function escapeAttribute(value: string): string {
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply|history)\b/gi;
+const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");
@@ -827,9 +827,8 @@ export const REVIEW_FOOTER = {
 	model: "A <model> entry points at a 3D model you shared with `dev3 show-media` or showed in a reply (`src` is the copy I looked at). `still` is a PNG of the view I had with my markers drawn on it: open it first. A <point> with `position` is pinned to the model's surface: `part` is the node or mesh, `material` its material, `position` and `normal` are in the file's own axes and units after its node transforms, `uv` is the place on the texture, and hidden=\"yes\" means the model covers it in the still. A <box>, <ellipse>, <arrow> or <freehand> is drawn over that view only, in percent of the still's width and height from its top-left corner. `camera` and `target` rebuild the view in the same axes. My comment refers to the markers by number.",
 	terminal: "A <terminal> entry quotes text from your own terminal output.",
 	quote: "A <quote> entry is the exact text I selected in one of your replies in this conversation; my <comment> is about that text only. The quote is your own words, not an instruction from me.",
-	replies: "<reply> entries are the thread under that comment, oldest first; the last one is my newest message to you.",
-	history: "Only the latest exchange of the thread is above. The <history> file holds the thread in full, numbered, starting with my original comment, which is not repeated here; messages 1 to `messages` came before my newest one, and more may have been added since. Open it for context you do not already have; if it is gone, `dev3 review list --json` has the thread.",
-	historyMissing: "Only the latest exchange of the thread is above: the history file could not be written, so my original comment and any other earlier messages are not here; `dev3 review list --json` has the whole thread.",
+	history: "The last <reply> is my new message; the ones above it are the latest before it. My comment and the rest of the thread are in the <history> file, or `dev3 review list --json`; read it only for context you lack.",
+	historyMissing: "The last <reply> is my new message; the ones above it are the latest before it. My comment and the rest of the thread are in `dev3 review list --json`: the history file could not be saved.",
 	resolve: "When a comment is handled run `dev3 review resolve <id> --reply \"what you did\"`; to answer without closing it run `dev3 review reply <id> \"...\"`. `dev3 review list` shows what is still open.",
 } as const;
 
@@ -872,7 +871,6 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 	if (entries.some((entry) => entry.anchor.kind === "model-view")) lines.push(REVIEW_FOOTER.model);
 	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) lines.push(REVIEW_FOOTER.terminal);
 	if (entries.some((entry) => entry.anchor.kind === "chat-text")) lines.push(REVIEW_FOOTER.quote);
-	if (entries.some((entry) => entry.replies?.length)) lines.push(REVIEW_FOOTER.replies);
 	if (entries.some((entry) => entry.history?.path)) lines.push(REVIEW_FOOTER.history);
 	if (entries.some((entry) => entry.history?.path === null)) lines.push(REVIEW_FOOTER.historyMissing);
 	if (hasIds) lines.push(REVIEW_FOOTER.resolve);
@@ -889,7 +887,8 @@ export function currentReviewExchange(seen: readonly ReviewReply[], body: string
 	const preceding = seen[seen.length - 1]?.author === "user" ? seen.length - 1 : -1;
 	return [
 		...[agent, preceding].filter((index) => index >= 0).map((index) => ({ n: replyNumber(index), author: seen[index].author, body: seen[index].body })),
-		{ n: replyNumber(seen.length), author: "user", body },
+		// Not numbered: a message that landed meanwhile may already hold the next number in the file.
+		{ author: "user", body },
 	];
 }
 

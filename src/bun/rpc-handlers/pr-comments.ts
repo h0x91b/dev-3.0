@@ -272,6 +272,8 @@ async function sendReviewReply(params: { taskId: string; projectId: string; comm
 	if (!comment) throw new Error(`Review comment not found: ${params.commentId}`);
 	const body = params.body.trim();
 	if (!body) throw new Error("A reply cannot be empty");
+	// Before the history: a closed task gets no new file.
+	if (task.status === "completed" || task.status === "cancelled") throw new Error("Cannot send a message to a completed or cancelled task");
 	const seen = (comment.replies ?? []).slice(0, params.seenReplies);
 	let path: string | null = null;
 	try {

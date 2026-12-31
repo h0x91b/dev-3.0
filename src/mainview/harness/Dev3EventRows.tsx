@@ -462,7 +462,7 @@ function useReviewAnchorText() {
 }
 
 /**
- * The user's review comments as they wrote them: what each points at in one line, the comment, its thread. The
+ * The user's review comments as they wrote them: what each points at in one line, then the comment, or for a reply the latest messages of its thread. The
  * agent got the whole block — tags, paths and the instructions after it — and Show original has it too.
  */
 function ReviewsCard({ event, projectId, taskId }: { event: ReviewsEvent } & Scope) {

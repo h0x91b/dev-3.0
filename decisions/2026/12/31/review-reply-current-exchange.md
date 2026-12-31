@@ -13,6 +13,8 @@ A reply carries the anchor, the latest agent reply, the user's own message right
 - When the file cannot be written the reply is still sent: it says the history is unavailable and names `dev3 review list --json`.
 - The task store is written as before: the whole thread stays on the task record.
 - The file stays as long as the other files in `messages/`.
+- The footer stays short on purpose: a terminal agent gets at most 1,000 bytes typed, and a longer one turned even a one-word reply into a file.
+- The new reply has no number in the payload: a message that landed meanwhile may already hold the next one in the file.
 
 ## Risks
 

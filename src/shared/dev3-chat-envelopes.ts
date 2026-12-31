@@ -267,12 +267,16 @@ function board(openLine: string, inner: string[], raw: string): BoardEvent | nul
 	return event;
 }
 
-const REVIEW_TEXT_TAG = /&lt;(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply|history)\b/gi;
+const REVIEW_TEXT_TAG = /&lt;(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
 const REVIEW_OPEN = /^<review((?: (?:id|origin|author)="[^"]*")*)>$/;
 const REPLY_OPEN = /^<reply(?: n="\d+")? author="([^"]*)">/;
-const HISTORY_LINE = /^<history(?: src="[^"<]*")? messages="\d+"\/>$/;
+const HISTORY_LINE = /^<history(?: src="[^"<]*")? messages="[1-9]\d*"\/>$/;
 const FOOTER_SUBJECTS = new Set<string>([REVIEW_FOOTER.github, REVIEW_FOOTER.other, REVIEW_FOOTER.code]);
-const FOOTER_ORDER: string[] = Object.values(REVIEW_FOOTER).filter((line) => !FOOTER_SUBJECTS.has(line));
+/** Written under replies before December 31, 2026, just above `resolve`; saved chats still hold it. */
+const SAVED_REPLIES_FOOTER = "<reply> entries are the thread under that comment, oldest first; the last one is my newest message to you.";
+const FOOTER_ORDER: string[] = Object.values(REVIEW_FOOTER)
+	.filter((line) => !FOOTER_SUBJECTS.has(line))
+	.flatMap((line) => (line === REVIEW_FOOTER.resolve ? [SAVED_REPLIES_FOOTER, line] : [line]));
 
 /** What `escapeText` turned into `&lt;tag`, back as the person wrote it. */
 function restoreReviewText(text: string): string {
@@ -353,7 +357,7 @@ function reviewsBlock(inner: string[], raw: string): ReviewsEvent | null {
 		if (!open) return null;
 		const attrs = attrsOf(open[1]);
 		let anchorEnd = at + 1;
-		while (anchorEnd < inner.length && !inner[anchorEnd].startsWith("<comment>") && !REPLY_OPEN.test(inner[anchorEnd]) && !HISTORY_LINE.test(inner[anchorEnd])) anchorEnd++;
+		while (anchorEnd < inner.length && !inner[anchorEnd].startsWith("<comment>") && !REPLY_OPEN.test(inner[anchorEnd])) anchorEnd++;
 		const anchor = reviewAnchor(inner.slice(at + 1, anchorEnd));
 		const comment = tagged(inner, anchorEnd, /^<comment>/, "comment");
 		if (!anchor) return null;
@@ -365,8 +369,8 @@ function reviewsBlock(inner: string[], raw: string): ReviewsEvent | null {
 		}
 		const history = HISTORY_LINE.test(inner[at] ?? "");
 		if (history) at++;
-		// The producer writes a comment, or else replies and the history that holds the comment.
-		if (comment ? history : !history || replies.length === 0) return null;
+		// The producer writes a comment, or else replies ending in the user's and the history that holds the comment.
+		if (comment ? history : !history || replies[replies.length - 1]?.author !== "user") return null;
 		if (inner[at] !== "</review>") return null;
 		at++;
 		reviews.push({ github: attrs.get("origin") === "github", author: attrs.get("author") ?? null, anchor, comment: comment?.text ?? null, replies });
