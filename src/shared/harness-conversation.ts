@@ -12,7 +12,7 @@ import type { HarnessProviderFailure } from "./harness-provider-failure";
 import type { HarnessContextManifest } from "./harness-context";
 import type { HarnessContextChoicesState } from "./harness-context-choices";
 import type { HarnessContextBudgets, ModelContext } from "./harness-context-budget";
-import { type HarnessSignIn, type HarnessSignInKind, hasSubscription, providerFamily } from "./harness-accounts";
+import { type BorrowedSignIn, type HarnessSignIn, type HarnessSignInKind, hasSubscription, providerFamily } from "./harness-accounts";
 
 /**
  * What the renderer sees of a harness task's conversation (design D4, H2b, H3a): user messages,
@@ -950,6 +950,7 @@ export interface HarnessComposerAccount {
 	signedIn: boolean;
 	/** What it is signed in with, each with its own owner: one account can hold two people's sign-ins. */
 	signIns?: HarnessSignIn[];
+	borrowed?: BorrowedSignIn;
 }
 
 /** The account a run was sent on, and the provider that served it. `label` names it once it is removed. */

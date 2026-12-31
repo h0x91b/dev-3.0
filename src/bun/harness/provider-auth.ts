@@ -8,6 +8,7 @@
  */
 import type { AssistantMessage, AssistantMessageEvent, AssistantMessageEventStream, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { type HarnessProviderFailure, readProviderFailure } from "../../shared/harness-provider-failure";
+import { noteRefusedBorrow } from "./borrowed-codex";
 import { chatgptAccountId } from "./chatgpt-catalog";
 import { type Renewals, renewalsOf } from "./renewal-lineage";
 import { retryAfterMs } from "./retry";
@@ -24,8 +25,10 @@ export interface ProviderAuthState {
 	renewals: Renewals;
 	/** By provider, the refresh token its sign-in service refused: asking again cannot help. */
 	refused: Map<string, string>;
+	/** A borrowed sign-in's token was refused: it is not sent again, whatever its date says. */
+	borrowRefused(provider: string, access: string): void;
 }
-export const providerAuthState = (agentDir: string): ProviderAuthState => ({ renewals: renewalsOf(agentDir), refused: new Map() });
+export const providerAuthState = (agentDir: string): ProviderAuthState => ({ renewals: renewalsOf(agentDir), refused: new Map(), borrowRefused: (provider, access) => noteRefusedBorrow(agentDir, provider, access) });
 
 export type Renewal =
 	/** `by`: this call renewed it, or the store already held a newer token of the same sign-in. */
@@ -100,7 +103,10 @@ export async function renewSignIn(pi: Pi, runtime: Runtime, state: ProviderAuthS
 		}
 		if (!stored) return { ok: false, why: "changed" };
 		// A service that hands the same token back has nothing newer to try.
-		if (stored.access === rejected) return { ok: false, why: "refused" };
+		if (stored.access === rejected) {
+			state.borrowRefused(provider, rejected);
+			return { ok: false, why: "refused" };
+		}
 	}
 	return sameSignIn(state, rejected, stored.access) ? { ok: true, by, credential: stored } : { ok: false, why: "changed" };
 }
@@ -257,6 +263,8 @@ export function guardProviderAuth(pi: Pi, runtime: Runtime, state: ProviderAuthS
 					...(event ? { transport: api !== CODEX_API ? "http" : wsFailed(message) ? "websocket, then sse" : seen.headers ? "sse" : "websocket" } : {}),
 					...(renewal?.ok ? { renewal: "accepted" } : renewal && renewal.why !== "changed" ? { renewal: renewal.why } : {}),
 					...(awsSession ? { session: "aws-sso" } : {}),
+					// Only a borrowed sign-in comes without a refresh token.
+					...(kind === "sign-in" && credential?.refresh === "" ? { borrowed: "codex" } : {}),
 					...(at ? { retryAt: at } : {}),
 				};
 				message.diagnostics = [...(message.diagnostics ?? []), { type: DIAGNOSTIC, timestamp: Date.now(), details: { ...last } }];

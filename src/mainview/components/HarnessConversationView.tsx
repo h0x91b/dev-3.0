@@ -109,6 +109,7 @@ import { useSettingsReturn } from "../harness/settings-return";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useAnswerWords, useQuestionActions } from "../harness/question-answer";
+import { goOnAfterSignIn } from "../harness/BorrowedSignIn";
 import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import { JobCard, useCoordinatorJobs } from "../harness/JobCard";
 import { WorkQuestion } from "../harness/WorkQuestion";
@@ -1787,10 +1788,14 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	// Before the row, wherever its message shows; a folded row's loss is said by the row it is in.
 	const gapRows = messageRows.map((row, index) => (row && messages[index].gap ? <Fragment key={`gap:${messages[index].id}`}><HistoryGap />{row}</Fragment> : row));
 	/** Mends the very sign-in the job failed on, without leaving its card. An account that is gone is a matter for Settings. */
-	const mendAccount = ({ accountId, failure }: CoordinatorJob) => {
+	const mendAccount = ({ accountId, failure, projectId: jobProject, taskId: jobTask, retryRunId }: CoordinatorJob) => {
 		const account = composer.accounts?.find((entry) => entry.id === accountId);
 		if (!account || !failure) return navigate({ screen: "settings", section: "accounts" });
-		jobSignIn.open(account, { startWith: { provider: failure.provider, method: failure.credential }, onSucceeded: () => {} });
+		jobSignIn.open(account, { startWith: { provider: failure.provider, method: failure.credential }, onSucceeded: async () => {
+			if (!failure.borrowed) return;
+			const went = await goOnAfterSignIn({ projectId: jobProject, taskId: jobTask, retryRunId, goOn: t("harness.goOn") }).catch(() => false);
+			if (!went) toast.error(t("harness.retryUnavailable"));
+		} });
 	};
 	const jobCard = (job: CoordinatorJob) => (
 		<JobCard key={`job:${job.taskId}`} job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} onAccounts={() => mendAccount(job)} />
@@ -1974,6 +1979,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} failed={commands?.failed} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
 			</div>
 			<HarnessComposer
+				recovering={!!recovery?.failure?.borrowed}
 				handoffPending={handoff?.state === "preparing"}
 				handoffFailed={handoff?.state === "failed" || !!chat?.continuationError}
 				inputRef={composerInput}

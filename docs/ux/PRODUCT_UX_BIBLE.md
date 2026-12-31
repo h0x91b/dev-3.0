@@ -295,6 +295,8 @@ Evidence: [first-start-in-three-steps](../../decisions/2026/12/28/first-start-in
 - **`FirstStartScreen` replaces the dashboard** until a first job runs: AI, folder, job, one Start. Only
   where nobody ever added a project or a task; Skip is remembered, the strip keeps the way back. No git
   words until a repository is picked; nothing is written before Start.
+- **A sign-in found on this computer is offered first**, as step 1's one primary button, with the ordinary sign-ins below.
+  Nothing uses it before the click ([borrow-the-codex-sign-in](../../decisions/2026/12/31/borrow-the-codex-sign-in.md)).
 
 - The `?` earns attention **next to itself**, never over the first start or its first job — a dismissible callout on the header button until
   closed once (`helpModeDiscovered`, one-way; `HELP_ATTRACTOR_SCREENS`). A screen's centre belongs

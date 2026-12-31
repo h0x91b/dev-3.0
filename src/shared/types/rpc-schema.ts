@@ -1159,6 +1159,11 @@ export type AppRPCSchema = {
 				params: { accountId: string; setting: HarnessContextLimitsSetting };
 				response: HarnessContextLimitsState;
 			};
+			/** Starts using the ChatGPT sign-in Codex has on this computer. False: it can no longer be offered. */
+			borrowCodexSignIn: {
+				params: void;
+				response: { borrowed: boolean };
+			};
 			removeHarnessAccount: {
 				params: { accountId: string };
 				response: HarnessAccountsState;

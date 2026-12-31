@@ -11,13 +11,14 @@ import * as git from "./git";
 import { gitInstalled } from "./git-binary";
 import { probeGitInit, untrackingParentRepo } from "./git-init-in-place";
 import { isOwnHarnessEnabled } from "./harness-visibility";
-import { listHarnessAccounts } from "./harness/accounts";
+import { canBorrowCodex, listHarnessAccounts } from "./harness/accounts";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 
 const log = createLogger("first-start");
 
 const SHOWN_FILES = 5;
+const CODEX_AGENT_ID = "builtin-codex";
 
 /** A project of one's own, even a removed one, or any task on any board. A file that cannot be read counts as work: it may hold some. */
 async function hasWorked(): Promise<boolean> {
@@ -36,17 +37,17 @@ function aiFor(settings: GlobalSettings, report: HarnessReadinessReport): FirstS
 	if (report.usable.includes(DEV3_AGENT_ID)) {
 		const { accounts, defaultId } = listHarnessAccounts();
 		const account = dev3FallbackAccount(accounts, defaultId, (entry) => entry.signIns.length > 0);
-		if (account?.signIns[0]) return { kind: "dev3", provider: account.signIns[0].provider, type: account.signIns[0].type, accountId: account.id };
+		if (account?.signIns[0]) return { kind: "dev3", provider: account.signIns[0].provider, type: account.signIns[0].type, accountId: account.id, ...(account.borrowed ? { borrowed: account.borrowed } : {}) };
 	}
 	const { agentId } = launchDefault(settings, false);
 	const agent = report.harnesses.find((entry) => entry.agentId === agentId);
-	return agent?.installed && agent.signIn === "signed-in" ? { kind: "cli", name: agent.name } : null;
+	return agent?.installed && agent.signIn === "signed-in" ? { kind: "cli", name: agent.name, ...(agentId === CODEX_AGENT_ID ? { codex: true as const } : {}) } : null;
 }
 
 export async function readFirstStart(settings: GlobalSettings, readiness: () => Promise<HarnessReadinessReport>): Promise<FirstStart> {
 	if (!isOwnHarnessEnabled() || await hasWorked()) return { needed: false, skipped: false, ai: null };
 	const skipped = settings.firstStartSkipped === true;
-	return { needed: !skipped, skipped, ai: aiFor(settings, await readiness()) };
+	return { needed: !skipped, skipped, ai: aiFor(settings, await readiness()), ...(canBorrowCodex() ? { codexSignIn: true as const } : {}) };
 }
 
 const within = (path: string, parent: string) => path === parent || path.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
