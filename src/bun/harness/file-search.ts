@@ -91,7 +91,7 @@ function perlPattern(pattern: string, literal: boolean): string {
 	const refuse = (what: string) => { throw new Error(`The search goes line by line: a pattern cannot contain ${what}`); };
 	if (/[\r\n]/.test(pattern)) refuse("a line break");
 	if (literal) return pattern;
-	const plain = pattern.replace(/\\(?:x0[aA]|x\{0*[aA]\}|012|cJ|R|(.))/g, (all, other?: string) => (other ? all : "\\n"));
+	const plain = pattern.replace(/\\(?:x0[aA]|x\{0*[aA]\}|o\{0*12\}|012|12(?!\d)|cJ|R|(.))/g, (all, other?: string) => (other ? all : "\\n"));
 	return plain.replace(/\[\^?\]?(?:\\.|[^\]\\])*\]|\(\?<?[=!]|\\(.)/g, (all, escaped?: string) => {
 		if (escaped === "n" || (/^\[[^^]/.test(all) && /(?<!\\)(?:\\\\)*\\n/.test(all))) refuse("a line break");
 		if (all.startsWith("(?")) refuse("look-around");
@@ -137,38 +137,61 @@ async function* linesOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<stri
 	if (kept) yield close();
 }
 
+/** Git on a Mac may answer in the other spelling of an accent. Elsewhere the two are two files. */
+const spelled = (name: string) => (process.platform === "darwin" ? name.normalize() : name);
+
 /** The files below a folder that may be searched, in groups for one git process each: what it is told, and the only names it may answer with. */
 async function* fileGroups(pi: PiModule, dir: string, glob: string | undefined, report: (error: unknown) => void, signal?: AbortSignal): AsyncGenerator<{ specs: string[]; allowed: Set<string> }> {
 	let specs: string[] = [];
 	let allowed = new Set<string>();
 	let chars = 0;
-	let folder: string[] = [];
-	const closeFolder = () => {
-		const inFolder = dirname(folder[0]);
-		const prefix = inFolder === "." ? "" : `${inFolder.replace(/[\\*?[]/g, "[$&]")}/`;
-		for (const spec of folder.length > WIDE_FOLDER_FILES ? [`:(glob)${prefix}*`] : folder.map((name) => `:(literal)${name}`)) {
-			specs.push(spec);
-			chars += spec.length + 1;
-		}
-		for (const name of folder) allowed.add(name.normalize());
-		folder = [];
+	let folder = "";
+	let files: string[] = [];
+	let hidden: string[] = [];
+	const add = (spec: string) => {
+		specs.push(spec);
+		chars += spec.length + 1;
 	};
-	for await (const { path, isFile } of walk(pi, dir, ".rgignore", report, signal, glob ? globFilter(pi, glob) : undefined)) {
-		if (!isFile) continue;
-		if (/[\uFFFD\n]/.test(path)) {
-			report(`${JSON.stringify(path)}: git cannot be asked for this name`);
-			continue;
-		}
-		if (folder.length && dirname(folder[0]) !== dirname(path)) closeFolder();
-		folder.push(path);
-		if (specs.length < PATHS_PER_GIT && chars < PATH_CHARS_PER_GIT) continue;
-		yield { specs, allowed };
+	const take = () => {
+		const group = { specs, allowed };
 		specs = [];
 		allowed = new Set();
 		chars = 0;
+		return group;
+	};
+	function* closeFolder() {
+		if (files.length > WIDE_FOLDER_FILES) {
+			if (specs.length) yield take();
+			// On Windows git reads every backslash as a slash, so only a real one is escaped with it.
+			add(`:(glob)${folder === "." ? "" : `${folder.replace(/[\\*?[]/g, (sign) => (sign === "\\" ? "\\\\" : `[${sign}]`))}/`}*`);
+			// Spares git reading what is hidden. `allowed` is what keeps it out of the result, also past this limit.
+			for (const name of hidden) {
+				if (specs.length > WIDE_FOLDER_FILES || chars + name.length > PATH_CHARS_PER_GIT / 2) break;
+				add(`:(exclude,literal)${name}`);
+			}
+			for (const name of files) allowed.add(spelled(name));
+			yield take();
+		} else {
+			for (const name of files) {
+				if (specs.length >= PATHS_PER_GIT || (specs.length && chars + name.length > PATH_CHARS_PER_GIT)) yield take();
+				add(`:(literal)${name}`);
+				allowed.add(spelled(name));
+			}
+		}
+		files = [];
+		hidden = [];
 	}
-	if (folder.length) closeFolder();
-	if (specs.length) yield { specs, allowed };
+	for await (const { path, isFile, isHidden } of walk(pi, dir, ".rgignore", report, signal, glob ? globFilter(pi, glob) : undefined)) {
+		if (dirname(path) !== folder) {
+			yield* closeFolder();
+			folder = dirname(path);
+		}
+		if (isHidden) hidden.push(path);
+		else if (isFile && /[\uFFFD\n]/.test(path)) report(`${JSON.stringify(path)}: git cannot be asked for this name`);
+		else if (isFile) files.push(path);
+	}
+	yield* closeFolder();
+	if (specs.length) yield take();
 }
 
 function gitGrep(pi: PiModule, cwd: string): GrepTool {
@@ -210,18 +233,22 @@ function gitGrep(pi: PiModule, cwd: string): GrepTool {
 					...specs,
 				], dir, signal, NO_REPOSITORY_ENV);
 				const errors = new Response(child.stderr).text();
+				let torn = false;
 				for await (const raw of linesOf(child.stdout)) {
 					if (++read % ENTRIES_PER_TURN === 0) await nextTurn();
 					const found = /^([^\0]+)\0(\d+)\0(?:(\d+)\0)?/.exec(raw);
-					if (!found) continue;
+					// A name with a line break comes in pieces, and the last one may read like another file's.
+					const isRest = torn;
+					torn = !found && raw !== "--";
+					if (!found || isRest) continue;
 					const [head, name, number, column] = found;
 					// As `rg`: a binary file is left out of a folder, never of a search that names it.
 					if (isDir && at.path !== name) {
-						const binary = !!allowed?.has(name.normalize()) && (await isBinary(join(dir, name)).catch((error: unknown) => (report(error), true)));
+						const binary = !!allowed?.has(spelled(name)) && (await isBinary(join(dir, name)).catch((error: unknown) => (report(error), true)));
 						at = { path: name, binary };
 					}
 					// A folder handed over whole may hold a hidden file.
-					if (allowed && !allowed.has(name.normalize())) continue;
+					if (allowed && !allowed.has(spelled(name))) continue;
 					if (at.binary) continue;
 					const path = isDir ? name : basename(target);
 					const full = matches >= limit;
@@ -285,8 +312,8 @@ interface Scope {
 
 type OwnRuleFile = ".rgignore" | ".fdignore";
 
-/** The package takes a lone `!` for "hide nothing" and finds nothing for `/**`, unlike git and `rg`. */
-const rulesOf = (dir: string, text: string): Rules[] => (text.trim() ? [{ dir, rules: ignore({ ignorecase: false }).add(text.replace(/^!\/?[ \t\r]*$/gm, "").replace(/^(!?)\/(?=\*\*)/gm, "$1")), tested: 0 }] : []);
+/** The package takes a lone `!` for "hide nothing" and finds nothing for a rule that starts with the folder `/**`, unlike git and `rg`. */
+const rulesOf = (dir: string, text: string): Rules[] => (text.trim() ? [{ dir, rules: ignore({ ignorecase: false }).add(text.replace(/^!\/?[ \t\r]*$/gm, "").replace(/^(!?)\/(?=\*\*(?:\/|[ \t\r]*$))/gm, "$1")), tested: 0 }] : []);
 
 /** `.ignore` and its like belong to `rg` and `fd`, which know braces. A line whose braces make no sense stays as it is. */
 function withBraces(pi: Pick<PiModule, "Minimatch">, text: string): string {
@@ -373,8 +400,8 @@ async function enter(pi: PiModule, dir: string, above: Scope, ownFile: OwnRuleFi
 	};
 }
 
-/** Everything below `root` that no rule hides, folder by folder. `report` hears of a folder that had to be left out. */
-async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (error: unknown) => void, signal?: AbortSignal, keeps: (path: string, isDir: boolean) => boolean = () => true): AsyncGenerator<{ path: string; isDir: boolean; isFile: boolean }> {
+/** Everything below `root`, folder by folder. What a rule hides is named as hidden and not entered. `report` hears of a folder that had to be left out. */
+async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (error: unknown) => void, signal?: AbortSignal, keeps: (path: string, isDir: boolean) => boolean = () => true): AsyncGenerator<{ path: string; isDir: boolean; isFile: boolean; isHidden: boolean }> {
 	const everywhere = await globalRules(root, signal);
 	const outer: string[] = [];
 	for (let at = root; at !== dirname(at); at = dirname(at)) outer.unshift(dirname(at));
@@ -408,9 +435,10 @@ async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (
 			const full = join(dir, entry.name);
 			const isDir = entry.isDirectory();
 			const path = posix(relative(root, full));
-			if (entry.name === SKIPPED_DIR || !keeps(path, isDir) || isIgnored(full, isDir, rules)) continue;
-			yield { path, isDir, isFile: entry.isFile() };
-			if (isDir) inside.push({ dir: full, above: rules });
+			if (entry.name === SKIPPED_DIR) continue;
+			const isHidden = !keeps(path, isDir) || isIgnored(full, isDir, rules);
+			yield { path, isDir, isFile: entry.isFile(), isHidden };
+			if (isDir && !isHidden) inside.push({ dir: full, above: rules });
 		}
 		for (const each of inside.reverse()) open.push(each);
 	}
@@ -431,8 +459,8 @@ async function findNames(pi: PiModule, glob: string, searched: string, limit: nu
 	const matches = globMatcher(pi, glob);
 	const found: string[] = [];
 	const closed: unknown[] = [];
-	for await (const { path, isDir } of walk(pi, root, ".fdignore", (error) => closed.push(error), signal)) {
-		if (!matches(path, searched)) continue;
+	for await (const { path, isDir, isHidden } of walk(pi, root, ".fdignore", (error) => closed.push(error), signal)) {
+		if (isHidden || !matches(path, searched)) continue;
 		found.push(`${path}${isDir ? "/" : ""}`);
 		if (found.length >= limit) break;
 	}

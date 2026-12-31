@@ -2292,11 +2292,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			execFileSync("git", ["init", "-q", repo]);
 			for (const name of [".env", "secret.ts", "ok.ts"]) writeFileSync(join(repo, name), "needle\n");
 		}
-		writeFileSync(join(listed, ".gitignore"), "*\n!*/\n!*.ts\nsecret.ts\n");
+		writeFileSync(join(listed, ".gitignore"), "*\n!*/\n!*.ts\nsecret.ts\n!/**.md\n");
 		// So many files that git is handed the folder whole, the hidden one included.
 		mkdirSync(join(listed, "wide"));
 		for (let i = 0; i < 250; i++) writeFileSync(join(listed, "wide", `${i}.ts`), "");
-		writeFileSync(join(listed, "wide", "secret.ts"), "needle\n");
+		// `/**.md` speaks of the root alone.
+		for (const name of ["secret.ts", "secret.md"]) writeFileSync(join(listed, "wide", name), "needle\n");
 		writeFileSync(join(piped, ".ignore"), ".*\nsecret.ts\n");
 		execFileSync("mkfifo", [join(piped, ".gitignore")]);
 		mkdirSync(bin);
