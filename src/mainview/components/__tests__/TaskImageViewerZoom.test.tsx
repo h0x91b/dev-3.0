@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import TaskImageViewer from "../TaskImageViewer";
 import { I18nProvider } from "../../i18n";
 import { _resetReviewDrafts } from "../../review/review-drafts";
@@ -69,6 +70,30 @@ async function openCompare() {
 }
 
 describe("TaskImageViewer zoom", () => {
+	it("shrinks a width-filled capture to the whole picture and a small image to native pixels", async () => {
+		const user = userEvent.setup();
+		const image = await openImage();
+		const stage = image.parentElement as HTMLElement;
+		stage.getBoundingClientRect = () => rect(0, 0, 1200, 550);
+		Object.defineProperty(image, "naturalWidth", { value: 240, configurable: true });
+		Object.defineProperty(image, "naturalHeight", { value: 1100, configurable: true });
+		image.getBoundingClientRect = () => {
+			const scale = Number(image.style.width.match(/([\d.]+) \*|\* ([\d.]+)\)/)?.slice(1).find(Boolean) ?? 1);
+			return rect(0, 0, 1200 * scale, 5500 * scale);
+		};
+		fireEvent.load(image);
+		const minus = screen.getByTestId("media-zoom-out");
+		for (let i = 0; i < 7; i++) await user.click(minus);
+		expect(image.getBoundingClientRect().height).toBeCloseTo(550);
+		await user.keyboard("{ArrowRight}");
+		const small = await screen.findByTestId("viewer-main-image");
+		Object.defineProperty(small, "naturalWidth", { value: 120, configurable: true });
+		Object.defineProperty(small, "naturalHeight", { value: 55, configurable: true });
+		fireEvent.load(small);
+		await user.keyboard("-------");
+		expect(view(small)[2] * 1200).toBeCloseTo(120);
+	});
+
 	it("zooms with the buttons and keys while annotating with the comments open", async () => {
 		const { image } = await openFitted();
 		fireEvent.click(screen.getByTestId("image-viewer-comment"));

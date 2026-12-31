@@ -1,4 +1,4 @@
-import { MAX_SCALE, MIN_SCALE, stepZoom, ZOOM_STEP, type SharedZoom } from "../hooks/usePinchZoom";
+import { fillNext, MAX_SCALE, stepZoom, ZOOM_STEP, type SharedZoom } from "../hooks/usePinchZoom";
 import { useT } from "../i18n";
 import { paletteShortcutKeys } from "../keymap";
 import { isMac, isRemote } from "../utils/platform";
@@ -7,14 +7,15 @@ import Tooltip from "./Tooltip";
 const ICON = "'JetBrainsMono Nerd Font Mono'";
 
 /** Zoom out / fit / zoom in, floating on the stage like the previous and next buttons. */
-export default function ZoomControls({ zoom }: { zoom: SharedZoom }) {
+export default function ZoomControls({ zoom, fitLabel }: { zoom: SharedZoom; fitLabel: string }) {
 	const t = useT();
-	const zoomed = zoom.t.scale > MIN_SCALE;
+	const { min = 1, fit = 1 } = zoom.scales ?? {};
+	const fill = fillNext(zoom);
 	// The maximum comes from a measured width, so it can move by a rounding error.
 	const atMax = zoom.t.scale >= (zoom.maxScale ?? MAX_SCALE) * 0.999;
 	const actions = [
-		{ id: "media-zoom-out", label: t("imageViewer.zoomOut"), glyph: "\uf010", factor: 1 / ZOOM_STEP, disabled: !zoomed },
-		{ id: "media-zoom-reset", label: t("imageViewer.zoomReset"), glyph: "\uf066", factor: null, disabled: !zoomed },
+		{ id: "media-zoom-out", label: t("imageViewer.zoomOut"), glyph: "\uf010", factor: 1 / ZOOM_STEP, disabled: zoom.t.scale <= min * 1.001 },
+		{ id: "media-zoom-reset", label: fitLabel, glyph: fill ? "\uf065" : "\uf066", factor: null, disabled: !fill && zoom.t.scale === fit },
 		{ id: "media-zoom-in", label: t("imageViewer.zoomIn"), glyph: "\uf00e", factor: ZOOM_STEP, disabled: atMax },
 	];
 	return (
