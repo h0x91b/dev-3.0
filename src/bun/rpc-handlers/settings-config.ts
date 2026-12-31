@@ -46,6 +46,7 @@ import { getCurrentUiTheme, setCurrentUiTheme } from "../theme-state";
 import { getAllFeatureFlags, setFeatureFlags as cacheFeatureFlags } from "../feature-flags";
 import { resolveAnalyticsDistinctId as resolveDistinctId, resolveGaIdentity } from "../analytics-identity";
 import { collectTelemetryProfile } from "../telemetry-profile";
+import { takeAgentLaunchEvents } from "../agent-launch-events";
 import { takeAttentionEvents } from "../attention-counts";
 import { runBoardCopy } from "../board-copy";
 import { ensureInProjectStorageDirs } from "../in-project-storage";
@@ -496,6 +497,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 			: stored.localNetworkAccess,
 	};
 	await saveSettings(next);
+	if (next.telemetryDisabled) takeAgentLaunchEvents();
 	await applyOwnHarnessSetting(ownHarnessOn(next), getPushMessage());
 	await noteInterfaceModeChange(stored.simplifiedMode === true, next.simplifiedMode === true, stored.simplifiedModeSource === "fresh");
 	// Turning the artifact popup off after a freeze recovery turned it on is the
@@ -1396,6 +1398,7 @@ export const settingsConfigHandlers = {
 	getAppVersion,
 	getRuntimeVersions,
 	getTelemetryProfile,
+	takeAgentLaunchEvents,
 	takeAttentionEvents: () => takeAttentionEvents(),
 	checkSystemRequirements,
 	getRosettaWarning,

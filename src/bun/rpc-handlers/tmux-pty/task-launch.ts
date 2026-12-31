@@ -1,3 +1,5 @@
+import type { LaunchSource } from "../../../shared/telemetry-agent";
+import { recordAgentLaunch } from "../../agent-launch-events";
 import { forgetPaneExitState } from "../../extra-agent-exit-state";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import type { AgentFamily, CodingAgent, ColumnAgentConfig, PaneSessionEntry, PermissionMode, Project, Task } from "../../../shared/types";
@@ -585,6 +587,8 @@ async function launchTaskPtyOnce(
 		parkExtras?: boolean;
 		/** Called once the session exists and the launch is committed, before the post-session steps. */
 		onAgentStarted?: () => void;
+		/** Present only on a new conversation, never a reconnect or reopen. */
+		launchSource?: LaunchSource;
 	},
 ): Promise<string | null | undefined> {
 	// First, before any trust/hook/config write: tmux would start a missing cwd in $HOME.
@@ -981,6 +985,14 @@ async function launchTaskPtyOnce(
 		});
 	}
 
+	const launchSource = skipSessionPersist || opts?.shellNotice ? undefined
+		: opts?.launchSource ?? (resumesConversation ? undefined : "person");
+	const reportLaunch = () => {
+		if (launchSource && matchedAgent && (!checkedBinary || checkedBinary.resolvedPath || checkedBinary.unverifiable)) {
+			recordAgentLaunch(matchedAgent.id, launchSource, resolvedPermissionMode);
+		}
+	};
+	let waitForSetup = false;
 	let isSetupWrapper = false;
 	if (runSetup && project.setupScript.trim()) {
 		const setupScriptLaunchMode = project.setupScriptLaunchMode ?? "parallel";
@@ -996,6 +1008,7 @@ async function launchTaskPtyOnce(
 		else await writeLaunchScript(cmdPath, commandScript, { private: true });
 		exitReport = undefined;
 
+		waitForSetup = !!openCodeSessionId || (!!launchSource && (nativeBackend || setupScriptLaunchMode === "blocking"));
 		const startupScript = buildSetupStartupWrapper({
 			setupPath,
 			cmdPath,
@@ -1005,7 +1018,7 @@ async function launchTaskPtyOnce(
 			launchMode: setupScriptLaunchMode,
 			setupExitPath: setupExitCodePath(task.id),
 			...(task.foreignCode ? { setupSuccessPath: beginForeignSetup(task.id, "startup") }
-				: openCodeSessionId ? { setupSuccessPath: setupSuccessPath(task.id) } : {}),
+				: waitForSetup ? { setupSuccessPath: setupSuccessPath(task.id) } : {}),
 			...(openCodeSessionId ? { setupAgentPanePath: setupAgentPanePath(task.id) } : {}),
 		});
 		await writeLaunchScript(startupPath, startupScript);
@@ -1058,6 +1071,7 @@ async function launchTaskPtyOnce(
 							await persistInitialAgentPaneId(project, task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET, mainPaneEntry!, agentPaneId);
 						}
 						if (openCodeLaunch?.prompt) await startOpenCodePrompt(task.id, v2SessionId, openCodeLaunch.prompt);
+						reportLaunch();
 					} catch (error) {
 						if (await rollbackSetupLaunch(v2SessionId, agentPaneId, String(error))) {
 							getPushMessage()?.("cliToast", {
@@ -1070,7 +1084,7 @@ async function launchTaskPtyOnce(
 						throw error;
 					}
 				}
-				: undefined,
+				: waitForSetup ? reportLaunch : undefined,
 			onTimeout: v2SessionId
 				? () => getPushMessage()?.("cliToast", {
 					taskId: task.id,
@@ -1123,6 +1137,7 @@ async function launchTaskPtyOnce(
 		if (openCodeSessionId && openCodeLaunch?.prompt && !isSetupWrapper) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
 		progress.openCodeCommitted = true;
 		opts?.onAgentStarted?.();
+		if (!waitForSetup) reportLaunch();
 		if (!skipSessionPersist && !opts?.shellNotice) {
 			await runPostSessionTail(task.id, progress.launch, [["clearSupersededLaunchFailure", () => clearSupersededLaunchFailure(project, task, registeredLaunchId, progress.launch)]]);
 		}
@@ -1155,6 +1170,7 @@ async function launchTaskPtyOnce(
 		if (openCodeSessionId && openCodeLaunch?.prompt && !isSetupWrapper) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
 		if (!isSetupWrapper) progress.openCodeCommitted = true;
 		opts?.onAgentStarted?.();
+		if (!waitForSetup) reportLaunch();
 		await runPostSessionTail(task.id, progress.launch, [
 			...(!openCodeSessionId && bindsMainPane
 				? [["bindMainPane", () => persistInitialAgentPaneId(project, task, sessionSocket, mainPaneEntry!, undefined, progress.launch)] as const]
@@ -1387,6 +1403,7 @@ export async function launchColumnAgent(
 		throw error;
 	}
 
+	recordAgentLaunch(agentId, "automation", resolvedPermissionMode);
 	log.info("launchColumnAgent DONE", { taskId: task.id.slice(0, 8), backend: handle.backend, paneId: handle.paneId });
 }
 

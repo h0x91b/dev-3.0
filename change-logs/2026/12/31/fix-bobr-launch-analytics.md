@@ -1,0 +1,1 @@
+GA4 now counts new agent sessions at launch instead of counting dialog submissions, including starts requested by agents and coordinators, first-screen jobs and automations. The default agent property now reports Bobr when it is the active launch default.

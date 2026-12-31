@@ -1,5 +1,13 @@
 import { DEV3_AGENT_ID } from "./dev3-agent";
-import { DEFAULT_AGENTS } from "./types/coding-agents";
+import { DEFAULT_AGENTS, type PermissionMode } from "./types/coding-agents";
+
+export type LaunchSource = "person" | "agent" | "automation" | "first_start";
+
+export type AgentLaunchEvent = {
+	agent_name: string;
+	permission_mode: PermissionMode;
+	launch_source: LaunchSource;
+};
 
 const KNOWN_IDS: ReadonlySet<string> = new Set([DEV3_AGENT_ID, ...DEFAULT_AGENTS.map((agent) => agent.id)]);
 

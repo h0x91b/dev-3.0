@@ -49,8 +49,8 @@ function liveCoordinator(tasks: readonly Task[]): Task | null {
 		.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null;
 }
 
-const launch = (task: Task, variant: LaunchVariant): Promise<Task[]> =>
-	launchTaskWithAgentChoice({ taskId: task.id, projectId: task.projectId, targetStatus: "in-progress", choice: { variants: [variant] } });
+const launch = (task: Task, variant: LaunchVariant, launchSource: "first_start" | "agent"): Promise<Task[]> =>
+	launchTaskWithAgentChoice({ taskId: task.id, projectId: task.projectId, targetStatus: "in-progress", launchSource, choice: { variants: [variant] } });
 
 const createJob = (project: Project, coordinatorId: string, ask: string, title: string): Promise<Task> => createTask({
 	projectId: project.id,
@@ -63,7 +63,7 @@ const createJob = (project: Project, coordinatorId: string, ask: string, title: 
 /** A ready example that names a piece of work is a job, whatever the model would make of it: it runs before the coordinator reads the words. */
 async function startExample(project: Project, coordinatorId: string, ask: string): Promise<Task> {
 	const job = await createJob(project, coordinatorId, ask, ask);
-	await startInTurn(project, job);
+	await startInTurn(project, job, "first_start");
 	return job;
 }
 
@@ -76,7 +76,7 @@ async function openCoordinator(project: Project, ask: string, title: string, wor
 	const task = await createTask({ projectId: project.id, description: ask, title, taskType: "coordinator", quietStart: true });
 	const job = work ? await startExample(project, task.id, ask) : null;
 	try {
-		await launch(task, { agentId: DEV3_AGENT_ID, configId, ...(accountId ? { accountId } : {}) });
+		await launch(task, { agentId: DEV3_AGENT_ID, configId, ...(accountId ? { accountId } : {}) }, "first_start");
 		return task;
 	} catch (error) {
 		log.warn("The coordinator did not start; the job runs without it", { taskId: task.id.slice(0, 8), error: String(error) });
@@ -109,7 +109,7 @@ export function askCoordinator(params: { projectId: string; ask: string; coordin
 async function startAlone(project: Project, ask: string): Promise<Task> {
 	const job = await createTask({ projectId: project.id, description: ask });
 	try {
-		await startTask(job);
+		await startTask(job, "first_start");
 		return job;
 	} catch (error) {
 		// Nobody has seen it yet: what they typed is still on their screen, and trying again must not make two.
@@ -187,17 +187,17 @@ async function endInUsersFolder(project: Project, { id }: Task): Promise<void> {
 }
 
 /** In a folder of the user's own, two jobs at once could write over each other: the later one waits. */
-async function startInTurn(project: Project, job: Task): Promise<void> {
-	if (taskUsesWorktree(project, job) || !busyInFolder(project, await data.loadTasks(project), job.id)) return startBelow(project, job);
+async function startInTurn(project: Project, job: Task, source: "first_start" | "agent" = "agent"): Promise<void> {
+	if (taskUsesWorktree(project, job) || !busyInFolder(project, await data.loadTasks(project), job.id)) return startBelow(project, job, source);
 	const task = await data.updateTask(project, job.id, { coordinatorJobWaits: true });
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 }
 
 /** The card says why a start was refused, and offers it again. */
-async function startBelow(project: Project, job: Task): Promise<void> {
+async function startBelow(project: Project, job: Task, source: "first_start" | "agent" = "agent"): Promise<void> {
 	if (job.coordinatorJobWaits) await data.updateTask(project, job.id, { coordinatorJobWaits: false });
 	try {
-		await startTask(job);
+		await startTask(job, source);
 	} catch (error) {
 		log.warn("A job did not start", { taskId: job.id.slice(0, 8), error: String(error) });
 		const task = await data.updateTask(project, job.id, { preparationError: error instanceof Error ? error.message : String(error) });
@@ -211,13 +211,13 @@ async function jobLaunch(task: Task): Promise<Dev3Start & { agentId: string }> {
 	return task.coordinatorJob ? { agentId: DEV3_AGENT_ID, ...dev3Start(settings, { coordinator: false }) } : launchDefault(settings, isOwnHarnessEnabled());
 }
 
-async function startTask(task: Task): Promise<void> {
+async function startTask(task: Task, source: "first_start" | "agent"): Promise<void> {
 	const picked = task.coordinatorJobLaunch;
 	if (!picked) {
 		const { agentId, configId, accountId } = await jobLaunch(task);
-		return void await launch(task, { agentId, configId, ...(accountId ? { accountId } : {}) });
+		return void await launch(task, { agentId, configId, ...(accountId ? { accountId } : {}) }, source);
 	}
-	const [started] = await launch(task, picked);
+	const [started] = await launch(task, picked, source);
 	const coordinatorId = parentTaskIdOf(task);
 	if (isDev3Variant(picked) || !coordinatorId) return;
 	// Its answer is in a terminal, where dev3 cannot read it: the agent itself writes to the coordinator.

@@ -2066,6 +2066,10 @@ export type AppRPCSchema = {
 				params: { desktopClientId?: string };
 				response: { profile: TelemetryProfile; identity: { clientId: string; firstRun: boolean } } | null;
 			};
+			takeAgentLaunchEvents: {
+				params: void;
+				response: import("../telemetry-agent").AgentLaunchEvent[];
+			};
 			/** The finished days of the attention counters, bucketed; each is handed out once. */
 			takeAttentionEvents: {
 				params: void;
@@ -3303,6 +3307,7 @@ export type AppRPCSchema = {
 			harnessSubagentKindsChanged: Record<string, never>;
 			harnessSubagentKindProposalsChanged: { projectId: string; taskId: string; proposals: SubagentKindProposal[] };
 			harnessSubagentSetupChanged: { taskId: string; items: SubagentSetupItem[] };
+			agentLaunchAvailable: Record<string, never>;
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };

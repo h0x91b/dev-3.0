@@ -17,7 +17,7 @@ import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
-import { trackAgentLaunched, trackEvent } from "../analytics";
+import { trackEvent } from "../analytics";
 import { agentTelemetryId } from "../../shared/telemetry-agent";
 import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
 import { useDev3LaunchBlocked } from "../harness/use-dev3-launch";
@@ -422,7 +422,6 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			}
 			if (closing && result && !result.closingSource) toast.info(t("spawnAgent.sourceNotClosed"));
 			trackEvent("spawn_extra_agent", { agent_id: agentId ? agentTelemetryId(agentId) : "default", handoff, as_main: !!result?.main, close_source: !!result?.closingSource });
-			trackAgentLaunched(agents, agentId, configId);
 			spawnedRef.current = true;
 			// The terminal holds this until the new pane is attachable, then types
 			// straight into it — the user's next keystroke is the agent's prompt.

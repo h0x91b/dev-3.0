@@ -42,6 +42,7 @@ import { chooseTaskCodexConversations } from "../codex-task-selection";
 import { NoEligibleAccountError } from "../account-router";
 import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
+import type { LaunchSource } from "../../shared/telemetry-agent";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
 import { PR_STATUS_CACHE_REFRESH_MS, samePrStatus } from "./pr-status-cache";
@@ -681,6 +682,7 @@ async function prepareTask(
 	project: Project,
 	task: Task,
 	effect: Extract<LifecycleEffect, { type: "prepareTask" }>,
+	launchSource: LaunchSource,
 	reportStage: (stage: PreparingStage) => Promise<void>,
 ): Promise<{ worktreePath: string; branchName: string | null }> {
 	const launch: PreparationLaunch = effect.launch ?? {
@@ -735,7 +737,7 @@ async function prepareTask(
 				runDev3Setup(project, launchProject, task, workDir, effect.runId, opsWorktree?.branchName)
 			));
 			if (!harness) await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
-				const extraOpts = { ...(opsWorktree ? { branchName: opsWorktree.branchName } : {}), onAgentStarted: agentStarted(task, effect, workDir, opsWorktree?.branchName ?? null) };
+				const extraOpts = { ...(!effect.isReopen ? { launchSource } : {}), ...(opsWorktree ? { branchName: opsWorktree.branchName } : {}), onAgentStarted: agentStarted(task, effect, workDir, opsWorktree?.branchName ?? null) };
 				if (effect.isReopen) {
 					await launchReopenedPty(project, launchProject, task, workDir, launch, extraOpts);
 					return;
@@ -791,7 +793,7 @@ async function prepareTask(
 			"launching-pty",
 			"launchTaskPty",
 			async () => {
-				const extraOpts = { branchName: worktree.branchName, onAgentStarted: agentStarted(task, effect, worktree.worktreePath, worktree.branchName) };
+				const extraOpts = { ...(!effect.isReopen ? { launchSource } : {}), branchName: worktree.branchName, onAgentStarted: agentStarted(task, effect, worktree.worktreePath, worktree.branchName) };
 				// A taken-back folder runs no setup: it could overwrite the kept work.
 				if (effect.isReopen) {
 					await launchReopenedPty(project, worktree.adopted ? { ...resolved, setupScript: "" } : resolved, task, worktree.worktreePath, launch, extraOpts);
@@ -1224,7 +1226,7 @@ export async function activateTask(
 			existingBranch: task.existingBranch ?? undefined,
 		},
 		onError: "abort",
-	}, async () => {});
+	}, "person", async () => {});
 	return { worktreePath, branchName };
 }
 
@@ -1463,7 +1465,7 @@ export async function executeLifecycleEffect(
 			// A restart or a quit "when done" waits for it.
 			const lease = restartGate.hold(startWorkKey(ctx.project.id, ctx.task.id));
 			const work = async (): Promise<LifecycleEvent> => {
-				const prepared = await prepareTask(ctx.project, preparationTask, effect, async (stage) => {
+				const prepared = await prepareTask(ctx.project, preparationTask, effect, ctx.task.pendingStart?.launchSource ?? "person", async (stage) => {
 					const stageEvent: LifecycleEvent = {
 						type: "preparationStageChanged",
 						runId: effect.runId,
@@ -1989,7 +1991,11 @@ export async function executeLifecycleEffect(
 				// A taken-back folder's agent gets the recovery note, never its assignment again.
 				const prompt = isRecoveredLaunch(fresh.id) ? { ...fresh, description: RECOVERED_LAUNCH_NOTE } : fresh;
 				if (isDev3Variant(fresh)) {
-					await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(prompt, { runId: effect.runId, withDescription: effect.withDescription });
+					// The success write already cleared pendingStart on the live task.
+					await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(prompt, {
+						runId: effect.runId, withDescription: effect.withDescription,
+						launchSource: ctx.sourceTask.pendingStart?.launchSource,
+					});
 				}
 			}
 			return {};

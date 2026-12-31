@@ -41,6 +41,7 @@ export interface StartAsker {
 }
 
 export interface PendingStart {
+	launchSource?: import("./telemetry-agent").LaunchSource;
 	/** The preparation run it belongs to: any other run on the task makes it void. */
 	runId: string;
 	tries: number;

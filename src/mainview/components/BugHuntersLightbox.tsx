@@ -6,7 +6,7 @@ import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
-import { trackAgentLaunched, trackEvent } from "../analytics";
+import { trackEvent } from "../analytics";
 import { agentTelemetryId } from "../../shared/telemetry-agent";
 import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
 import AgentConfigPicker from "./AgentConfigPicker";
@@ -112,10 +112,6 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 				agent_id: agentId ? agentTelemetryId(agentId) : "default",
 				count: result.spawned,
 			});
-			// One launch event per hunter actually spawned (all share the same agent/config).
-			for (let i = 0; i < result.spawned; i++) {
-				trackAgentLaunched(agents, agentId, configId);
-			}
 			spawnedRef.current = true;
 			onClose();
 		} catch (err) {

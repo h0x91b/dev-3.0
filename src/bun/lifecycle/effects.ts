@@ -76,7 +76,7 @@ export type LifecycleEffect =
 		expectedColumn?: LifecycleColumn;
 		taskPatch?: LifecycleTaskPatch;
 		/** Kept with the preparation it starts, so a cut-off one can go on. */
-		start?: { launch: PreparationLaunch | null; origin: LifecycleColumn; asker?: StartAsker };
+		start?: { launch: PreparationLaunch | null; origin: LifecycleColumn; asker?: StartAsker; launchSource?: PendingStart["launchSource"] };
 	} & EffectPolicy)
 	/** Boot: takes over a cut-off start as run `runId`, once; stops when the card has moved on or another dev3 took it. */
 	| ({ type: "claimCutOffStart"; runtime: LifecycleRuntime; pending: PendingStart } & EffectPolicy)
