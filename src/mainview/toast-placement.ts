@@ -19,8 +19,9 @@ const STEP_PX = 8;
 /** A field is the last thing to cover; a panel's text only decides between spots that cover equal controls. */
 const COVER_WEIGHT = { control: 1, field: 8, panel: 1e-6 };
 
-const FIELD_SELECTOR = "textarea,select,input:not([type='hidden']),[contenteditable='true'],[role='textbox']";
-const CONTROL_SELECTOR = `${FIELD_SELECTOR},button,a[href],summary,[role='button'],[role='menuitem'],[role='option'],[role='tab'],[role='slider'],[role='switch']`;
+const FIELD_SELECTOR = "textarea,select,input:not([type='hidden'],[type='checkbox'],[type='radio']),[contenteditable='true'],[role='textbox']";
+const TOGGLE_SELECTOR = "input[type='checkbox'],input[type='radio']";
+const CONTROL_SELECTOR = `${FIELD_SELECTOR},${TOGGLE_SELECTOR},button,a[href],summary,[role='button'],[role='menuitem'],[role='option'],[role='tab'],[role='slider'],[role='switch']`;
 const PANEL_SELECTOR = "[data-confirm-panel]";
 /** A confirmation's heading names what is approved: a control, even when the panel fills the window. */
 const PANEL_HEADING_SELECTOR = "[data-confirm-panel] h2";
@@ -80,7 +81,7 @@ function reachableObstacles(own: HTMLElement): Obstacle[] {
 	for (const el of document.querySelectorAll(`${CONTROL_SELECTOR},${PANEL_SELECTOR},${PANEL_HEADING_SELECTOR}`)) {
 		if (own.contains(el)) continue;
 		// A styled checkbox is a hidden 1 px input: its label is what the user clicks.
-		const target = el.closest("label") ?? el;
+		const target = (el.matches(TOGGLE_SELECTOR) && el.closest("label")) || el;
 		const rect = target.getBoundingClientRect();
 		const left = Math.max(0, rect.left);
 		const top = Math.max(0, rect.top);

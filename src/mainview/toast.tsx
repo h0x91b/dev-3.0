@@ -768,7 +768,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 		const { entry, paused, context, onClick, slotId, earlier, resumedMs } = view;
 		const covered = burstSize(earlier);
 		return (
-			<div key={slotId} data-toast-slot="" className="relative isolate">
+			<div key={slotId} className="relative isolate">
 				{covered > 0 && <ToastDeck depth={Math.min(covered, narrow ? 1 : 2)} covered={covered} />}
 				<ToastCard
 					key={entry.id}
@@ -839,7 +839,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 			{/* The outer div marks the cards' home in the column. A popup only pins the inner one
 			    elsewhere, so no card ever changes parent. */}
 			{toasts.length > 0 && (
-				<div className="flex flex-col gap-2.5">
+				<div>
 					<div
 						ref={cardsRef}
 						className={`flex flex-col gap-2.5 ${placement ? "fixed" : ""}`}

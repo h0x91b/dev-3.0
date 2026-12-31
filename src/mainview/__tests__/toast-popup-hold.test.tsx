@@ -88,21 +88,27 @@ describe("background toasts under a popup", () => {
 		});
 		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(72);
 		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(416);
-		document.elementsFromPoint = () => [];
-		const { rerender } = rtlRender(<Host><div role="dialog"><label><input type="checkbox" />Read</label></div></Host>);
+		document.elementsFromPoint = () => screen.queryAllByText("Read");
+		const popup = <Host><div role="dialog"><label><input type="checkbox" /><span>Read</span></label></div></Host>;
+		const { rerender } = rtlRender(popup);
 		act(() => toast.success("Comment sent"));
 		act(() => toast.error("Could not add the comment"));
 		await settle();
 		const nodes = () => [...document.querySelectorAll("[data-toast-id]")];
 		const before = nodes();
 		const placedAt = () => ["Comment sent", "Could not add the comment"]
-			.map((text) => screen.getByText(text).closest("[data-toast-slot]")!.parentElement!.style.top);
+			.map((text) => screen.getByText(text).closest("[data-toast-id]")!.parentElement!.parentElement!.style.top);
 		expect(placedAt()).toEqual(["156px", "156px"]);
 
 		rerender(<Host />);
 		await settle();
 		expect(placedAt()).toEqual(["", ""]);
 		expect(nodes()).toHaveLength(2);
+		nodes().forEach((node, index) => expect(node).toBe(before[index]));
+
+		rerender(popup);
+		await settle();
+		expect(placedAt()).toEqual(["156px", "156px"]);
 		nodes().forEach((node, index) => expect(node).toBe(before[index]));
 	});
 
@@ -124,7 +130,7 @@ describe("background toasts under a popup", () => {
 		);
 		act(() => toast.success("Worktree kept"));
 		await settle();
-		const placed = () => screen.getByText("Worktree kept").closest("[data-toast-slot]")!.parentElement!.style;
+		const placed = () => screen.getByText("Worktree kept").closest("[data-toast-id]")!.parentElement!.parentElement!.style;
 		expect(placed().top).toBe("386px");
 
 		// An anchored confirmation moves by inline style alone: no rerender and no resize follows.
