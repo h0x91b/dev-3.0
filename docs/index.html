@@ -2644,7 +2644,10 @@ document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
   function play(view) {
     if (current !== view) current?.querySelector('video')?.pause();
     current = view;
-    video(view).play().then(() => { const next = nextInView(view); if (next) video(next); }, () => {});
+    video(view).play().then(() => { const next = nextInView(view); if (next) video(next); }, error => {
+      // Low Power Mode in Safari refuses to start a clip by itself: offer the play button.
+      if (error.name === 'NotAllowedError') setPaused(true);
+    });
   }
 
   function update() {
