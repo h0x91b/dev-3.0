@@ -62,8 +62,20 @@
 window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());
-// Keep visitor-supplied query strings and fragments out of analytics.
-gtag('set', { page_location: location.origin + location.pathname, page_referrer: document.referrer ? new URL(document.referrer).origin : '' });
+// GA4 reads campaign attribution from page_location. Never forward the full query or fragment.
+function campaignLocation() {
+  const page = new URL(location.origin + location.pathname);
+  const query = new URLSearchParams(location.search);
+  for (const key of [
+    'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
+    'gclid', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'gad_campaignid', 'srsltid',
+  ]) {
+    const value = query.get(key);
+    if (value && !value.includes('@')) page.searchParams.set(key, value);
+  }
+  return page.href;
+}
+gtag('set', { page_location: campaignLocation(), page_referrer: document.referrer ? new URL(document.referrer).origin : '' });
 gtag('config', 'G-L1NSQH6FGY');
 gtag('config', 'AW-1005164906');
 function track(name, params) {
