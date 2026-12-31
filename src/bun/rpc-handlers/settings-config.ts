@@ -487,6 +487,9 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		experimentalOwnHarness: typeof params.experimentalOwnHarness === "boolean"
 			? params.experimentalOwnHarness
 			: stored.experimentalOwnHarness,
+		codexChatWithPermissionHooks: typeof params.codexChatWithPermissionHooks === "boolean"
+			? params.codexChatWithPermissionHooks
+			: stored.codexChatWithPermissionHooks,
 		// Same reason: a page older than the switch must not put the app back on the network.
 		localNetworkAccess: typeof params.localNetworkAccess === "boolean"
 			? params.localNetworkAccess

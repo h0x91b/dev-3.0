@@ -511,6 +511,8 @@ const settings = {
 	"settings.logRetentionChangedElsewhere": "Срок хранения изменился в другом месте. Выберите заново.",
 	"settings.rateLimitTracking": "Отслеживание лимитов агентов",
 	"settings.rateLimitTrackingDesc": `Показывает в шапке живое использование лимитов Claude/Codex, а в чатах ${OWN_AGENT_NAME} (${OWN_AGENT_WHAT.ru}) лимиты подписки Claude. Данные Claude собираются через statusLine сессии, маршрутизируемый через dev3; ваш собственный statusLine продолжает работать, dev3 лишь дописывает свой сегмент.`,
+	"settings.codexChatWithPermissionHooks": "Отвечать на запросы Codex при других хуках",
+	"settings.codexChatWithPermissionHooksDesc": `Разрешайте или отклоняйте запросы Codex из чата с ${OWN_AGENT_FULL_NAME.ru}, даже если на них может ответить другой хук PermissionRequest. Решения других хуков тогда ждут вашего ответа, а отказ всё равно сильнее. Такие запросы Claude Code ради безопасности остаются в терминале.`,
 	"settings.statusLineShowAccount": "Показывать аккаунт в statusline",
 	"settings.statusLineShowAccountDesc": "Начинать сегмент dev3 в statusline с аккаунта Claude, под которым идёт сессия, например work · 7d 30%. Берётся метка аккаунта, а если её нет — email. Нужен учёт лимитов.",
 	"settings.statusLineHideUsage": "Скрывать сегмент dev3 в statusline",

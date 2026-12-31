@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { HIDDEN_MENU_WAIT_MS, type PermissionAsk, type PermissionItemView, type PermissionState } from "../../shared/permission-requests";
 import { permissionCardKey } from "../../shared/waiting-cards";
+import { SettingsRefLink } from "../components/SettingsRefLink";
 import { TaskSeqLink } from "../components/TaskSeqLink";
 import { type TranslationKey, useT } from "../i18n";
 import { openTaskBySeq } from "../task-ref-open";
@@ -32,7 +33,9 @@ function outcomeKey({ state, subagent, denyStops }: PermissionItemView): Transla
 		case "allowed": return state.ran ? "permissionCard.allowedRan" : "permissionCard.allowed";
 		case "denied": return !denyStops ? "permissionCard.deniedCall" : subagent ? "permissionCard.deniedSubagent" : "permissionCard.denied";
 		case "answered-elsewhere": return "permissionCard.answeredElsewhere";
-		case "moved": return state.reason === "timeout" ? "permissionCard.movedTimeout" : "permissionCard.movedOpened";
+		case "moved":
+			if (state.reason === "other-hook") return denyStops ? "permissionCard.otherHookClaude" : "permissionCard.otherHookCodex";
+			return state.reason === "timeout" ? "permissionCard.movedTimeout" : "permissionCard.movedOpened";
 		case "gone": return "permissionCard.gone";
 	}
 }
@@ -167,6 +170,12 @@ function Request({ item, handle, now, className }: { item: PermissionItemView; h
 			<p ref={status} tabIndex={-1} role="status" className={outcome ? `m-0 mt-2.5 break-words text-xs outline-none ${TONE[state.kind] ?? "text-fg-3"}` : "sr-only"} data-testid="permission-status">
 				{outcome && t(outcome, { minutes: String(HIDDEN_MENU_WAIT_MS / MINUTE_MS) })}
 			</p>
+			{/* Only a Codex request can be answered here past another hook, and only the ones asked from then on. */}
+			{state.kind === "moved" && state.reason === "other-hook" && !item.denyStops && (
+				<p className="m-0 mt-2 break-words text-xs text-fg-3 text-pretty" data-testid="permission-setting">
+					{t("permissionCard.otherHookSetting")} <SettingsRefLink name="codex-chat-with-permission-hooks" />
+				</p>
+			)}
 			{(goesToTerminal || item.hasNext) && (
 				<div className="mt-3 flex flex-wrap items-center gap-2">
 					{item.hasNext && <button {...button} onClick={() => !busy && void handle.next(item.id)} className={shape} data-testid="permission-next">{t("permissionCard.next")}</button>}

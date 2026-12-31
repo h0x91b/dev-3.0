@@ -74,6 +74,19 @@ export class PermissionRegistry {
 		});
 	}
 
+	/** A terminal-only explanation is never an open request, not even for the duration of a push. */
+	otherHook(input: PermissionRequestInput): void {
+		if (this.entries.has(input.id)) return;
+		const request: PermissionRequest = { ...input, outcome: { kind: "moved", reason: "other-hook" }, menuSeen: false };
+		this.entries.set(input.id, { request, reply: null });
+		this.prune();
+	}
+
+	terminalOnly(taskId: string): PermissionRequest[] {
+		return [...this.entries.values()].map(({ request }) => request).filter(({ taskId: id, outcome }) =>
+			id === taskId && outcome?.kind === "moved" && outcome.reason === "other-hook");
+	}
+
 	get(id: string): PermissionRequest | null {
 		return this.entries.get(id)?.request ?? null;
 	}
@@ -129,7 +142,11 @@ export class PermissionRegistry {
 
 	/** Whether this subagent still waits for an answer, here or on a menu the request moved to. */
 	awaitsAnswer(taskId: string, sessionId: string, agentId: string): boolean {
-		return [...this.entries.values()].some(({ request }) => request.taskId === taskId && request.sessionId === sessionId && request.agentId === agentId && (!request.outcome || request.outcome.kind === "moved"));
+		return [...this.entries.values()].some(({ request }) => {
+			if (request.taskId !== taskId || request.sessionId !== sessionId || request.agentId !== agentId) return false;
+			const { outcome } = request;
+			return !outcome || (outcome.kind === "moved" && outcome.reason !== "other-hook");
+		});
 	}
 
 	reset(): void {

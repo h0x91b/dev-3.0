@@ -1,3 +1,5 @@
+Superseded on 2026-12-31 by `decisions/2026/12/31/competing-permission-hooks.md`: when another permission hook is configured, waiting for a chat answer is opt-in.
+
 # Codex permission prompts wait for a click while its own menu is hidden
 
 ## Context

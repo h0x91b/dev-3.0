@@ -20,7 +20,7 @@ beforeEach(() => {
 
 function renderSection(settings: Partial<GlobalSettings> = {}) {
 	const onChange = vi.fn();
-	render(<SharedAgentSettingsSection t={t} globalSettings={settings as GlobalSettings} onRateLimitTrackingToggle={vi.fn()} onChange={onChange} />);
+	render(<SharedAgentSettingsSection t={t} globalSettings={settings as GlobalSettings} onRateLimitTrackingToggle={vi.fn()} onCodexChatWithPermissionHooksToggle={vi.fn()} onChange={onChange} />);
 	return { onChange, textarea: screen.getByRole("textbox", { name: "settings.agentEnvDefaults" }) };
 }
 

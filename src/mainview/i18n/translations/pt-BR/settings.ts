@@ -489,6 +489,8 @@ const settings = {
 	"settings.logRetentionChangedElsewhere": "A retenção mudou em outro lugar. Escolha de novo.",
 	"settings.rateLimitTracking": "Acompanhamento de limites de uso dos agentes",
 	"settings.rateLimitTrackingDesc": `Mostra no cabeçalho o uso ao vivo dos limites do Claude/Codex, e nos chats do ${OWN_AGENT_FULL_NAME["pt-BR"]}, os de uma assinatura do Claude. Os dados do Claude são capturados roteando a statusLine da sessão pelo dev3; a sua própria statusLine continua funcionando, o dev3 só acrescenta o segmento de uso dele.`,
+	"settings.codexChatWithPermissionHooks": "Responder ao Codex mesmo com outros hooks",
+	"settings.codexChatWithPermissionHooksDesc": `Permita ou negue pedidos do Codex em um chat com ${OWN_AGENT_FULL_NAME["pt-BR"]}, mesmo que outro hook PermissionRequest possa respondê-los. As decisões de outros hooks passam a esperar sua resposta, e uma negação ainda prevalece. Por segurança, esses pedidos do Claude Code ficam no terminal.`,
 	"settings.statusLineShowAccount": "Mostrar a conta na statusline",
 	"settings.statusLineShowAccountDesc": "Começa o segmento de statusline do dev3 com a conta do Claude em que a sessão roda, por exemplo work · 7d 30%. Usa a etiqueta da conta, ou o e-mail quando ela não tem. Exige o acompanhamento de limites de uso.",
 	"settings.statusLineHideUsage": "Ocultar o segmento do dev3 na statusline",

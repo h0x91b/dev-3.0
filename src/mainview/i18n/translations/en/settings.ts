@@ -489,6 +489,8 @@ const settings = {
 	"settings.logRetentionChangedElsewhere": "Retention changed elsewhere. Choose again.",
 	"settings.rateLimitTracking": "Agent rate-limit tracking",
 	"settings.rateLimitTrackingDesc": `Show live Claude/Codex rate-limit usage in the header, and a Claude subscription's limits in chats with ${OWN_AGENT_FULL_NAME.en}. Claude data is captured by routing the session statusLine through dev3; your own statusLine keeps working, dev3 only appends its usage segment.`,
+	"settings.codexChatWithPermissionHooks": "Answer Codex requests alongside other hooks",
+	"settings.codexChatWithPermissionHooksDesc": `Allow or deny Codex permission requests from a chat with ${OWN_AGENT_FULL_NAME.en}, even if another PermissionRequest hook may answer them. Other hooks’ decisions then wait for your answer, and a denial still wins. For safety, such Claude Code requests stay in the terminal.`,
 	"settings.statusLineShowAccount": "Show account in statusline",
 	"settings.statusLineShowAccountDesc": "Start dev3's statusline segment with the Claude account the session runs on, e.g. work · 7d 30%. Uses the account's label, or its email when it has none. Needs rate-limit tracking.",
 	"settings.statusLineHideUsage": "Hide dev3's segment in statusline",
