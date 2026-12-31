@@ -268,7 +268,8 @@ function gitGrep(pi: PiModule, cwd: string): GrepTool {
 					lines.push(line);
 					bytes += Buffer.byteLength(line) + 1;
 					if (isMatch && ++matches === limit) last = { path, until: Number(number) + context };
-					if (isFull()) break;
+					// The context of the last match is still shown after the match that proves there are more.
+					if (bytes - 1 > pi.DEFAULT_MAX_BYTES || (more && Number(number) >= last.until)) break;
 				}
 				if (isFull()) child.kill();
 				const code = await child.exited;
