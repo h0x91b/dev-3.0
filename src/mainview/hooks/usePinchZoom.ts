@@ -71,6 +71,7 @@ export interface PinchZoom {
 }
 
 export interface PictureScales {
+	opening: number;
 	min: number;
 	fit: number;
 	fill: number;
@@ -78,7 +79,9 @@ export interface PictureScales {
 }
 
 export function fillNext({ t, scales }: SharedZoom): boolean {
-	return !!scales && scales.fill > scales.fit * 1.001 && Math.abs(t.scale - scales.fit) < scales.fit * 0.001;
+	if (!scales || scales.fill <= scales.fit * 1.001) return false;
+	const atCappedOpening = t.scale === scales.opening && scales.opening < scales.fill;
+	return atCappedOpening || Math.abs(t.scale - scales.fit) < scales.fit * 0.001;
 }
 
 /** One zoom shared by several {@link usePinchZoom} surfaces — the compare panes, which must move as one. */
