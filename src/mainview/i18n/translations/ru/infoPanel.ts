@@ -425,6 +425,7 @@ const infoPanel = {
 	"taskHeaderItem.session.migrate": `Перенести в ${OWN_AGENT_NAME}`,
 	"taskHeaderItem.session.send-later": "Сообщение агенту",
 	"taskHeaderItem.session.hibernate": "Усыпить",
+	"taskHeaderItem.session.resume-stopped": "Продолжить остановленную задачу",
 	"taskHeaderItem.session.scheduled-messages": "Запланированные сообщения",
 	"taskHeaderItem.session.pane-controls": "Раскладка панелей",
 	"taskHeaderItem.git.ops-repo": "Операционный репозиторий",
