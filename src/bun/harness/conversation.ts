@@ -2674,7 +2674,7 @@ export class HarnessConversations {
 			this.subagents.adopt(chat, (held) => held.request.foreignCode !== !!live.foreignCode ? { error: "the task's code ownership changed" } : !routes ? { error: "dev3 has no accounts to run it on" } : {
 				routes,
 				request: {
-					cwd, taskEnv: { DEV3_TASK_ID: task.id, ...context?.taskEnv, DEV3_SUBAGENT: "1" }, claudeDir: context?.claudeDir,
+					cwd, taskEnv: { DEV3_TASK_ID: task.id, ...context?.taskEnv, DEV3_SUBAGENT: "1", ...(held.request.subagent?.fork ? { DEV3_FORK: "1" } : {}) }, claudeDir: context?.claudeDir,
 					trustedExtensions: trustedRefs(extensions),
 				},
 				approvals: this.approvalsOn(live),

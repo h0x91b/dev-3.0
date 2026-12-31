@@ -96,6 +96,16 @@ describe("a role that follows its chat", () => {
 	const SOL = "gpt-6.2-sol";
 	const ASTRA = offer("openai", "gpt-6.3-astra", "gpt-6.1-sol", SOL, "gpt-6.3-sol-healthcare");
 
+	it("keeps a fork on the calling account and model even with a lighter default and a second subscription", async () => {
+		const { routing, routed, state, subscriptions } = setup();
+		subscriptions("caller", "other");
+		state.models.caller = state.models.other = ASTRA;
+		const session = { ...gpt, accountId: "caller", model: { provider: "openai", id: ASTRA[0].id } };
+		expect(await routing.prepare(routed, spawn("1", "worker", { session, fork: true }))).toMatchObject({ ok: true, route: session });
+		state.accounts.shift();
+		expect(await routing.prepare(routed, spawn("2", "worker", { session, fork: true }))).toMatchObject({ ok: false });
+	});
+
 	it.each([
 		["Astra: the newest plain Sol", ASTRA, SOL],
 		["a newer Sol its list does not confirm", [...ASTRA, { ...offer("openai", "gpt-6.4-sol")[0], unlisted: true as const }], SOL],

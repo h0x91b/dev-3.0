@@ -195,6 +195,9 @@ export const SUBAGENT_DIR = "subagents";
 export const SUBAGENT_EVENT_TASK_CHARS = 2_000;
 
 export interface HarnessSubagentRun {
+	/** Provider cache key only. The child has its own session, including after a restart. */
+	fork?: string;
+	snapshot?: string;
 	role: HarnessSubagentRole;
 	/** The parent's session file relative to the child's folder: pi's `parentSession` header. */
 	parentSession?: string;

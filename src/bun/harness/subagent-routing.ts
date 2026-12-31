@@ -106,6 +106,7 @@ export interface RoutedChat {
 type SessionRoute = Pick<SubagentRoute, "accountId" | "model" | "thinkingLevel" | "payment">;
 
 export interface SubagentSpawn {
+	fork?: boolean;
 	/** What its parent ran on as it called it, for a role that inherits. */
 	session?: SessionRoute;
 	childId: string;
@@ -333,7 +334,7 @@ export class SubagentRouting {
 				const asked = wanted;
 				const paid = asked.session ? once : undefined;
 				/** Its role was given another choice since. */
-				const moved = async () => !!asked.session && !asked.replaces && (await this.choiceOf(chat, spawn.role)).choice !== asked.from;
+				const moved = async () => !spawn.fork && !!asked.session && !asked.replaces && (await this.choiceOf(chat, spawn.role)).choice !== asked.from;
 				const over = "ask" in settled ? async () => {
 					if (await moved()) return true;
 					const now = await this.settle(chat, asked, { once: paid });
@@ -635,6 +636,11 @@ export class SubagentRouting {
 	private async wanted(chat: RoutedChat, spawn: SubagentSpawn, signal?: AbortSignal, asks?: Asks): Promise<Wanted | { problem: RouteProblem } | "cancelled" | "stopped"> {
 		const { asked, own, role, replaces, goesOn } = spawn;
 		const needsImages = role === "vision";
+		if (spawn.fork) {
+			const session = spawn.goesOn ?? spawn.session;
+			if (!session) return { problem: { code: "no-session" } };
+			return { session, model: session.model, thinkingLevel: session.thinkingLevel, needsImages: false, from: "inherit", replaces: true, ...(this.mayPay(spawn, session.model) ? { paid: true as const } : {}) };
+		}
 		const found = await this.choiceOf(chat, role);
 		// One that followed its chat into a limit follows a role changed meanwhile; a Restart keeps what it had.
 		const queued = followsChat(spawn.queued?.from) && !replaces && found.choice !== spawn.queued.from ? undefined : spawn.queued;
