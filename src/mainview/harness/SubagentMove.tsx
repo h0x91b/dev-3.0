@@ -13,7 +13,7 @@ import type { Dev3Launch } from "./use-dev3-launch";
 
 type Keeps = NonNullable<SubagentSetupItem["keeps"]>;
 
-const rolesText = (t: TFunction, locale: string, { roles }: Keeps) => new Intl.ListFormat(locale).format(roles.map((role) => t(ROLE_NAME[role])));
+const rolesText = (t: TFunction, locale: string, { roles }: Keeps) => new Intl.ListFormat(locale).format(roles.map((role) => t(role === "reviewer" ? "subagentRoles.builtInReviewer" : ROLE_NAME[role])));
 
 /** What a pick changes beyond this start: nothing, unless the user keeps it for the role. */
 export function useKeepEffect(keeps: Keeps | undefined, kept: boolean): string | null {
