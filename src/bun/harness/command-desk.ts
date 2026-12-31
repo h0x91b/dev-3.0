@@ -48,6 +48,8 @@ const TURN_END_MS = 3_000;
 
 export interface CommandChat {
 	projectId: string;
+	/** The chat's selection, not necessarily the account of the running turn. */
+	accountId?: string;
 	/** The conversation it belongs to, a subagent's too, as a restart names it. */
 	owner: RestartChat;
 	key: string;
@@ -138,8 +140,9 @@ interface Reminder {
 	due?: { notice: string; commands: HarnessRunningCommand[] };
 }
 
+const accountMatches = ({ chat, replay }: LiveCommand): boolean => !replay || !chat.accountId || chat.accountId === replay.binding.accountId;
 /** A service guessed from silence alone can still be important work. */
-const skipsWait = (command: LiveCommand): boolean => !!command.restartable || (!!command.service && !command.released);
+const skipsWait = (command: LiveCommand): boolean => (!!command.restartable && accountMatches(command)) || (!!command.service && !command.released);
 
 function folderId(cwd: string): string | null {
 	try {
@@ -165,6 +168,14 @@ export class CommandDesk {
 	private updateTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(private readonly deps: CommandDeskDeps) {}
+
+	/** Include calls still in their foreground hold. Never change the binding that authorizes replay. */
+	accountChanged(key: string, accountId: string): void {
+		for (const { chat } of [...this.of(key), ...this.foreground.values()]) {
+			if (chat.key === key) chat.accountId = accountId;
+		}
+		this.settleLeases();
+	}
 
 	/** An automatic update waits for each a limited time, a person's restart for each that is work and not agreed to be cut off. */
 	private holdsRestart(command: LiveCommand): boolean {
@@ -663,7 +674,7 @@ export class CommandDesk {
 	parkForQuit(home: string): void {
 		for (const command of [...this.chats.values()].flat()) {
 			const { replay, chat, id } = command;
-			if (!replay || !command.known || command.stop || command.ending || (command.service && !command.released) || Atomics.load(replay.endedFlag, 0)) continue;
+			if (!replay || !accountMatches(command) || !command.known || command.stop || command.ending || (command.service && !command.released) || Atomics.load(replay.endedFlag, 0)) continue;
 			try {
 				const path = ticket(home, chat, command, DEV3_INSTANCE);
 				mkdirSync(dirname(path), { recursive: true, mode: 0o700 });

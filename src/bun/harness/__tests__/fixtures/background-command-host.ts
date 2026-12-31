@@ -10,7 +10,7 @@ import { dev3ConfigId, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
-import { RestartGate } from "../../../restart-gate";
+import { RestartGate, restartWhenIdle } from "../../../restart-gate";
 import { chunkPiVersion, HarnessAccountWorker } from "../../account-worker";
 import { harnessIdleState, type HarnessTurnChange } from "../../board";
 import type { CommandEnd, CommandSpec } from "../../command-process";
@@ -493,6 +493,27 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		runner.end("wait");
 		await it.quiet(2);
 		return { started: runner.specs.map((each) => each.command), runs, same: wait?.id === it.runner.specs[0].id && wait?.cwd === worktree && wait?.env.DEV3_TASK_ID === it.task.id, left: wait?.timeoutMs, told: it.stored().filter((line) => line.startsWith("wait:")) };
+	},
+
+	async changedAccount() {
+		const it = chat("switch", (step) => step === 0 ? { calls: [{ name: "bash", args: { command: "wait", background: true, restartable: true } }] } : { text: "ok" });
+		const registry = await it.deps.harnessAccounts();
+		it.deps.harnessAccounts = async () => ({ ...registry, accounts: [...registry.accounts, { id: "other", label: "Other", email: null, signedIn: true }] });
+		it.deps.saveChoice = async (_, patch, configId) => Object.assign(it.task, patch, { configId: configId(it.task) });
+		await it.send();
+		await it.quiet(1);
+		const list = () => it.conversations.restartCommands().commands.map(({ name }) => name);
+		const before = list();
+		await it.conversations.setAccount(project, it.task, "other", null, null);
+		const after = list();
+		let ended: number | undefined;
+		const decision = await restartWhenIdle("update", async () => {
+			ended = it.count("command-ended");
+			return { restarting: true };
+		}, it.gate);
+		it.runner.end("wait");
+		await until("restart after exit", () => ended !== undefined);
+		return { before, after, decision, ended };
 	},
 
 	async changedPermission() {
