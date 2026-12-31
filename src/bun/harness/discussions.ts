@@ -103,6 +103,8 @@ export interface DiscussionLive {
 
 /** The user's message written in a thread, which goes to the agent as a notice. */
 const own = (message: HarnessDiscussionMessage): message is UserMessage => "notice" in message;
+/** A provisional answer does not end the wait: its question may still take it away. */
+const waitsForAnswer = (message: UserMessage) => !message.answered || !!message.answeredUnder;
 const fromChat = (message: HarnessDiscussionMessage): message is ChatMessage => "run" in message;
 const agentAfter = (messages: readonly HarnessDiscussionMessage[], index: number) => messages.slice(index + 1).some((message) => message.from === "agent");
 const byTime = (a: { at: string }, b: { at: string }) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
@@ -487,7 +489,8 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				turnTo(thread, reply);
 				const { under } = reply;
 				for (const message of thread.messages) {
-					if (!own(message) || !record.answers.includes(message.id)) continue;
+					// An older ledger left a provisionally answered message out of `answers`.
+					if (!own(message) || !(record.answers.includes(message.id) || message.answeredUnder)) continue;
 					if (!under) markAnswered(message);
 					else if (!message.answered || message.answeredUnder) {
 						message.answered = true;
@@ -933,7 +936,7 @@ export function discussionNotices(records: readonly LedgerRecord[], topics = tru
 export function unansweredRead(records: readonly LedgerRecord[], thread: DiscussionThread, pending: ReadonlySet<string>): string[] | null {
 	const { runs } = runFacts(records);
 	const read = thread.messages.flatMap((message, index) => {
-		if (own(message)) return message.answered || (runs.has(message.notice) && !pending.has(message.notice)) ? [{ id: message.id, open: !message.answered }] : [];
+		if (own(message)) return message.answered || (runs.has(message.notice) && !pending.has(message.notice)) ? [{ id: message.id, open: waitsForAnswer(message) }] : [];
 		return fromChat(message) && !pending.has(message.inbox ?? "") ? [{ id: message.id, open: !agentAfter(thread.messages, index) }] : [];
 	});
 	return read.length ? read.filter((message) => message.open).map((message) => message.id) : null;
@@ -1015,7 +1018,7 @@ export function namedTopic(records: readonly LedgerRecord[], id: string): Discus
 
 /** A message the user typed in `thread` waits for an answer. Words quoted from the chat are answered there. */
 export const unansweredMessage = (thread: Pick<DiscussionThread, "messages">): string | null =>
-	thread.messages.some((message) => own(message) && !message.answered) ? "the user's message in it has no answer yet" : null;
+	thread.messages.some((message) => own(message) && waitsForAnswer(message)) ? "the user's message in it has no answer yet" : null;
 
 /** What to do about an answer given in topic `id` that its task has not got. */
 export function owedAnswer(records: readonly LedgerRecord[], id: string): string | null {

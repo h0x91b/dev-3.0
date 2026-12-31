@@ -3071,6 +3071,8 @@ export class HarnessConversations {
 	private questionClosed(project: StorageProject & { id: string }, task: ConversationTask, id: string, question: string): void {
 		this.pushQuestions(project, task);
 		void this.closeOtherSide(project, task, id);
+		// The question's end, or the answer it brought, may be all that held dev3's close of a linked topic.
+		this.topicActions?.look(task.id, { project, task });
 		const dir = this.dir(project, task.id);
 		this.board({ projectId: project.id, taskId: task.id }, (target) => {
 			const entry = this.turns.get(task.id);
@@ -3750,8 +3752,6 @@ export class HarnessConversations {
 			return true;
 		});
 		if (!closed.length) return { ok: false, error: `${ids.join(", ")} no longer waits` };
-		// Their message counts as answered now, and may be all that held dev3's close of a linked topic.
-		this.topicActions?.look(task.id, { project, task });
 		const after = readLedger(this.dir(project, task.id));
 		const held = closed.flatMap(({ id }) => (heldAnswer(after, id) ? [sourceOfQuestion(after, id)?.questionId ?? ""] : []));
 		return { ok: true, text: `Closed with the user's words: ${closed.map((question) => question.id).join(", ")}.${held.map(heldText).join("")}` };

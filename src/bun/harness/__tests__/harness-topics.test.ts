@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { turnQuestions } from "../conversation";
 import { replyRecords } from "../reply-filing";
-import { type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, quotedMessage, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, userWrote, withoutUnheardWords, wordsForTask } from "../discussions";
+import { type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, quotedMessage, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "../discussions";
 import { appendLedger, type LedgerRecord, type LedgerWords, readLedger } from "../ledger";
 import { hostEvent } from "../host-event";
 import { QUESTION_NOTE_TYPE, questionNoteExtension, questionNoteText } from "../question-note";
@@ -232,15 +232,18 @@ describe("whose turn a topic is", () => {
 
 	it("leaves the user's message without an answer when the reply to it went with a dismissed question", () => {
 		const typed = [news("agent"), wrote("d-1", 2, "And?"), start("r2", 2, [], { inbox: ["n-2"] }), end("r2")];
-		const reply = (second: number, next: string) => ({ type: "discussion-replied", at: at(second), id: "d-1", runId: "r2", toolCallId: `t-${second}`, text: "Which one?", answers: ["n-2"], next }) as LedgerRecord;
+		const reply = (second: number, next: string, answers = ["n-2"]) => ({ type: "discussion-replied", at: at(second), id: "d-1", runId: "r2", toolCallId: `t-${second}`, text: "Which one?", answers, next }) as LedgerRecord;
 		const under = [...typed, asked("q-1", 3, "d-1"), reply(4, "user")];
 		const gone = [...under, { ...dismissed, at: at(5) } as LedgerRecord];
 		const blocked = (records: LedgerRecord[]) => unansweredQuestionOrMessage(records, discussionThreads(records)[0]);
 		expect(blocked(under)).toContain("q-1");
+		// Still to be answered for good, though the agent has nothing to be told of.
+		expect(unansweredRead(under, discussionThreads(under)[0], new Set())).toEqual(["n-2"]);
 		expect(blocked(gone)).not.toBeNull();
 		expect(shownDiscussions(gone, idle, true).discussions[0].turn).toBe("agent");
 		expect(blocked([...under, { ...answered(), at: at(5) } as LedgerRecord])).toBeNull();
-		expect(blocked([...gone, reply(6, "agent")])).toBeNull();
+		// An older ledger named no message in the genuine reply.
+		expect(blocked([...under, reply(6, "agent", []), { ...dismissed, at: at(7) } as LedgerRecord])).toBeNull();
 		expect(blocked([...typed, reply(3, "agent"), asked("q-1", 4, "d-1"), reply(5, "user"), { ...dismissed, at: at(6) } as LedgerRecord])).toBeNull();
 	});
 
