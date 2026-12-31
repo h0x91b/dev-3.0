@@ -217,6 +217,7 @@ function BuiltinSharedAgentSection() {
 			t={s.t}
 			globalSettings={s.globalSettings}
 			onRateLimitTrackingToggle={s.handleRateLimitTrackingToggle}
+			onCodexChatWithPermissionHooksToggle={s.handleCodexChatWithPermissionHooksToggle}
 			onChange={s.handleAgentEnvDefaultsChange}
 		/>
 	);

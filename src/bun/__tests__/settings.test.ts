@@ -268,6 +268,7 @@ describe("saveSettings", () => {
 			experimentalAgentTraffic: true,
 			freezeDiagnosticsEnabled: true,
 			experimentalOwnHarness: true,
+			codexChatWithPermissionHooks: true,
 			harnessResponseStyle: "rich",
 			harnessAutoCopySelection: false,
 			coordinatorQuestions: "both",

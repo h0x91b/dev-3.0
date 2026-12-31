@@ -878,6 +878,13 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		[persistSettingChange],
 	);
 
+	const handleCodexChatWithPermissionHooksToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ codexChatWithPermissionHooks: enabled });
+		},
+		[persistSettingChange],
+	);
+
 	const handleStatusLineShowAccountToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange({ statusLineShowAccount: enabled });
@@ -1258,6 +1265,7 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		handlePxpipeProxyToggle,
 		handleQuestionsSoundToggle,
 		handleRateLimitTrackingToggle,
+		handleCodexChatWithPermissionHooksToggle,
 		handleStatusLineShowAccountToggle,
 		handleStatusLineHideUsageToggle,
 		handleRemotePortChange,

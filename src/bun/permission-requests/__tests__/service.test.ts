@@ -13,6 +13,7 @@ vi.mock("../../project-storage-live", () => ({ liveStorage: (project: unknown) =
 vi.mock("../../rpc-handlers/shared-pure", () => ({ getPushMessage: () => push }));
 vi.mock("../../rpc-handlers", () => ({ getActiveContext: () => ({ projectId: null, taskId: view.taskId }), isAppForeground: () => view.foreground }));
 vi.mock("../../harness-visibility", () => ({ isOwnHarnessEnabled: () => view.harness }));
+vi.mock("../../settings", () => ({ loadSettings: async () => ({ codexChatWithPermissionHooks: true }) }));
 vi.mock("../../tmux", () => ({ tmux, DEFAULT_TMUX_SOCKET: "dev3" }));
 vi.mock("../../task-terminal-backend", () => ({ taskTerminalBackendIdentity: () => "tmux" }));
 vi.mock("../../cli-socket/claude-hook-status", () => ({ applyClaudeHookStatus: vi.fn(async () => ({})) }));
@@ -90,6 +91,14 @@ describe("the card", () => {
 		await expect(show("seq:3")).rejects.toThrow("has no permission request dev3 can show now");
 		agentPromptLedger.claudePermissionRequest({ taskId: "t3", sessionId: "s", toolName: "AskUserQuestion" });
 		await expect(show("seq:3")).rejects.toThrow("only its terminal can answer");
+		const params = { id: uuid(), taskId: "t3", harness: "claude", sessionId: "s", toolName: "Bash", toolInput: { command: "touch x" }, inputDigest: "d" };
+		const check = permissionWaitHandlers["task.permissionWithHooks"]!;
+		expect(await check({ ...params, harness: "codex" }, {} as never)).toEqual({ wait: true });
+		expect(await check(params, {} as never)).toEqual({ released: true });
+		agentPromptLedger.claudePermissionRequest(params);
+		const terminal = await show("seq:3");
+		const after = await answerPermission(source, terminal.offerId, params.id, "allow");
+		expect(after.items[0].state).toEqual({ kind: "moved", reason: "other-hook" });
 		await expect(show("seq:1")).rejects.toThrow("this very task");
 		await waiting();
 		const { offerId } = await show();

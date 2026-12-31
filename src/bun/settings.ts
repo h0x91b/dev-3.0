@@ -389,6 +389,7 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		claudeLifecycleShadow: d.claudeLifecycleShadow === true ? true : undefined,
 		// Only the user's choice; absent stays absent, which `ownHarnessOn` reads as on.
 		experimentalOwnHarness: typeof d.experimentalOwnHarness === "boolean" ? d.experimentalOwnHarness : undefined,
+		codexChatWithPermissionHooks: d.codexChatWithPermissionHooks === true ? true : undefined,
 		// Balanced is the default and stays absent; an unknown level falls back to it.
 		harnessResponseStyle: harnessResponseStyleSetting(d.harnessResponseStyle),
 		// Default-on: only an explicit false stops copying a finished chat selection.

@@ -42,6 +42,9 @@ const permissionCard = {
 	"permissionCard.answeredElsewhere": "Já foi respondido no terminal. Nada foi enviado daqui.",
 	"permissionCard.movedTimeout": "Sem resposta por {minutes} minutos, o pedido passou para o terminal. O agente ainda espera lá.",
 	"permissionCard.movedOpened": "O pedido passou para o terminal. O agente espera você lá.",
+	"permissionCard.otherHookCodex": "Sem botões de aprovação: outro hook de permissão pode responder a este pedido. Responda no terminal.",
+	"permissionCard.otherHookClaude": "Sem botões de aprovação: outro hook de permissão pode responder. O Claude Code pode aceitar a primeira resposta mesmo que um hook negue depois, então responda no terminal.",
+	"permissionCard.otherHookSetting": "Para responder aqui aos próximos pedidos do Codex, ative:",
 	"permissionCard.gone": "O pedido foi encerrado: foi recusado no terminal ou o agente parou. Nada foi enviado daqui.",
 };
 

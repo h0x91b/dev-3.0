@@ -1,7 +1,8 @@
 import { HIDDEN_MENU_WAIT_MS, MAX_PERMISSION_INPUT_CHARS, type PermissionHarness, type PermissionReply, VISIBLE_MENU_WAIT_MS } from "../../shared/permission-requests";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import { permissionRegistry } from "../permission-requests/registry";
+import { loadSettings } from "../settings";
+import { permissionRegistry, type PermissionRequestInput } from "../permission-requests/registry";
 import { getActiveContext, isAppForeground } from "../rpc-handlers";
 import { agentHandlers } from "./agent-commands";
 import { applyClaudeHookStatus } from "./claude-hook-status";
@@ -25,29 +26,42 @@ async function restorePrompt(harness: PermissionHarness, taskId: string, params:
 
 const text = (value: unknown) => (typeof value === "string" && value ? value : null);
 
+async function parseRequest(params: Parameters<Handler>[0]): Promise<PermissionRequestInput | null> {
+	const { id, harness, sessionId, toolName, inputDigest, toolInput } = params;
+	if ((harness !== "claude" && harness !== "codex") || typeof id !== "string" || !UUID.test(id) || !text(sessionId) || !text(toolName) || !text(inputDigest) || !toolInput || typeof toolInput !== "object" || Array.isArray(toolInput)) throw new Error("Not a permission request");
+	// No dev3 chat can show it, so its terminal keeps it.
+	if (!isOwnHarnessEnabled() || JSON.stringify(toolInput).length > MAX_PERMISSION_INPUT_CHARS) return null;
+	const { project, task } = await resolveTaskFromParams(params);
+	const agentId = text(params.agentId);
+	// Codex shows no menu before its hooks are done. Neither does Claude for a background subagent, and the event does
+	// not say which kind it is.
+	const menuHidden = harness === "codex" || agentId !== null;
+	const since = text(params.since) && Number.isFinite(Date.parse(String(params.since))) ? String(params.since) : new Date().toISOString();
+	return {
+		id, projectId: project.id, taskId: task.id, sessionId: String(sessionId), agentId, harness, toolName: String(toolName), toolInput: toolInput as Record<string, unknown>,
+		inputDigest: String(inputDigest), paneId: text(params.paneId), since, menuHidden, until: Date.parse(since) + (menuHidden ? HIDDEN_MENU_WAIT_MS : VISIBLE_MENU_WAIT_MS),
+	};
+}
+
 export const permissionWaitHandlers: Record<string, Handler> = {
+	"task.permissionWithHooks": async (params) => {
+		const request = await parseRequest(params);
+		if (!request) return RELEASED;
+		// Codex gives every denial precedence. Claude can take the first answer even if another hook denies later.
+		if (request.harness === "codex" && (await loadSettings()).codexChatWithPermissionHooks === true) return { wait: true };
+		permissionRegistry.otherHook(request);
+		return RELEASED;
+	},
 	/**
 	 * A permission hook waiting for the user's click in a dev3 chat. The answer is this request's own reply, so it can
 	 * reach no other prompt. Nothing here answers: that is the window's RPC alone.
 	 */
 	"task.permissionWait": async (params, ctx) => {
-		const { id, harness, sessionId, toolName, inputDigest, toolInput } = params;
-		if ((harness !== "claude" && harness !== "codex") || typeof id !== "string" || !UUID.test(id) || !text(sessionId) || !text(toolName) || !text(inputDigest) || !toolInput || typeof toolInput !== "object" || Array.isArray(toolInput)) throw new Error("Not a permission request");
-		// No dev3 chat can show it, so its terminal keeps it.
-		if (!isOwnHarnessEnabled() || JSON.stringify(toolInput).length > MAX_PERMISSION_INPUT_CHARS) return RELEASED;
-		const { project, task } = await resolveTaskFromParams(params);
-		const agentId = text(params.agentId);
-		// Codex shows no menu before its hooks are done. Neither does Claude for a background subagent, and the event does
-		// not say which kind it is.
-		const menuHidden = harness === "codex" || agentId !== null;
-		if (menuHidden && isAppForeground() && getActiveContext().taskId === task.id) return RELEASED;
-		const since = text(params.since) && Number.isFinite(Date.parse(String(params.since))) ? String(params.since) : new Date().toISOString();
+		const request = await parseRequest(params);
+		if (!request || (request.menuHidden && isAppForeground() && getActiveContext().taskId === request.taskId)) return RELEASED;
 		if (params.reconnected === true) {
-			await restorePrompt(harness, task.id, params, ctx).catch((error: unknown) => log.warn("Could not restore a waiting task's status", { taskId: task.id.slice(0, 8), error: String(error) }));
+			await restorePrompt(request.harness, request.taskId, params, ctx).catch((error: unknown) => log.warn("Could not restore a waiting task's status", { taskId: request.taskId.slice(0, 8), error: String(error) }));
 		}
-		return permissionRegistry.wait({
-			id, projectId: project.id, taskId: task.id, sessionId: String(sessionId), agentId, harness, toolName: String(toolName), toolInput: toolInput as Record<string, unknown>,
-			inputDigest: String(inputDigest), paneId: text(params.paneId), since, menuHidden, until: Date.parse(since) + (menuHidden ? HIDDEN_MENU_WAIT_MS : VISIBLE_MENU_WAIT_MS),
-		}, ctx?.signal);
+		return permissionRegistry.wait(request, ctx?.signal);
 	},
 };

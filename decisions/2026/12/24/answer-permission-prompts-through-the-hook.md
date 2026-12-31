@@ -1,3 +1,5 @@
+Superseded on 2026-12-31 by `decisions/2026/12/31/competing-permission-hooks.md`: a decision closes the prompt only after every handler ends. Claude can apply an early allow despite a later denial.
+
 # Answer another task's permission prompt through its own hook
 
 ## Context

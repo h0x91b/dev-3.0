@@ -563,7 +563,14 @@ function mergeHookMaps(
 
 	for (const [event, groups] of Object.entries(newHooks)) {
 		const current = merged[event];
-		const filtered = Array.isArray(current) ? current.filter((g) => !isDev3Entry(g)) : [];
+		const filtered = !Array.isArray(current) ? [] : current.flatMap((group) => {
+			// A user can put their own decision beside our two handlers. A refresh must not delete it.
+			if (event === "PermissionRequest" && Array.isArray(group?.hooks)) {
+				const hooks = group.hooks.filter((hook) => !mentionsDev3Cli(hook?.command) || !/\bhook (?:claude-permission(?:-wait)?|codex(?:-permission-wait)?)\b/.test(hook.command));
+				return hooks.length ? [{ ...group, hooks }] : [];
+			}
+			return isDev3Entry(group) ? [] : [group];
+		});
 		merged[event] = [...filtered, ...groups];
 	}
 
