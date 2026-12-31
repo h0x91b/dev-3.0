@@ -317,6 +317,8 @@ const terminal = {
 	// Quick Shell (built-in Operations shell in $HOME)
 	"quickShell.open": "Quick Shell",
 	"quickShell.tooltipWithShortcut": "Quick Shell \u2014 new scratch in Operations (\u2318\u21e7`)",
+	"fileDrop.shellChanged": "This draft contains paths for a different shell. Switch back to that pane or clear the draft.",
+	"fileDrop.unsafePath": "No paths inserted. This shell can’t safely read the file names. Try a different name or shell.",
 	"fileDrop.uploadFailed": "File upload failed: {error}",
 	"fileDrop.tooLargePathInserted": "{name} is over 100 MB, so it was not uploaded. Its original path was inserted instead.",
 	"imagePaste.failed": "Couldn't paste the image from the clipboard. Save it as a file and drag it in instead.",

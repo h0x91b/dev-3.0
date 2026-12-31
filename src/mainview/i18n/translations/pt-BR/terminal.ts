@@ -317,6 +317,8 @@ const terminal = {
 	// Quick Shell (built-in Operations shell in $HOME)
 	"quickShell.open": "Shell rápido",
 	"quickShell.tooltipWithShortcut": "Shell rápido — nova tarefa avulsa em Operações (⌘⇧`)",
+	"fileDrop.shellChanged": "O rascunho contém caminhos para outro shell. Volte ao painel original ou limpe o rascunho.",
+	"fileDrop.unsafePath": "Nenhum caminho inserido. O shell pode interpretar os nomes dos arquivos incorretamente. Tente outro nome ou shell.",
 	"fileDrop.uploadFailed": "Falha no upload do arquivo: {error}",
 	"fileDrop.tooLargePathInserted": "{name} tem mais de 100 MB, então não foi enviado. O caminho original foi inserido no lugar.",
 	"imagePaste.failed": "Não foi possível colar a imagem da área de transferência. Salve-a como arquivo e arraste-a para cá.",
