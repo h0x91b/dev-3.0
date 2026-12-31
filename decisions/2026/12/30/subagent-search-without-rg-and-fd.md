@@ -30,6 +30,7 @@ pi runs its `grep` only through `rg` and its `find` only through `fd`, and downl
 - Thousands of rules in one ignore file make the walk slow (5,000 rules and 5,000 files: 0.7 s), but other chats get their turn every 10 ms.
 - `find` only logs a folder left out for its size when it found something elsewhere, like one it cannot read.
 - A repository made with `git init --separate-git-dir` outside itself, one whose `.git` or `.git/info/exclude` is a link out of it, and a worktree moved by hand (until `git worktree repair`) are not searched. `rg` and `fd` search them.
+- A user setting under `includeIf "gitdir:..."` whose pattern goes through a linked folder does not count, since the real path is searched. Git counts it only after a shell went in through the link. `rg` and `fd` know no `includeIf` at all.
 - `include.path` in a repository's own settings is followed by git wherever it leads, as in every git command. It can only change which ignore file is named, and that file must lie in the repository.
 - When the computer's temporary folder is searched itself, the search can find its own temporary `HEAD` file there.
 - `git config --show-scope` needs git 2.26. An older git counts as one that cannot read its settings.

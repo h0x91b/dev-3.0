@@ -379,7 +379,7 @@ interface GitDir {
  */
 async function ownGitDir(dir: string, around: string[]): Promise<GitDir | null> {
 	const entry = join(dir, SKIPPED_DIR);
-	const link = /^gitdir: (.+?)\r?\n?$/.exec((await readRules(entry)) ?? "")?.[1];
+	const link = /^gitdir: (.+?)[\r\n]*$/.exec((await readRules(entry)) ?? "")?.[1];
 	const own = await realOrNull(link ? resolve(dir, link) : entry);
 	// A `.git` file that names nothing, or a folder that is gone.
 	if (!own || own === entry && !(await lstat(own)).isDirectory()) return null;
