@@ -22,6 +22,8 @@
  * Pure module: no runtime deps, shared by the bun bridge and the renderer.
  */
 
+import type { PathShell } from "./terminal-paths";
+
 export const NATIVE_STREAM_PROTOCOL_VERSION = 1;
 
 const PREFIX = "\x1b_dev3nt;";
@@ -44,6 +46,7 @@ export interface NativeStreamAttachHeader {
 	paneId: string;
 	hostPid: number;
 	shellPid: number;
+	pathShell?: PathShell;
 	/** False when the client's `since` was out of range and the screen was rebuilt. */
 	resumed: boolean;
 	/** Set only when `resumed` is false, so the client can clear before writing. */
@@ -77,6 +80,7 @@ export type WriterTakeoverRefusal = "host-too-old" | "transfer-failed";
 /** The client's role changed (takeover, or promotion after the writer left). */
 export interface NativeStreamRoleHeader {
 	t: "role";
+	pathShell?: PathShell;
 	v: number;
 	role: NativeStreamRole;
 	/** Set when the server refused this client's input or resize. */
@@ -242,6 +246,7 @@ export function roleMessage(
 		rows?: number;
 		writerAttached?: boolean;
 		refusedReason?: NativeStreamRoleHeader["refusedReason"];
+		pathShell?: PathShell;
 	} | null,
 ): string {
 	return encodeNativeStreamMessage({
@@ -249,6 +254,7 @@ export function roleMessage(
 		v: NATIVE_STREAM_PROTOCOL_VERSION,
 		role,
 		...(refused ? { refused: true } : {}),
+		...(extra?.pathShell ? { pathShell: extra.pathShell } : {}),
 		...(extra?.refusedReason ? { refusedReason: extra.refusedReason } : {}),
 		...(extra?.cols && extra.rows ? { cols: extra.cols, rows: extra.rows } : {}),
 		...(typeof extra?.writerAttached === "boolean" ? { writerAttached: extra.writerAttached } : {}),

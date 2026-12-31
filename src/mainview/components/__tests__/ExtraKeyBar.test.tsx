@@ -22,6 +22,7 @@ function makeHandle(): TerminalHandle {
 		blur: vi.fn(),
 	claimWriter: vi.fn(),
 		scrollToBottom: vi.fn(),
+		pathShell: "posix",
 		dropFiles: vi.fn(),
 	};
 }
