@@ -1,7 +1,7 @@
-import type { AgentMessageLogRow } from "../../../../shared/agent-message-log";
+import { foldFirstContact, type AgentFirstContactMap, type AgentMessageLogRow } from "../../../../shared/agent-message-log";
 import type { Task, TaskOrigin } from "../../../../shared/types";
 import { layoutTraffic } from "../nodes-layout";
-import { trafficNodes, trafficRecords } from "../traffic-model";
+import { endpointKey, trafficNodes, trafficRecords } from "../traffic-model";
 
 const PROJECT = "proj-1";
 const NOW = Date.parse("2026-12-28T12:00:00.000Z");
@@ -60,6 +60,20 @@ function overlaps(
 		a.y < b.y + b.height &&
 		a.y + a.height > b.y
 	);
+}
+
+function buildFirstContacts(rows: AgentMessageLogRow[]): Map<string, Map<string, number>> {
+	const raw: AgentFirstContactMap = {};
+	for (const row of rows) foldFirstContact(raw, row);
+	const map = new Map<string, Map<string, number>>();
+	for (const [toId, senders] of Object.entries(raw)) {
+		const bucket = new Map<string, number>();
+		for (const [fromId, at] of Object.entries(senders)) {
+			bucket.set(endpointKey(PROJECT, fromId), at);
+		}
+		map.set(endpointKey(PROJECT, toId), bucket);
+	}
+	return map;
 }
 
 describe("layoutTraffic per-coordinator trees", () => {
@@ -220,12 +234,13 @@ describe("layoutTraffic per-coordinator trees", () => {
 		// Narrower time window excludes coordA -> worker (+1000ms), containing only later coordB traffic.
 		const narrowWindow = fullHistory.filter((row) => Date.parse(row.at) >= NOW + 2000);
 		const tasks = [coordA, coordB, worker, peer, childB];
+		const firstContacts = buildFirstContacts(fullHistory);
 
 		const fullScene = layoutTraffic(trafficNodes(tasks, fullHistory), trafficRecords(fullHistory), {
-			historyRecords: trafficRecords(fullHistory),
+			firstContacts,
 		});
 		const narrowScene = layoutTraffic(trafficNodes(tasks, narrowWindow), trafficRecords(narrowWindow), {
-			historyRecords: trafficRecords(fullHistory),
+			firstContacts,
 		});
 
 		for (const scene of [fullScene, narrowScene]) {
@@ -237,6 +252,63 @@ describe("layoutTraffic per-coordinator trees", () => {
 			// Both worker and peer stay in coordA's tree (strictly left of coordB's tree).
 			expect(Math.max(pWorker.x + pWorker.width, pPeer.x + pPeer.width)).toBeLessThan(pChildB.x);
 			expect(pWorker.x).toBeLessThan(pB.x);
+		}
+	});
+
+	it("keeps a worker in its original tree when an intermediate sender becomes quiet", () => {
+		const alpha = makeTask("c-alpha", 1, { taskType: "coordinator" });
+		const beta = makeTask("c-beta", 2, { taskType: "coordinator" });
+		const senderX = makeTask("w-x", 3, { origin: { kind: "user" } });
+		const senderY = makeTask("w-y", 4, { origin: { kind: "user" } });
+		const worker = makeTask("w-worker", 5, { origin: { kind: "user" } });
+
+		const fullHistory = [
+			makeRow(alpha, senderX, 1000),
+			makeRow(beta, senderY, 2000),
+			makeRow(senderX, worker, 3000),
+			makeRow(senderY, worker, 4000),
+			makeRow(alpha, beta, 5000),
+		];
+		// With only the last two rows visible, senderX becomes quiet while alpha, beta, senderY and worker stay visible.
+		const visibleRows = fullHistory.slice(-2);
+		const tasks = [alpha, beta, senderX, senderY, worker];
+		const firstContacts = buildFirstContacts(fullHistory);
+
+		const scene = layoutTraffic(trafficNodes(tasks, visibleRows), trafficRecords(visibleRows), {
+			firstContacts,
+		});
+		const byId = new Map(scene.placed.map((p) => [p.node.id, p]));
+		expect(byId.has(senderX.id)).toBe(false);
+		expect(byId.get(worker.id)!.x + byId.get(worker.id)!.width).toBeLessThan(byId.get(senderY.id)!.x);
+		expect(byId.get(worker.id)!.x).toBeLessThan(byId.get(beta.id)!.x);
+	});
+
+	it("keeps a worker in its original tree across 500-row page eviction and expansion", () => {
+		const alpha = makeTask("c-alpha", 1, { taskType: "coordinator" });
+		const beta = makeTask("c-beta", 2, { taskType: "coordinator" });
+		const worker = makeTask("w-worker", 3, { origin: { kind: "user" } });
+		const apiTask = makeTask("w-api", 4, { origin: { kind: "task", taskId: beta.id, projectId: PROJECT } });
+		const tasks = [alpha, beta, worker, apiTask];
+
+		// 500 rows: alpha -> worker first, beta -> worker second, then 498 alpha -> api messages.
+		const initialPage = [
+			makeRow(alpha, worker, 1_000),
+			makeRow(beta, worker, 2_000),
+			...Array.from({ length: 498 }, (_, i) => makeRow(alpha, apiTask, 3_000 + i * 10)),
+		];
+		// One more message arrives, evicting row #1 (alpha -> worker) from the latest-500 page.
+		const extra = makeRow(alpha, apiTask, 99_000);
+		const evictedPage = [...initialPage.slice(1), extra];
+		const expandedPage = [...initialPage, extra];
+		const firstContacts = buildFirstContacts(expandedPage);
+
+		for (const pageRows of [initialPage, evictedPage, expandedPage]) {
+			const scene = layoutTraffic(trafficNodes(tasks, pageRows), trafficRecords(pageRows), {
+				firstContacts,
+			});
+			const byId = new Map(scene.placed.map((p) => [p.node.id, p]));
+			expect(byId.get(worker.id)!.x).toBeLessThan(byId.get(beta.id)!.x);
+			expect(byId.get(worker.id)!.x + byId.get(worker.id)!.width).toBeLessThan(byId.get(apiTask.id)!.x);
 		}
 	});
 });

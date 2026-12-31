@@ -1154,7 +1154,7 @@ function TrafficView({ projectId, focus, onOpenTask }: AgentTrafficScreenProps) 
 							nodes={nodes}
 							records={graphRecords}
 							layoutRecords={timeRows}
-							historyRecords={records}
+							firstContacts={data.firstContacts}
 							selected={selected}
 							onSelect={select}
 							onOpen={openNode}

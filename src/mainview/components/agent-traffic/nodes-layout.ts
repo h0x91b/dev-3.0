@@ -81,11 +81,11 @@ export interface SceneOptions {
 	 */
 	splitByCoordinator?: boolean;
 	/**
-	 * Full loaded message history (not cut to the selected time window) used to
-	 * assign workers without a coordinator parent to the first coordinator that
-	 * wrote to them. Falls back to `records` when omitted.
+	 * Durable earliest `toKey -> fromKey -> atMs` index across the project's full
+	 * on-disk log, independent of the loaded page and time window. Merged with
+	 * `records` when omitted or partial.
 	 */
-	historyRecords?: TrafficRecord[];
+	firstContacts?: ReadonlyMap<string, ReadonlyMap<string, number>>;
 	/**
 	 * Board column order, from [[kanbanOrder]]. Absent = plain seq order, which is
 	 * what a caller with no project list (and the layout's own unit tests) gets.
@@ -165,16 +165,166 @@ function originParentKey(node: TrafficNode): string | null {
 }
 
 /**
- * Splits a band with 2+ coordinators into one tree per coordinator (plus an
- * optional unassigned cluster). A recorded coordinator parent (`task.origin`)
- * wins; without one, a card goes to the first coordinator that wrote to it
- * (coordinator -> card, from the window-independent history) and stays there
- * regardless of later messages or volume.
+ * Assigns every worker in a project to its coordinator key using the project's
+ * full task set and durable first-contact index, before splitting into visible
+ * bands. A recorded coordinator parent (`task.origin`) wins; without one, a card
+ * goes to the first coordinator that wrote to it (`coordinator -> card`), then
+ * propagates through assigned workers by recorded parent or earliest incoming
+ * message. Quiet or parked intermediate tasks stay in the graph so hiding them
+ * never shifts a downstream worker between trees.
  */
+function resolveProjectTrees(
+	projectId: string,
+	projectNodes: TrafficNode[],
+	allByKey: Map<string, TrafficNode>,
+	firstContacts: ReadonlyMap<string, ReadonlyMap<string, number>> | undefined,
+	records: TrafficRecord[],
+): Map<string, string> {
+	const coordinators = projectNodes
+		.filter((node) => node.task?.taskType === "coordinator")
+		.sort(
+			(a, b) =>
+				(a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER) ||
+				a.key.localeCompare(b.key),
+		);
+	const assigned = new Map<string, string>();
+	if (coordinators.length < 2) return assigned;
+
+	const coordRank = new Map(coordinators.map((node, index) => [node.key, index]));
+	const projectPrefix = `[${JSON.stringify(projectId)},`;
+	const incoming = new Map<string, Map<string, number>>();
+	const addContact = (from: string, to: string, at: number) => {
+		if (from === to || !Number.isFinite(at)) return;
+		let senders = incoming.get(to);
+		if (!senders) {
+			senders = new Map();
+			incoming.set(to, senders);
+		}
+		const prev = senders.get(from);
+		if (prev === undefined || at < prev) senders.set(from, at);
+	};
+
+	if (firstContacts) {
+		for (const [to, senders] of firstContacts) {
+			if (!to.startsWith(projectPrefix)) continue;
+			for (const [from, at] of senders) {
+				if (!from.startsWith(projectPrefix)) continue;
+				addContact(from, to, at);
+			}
+		}
+	}
+	for (const { row } of records) {
+		if (row.toProjectId !== projectId) continue;
+		if (row.fromProjectId && row.fromProjectId !== projectId) continue;
+		const from = fromKey(row);
+		if (!from) continue;
+		const to = toKey(row);
+		const parsed = Date.parse(row.at);
+		if (Number.isFinite(parsed)) addContact(from, to, parsed);
+	}
+
+	const workerKeys = new Set<string>();
+	for (const node of projectNodes) {
+		if (isWorker(node)) workerKeys.add(node.key);
+	}
+	for (const [to, senders] of incoming) {
+		if (!coordRank.has(to)) workerKeys.add(to);
+		for (const from of senders.keys()) {
+			if (!coordRank.has(from)) workerKeys.add(from);
+		}
+	}
+
+	// 1. Walk task lineage (`task.origin`) up to the nearest coordinator in this project.
+	for (const key of workerKeys) {
+		const node = allByKey.get(key);
+		if (!node) continue;
+		const visited = new Set<string>([key]);
+		let parentKey = originParentKey(node);
+		while (parentKey && !visited.has(parentKey)) {
+			visited.add(parentKey);
+			if (coordRank.has(parentKey)) {
+				assigned.set(key, parentKey);
+				break;
+			}
+			const parent = allByKey.get(parentKey);
+			parentKey = parent ? originParentKey(parent) : null;
+		}
+	}
+
+	// 2. First coordinator that wrote to this card (`coordinator -> card` only).
+	for (const key of workerKeys) {
+		if (assigned.has(key)) continue;
+		const senders = incoming.get(key);
+		if (!senders) continue;
+		let bestCoord: string | null = null;
+		let bestRank = Infinity;
+		let earliest = Infinity;
+		for (const [from, at] of senders) {
+			const rank = coordRank.get(from);
+			if (rank === undefined) continue;
+			if (at < earliest || (at === earliest && rank < bestRank)) {
+				bestCoord = from;
+				bestRank = rank;
+				earliest = at;
+			}
+		}
+		if (bestCoord) assigned.set(key, bestCoord);
+	}
+
+	// 3. Propagate through assigned workers: recorded parent first, then globally
+	//    earliest incoming message from an assigned worker (`sender -> card`).
+	const propagateParents = () => {
+		let moved = true;
+		while (moved) {
+			moved = false;
+			for (const key of workerKeys) {
+				if (assigned.has(key)) continue;
+				const node = allByKey.get(key);
+				const parentKey = node ? originParentKey(node) : null;
+				if (parentKey && assigned.has(parentKey)) {
+					assigned.set(key, assigned.get(parentKey)!);
+					moved = true;
+				}
+			}
+		}
+	};
+	propagateParents();
+	while (true) {
+		let nextKey: string | null = null;
+		let nextCoord: string | null = null;
+		let nextRank = Infinity;
+		let earliest = Infinity;
+		for (const key of workerKeys) {
+			if (assigned.has(key)) continue;
+			const senders = incoming.get(key);
+			if (!senders) continue;
+			for (const [from, at] of senders) {
+				const coord = assigned.get(from);
+				if (!coord) continue;
+				const rank = coordRank.get(coord) ?? Infinity;
+				if (
+					at < earliest ||
+					(at === earliest && (rank < nextRank || (rank === nextRank && (nextKey === null || key < nextKey))))
+				) {
+					nextKey = key;
+					nextCoord = coord;
+					nextRank = rank;
+					earliest = at;
+				}
+			}
+		}
+		if (!nextKey || !nextCoord) break;
+		assigned.set(nextKey, nextCoord);
+		propagateParents();
+	}
+
+	return assigned;
+}
+
+/** Buckets one visible band into per-coordinator trees using project-level assignments. */
 function partitionTrees(
 	members: TrafficNode[],
-	allByKey: Map<string, TrafficNode>,
-	historyRecords: TrafficRecord[],
+	projectAssignments: ReadonlyMap<string, string>,
 ): CoordinatorTree[] {
 	const coordinators = members.filter((node) => node.task?.taskType === "coordinator");
 	const normal = members.filter(isWorker);
@@ -185,94 +335,11 @@ function partitionTrees(
 	}
 
 	const coordIndex = new Map(coordinators.map((node, index) => [node.key, index]));
-	const memberKeys = new Set(members.map((node) => node.key));
-	const incoming = new Map<string, { from: string; at: number }[]>();
-	for (const { row } of historyRecords) {
-		const from = fromKey(row);
-		if (!from) continue;
-		const to = toKey(row);
-		if (from === to || !memberKeys.has(from) || !memberKeys.has(to)) continue;
-		const parsed = Date.parse(row.at);
-		const at = Number.isFinite(parsed) ? parsed : Infinity;
-		let list = incoming.get(to);
-		if (!list) {
-			list = [];
-			incoming.set(to, list);
-		}
-		list.push({ from, at });
-	}
-
-	const assigned = new Map<string, number>();
-	// 1. Walk task lineage up to the nearest coordinator in this band.
-	for (const worker of normal) {
-		const visited = new Set<string>([worker.key]);
-		let parentKey = originParentKey(worker);
-		while (parentKey && !visited.has(parentKey)) {
-			visited.add(parentKey);
-			const index = coordIndex.get(parentKey);
-			if (index !== undefined) {
-				assigned.set(worker.key, index);
-				break;
-			}
-			const parent = allByKey.get(parentKey);
-			parentKey = parent ? originParentKey(parent) : null;
-		}
-	}
-
-	// 2. First coordinator that wrote to this card (coordinator -> card only).
-	for (const worker of normal) {
-		if (assigned.has(worker.key)) continue;
-		const messagesToWorker = incoming.get(worker.key);
-		if (!messagesToWorker) continue;
-		let bestCoord = -1;
-		let earliest = Infinity;
-		for (const { from, at } of messagesToWorker) {
-			const index = coordIndex.get(from);
-			if (index === undefined) continue;
-			if (at < earliest || (at === earliest && (bestCoord === -1 || index < bestCoord))) {
-				bestCoord = index;
-				earliest = at;
-			}
-		}
-		if (bestCoord !== -1) assigned.set(worker.key, bestCoord);
-	}
-
-	// 3. Propagate through already-assigned workers: recorded parent first,
-	//    then earliest incoming message from an assigned worker (sender -> card).
-	let changed = true;
-	while (changed) {
-		changed = false;
-		for (const worker of normal) {
-			if (assigned.has(worker.key)) continue;
-			const parentKey = originParentKey(worker);
-			if (parentKey && assigned.has(parentKey)) {
-				assigned.set(worker.key, assigned.get(parentKey)!);
-				changed = true;
-				continue;
-			}
-			const messagesToWorker = incoming.get(worker.key);
-			if (!messagesToWorker) continue;
-			let bestCoord = -1;
-			let earliest = Infinity;
-			for (const { from, at } of messagesToWorker) {
-				const index = assigned.get(from);
-				if (index === undefined) continue;
-				if (at < earliest || (at === earliest && (bestCoord === -1 || index < bestCoord))) {
-					bestCoord = index;
-					earliest = at;
-				}
-			}
-			if (bestCoord !== -1) {
-				assigned.set(worker.key, bestCoord);
-				changed = true;
-			}
-		}
-	}
-
 	const trees: CoordinatorTree[] = coordinators.map((coordinator) => ({ coordinator, workers: [] }));
 	const unassigned: TrafficNode[] = [];
 	for (const worker of normal) {
-		const index = assigned.get(worker.key);
+		const coordKey = projectAssignments.get(worker.key);
+		const index = coordKey !== undefined ? coordIndex.get(coordKey) : undefined;
 		if (index !== undefined) trees[index].workers.push(worker);
 		else unassigned.push(worker);
 	}
@@ -282,11 +349,10 @@ function partitionTrees(
 
 function measureBand(
 	members: TrafficNode[],
-	allByKey: Map<string, TrafficNode>,
-	historyRecords: TrafficRecord[],
+	projectAssignments: ReadonlyMap<string, string>,
 	grouped: boolean,
 ): { rows: TreeRow[]; width: number } {
-	const trees = partitionTrees(members, allByKey, historyRecords);
+	const trees = partitionTrees(members, projectAssignments);
 	if (trees.length === 0) return { rows: [], width: 0 };
 
 	const singleTree = trees.length === 1;
@@ -337,9 +403,10 @@ function measureBand(
  * Message volume never moves a card: inside each tree (or single grid) the order
  * is the board's column order (when `options.board` is given) and then seq. When
  * `splitByCoordinator` splits 2+ coordinators into separate trees, a card's tree
- * comes from its recorded coordinator parent (`task.origin`) or, without one,
- * the first coordinator that wrote to it in `options.historyRecords` — never
- * from message counts, later traffic, or the selected time window.
+ * is resolved once across the project's full task set from its recorded
+ * coordinator parent (`task.origin`) or, without one, the first coordinator that
+ * wrote to it in `options.firstContacts` — never from message counts, later
+ * traffic, paging, quiet intermediate senders, or the selected time window.
  * The board column is read at the replay cursor, so scrubbing back does move a
  * card that has since been completed back to where it actually was.
  */
@@ -443,8 +510,15 @@ export function layoutTraffic(
 		};
 		let gridWidth = 0;
 		if (splitByCoordinator) {
-			const historyRecords = options.historyRecords ?? records;
-			const measuredBands = bands.map(members => measureBand(members, byKey, historyRecords, grouped));
+			const projectNodes = nodes.filter(node => node.projectId === projectId);
+			const projectAssignments = resolveProjectTrees(
+				projectId,
+				projectNodes,
+				byKey,
+				options.firstContacts,
+				records,
+			);
+			const measuredBands = bands.map(members => measureBand(members, projectAssignments, grouped));
 			gridWidth = Math.max(0, ...measuredBands.map(measured => measured.width));
 			for (const measured of measuredBands) {
 				for (const row of measured.rows) {

@@ -77,8 +77,8 @@ interface Props {
 	nodes: TrafficNode[];
 	records: TrafficRecord[];
 	layoutRecords: TrafficRecord[];
-	/** Full loaded history (not cut to the selected time window) for stable tree assignment. */
-	historyRecords?: TrafficRecord[];
+	/** Durable earliest `toKey -> fromKey -> ms` index across the full on-disk log. */
+	firstContacts?: ReadonlyMap<string, ReadonlyMap<string, number>>;
 	selected: string | null;
 	onSelect: (key: string) => void;
 	/** Double-click on a card. Centring it lives on the inspector's Focus button. */
@@ -151,7 +151,7 @@ export default function TrafficNodes({
 	nodes,
 	records,
 	layoutRecords,
-	historyRecords,
+	firstContacts,
 	selected,
 	onSelect,
 	onOpen,
@@ -245,10 +245,10 @@ export default function TrafficNodes({
 				showQuiet,
 				showParked: showParked || replayParked,
 				splitByCoordinator,
-				historyRecords: historyRecords ?? layoutRecords,
+				firstContacts,
 				board,
 			}),
-		[nodes, layoutRecords, historyRecords, showQuiet, showParked, replayParked, splitByCoordinator, board],
+		[nodes, layoutRecords, firstContacts, showQuiet, showParked, replayParked, splitByCoordinator, board],
 	);
 	const sliding = useSceneShift(scene);
 	const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });

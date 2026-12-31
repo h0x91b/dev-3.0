@@ -6,16 +6,16 @@ When a project has two or more coordinators, Experiment 2 of Agent traffic (`Tra
 
 ## Decision
 
-`partitionTrees` in `src/mainview/components/agent-traffic/nodes-layout.ts` assigns each worker in a multi-coordinator band by two ordered rules:
+`resolveProjectTrees` and `partitionTrees` in `src/mainview/components/agent-traffic/nodes-layout.ts` resolve every worker's coordinator assignment once across the project's full task set before splitting into visible bands, by two ordered rules:
 
-1. **Recorded parent first:** walk `task.origin` upward to the nearest coordinator in the band.
-2. **First coordinator writer:** without a coordinator ancestor, assign the card to the first coordinator that sent a message to it (`coordinator -> card`, never `card -> coordinator`). Peer propagation follows the same rule (recorded parent first, then earliest incoming `assignedWorker -> card` message).
+1. **Recorded parent first:** walk `task.origin` upward to the nearest coordinator in the project.
+2. **First coordinator writer:** without a coordinator ancestor, assign the card to the first coordinator that sent a message to it (`coordinator -> card`, never `card -> coordinator`). Peer propagation follows the same rule (recorded parent first, then globally earliest incoming `assignedWorker -> card` message), keeping quiet or parked intermediate senders in the graph so hiding them never shifts downstream workers.
 
-`AgentTrafficScreen` passes the full loaded message history (`records`, not the window-sliced `timeRows`) as `historyRecords` into `TrafficNodes` and `layoutTraffic`, so later live messages and time-window changes cannot move a card between trees. Toggling **Coordinator trees** resets `overviewMode` in `TrafficNodes` so the camera always refits instead of stranding a zoomed viewport over empty canvas.
+First-contact timestamps are persisted in a durable per-project sidecar (`<project data dir>/message-first-contacts.json`, beside `messages/` so day-file retention and watchers stay untouched), backfilled once from all existing day-files on first read and returned alongside `AgentMessageLogPage` (`firstContacts`). `agent-traffic.ts` also merges `firstContacts` monotonically across refreshes. This decouples tree assignment from the 500-row paged view so live page eviction, page expansion, retention pruning, and time-window changes cannot move a card between trees. Toggling **Coordinator trees** resets `overviewMode` in `TrafficNodes` so the camera always refits instead of stranding a zoomed viewport over empty canvas.
 
 ## Risks
 
-Older message history loads in pages when the user opens a wider calendar range; if an earlier `coordinator -> card` message exists outside the initially loaded page, loading that older page can refine the card's initial tree once. This is preferable to letting every window change or live message count shift cards.
+If a task's history predated both the message log and `task.origin`, or its sidecar was manually deleted after old day-files were already pruned, its tree falls back to the earliest remaining recorded contact.
 
 ## Alternatives considered
 
