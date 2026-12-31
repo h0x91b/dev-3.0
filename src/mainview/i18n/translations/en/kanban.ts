@@ -370,6 +370,7 @@ const kanban = {
 	"kanban.openCodeSetupWatchExpired": "OpenCode setup has not reported success within one hour; its initial prompt was not sent. Rerun setup or resume the task to continue.",
 	"kanban.launchLimitStarted": "Started without your answer: it had waited as long as your time limit allows.",
 	"kanban.launchLimitCarriedOut": "An agent's request about this task went ahead without your answer: it had waited as long as your time limit allows.",
+	"kanban.completionApprovalOutdated": "Not completed: since the agent asked, this task's description changed, or it got new work or an answer in another dev3.",
 	"epic.settingsDesc": "An epic groups tasks from several projects into one effort. A task created from inside another task joins its epic automatically.",
 	"epic.new": "New epic",
 	"epic.namePlaceholder": "Epic name",

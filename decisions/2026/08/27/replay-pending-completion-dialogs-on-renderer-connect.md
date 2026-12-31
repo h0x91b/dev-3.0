@@ -1,5 +1,7 @@
 # Replay pending completion dialogs to a renderer when it connects
 
+Partly superseded on 2026-12-30 by `decisions/2026/12/30/completion-requests-survive-a-restart.md`: pending completion requests are now kept across an app restart, which this record had rejected.
+
 ## Context
 
 An agent-initiated completion request (`dev3 task move --status completed`) blocks the CLI for up

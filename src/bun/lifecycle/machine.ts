@@ -409,18 +409,16 @@ function moveTransition(
 			runId,
 		};
 		const effects: LifecycleEffect[] = [
-			// First, before any teardown. Killing the terminal, running the cleanup
-			// script and removing the worktree take seconds, and they abort the
-			// effect chain when they fail — a sound emitted at the end arrives long
-			// after the card left the column, or never (issue: silent completions
-			// from the CLI / agent approval / branch-merge auto-complete).
+			// First: a completion called off here leaves the task as it was, with its ports, runtime and preparation.
+			effect({ type: "persistRuntime", runtime }, "abort"),
+			// Before the slow teardown, which aborts the chain when it fails:
+			// at the tail the sound came seconds late, or never.
 			...(event.clientPlayedSound ? [] : [taskSoundEffect(terminalStatus, event)]),
 			effect({ type: "clearTaskRuntime" }),
 			...(state.runtime.phase === "preparing"
 				? [effect({ type: "cancelPreparationProcesses" })]
 				: []),
 			effect({ type: "releasePorts" }),
-			effect({ type: "persistRuntime", runtime }, "abort"),
 		];
 		// A forced retry after failed removal must resume cleanup. Bypassing it
 		// would clear the only path and branch metadata available for recovery.
@@ -646,6 +644,8 @@ function bootTransition(
 
 	const terminalStatus = state.runtime.targetStatus;
 	const teardownFailed = teardownFailureEvent(state.runtime.runId);
+	// The app may have quit right after the teardown was recorded, with the ports still assigned.
+	const releasePorts = effect({ type: "releasePorts" });
 	const next: LifecycleState = {
 		...state,
 		column: { status: terminalStatus, customColumnId: null },
@@ -656,6 +656,7 @@ function bootTransition(
 		return {
 			next,
 			effects: [
+				releasePorts,
 				effect({ type: "persistTerminalTask", status: terminalStatus, actor: "automation" }, "abort"),
 				effect({ type: "push", message: "taskUpdated", view: "current" }),
 			],
@@ -672,6 +673,8 @@ function bootTransition(
 			// The app may have quit while this archive waited for others.
 			effect({ type: "dumpTaskConversations", allowDerivedPath: true }),
 			effect({ type: "reapWorktreeProcesses", allowDerivedPath: true }),
+			// Not earlier: stopping the dev server finds its detached processes by these ports.
+			releasePorts,
 			...(state.facts.usesWorktrees
 				? [effect({ type: "removeWorktree", allowDerivedPath: true }, "abort", teardownFailed)]
 				: state.facts.opsWorktree

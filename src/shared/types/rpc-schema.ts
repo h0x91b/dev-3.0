@@ -108,6 +108,7 @@ export type CliToastMessageKey =
 	| "kanban.launchAccountRemoved"
 	| "kanban.launchLimitStarted"
 	| "kanban.launchLimitCarriedOut"
+	| "kanban.completionApprovalOutdated"
 	| "kanban.claudeFolderLoginExposed"
 	| "kanban.claudeFolderGitError"
 	| "kanban.launchAwsProfileMissing"

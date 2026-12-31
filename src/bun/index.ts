@@ -75,6 +75,7 @@ import { applyFullShellEnvToProcess, getShellRcFiles, getUserShell, resolveShell
 import { resetEnvFromDev3Pane } from "./pane-launch-env";
 import { takeHttpRequestLimit } from "../shared/http-request-limit";
 import { startSocketServer, stopSocketServer } from "./cli-socket-server";
+import { restoreCompletionRequests } from "./completion-request-restore";
 import { startRemoteAccessServerGuarded, setRemoteAccessStatusHook } from "./remote-access-server";
 import { writeSystemClipboard } from "./system-clipboard";
 import { stopTunnel } from "./cloudflare-tunnel";
@@ -432,6 +433,8 @@ if (process.platform === "win32") await (await import("./windows-git")).configur
 // Unix domain socket on POSIX, loopback-only TCP plus an endpoint record on
 // Windows (see src/bun/cli-listener.ts).
 const cliSocketPath = startSocketServer();
+// Same synchronous step: another dev3 sees this one alive, and no call is handled before the requests are back.
+restoreCompletionRequests();
 log.info("CLI socket server ready", { path: cliSocketPath });
 
 // User-state safety snapshots: hourly copies (72 kept) of every file in the

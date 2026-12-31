@@ -29,6 +29,7 @@ import { addDependencies, planDependencyChange, writeDependencyPlan } from "../t
 import { dependencyInfo, indexDependencies, summarizeDependencies, type DependencyBoard, type TaskDependencyInfo } from "../../shared/task-dependencies";
 import type { SuggestionTarget } from "../dev3-launch-suggestion";
 import { announceClosedWithoutDialog } from "./closed-without-dialog";
+import { completionRequestsRestored } from "../agent-requests";
 import { approvalStatusOf, launchSuggestionRequested, launcherHandoffNote, requestAgentLaunchApproval, requestDestructiveApproval, resolveLaunchSuggestion } from "./approvals";
 import { githubLoginParam, log, type Handler, withSenderVariant } from "./shared";
 import { findByIdPrefix, findTaskByRef, parseSeqRef, resolveAgentMessageSource, resolveRequesterTask, resolveTaskAcrossProjects, resolveTaskFromParams, resumeAccountParam, scopedTaskNotFoundError, senderRequester, sourceTaskProjectId, taskMatchesSeqRef, taskNotFoundError, withArchivedHistory, withEpic, withOriginParent, withSenderAgent } from "./task-resolution";
@@ -864,6 +865,7 @@ export const taskHandlers: Record<string, Handler> = {
 	"approval.status": async (params) => {
 		const kind = params.kind;
 		if (kind !== "complete" && kind !== "cancel" && kind !== "reset") throw new Error('kind must be "complete", "cancel" or "reset"');
+		await completionRequestsRestored();
 		const { task } = await resolveTaskFromParams(params);
 		return approvalStatusOf(kind, task);
 	},

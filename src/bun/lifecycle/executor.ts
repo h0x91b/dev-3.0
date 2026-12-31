@@ -159,7 +159,7 @@ export interface LifecycleExecutionContext {
 	task: Task;
 	event: LifecycleEvent;
 	nextState: LifecycleState;
-	/** Asked again under the board's lock when the card's column is written: the wait for that lock can outlast the wish. */
+	/** Asked again under the board's lock by the column write, or by the write that opens a teardown: the wait can outlast the wish. */
 	stillWanted?: (task: Task) => boolean;
 	hooks: LifecycleExecutorHooks;
 	completedDiffStats?: CompletedDiffStats;
@@ -1430,11 +1430,17 @@ export async function executeLifecycleEffect(
 				liftHarnessHoldOnWake(ctx.task, effect.taskPatch);
 			} else {
 				const updates = preparationRuntimeUpdates(effect.runtime);
-				const persisted = await data.updateTask(
-					ctx.project,
-					ctx.task.id,
-					updates,
-				);
+				// Opening a teardown is a finished status's commit point: nothing after it can be called off.
+				const stillWanted = effect.runtime.phase === "tearing-down" ? ctx.stillWanted : undefined;
+				let calledOff = false;
+				const persisted = stillWanted
+					? await data.updateTask(ctx.project, ctx.task.id, updates, { stillWanted: (current) => !(calledOff = !stillWanted(current)) })
+					: await data.updateTask(ctx.project, ctx.task.id, updates);
+				if (calledOff) {
+					ctx.task = persisted;
+					ctx.stateTask = persisted;
+					return { stop: true };
+				}
 				ctx.task = taskAfterPersistedUpdate(ctx.task, persisted, updates);
 			}
 			ctx.stateTask = ctx.task;

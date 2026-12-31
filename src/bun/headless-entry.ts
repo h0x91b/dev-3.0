@@ -42,6 +42,7 @@ import { applyFullShellEnvToProcess, getUserShell, resolveShellEnv } from "./she
 import { resetEnvFromDev3Pane } from "./pane-launch-env";
 import { takeHttpRequestLimit } from "../shared/http-request-limit";
 import { startSocketServer, stopSocketServer } from "./cli-socket-server";
+import { restoreCompletionRequests } from "./completion-request-restore";
 import { startRemoteAccessServer, pushToBrowserClients, getServerPort, getAccessUrl, getStaticCode } from "./remote-access-server";
 import { startTunnel, stopTunnel, isTunnelBinaryAvailable, cloudflaredInstallCommand, getTunnelUrl, retryMainTunnel } from "./cloudflare-tunnel";
 import { renderHeadlessBanner, startQrAutoRefresh, stopQrAutoRefresh, markQrConsumed, printExposedPortsLive } from "./remote-console";
@@ -311,6 +312,8 @@ if (process.platform === "win32") await (await import("./windows-git")).configur
 // Unlike the GUI entry, headless mode has no other control surface: `dev3 remote
 // status/url/stop` reach this process only over this transport.
 const cliSocketPath = startSocketServer();
+// Same synchronous step: another dev3 sees this one alive, and no call is handled before the requests are back.
+restoreCompletionRequests();
 log.info("CLI socket server ready", { path: cliSocketPath });
 
 // Exclude the worktrees root from OS backups (Time Machine) once at startup.
