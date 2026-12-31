@@ -31,7 +31,9 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	const providers = settings && settings !== "failed" ? settings.providers : undefined;
 	const [picks, setPicks] = useState<Record<string, SubagentRolePick | null>>({});
 	const [problems, setProblems] = useState<Record<string, SubagentSetupProblem>>({});
-	const [kept, setKept] = useState<Record<string, boolean>>({});
+	/** What each box said when it was ticked: it counts for that alone. */
+	const [kept, setKept] = useState<Record<string, string | null>>({});
+	const keeps = (item: SubagentSetupItem) => !!item.keeps && kept[item.key] === JSON.stringify(item.keeps);
 	const [onlyChat, setOnlyChat] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [sending, setSending] = useState(false);
@@ -66,7 +68,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 			setSending(false);
 		}
 	};
-	const start = () => void send(roles.map((item) => ({ key: item.key, pick: pickOf(item) as SubagentRolePick, ...(item.keeps && kept[item.key] ? { keep: item.keeps.scope } : {}) })));
+	const start = () => void send(roles.map((item) => ({ key: item.key, pick: pickOf(item) as SubagentRolePick, ...(item.keeps && keeps(item) ? { keep: item.keeps.scope } : {}) })));
 	const jobs = (item: SubagentSetupItem) => (
 		<p className="break-words text-xs text-fg-2" data-testid="subagent-setup-jobs"><TaskRefText text={t.plural("subagentRoles.waiting", item.jobs.length, { jobs: item.jobs.map((job) => job.label).join(", ") })} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
 	);
@@ -120,7 +122,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 											onChange={(pick) => {
 												const before = pickOf(item);
 												// Kept was said of the model shown then.
-												if (pick && before && modelKey(pick.model) !== modelKey(before.model)) setKept((current) => ({ ...current, [item.key]: false }));
+												if (pick && before && modelKey(pick.model) !== modelKey(before.model)) setKept((current) => ({ ...current, [item.key]: null }));
 												choose(item.key, pick);
 											}}
 											usable={item.images?.usable}
@@ -128,8 +130,8 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 										{cancel(item)}
 									</div>
 									{item.replaces && <>
-										<ReplaceReason item={item} problem={item.replaces.problem} kept={!!kept[item.key]} />
-										{item.keeps && <KeepModel keeps={item.keeps} checked={!!kept[item.key]} disabled={sending} onChange={(keep) => setKept((current) => ({ ...current, [item.key]: keep }))} />}
+										<ReplaceReason item={item} problem={item.replaces.problem} kept={keeps(item)} />
+										{item.keeps && <KeepModel keeps={item.keeps} checked={keeps(item)} disabled={sending} onChange={(keep) => setKept((current) => ({ ...current, [item.key]: keep ? JSON.stringify(item.keeps) : null }))} />}
 									</>}
 									{problem(item)}
 								</li>

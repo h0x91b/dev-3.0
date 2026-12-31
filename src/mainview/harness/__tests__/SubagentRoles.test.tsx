@@ -129,6 +129,18 @@ describe("a limit another provider can take over", () => {
 		expect(sent()).toEqual([[answer], [{ ...answer, keep: "shared" }]]);
 	});
 
+	it("keeps a restarted one's model only where the ticked box said", async () => {
+		const at = (scope: "chat" | "shared") => <I18nProvider><SubagentSetupCard projectId="p" taskId="t" items={[{ ...items[1], keeps: { roles: ["scout"], scope } }]} /></I18nProvider>;
+		const { rerender } = render(at("chat"));
+		await waitFor(() => expect(start()).toBeEnabled());
+		await userEvent.click(screen.getByTestId("subagent-setup-keep"));
+		rerender(at("shared"));
+		await userEvent.click(start());
+		await userEvent.click(screen.getByTestId("subagent-setup-keep"));
+		await userEvent.click(start());
+		expect(sent()).toEqual([[{ key: "attempt:c9", pick: OPUS }], [{ key: "attempt:c9", pick: OPUS, keep: "shared" }]]);
+	});
+
 	it("offers the efforts of the account that pays, and drops one the next account lacks", async () => {
 		request.listHarnessAccounts.mockResolvedValue({ accounts: [account("a1", "One", "anthropic"), account("a4", "Two", "anthropic")], defaultId: "a1" });
 		request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => [{ ...model("anthropic", "opus", "Opus"), thinkingLevels: accountId === "a1" ? ["low", "high"] : ["low"] }]);
