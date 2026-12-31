@@ -10,6 +10,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commandName } from "../../shared/background-command";
+import { AwakeTime, SAMPLE_MS } from "./awake-time";
 import type { RestartChat, RestartCommand, RestartCommands } from "../../shared/restart-wait";
 import type { HarnessActiveCommand, HarnessRunningCommand } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
@@ -105,7 +106,7 @@ interface LiveCommand {
 	awaited?: boolean;
 	stop?: { by: NonNullable<CommandEndDetails["by"]>; quiet: boolean };
 	/** Set while a call waits for it: it is no background command, and on no record. */
-	call?: { answer: (reply: HarnessCommandReply) => void; since: number; stays: boolean; /** The agent asked for the background: so long at most. */ holdMs?: number; recorded: () => void; timer?: ReturnType<typeof setTimeout>; moving?: true };
+	call?: { answer: (reply: HarnessCommandReply) => void; awake: AwakeTime; stays: boolean; /** The agent asked for the background: so long at most. */ holdMs?: number; recorded: () => void; timer?: ReturnType<typeof setTimeout>; moving?: true };
 	/** Its start is on record: an end that came first waits for this. */
 	recorded: Promise<void>;
 	done: Promise<void>;
@@ -322,7 +323,7 @@ export class CommandDesk {
 			const taken = [...this.of(chat.key), ...[...this.foreground.values()].filter((each) => each.chat.key === chat.key && each.call?.holdMs !== undefined)];
 			if (taken.length >= (this.deps.running ?? MAX_RUNNING_COMMANDS)) return { ok: false, error: `not started: ${taken.length} background commands already run in this chat (${taken.map((each) => `${each.handle} ${commandName(each)}`).join("; ")}). Stop one you no longer need first` };
 		}
-		command.call = { answer: answer.resolve, since: performance.now(), stays, recorded, ...(call.background ? { holdMs: call.service ? serviceHoldMs : holdMs } : {}) };
+		command.call = { answer: answer.resolve, awake: new AwakeTime(), stays, recorded, ...(call.background ? { holdMs: call.service ? serviceHoldMs : holdMs } : {}) };
 		this.foreground.set(id, command);
 		try {
 			await this.runner.start({ id, command: call.command, cwd: call.cwd, env: call.env, shell: call.shell, log: command.log, feed: call.feed, ...(call.background ? { own: true as const } : {}), ...(call.timeoutMs ? { timeoutMs: call.timeoutMs } : {}) }, (end) => {
@@ -356,9 +357,9 @@ export class CommandDesk {
 		const { holdMs } = call;
 		// One for the background keeps the user's message waiting for nothing.
 		const limit = () => (holdMs !== undefined ? (chat.userWaits?.() ? 0 : holdMs) : chat.userWaits?.() ? Math.min(userWaitMs, foregroundLimitMs) : foregroundLimitMs);
-		const left = () => limit() - (performance.now() - call.since);
-		if (left() <= 0) return this.move(command);
-		call.timer = setTimeout(() => this.watch(command), left());
+		const left = limit() - call.awake.read();
+		if (left <= 0) return this.move(command);
+		call.timer = setTimeout(() => this.watch(command), Math.min(SAMPLE_MS, Math.ceil(left)));
 		call.timer.unref?.();
 	}
 
@@ -402,7 +403,7 @@ export class CommandDesk {
 				: "or end your turn: its exit code and output come in a [dev3] message and wake you, and your task stays in progress until then. If it is a server or a watcher, tell dev3 with background_command and service: true";
 			call.answer({
 				ok: true,
-				text: `Still running after ${spokenDuration(performance.now() - call.since)}, so it goes on in the background as ${handle}. It has no result yet: do not count it as passed, and do not run it again. Go on with work that does not depend on it (editing files it reads can spoil its result), ${after}.\n\n${outputBlock(output.text.slice(-MOVED_OUTPUT_CHARS), output.bytes, command.log)}`,
+				text: `Still running after ${spokenDuration(call.awake.read())}, so it goes on in the background as ${handle}. It has no result yet: do not count it as passed, and do not run it again. Go on with work that does not depend on it (editing files it reads can spoil its result), ${after}.\n\n${outputBlock(output.text.slice(-MOVED_OUTPUT_CHARS), output.bytes, command.log)}`,
 			});
 		});
 	}

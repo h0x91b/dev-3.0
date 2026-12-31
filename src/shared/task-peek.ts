@@ -110,7 +110,7 @@ const oneLine = (text: string) => {
  * A dev3 conversation as plain text, the way a terminal tail reads: who spoke, what the agent wrote, one line per
  * tool call with how it ended. Thinking is left out, like an agent's hidden reasoning in a terminal.
  */
-export function renderHarnessTranscriptText(messages: readonly HarnessTranscriptMessage[]): string {
+export function renderHarnessTranscriptText(messages: readonly HarnessTranscriptMessage[], userStops: ReadonlySet<string>): string {
 	const out: string[] = [];
 	for (const message of messages) {
 		if (message.role === "user") out.push(`› ${message.text}`);
@@ -125,7 +125,7 @@ export function renderHarnessTranscriptText(messages: readonly HarnessTranscript
 				}
 			}
 			if (message.error) out.push(`[error] ${oneLine(message.error)}`);
-			if (message.stopped) out.push("[stopped by the user]");
+			if (message.stopped) out.push(userStops.has(message.id) ? "[stopped by the user]" : "[interrupted]");
 		}
 		out.push("");
 	}

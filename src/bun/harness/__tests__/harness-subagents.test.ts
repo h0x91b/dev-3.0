@@ -3,7 +3,7 @@ import { ConfirmQueue, isGatedTool, SUBAGENT_EXTENSION } from "../approvals";
 import { turnAddendum } from "../system-sections";
 import type { HarnessTurnRequest } from "../protocol";
 import { FIXED_ROUTE } from "./fixtures/fixed-routes";
-import { routedRequest, SUBAGENT_PREAMBLE, type SubagentDetails, subagentNotice, subagentRequest, subagentSessionId } from "../subagents";
+import { routedRequest, SUBAGENT_PREAMBLE, type SubagentDetails, subagentNotice, subagentRequest, subagentSessionId, subagentSessionOf } from "../subagents";
 import { READ_ONLY_VENT_RULE, SUBAGENT_VENT_RULE } from "../../../shared/agent-skill-content";
 
 const PARENT: HarnessTurnRequest = {
@@ -137,3 +137,8 @@ describe("the subagent tool is never gated itself", () => {
 	});
 });
 
+it("passes on a chosen effort, and none where the model has a single level to run at", () => {
+	const model = { provider: "openai", id: "gpt-5-pro" };
+	expect(subagentSessionOf(model, "medium", ["off", "medium", "high"], true)).toEqual({ model, thinkingLevel: "medium", payment: "subscription" });
+	expect(subagentSessionOf(model, "high", ["high"], false)).toEqual({ model, thinkingLevel: null, payment: "api" });
+});

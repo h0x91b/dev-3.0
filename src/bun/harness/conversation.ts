@@ -2573,7 +2573,7 @@ export class HarnessConversations {
 	}
 
 	/** The running turn's `subagent` call: the child is a run of its own from here, with this turn's extensions, on the account of its role. */
-	private async onSubagent(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, request: HarnessTurnRequest, call: HarnessSubagentCall): Promise<HarnessSubagentReply> {
+	private async onSubagent(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, request: HarnessTurnRequest, call: HarnessSubagentCall, accountId: string): Promise<HarnessSubagentReply> {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
 		const routes = this.subagentRoutes(project, task, entry.extensions.set);
 		if (!routes) return { ok: false, error: "not started: dev3 has no accounts to run it on" };
@@ -2584,10 +2584,10 @@ export class HarnessConversations {
 		if (!what.ok) return what;
 		const { role, kind } = what;
 		if (kind && images?.length && role !== "vision") return { ok: false, error: `not started: "${kind.name}" takes no chat images` };
-		const named = await routes.named({ role, ...(kind ? { own: kind } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+		const named = await routes.named({ role, ...(kind ? { own: kind } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(call.session ? { session: { ...call.session, accountId } } : {}) });
 		if (!named.ok) return named;
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
-		return this.subagents.answered(chat, this.subagents.launch(chat, request, { ...call, params: { ...call.params, role } }, routes, named.asked, kind));
+		return this.subagents.answered(chat, this.subagents.launch(chat, request, { ...call, accountId, params: { ...call.params, role } }, routes, named.asked, kind));
 	}
 
 	/** The turn's word to a subagent it has: into the run it is in, or as one more run of one that ended. */
@@ -4871,7 +4871,7 @@ export class HarnessConversations {
 			onAskUser: (runId, call) => this.onAskUser(project, task, entry, runId, call),
 			onDiscussion: (runId, call) => this.onDiscussion(project, task, entry, runId, call),
 			onTopic: (runId, call) => this.onTopic(project, task, entry, runId, call),
-			onSubagent: (request, call) => this.onSubagent(project, task, entry, request, call),
+			onSubagent: (request, call) => this.onSubagent(project, task, entry, request, call, choice.accountId),
 			onCommand: (runId, call) => this.onCommand(project, task, entry, runId, call),
 			decide,
 			question,

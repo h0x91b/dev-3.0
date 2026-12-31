@@ -4,6 +4,8 @@ Partially superseded on 2026-12-25 by `decisions/2026/12/25/subagents-say-when-t
 
 # Subagents: a model on request, one account per provider
 
+Superseded in part by [subagent-roles-inherit-the-session](../27/subagent-roles-inherit-the-session.md): a role with nothing saved uses the chat's account instead of the provider choice.
+
 ## Context
 
 `route-subagents-by-role` let the agent name a role only, and let every role hold its own account or Auto. Two things

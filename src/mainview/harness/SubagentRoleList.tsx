@@ -1,7 +1,9 @@
 import { useId, useRef, useState } from "react";
 import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { harnessProviderName } from "../../shared/harness-accounts";
-import { type RouteProblem, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
+import type { HarnessModelOption } from "../../shared/harness-conversation";
+import { lowerClassModel } from "../../shared/lower-class-model";
+import { type RouteProblem, type SubagentRoleSelection, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { HarnessAccountsContext, StoredAccountName } from "./HarnessAccountName";
@@ -9,8 +11,8 @@ import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 import { ROLE_BUTTON } from "./role-buttons";
 import { OwnSubagents } from "./OwnSubagents";
 import { SubagentAccountSelect } from "./SubagentAccountSelect";
-import { type ChatIds, ROLE_DESCRIPTION, ROLE_NAME, RouteProblemText, useSubagentRoles } from "./subagent-roles";
-import { SubagentRolePicker } from "./SubagentRolePicker";
+import { type ChatIds, ROLE_DESCRIPTION, ROLE_NAME, roleModelName, RouteProblemText, useSubagentRoles } from "./subagent-roles";
+import { canDo, SubagentRolePicker } from "./SubagentRolePicker";
 import { useDev3Launch } from "./use-dev3-launch";
 import { useHarnessAccounts } from "./use-harness-accounts";
 
@@ -18,10 +20,10 @@ const ROW = "flex min-w-0 flex-col gap-2 p-3";
 const LINE = "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2";
 
 /**
- * Every role's model and effort: the ones all chats share, or with `ids` one chat's own over them. A pick is saved at
- * once. The shared list also says, for a provider with several accounts or a paid one, whether Auto takes one or which one they keep to.
+ * Every role's model and effort, or how it follows its chat: for all chats, or with `ids` one chat's own over that. A pick is saved at
+ * once; `chatModel` is what that chat runs on, when known, and `chatModels` what its account offers. The shared list also says, for a provider with several accounts or a paid one, whether Auto takes one or which one they keep to.
  */
-export function SubagentRoleList({ ids }: { ids: ChatIds }) {
+export function SubagentRoleList({ ids, chatModel, chatModels = [] }: { ids: ChatIds; chatModel?: HarnessModelOption | null; chatModels?: readonly HarnessModelOption[] }) {
 	const t = useT();
 	const id = useId();
 	const accounts = useHarnessAccounts(true)?.accounts ?? [];
@@ -61,13 +63,18 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 	);
 	const { shared, chat } = settings;
 	const several = ids ? [] : settings.providers;
+	const chatKeys = ids ? [] : settings.chatKeys;
 	return (
 		<div className="flex min-w-0 flex-col gap-5">
 			<ul className="divide-y divide-edge rounded-xl border border-edge">
 				{SUBAGENT_ROLES.map((role) => {
 					const choice = (ids ? chat : shared)[role] ?? null;
-					const inherited = ids ? shared[role] : undefined;
-					const inheritedName = inherited && (inherited.modelLabel ?? inherited.model.id);
+					const forAll = ids ? shared[role] : undefined;
+					const value = choice ?? (forAll ? null : "lower");
+					const choose = (pick: SubagentRoleSelection | null) => void save(`role-${role}`, () => api.request.setHarnessSubagentRole({ ...(ids ?? {}), scope: ids ? "chat" : "shared", role, pick }));
+					const inForce = choice ?? forAll ?? "lower";
+					const runs = chatModel && (inForce === "lower" ? lowerClassModel(chatModel, chatModels) ?? chatModel : inForce === "inherit" ? chatModel : null);
+					const blind = role === "vision" && runs && !runs.images ? runs.name : null;
 					return (
 						<li key={role} className={ROW} data-testid={`subagent-role-${role}`}>
 							<div role="group" aria-labelledby={`${id}-${role}`} className={LINE}>
@@ -79,19 +86,22 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 									launch={launch}
 									role={role}
 									idPrefix={`${id}-${role}`}
-									value={choice}
-									none={inheritedName ? t("subagentRoles.inherit", { model: inheritedName }) : t("subagentRoles.rowNone")}
+									value={value}
+									none={forAll && t("subagentRoles.inherit", { model: roleModelName(t, forAll) })}
 									providers={settings.providers}
-									onChange={(pick) => void save(`role-${role}`, () => api.request.setHarnessSubagentRole({ ...(ids ?? {}), scope: ids ? "chat" : "shared", role, pick }))}
+									onChange={choose}
+									onFollow={choose}
 								/>
 							</div>
+							{blind && launch.settled && <p className="text-xs text-warning-strong text-pretty" data-testid="subagent-vision-blind">{t(launch.entries.some((entry) => canDo(role, entry)) ? "subagentRoles.sessionBlind" : "subagentRoles.sessionBlindNone", { model: blind })}</p>}
 							{problem(`role-${role}`)}
 						</li>
 					);
 				})}
 			</ul>
+			<p className="-mt-3 text-sm text-fg-2 text-pretty" data-testid="subagent-session-note">{t("subagentRoles.sessionHint")}</p>
 			{!ids && <OwnSubagents launch={launch} settings={settings} />}
-			{several.length > 0 && (
+			{several.length + chatKeys.length > 0 && (
 				<section aria-labelledby={`${id}-accounts`} data-testid="subagent-accounts">
 					<h4 id={`${id}-accounts`} className="text-sm font-semibold text-fg">{t("subagentRoles.accountsTitle")}</h4>
 					<p className="mb-2 mt-0.5 text-sm text-fg-3 text-pretty">{t("subagentRoles.accountsDesc")}</p>
@@ -118,6 +128,20 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 									/>
 								</div>
 								{problem(`account-${provider}`)}
+							</li>
+						))}
+						{chatKeys.map(({ provider, accountId, label }) => (
+							<li key={`${provider}-${accountId}`} className={ROW} data-testid={`subagent-chat-key-${accountId}`}>
+								<div className={LINE}>
+									<div className="min-w-0 flex-1 basis-56">
+										<p className="text-sm font-semibold text-fg">{harnessProviderName(provider)}</p>
+										<p id={`${id}-chat-key-${accountId}`} className="text-xs text-fg-2 text-pretty">
+											<HarnessAccountsContext.Provider value={accounts}>{withAccount(t("subagentRoles.chatKey", { account: ACCOUNT_SLOT }), <StoredAccountName accountId={accountId} stored={label} provider={provider} />)}</HarnessAccountsContext.Provider>
+										</p>
+									</div>
+									<button type="button" className={ROLE_BUTTON} aria-describedby={`${id}-chat-key-${accountId}`} onClick={() => void save(`chat-key-${accountId}`, () => api.request.forgetHarnessChatKey({ provider, accountId }))}>{t("subagentRoles.chatKeyForget")}</button>
+								</div>
+								{problem(`chat-key-${accountId}`)}
 							</li>
 						))}
 					</ul>

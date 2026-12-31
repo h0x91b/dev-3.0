@@ -64,12 +64,15 @@ export function watchPopups(onChange: () => void): () => void {
 			onChange();
 		}, 0);
 	};
-	const observer = new MutationObserver(schedule);
+	const observer = new MutationObserver((records) => {
+		// An anchored confirmation moves by inline style; every other style write is noise.
+		if (records.some((record) => record.attributeName !== "style" || (record.target as Element).matches("[data-confirm-panel]"))) schedule();
+	});
 	observer.observe(document.body, {
 		childList: true,
 		subtree: true,
 		attributes: true,
-		attributeFilter: ["role", "aria-modal", "open", "hidden", "data-holds-toasts"],
+		attributeFilter: ["role", "aria-modal", "open", "hidden", "data-holds-toasts", "style"],
 	});
 	claimListeners.add(schedule);
 	// `focus`/`blur` on the window is how focus moving into an iframe shows itself.

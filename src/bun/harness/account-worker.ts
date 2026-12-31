@@ -9,6 +9,7 @@
 import type { HarnessMcpTestResult } from "../../shared/harness-mcp";
 import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import type { HarnessMcpLaunch } from "./mcp-servers";
+import { AwakeTime } from "./awake-time";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -301,6 +302,7 @@ export class HarnessAccountWorker {
 	private beatsSinceCheck = 0;
 	private silentChecks = 0;
 	private lastMessageAt = performance.now();
+	private readonly awake: AwakeTime;
 	private silent = false;
 	private readonly commands = new WorkerCommands();
 	private readonly onHealth: HarnessAccountWorkerOptions["onHealth"];
@@ -323,6 +325,7 @@ export class HarnessAccountWorker {
 		this.accountId = options.accountId;
 		this.piVersion = chunkPiVersion(options.chunkPath);
 		this.policy = { ...DEFAULT_WORKER_POLICY, ...options.policy };
+		this.awake = new AwakeTime(this.policy.heartbeatCheckMs);
 		this.onHealth = options.onHealth;
 		this.onOutputFile = options.onOutputFile;
 		this.pool = options.pool;
@@ -890,27 +893,45 @@ export class HarnessAccountWorker {
 		let toolsRunning = 0;
 		// A turn waiting for the user's live answer is not idle: the confirm has its own window (H4b-2b).
 		let confirming = false;
-		let idleTimer: ReturnType<typeof setTimeout> | null = null;
-		const expire = (cause: HarnessStopCause) => {
-			if (turn.stopCause || !this.live.has(runId)) return;
-			turn.stopCause = cause;
-			this.abort(runId, limits.abortGraceMs);
+		const deadline = (cause: HarnessStopCause) => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let due = 0;
+			const check = () => {
+				if (turn.stopCause || this.live.get(runId) !== turn) return;
+				const left = due - this.awake.read();
+				if (left > 0) {
+					timer = setTimeout(check, Math.ceil(left));
+					return;
+				}
+				turn.stopCause = cause;
+				this.abort(runId, limits.abortGraceMs);
+			};
+			return {
+				arm: (ms: number) => {
+					clearTimeout(timer);
+					due = this.awake.read() + ms;
+					timer = setTimeout(check, ms);
+				},
+				clear: () => clearTimeout(timer),
+				left: () => due - this.awake.read(),
+			};
 		};
+		const idle = deadline("idle-deadline");
+		const wall = deadline("wall-deadline");
+		let remaining: number | undefined;
 		const rearmIdle = () => {
-			if (idleTimer) clearTimeout(idleTimer);
-			idleTimer = toolsRunning > 0 || confirming ? null : setTimeout(() => expire("idle-deadline"), limits.idleMs);
+			if (toolsRunning > 0 || confirming || remaining !== undefined) idle.clear();
+			else idle.arm(limits.idleMs);
 		};
-		let remaining = limits.wallMs;
-		let started = performance.now();
-		let wallTimer = setTimeout(() => expire("wall-deadline"), remaining);
+		wall.arm(limits.wallMs);
 		turn.suspend = (paused) => {
-			if (paused) {
-				clearTimeout(wallTimer);
-				if (idleTimer) clearTimeout(idleTimer);
-				remaining -= performance.now() - started;
-			} else {
-				started = performance.now();
-				wallTimer = setTimeout(() => expire("wall-deadline"), remaining);
+			if (paused && remaining === undefined) {
+				remaining = wall.left();
+				wall.clear();
+				idle.clear();
+			} else if (!paused && remaining !== undefined) {
+				wall.arm(remaining);
+				remaining = undefined;
 				rearmIdle();
 			}
 		};
@@ -930,8 +951,8 @@ export class HarnessAccountWorker {
 			userOnConfirm?.(message);
 		};
 		turn.clearDeadlines = () => {
-			clearTimeout(wallTimer);
-			if (idleTimer) clearTimeout(idleTimer);
+			wall.clear();
+			idle.clear();
 		};
 		rearmIdle();
 	}
@@ -941,6 +962,8 @@ export class HarnessAccountWorker {
 	 * frozen arrive before the next check, so a host freeze cannot convict a healthy worker.
 	 */
 	private judgeHeartbeat(): void {
+		// Sample here and on expiry: either callback can be the first after sleep.
+		this.awake.read();
 		const beats = this.beatsSinceCheck;
 		this.beatsSinceCheck = 0;
 		this.silentChecks = beats > 0 ? 0 : this.silentChecks + 1;
