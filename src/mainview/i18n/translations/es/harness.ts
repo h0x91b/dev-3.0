@@ -527,6 +527,8 @@ const harness = {
 	"harness.chatTextCopy": "Copiar",
 	"harness.chatTextCopyMarkdown": "Copiar como Markdown",
 	"harness.chatTextAsMarkdown": "Como Markdown",
+	"harness.chatTextPlainHint": "Texto sin formato",
+	"harness.chatTextMarkdownHint": "Con formato",
 	"harness.chatTextCopiedMarkdown": "Copiado como Markdown",
 	"harness.chatTextComment": "Escribir en el chat",
 	"harness.chatTextCommentHint": "Respuesta abajo, en el chat",
