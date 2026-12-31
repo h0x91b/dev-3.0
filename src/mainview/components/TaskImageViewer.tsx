@@ -352,7 +352,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const canCompare = compareChoices.length > 0;
 	const axis = fillAxis(natural);
 	const annotate = canComment && clip !== "audio" && annotatePref;
-	const { zoom: stageZoom, pictureBox, measure: measurePicture, holdPoint } = useStageZoom(stageRef, imgRef, !!axis, natural?.w ?? null);
+	const { zoom: stageZoom, pictureBox, measure: measurePicture, holdPoint } = useStageZoom(stageRef, imgRef, !!axis, natural);
 	const zoom = usePinchZoom(!isClip, stageZoom, !annotate ? "pan" : markTool === "point" ? "touch-pan" : "none");
 	const canZoom = Boolean(current) && (comparing || (!isClip && Boolean(urls[current.id]) && urls[current.id] !== "__error__" && !isRemoved));
 	const activeZoom = comparing ? compareZoom : stageZoom;
@@ -1681,7 +1681,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								src={currentUrl}
 								alt={current.name}
 								data-testid="viewer-main-image"
-								onLoad={(e) => { setNatural({ w: e.currentTarget.naturalWidth || 1, h: e.currentTarget.naturalHeight || 1 }); measurePicture(); }}
+								onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth || 1, h: e.currentTarget.naturalHeight || 1 })}
 								// Drawn markers follow the zoom at once, so the picture must not lag behind them.
 								style={!axis
 									? { transform: zoom.transform, transition: zoom.animated && !annotate && draftMarks.length === 0 && imageComments.length === 0 ? "transform 150ms ease-out" : "none" }

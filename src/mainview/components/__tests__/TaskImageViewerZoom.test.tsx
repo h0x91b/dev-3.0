@@ -82,6 +82,9 @@ describe("TaskImageViewer zoom", () => {
 			return rect(0, 0, 1200 * scale, 5500 * scale);
 		};
 		fireEvent.load(image);
+		expect(image.getBoundingClientRect().width).toBeCloseTo(480);
+		await user.keyboard("0");
+		expect(image.getBoundingClientRect().width).toBeCloseTo(1200);
 		const minus = screen.getByTestId("media-zoom-out");
 		for (let i = 0; i < 7; i++) await user.click(minus);
 		expect(image.getBoundingClientRect().height).toBeCloseTo(550);
@@ -90,6 +93,7 @@ describe("TaskImageViewer zoom", () => {
 		Object.defineProperty(small, "naturalWidth", { value: 120, configurable: true });
 		Object.defineProperty(small, "naturalHeight", { value: 55, configurable: true });
 		fireEvent.load(small);
+		expect(view(small)[2] * 1200).toBeCloseTo(240);
 		await user.keyboard("-------");
 		expect(view(small)[2] * 1200).toBeCloseTo(120);
 	});

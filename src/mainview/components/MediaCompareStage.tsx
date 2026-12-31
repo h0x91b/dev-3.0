@@ -237,12 +237,13 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 		const second = pictureScales(natural.b, width, height, false);
 		const axis = first.axis === second.axis ? first.axis : null;
 		const fill = axis ? Math.min(first.fill, second.fill) : 1;
+		const opening = Math.min(fill, first.opening, second.opening);
 		const min = Math.min(first.min, second.min);
 		const pane = { left: 0, top: 0, width, height };
 		const left = containedPictureBox(pane, natural.a);
 		const right = containedPictureBox(pane, natural.b);
 		const content = { width: Math.max(left.width, right.width), height: Math.max(left.height, right.height) };
-		return { axis, fill, fit: 1, min, content };
+		return { axis, opening, fill, fit: 1, min, content };
 	}, [kind, natural, surface]);
 	useLayoutEffect(() => onScales(scales), [scales, onScales]);
 	const previousScales = useRef<CompareScales | undefined>(undefined);
@@ -267,9 +268,10 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 		const prior = previousScales.current;
 		previousScales.current = scales;
 		if (scales && scales !== prior) {
-			const atFill = prior ? prior.fill > 1 && zoom.t.scale === prior.fill : zoom.t.scale === 1;
+			const atOpening = prior ? prior.opening < prior.fill && scale === prior.opening : scale === 1;
+			const atFill = prior && prior.fill > 1 && scale === prior.fill;
 			const atNative = prior && prior.min < 1 && zoom.t.scale === prior.min;
-			scale = atFill ? scales.fill : atNative ? scales.min : Math.max(scales.min, scale);
+			scale = atOpening ? scales.opening : atFill ? scales.fill : atNative ? scales.min : Math.max(scales.min, scale);
 		}
 		if (scale <= MIN_SCALE) {
 			if (scale !== zoom.t.scale) zoom.setT({ scale, x: 0, y: 0 });

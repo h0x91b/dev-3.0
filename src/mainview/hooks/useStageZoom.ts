@@ -19,7 +19,8 @@ export function pictureScales(natural: Natural, width: number, height: number, s
 	const fit = Math.min(across, down);
 	const fill = axis === "width" ? across : axis === "height" ? down : fit;
 	const base = scrolls ? fill : fit;
-	return { axis, min: Math.min(1, fit) / base, fit: fit / base, fill: fill / base };
+	// Natural dimensions and the stage are in CSS pixels, including on Retina.
+	return { axis, opening: Math.min(2, fill) / base, min: Math.min(1, fit) / base, fit: fit / base, fill: fill / base };
 }
 
 interface StageFrame { picture: StageBox; scales?: PictureScales; /** The picture's width at scale 1. */ fittedWidth: number; width: number; height: number }
@@ -52,7 +53,8 @@ export interface StageZoom {
  * The zoom of the viewer's single picture. A fitted picture is moved by a CSS transform; a fit-width one
  * (`scrolls`) grows inside its scrolling stage, so scrollbars, wheel and touch keep panning it natively.
  */
-export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: RefObject<HTMLImageElement | null>, scrolls: boolean, naturalWidth: number | null): StageZoom {
+export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: RefObject<HTMLImageElement | null>, scrolls: boolean, loaded: Natural | null): StageZoom {
+	const naturalWidth = loaded?.w ?? null;
 	const base = useSharedZoom();
 	const { t, setT: setBase } = base;
 	const tRef = useRef(t);
@@ -86,6 +88,17 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 		frameRef.current = { picture, scales, fittedWidth: scrolls ? picture.width / tRef.current.scale : picture.width, width: host.width, height: host.height };
 		setFrame(frameRef.current);
 	}, [scrolls, stageRef, imgRef]);
+
+	// Wait for the loaded image's layout mode before applying its opening scale.
+	useLayoutEffect(() => {
+		if (!loaded) return;
+		measure();
+		const opening = frameRef.current?.scales?.opening ?? 1;
+		if (opening !== 1) {
+			base.setAnimated(false);
+			setBase({ ...IDENTITY, scale: opening });
+		}
+	}, [loaded, measure, setBase, base.setAnimated]);
 
 	/** Centre-top of the picture relative to the stage's centre: the origin a scrolling view scales around. */
 	const scrollOrigin = useCallback(() => {
@@ -130,7 +143,8 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 		const now = frame.scales;
 		const scale = tRef.current.scale;
 		if (before && prev && now && (before.width !== frame.width || before.height !== frame.height)) {
-			const resized = scale === prev.fit ? now.fit : scale === prev.min ? now.min : Math.max(scale, now.min);
+			const resized = scale === prev.opening && prev.opening < prev.fill ? now.opening
+				: scale === prev.fit ? now.fit : scale === prev.min ? now.min : Math.max(scale, now.min);
 			if (scale !== resized) { setT({ ...tRef.current, scale: resized }); return; }
 		}
 		if (scrolls || scale <= MIN_SCALE) return;

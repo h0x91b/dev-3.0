@@ -1,5 +1,7 @@
 # Separate the image viewer's opening scale from its minimum
 
+Superseded in part on 2026-12-31 by `decisions/2026/12/31/image-opening-cap.md`: opening is capped at twice native size; fill remains available explicitly.
+
 ## Context
 A 240×1100 screenshot filled the width but could not shrink. Scale 1 meant contain for transformed pictures and fill width for scrolling ones, yet both stopped at 1.
 
