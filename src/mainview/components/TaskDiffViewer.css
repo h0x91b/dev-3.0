@@ -62,6 +62,13 @@
 	border-color: rgb(var(--border-default));
 }
 
+.diff-tailwindcss-wrapper .diff-line-widget-wrapper .dev3-inline-comment__send,
+.diff-tailwindcss-wrapper .diff-line-widget-wrapper .dev3-inline-comment__send *,
+.diff-tailwindcss-wrapper .diff-line-extend-wrapper .dev3-inline-comment__send,
+.diff-tailwindcss-wrapper .diff-line-extend-wrapper .dev3-inline-comment__send * {
+	color: rgb(255 255 255);
+}
+
 /* WKWebView sometimes mispaints git-diff-view rows when sticky cells live
    inside collapsed tables. Keep zero spacing, but switch the diff tables to
    separate borders and isolate the scroll layer so WebKit repaints rows

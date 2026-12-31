@@ -324,7 +324,6 @@ const infoPanel = {
 	"infoPanel.diffReviewSendCommentSending": "Отправка\u2026",
 	"infoPanel.diffReviewSendCommentSent": "Отправлено",
 	"infoPanel.diffReviewSendCommentSuccess": "Комментарий отправлен агенту",
-	"infoPanel.diffReviewSendCommentSuccessFile": "Комментарий слишком большой для вставки — сохранён в {path}, агенту отправлен путь",
 	"infoPanel.diffReviewSendCommentFailed": "Не удалось отправить комментарий агенту: {error}",
 	"infoPanel.diffReviewSentCount_one": "отправлен {count}",
 	"infoPanel.diffReviewSentCount_few": "отправлено {count}",

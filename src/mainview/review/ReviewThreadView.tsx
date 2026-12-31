@@ -1,9 +1,13 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReviewComment } from "../../shared/review";
+import { SendInField } from "../harness/SendInField";
+import { useContainerWidth } from "../hooks/useContainerWidth";
 import { useT } from "../i18n";
 import { useCommentText } from "./review-drafts";
 
 const ICON = "'JetBrainsMono Nerd Font Mono'";
+/** The reply field grows with its text up to this, then scrolls inside. */
+const REPLY_FIELD_MAX_PX = 200;
 
 export interface ReviewThreadViewProps {
 	comments: ReviewComment[];
@@ -229,6 +233,23 @@ function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mo
 	const [value, setValue] = useState(unsent.text ?? "");
 	const [sending, setSending] = useState(false);
 	const trimmed = value.trim();
+	const field = useRef<HTMLTextAreaElement>(null);
+	// A narrower panel wraps the same words into more lines.
+	const width = useContainerWidth(field);
+	useLayoutEffect(() => {
+		const node = field.current;
+		if (!node) return;
+		// The box keeps its height while the field is measured, or a diff scrolled to its end jumps on every key.
+		// A scrollbar at the temporary height would wrap one line more.
+		const box = node.parentElement;
+		if (box) box.style.minHeight = `${box.offsetHeight}px`;
+		node.style.overflowY = "hidden";
+		node.style.height = "auto";
+		// Hidden: nothing has a size yet; the width change measures again once it is shown.
+		if (node.scrollHeight) node.style.height = `${Math.min(node.scrollHeight + node.offsetHeight - node.clientHeight, REPLY_FIELD_MAX_PX)}px`;
+		if (box) box.style.minHeight = "";
+		node.style.overflowY = "";
+	}, [value, width]);
 	const placeholder = mode === "reply" ? t("infoPanel.diffReviewReplyPlaceholder") : t("infoPanel.diffReviewAdditionPlaceholder");
 
 	const submit = () => {
@@ -244,15 +265,9 @@ function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mo
 	};
 
 	return (
-		<form
-			data-testid="inline-comment-reply-form"
-			className="flex items-end gap-2"
-			onSubmit={(event) => {
-				event.preventDefault();
-				submit();
-			}}
-		>
+		<div data-testid="inline-comment-reply-form" className="relative">
 			<textarea
+				ref={field}
 				value={value}
 				onChange={(event) => {
 					setValue(event.target.value);
@@ -265,22 +280,20 @@ function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mo
 					}
 				}}
 				rows={1}
-				disabled={sending}
+				readOnly={sending}
 				aria-label={placeholder}
 				placeholder={placeholder}
-				className="dev3-inline-comment__textarea min-w-0 flex-1 resize-y rounded-md border border-edge bg-base px-2.5 py-1.5 text-sm text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-edge-active focus:bg-elevated disabled:opacity-60"
+				className="dev3-inline-comment__textarea block w-full min-h-10 resize-none rounded-md border border-edge bg-base py-[0.5625rem] ps-2.5 pe-[max(3rem,48px)] text-sm text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-edge-active focus:bg-elevated read-only:opacity-60 [&::-webkit-scrollbar-track]:mb-[max(2.5rem,44px)]"
 			/>
-			<button
-				type="submit"
-				disabled={!trimmed || sending}
-				data-testid="inline-comment-reply-send"
-				className={`${SECONDARY_BUTTON} shrink-0 secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted`}
-			>
-				<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{"\uf1d8"}</span>
-				<span>{sending
-					? t("infoPanel.diffReviewSendCommentSending")
-					: mode === "reply" ? t("infoPanel.diffReviewReply") : t("infoPanel.diffReviewAddition")}</span>
-			</button>
-		</form>
+			<SendInField
+				label={mode === "reply" ? t("infoPanel.diffReviewReply") : t("infoPanel.diffReviewAddition")}
+				blocked={!trimmed || sending}
+				busy={sending}
+				onSend={submit}
+				fieldRef={field}
+				testId="inline-comment-reply-send"
+				className="dev3-inline-comment__send"
+			/>
+		</div>
 	);
 }

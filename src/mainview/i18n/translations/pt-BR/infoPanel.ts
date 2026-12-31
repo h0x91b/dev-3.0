@@ -300,7 +300,6 @@ const infoPanel = {
 	"infoPanel.diffReviewSendCommentSending": "Enviando…",
 	"infoPanel.diffReviewSendCommentSent": "Enviado",
 	"infoPanel.diffReviewSendCommentSuccess": "Comentário enviado ao agente",
-	"infoPanel.diffReviewSendCommentSuccessFile": "O comentário era grande demais para colar — salvo em {path}, e o agente foi instruído a lê-lo",
 	"infoPanel.diffReviewSendCommentFailed": "Não foi possível enviar o comentário ao agente: {error}",
 	"infoPanel.diffReviewSentCount_one": "{count} enviado",
 	"infoPanel.diffReviewSentCount_other": "{count} enviados",

@@ -5,6 +5,7 @@ import { type TranslationKey, useLocale, useT } from "../i18n";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HarnessIcon } from "./HarnessIcon";
+import { PRESS, SendInField } from "./SendInField";
 import { isTouchPrimary } from "../utils/platform";
 import { useChatTextScale } from "./chat-text-size";
 import { cardBusy, cardFailure, claimMemoryNote, discussionUnread, hasMemoryNote, replyDraftOf, setCardBusy, setCardFailure, subscribeDrafts } from "./discussion-store";
@@ -14,7 +15,6 @@ import { clockMinute, SpeakerBadge } from "./StreamRow";
 import { useReadWhenSeen } from "./useReadWhenSeen";
 import { UserText } from "./UserText";
 
-const PRESS = "transition-[background-color,color,scale] duration-150 motion-safe:active:scale-[0.96]";
 /** 40px on a desk, 44px to the finger. */
 const TARGET = "min-h-8 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 const ICON_BUTTON = `relative grid size-7 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-fg/10 hover:text-fg after:absolute after:-inset-1.5 after:content-[''] [@media(pointer:coarse)]:after:-inset-2 ${PRESS}`;
@@ -277,12 +277,7 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, error,
 					data-own-size=""
 					data-testid="harness-discussion-field"
 				/>
-				<button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => {
-					if (!isTouchPrimary()) fieldRef.current?.focus({ preventScroll: true });
-					void send();
-				}} aria-disabled={locked || !text.trim()} aria-busy={locked} aria-label={t("harness.discussionSend")} title={t("harness.discussionSend")} className={`absolute bottom-1 end-1 grid size-8 place-items-center rounded-full bg-accent-fill text-white hover:bg-accent-fill-hover aria-disabled:cursor-default aria-disabled:opacity-45 after:absolute after:-inset-y-1 after:-start-1 after:end-0 after:content-[''] [@media(pointer:coarse)]:after:bottom-auto [@media(pointer:coarse)]:after:top-1/2 [@media(pointer:coarse)]:after:-translate-y-1/2 [@media(pointer:coarse)]:after:start-auto [@media(pointer:coarse)]:after:size-[44px] ${PRESS}`} data-testid="harness-discussion-send">
-					<HarnessIcon name="send-horizontal" className="size-4" />
-				</button>
+				<SendInField label={t("harness.discussionSend")} blocked={locked || !text.trim()} busy={locked} onSend={() => void send()} fieldRef={fieldRef} testId="harness-discussion-send" />
 			</div>
 			{error && <p id={errorId} role="alert" className="mt-1.5 text-xs text-danger-strong [overflow-wrap:anywhere]">{error}</p>}
 		</div>
