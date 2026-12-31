@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReviewComment } from "../../shared/review";
+import { HarnessIcon } from "../harness/HarnessIcon";
 import { SendInField } from "../harness/SendInField";
 import { useContainerWidth } from "../hooks/useContainerWidth";
 import { useT } from "../i18n";
@@ -28,9 +29,15 @@ export interface ReviewThreadViewProps {
 	sendingCommentIds: Record<string, boolean>;
 	/** Answers the agent in the thread; resolves to whether it was sent, so the draft survives a failure. */
 	onReplyComment?: (commentId: string, body: string) => Promise<boolean>;
+	/** For a narrow column: full-width text, with status and icon actions in one row under it. */
+	compactActions?: boolean;
 }
 
 const SECONDARY_BUTTON = "dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-micro font-semibold transition-colors";
+// No border, fill or left padding: the check mark lines up with the comment text.
+const PLAIN_SENT_BUTTON = "dev3-inline-comment__button inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md pr-2 text-micro font-semibold text-success transition-colors hover:text-fg";
+// Tailwind 3 scales through `transform`; the `after:` box widens the hit area.
+const ICON_BUTTON = "relative grid size-7 place-items-center rounded-md text-fg-3 transition-[background-color,color,transform] duration-150 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-0.5 after:-inset-y-1.5 [@media(pointer:coarse)]:after:-inset-y-2";
 
 /**
  * One review thread — the bubbles under a diff line or beside an artifact pin —
@@ -51,8 +58,12 @@ export function ReviewThreadView({
 	onReopenComment,
 	sendingCommentIds,
 	onReplyComment,
+	compactActions,
 }: ReviewThreadViewProps) {
 	const t = useT();
+	// Only the compact row lets the status button shrink and cut its label.
+	const shrinkClass = compactActions ? " min-w-0" : "";
+	const labelClass = compactActions ? "truncate" : undefined;
 
 	return (
 		<div
@@ -65,6 +76,43 @@ export function ReviewThreadView({
 			{context}
 			{comments.map((comment) => {
 				const resolved = Boolean(comment.resolvedAt);
+				const statusButton = resolved ? (
+					<button
+						type="button"
+						onClick={() => onReopenComment?.(comment.id)}
+						disabled={!onReopenComment}
+						data-testid="inline-comment-reopen"
+						aria-label={t("infoPanel.diffReviewReopen")}
+						className={`${SECONDARY_BUTTON}${shrinkClass} border-success/40 bg-success/10 text-success hover:bg-success/15 disabled:cursor-default`}
+					>
+						<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
+						<span className={labelClass}>{t("infoPanel.diffReviewResolved")}</span>
+					</button>
+				) : (
+					<button
+						type="button"
+						onClick={() => onSendComment(comment.id)}
+						disabled={sendingCommentIds[comment.id]}
+						data-testid="inline-comment-send"
+						aria-label={t("infoPanel.diffReviewSendComment")}
+						className={compactActions && comment.sentAt ? PLAIN_SENT_BUTTON : `${SECONDARY_BUTTON}${shrinkClass} ${
+							comment.sentAt
+								? "border-success/40 bg-success/10 text-success"
+								: "secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
+						}`}
+					>
+						{compactActions && comment.sentAt && !sendingCommentIds[comment.id] && (
+							<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
+						)}
+						<span className={labelClass}>
+							{sendingCommentIds[comment.id]
+								? t("infoPanel.diffReviewSendCommentSending")
+								: comment.sentAt
+									? t("infoPanel.diffReviewSendCommentSent")
+									: t("infoPanel.diffReviewSendComment")}
+						</span>
+					</button>
+				);
 				return (
 					<div
 						key={comment.id}
@@ -80,66 +128,61 @@ export function ReviewThreadView({
 							onSave={(body) => onSaveEdit(comment.id, body)}
 						>
 							<div className="space-y-2">
-								{/* Wraps: in a narrow panel the action row drops under the text instead of squeezing it to one letter per line. */}
-								<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-									{/* min-w-0, not a floor: a 160px floor clipped the text in a phone-width aside. */}
-									<div className="min-w-0 flex-1 basis-40 text-sm text-fg whitespace-pre-wrap break-words">
-										{comment.body}
-									</div>
-									<div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-										{resolved ? (
+								{compactActions ? (
+									<>
+										<div className="text-sm text-fg whitespace-pre-wrap break-words">{comment.body}</div>
+										<div className="flex items-center justify-between gap-2">
+											{statusButton}
+											<div className="flex shrink-0 gap-1">
+												<button
+													type="button"
+													onClick={() => onStartEdit(comment.id)}
+													aria-label={t("infoPanel.diffReviewEdit")}
+													title={t("infoPanel.diffReviewEdit")}
+													className={`${ICON_BUTTON} hover:bg-fg/10 hover:text-fg`}
+												>
+													<HarnessIcon name="square-pen" className="size-4" />
+												</button>
+												<button
+													type="button"
+													onClick={() => onDeleteComment(comment.id)}
+													aria-label={t("infoPanel.diffReviewDelete")}
+													title={t("infoPanel.diffReviewDelete")}
+													className={`${ICON_BUTTON} hover:bg-danger/10 hover:text-danger`}
+												>
+													<HarnessIcon name="trash-2" className="size-4" />
+												</button>
+											</div>
+										</div>
+									</>
+								) : (
+									// Wraps: in a narrow panel the action row drops under the text instead of squeezing it to one letter per line.
+									<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+										{/* min-w-0, not a floor: a 160px floor clipped the text in a phone-width aside. */}
+										<div className="min-w-0 flex-1 basis-40 text-sm text-fg whitespace-pre-wrap break-words">
+											{comment.body}
+										</div>
+										<div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+											{statusButton}
 											<button
 												type="button"
-												onClick={() => onReopenComment?.(comment.id)}
-												disabled={!onReopenComment}
-												data-testid="inline-comment-reopen"
-												aria-label={t("infoPanel.diffReviewReopen")}
-												className={`${SECONDARY_BUTTON} border-success/40 bg-success/10 text-success hover:bg-success/15 disabled:cursor-default`}
+												onClick={() => onStartEdit(comment.id)}
+												aria-label={t("infoPanel.diffReviewEdit")}
+												className="inline-flex h-7 items-center justify-center secondary-lift rounded-md border px-2 text-micro font-semibold text-fg-2 transition-colors"
 											>
-												<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
-												<span>{t("infoPanel.diffReviewResolved")}</span>
+												{t("infoPanel.diffReviewEdit")}
 											</button>
-										) : (
 											<button
 												type="button"
-												onClick={() => onSendComment(comment.id)}
-												disabled={sendingCommentIds[comment.id]}
-												data-testid="inline-comment-send"
-												aria-label={t("infoPanel.diffReviewSendComment")}
-												className={`${SECONDARY_BUTTON} ${
-													comment.sentAt
-														? "border-success/40 bg-success/10 text-success"
-														: "secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
-												}`}
+												onClick={() => onDeleteComment(comment.id)}
+												aria-label={t("infoPanel.diffReviewDelete")}
+												className="inline-flex h-7 items-center justify-center rounded-md border border-danger/25 bg-danger/10 px-2 text-micro font-semibold text-danger transition-colors hover:bg-danger/15"
 											>
-												<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
-												<span>
-													{sendingCommentIds[comment.id]
-														? t("infoPanel.diffReviewSendCommentSending")
-														: comment.sentAt
-															? t("infoPanel.diffReviewSendCommentSent")
-															: t("infoPanel.diffReviewSendComment")}
-												</span>
+												{t("infoPanel.diffReviewDelete")}
 											</button>
-										)}
-										<button
-											type="button"
-											onClick={() => onStartEdit(comment.id)}
-											aria-label={t("infoPanel.diffReviewEdit")}
-											className="inline-flex h-7 items-center justify-center secondary-lift rounded-md border px-2 text-micro font-semibold text-fg-2 transition-colors"
-										>
-											{t("infoPanel.diffReviewEdit")}
-										</button>
-										<button
-											type="button"
-											onClick={() => onDeleteComment(comment.id)}
-											aria-label={t("infoPanel.diffReviewDelete")}
-											className="inline-flex h-7 items-center justify-center rounded-md border border-danger/25 bg-danger/10 px-2 text-micro font-semibold text-danger transition-colors hover:bg-danger/15"
-										>
-											{t("infoPanel.diffReviewDelete")}
-										</button>
+										</div>
 									</div>
-								</div>
+								)}
 								{(comment.replies ?? []).map((reply) => (
 									<div
 										key={reply.id}

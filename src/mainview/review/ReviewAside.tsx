@@ -7,8 +7,6 @@ import { ReviewThreadView } from "./ReviewThreadView";
 import type { TaskReviewApi } from "./useTaskReview";
 import type { useReviewSend } from "./useReviewSend";
 
-const ICON = "'JetBrainsMono Nerd Font Mono'";
-
 export interface ReviewAsideProps {
 	/** The comments this surface shows — already filtered to its own anchors. */
 	comments: ReviewComment[];
@@ -75,7 +73,7 @@ export function ReviewAside({
 		<aside
 			data-testid={testId}
 			aria-label={t("artifactViewer.reviewTitle")}
-			className="flex w-[22rem] max-w-[45%] flex-shrink-0 flex-col border-l border-edge bg-glass-panel"
+			className="flex w-[clamp(22rem,33%,38rem)] max-w-[45%] flex-shrink-0 flex-col border-l border-edge bg-glass-panel"
 		>
 			<div className="flex items-center gap-2 border-b border-edge px-3 py-2">
 				<span className="text-micro font-semibold uppercase tracking-wider text-fg-muted">{t("artifactViewer.reviewTitle")}</span>
@@ -90,7 +88,6 @@ export function ReviewAside({
 						onClick={() => send.sendAll(unsent)}
 						className="ml-auto inline-flex h-7 items-center gap-1.5 secondary-lift rounded-md border border-edge bg-base px-2 text-micro font-semibold text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
 					>
-						<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
 						<span>{sendAllHeldLabel ?? (send.batchSending ? t("infoPanel.diffReviewExportSendSending") : t.plural("artifactViewer.reviewSendAll", unsent.length))}</span>
 					</button>
 				)}
@@ -151,6 +148,7 @@ export function ReviewAside({
 									return target ? send.sendReply(target, body) : Promise.resolve(false);
 								}}
 								sendingCommentIds={send.sendingCommentIds}
+								compactActions
 							/>
 						</div>
 					);
