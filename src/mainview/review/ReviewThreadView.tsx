@@ -35,7 +35,7 @@ export interface ReviewThreadViewProps {
 
 const SECONDARY_BUTTON = "dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-micro font-semibold transition-colors";
 // No border, fill or left padding: the check mark lines up with the comment text.
-const PLAIN_SENT_BUTTON = "dev3-inline-comment__button inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md pr-2 text-micro font-semibold text-success transition-colors hover:text-fg";
+const PLAIN_SENT_BUTTON = "inline-flex h-7 items-center gap-1.5 rounded-md pr-2 text-micro font-semibold text-success-strong transition-colors enabled:hover:text-fg disabled:cursor-not-allowed disabled:text-fg-muted";
 // Tailwind 3 scales through `transform`; the `after:` box widens the hit area.
 const ICON_BUTTON = "relative grid size-7 place-items-center rounded-md text-fg-3 transition-[background-color,color,transform] duration-150 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-0.5 after:-inset-y-1.5 [@media(pointer:coarse)]:after:-inset-y-2";
 
@@ -61,9 +61,6 @@ export function ReviewThreadView({
 	compactActions,
 }: ReviewThreadViewProps) {
 	const t = useT();
-	// Only the compact row lets the status button shrink and cut its label.
-	const shrinkClass = compactActions ? " min-w-0" : "";
-	const labelClass = compactActions ? "truncate" : undefined;
 
 	return (
 		<div
@@ -83,10 +80,10 @@ export function ReviewThreadView({
 						disabled={!onReopenComment}
 						data-testid="inline-comment-reopen"
 						aria-label={t("infoPanel.diffReviewReopen")}
-						className={`${SECONDARY_BUTTON}${shrinkClass} border-success/40 bg-success/10 text-success hover:bg-success/15 disabled:cursor-default`}
+						className={`${SECONDARY_BUTTON} border-success/40 bg-success/10 text-success hover:bg-success/15 disabled:cursor-default`}
 					>
 						<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
-						<span className={labelClass}>{t("infoPanel.diffReviewResolved")}</span>
+						<span>{t("infoPanel.diffReviewResolved")}</span>
 					</button>
 				) : (
 					<button
@@ -95,7 +92,7 @@ export function ReviewThreadView({
 						disabled={sendingCommentIds[comment.id]}
 						data-testid="inline-comment-send"
 						aria-label={t("infoPanel.diffReviewSendComment")}
-						className={compactActions && comment.sentAt ? PLAIN_SENT_BUTTON : `${SECONDARY_BUTTON}${shrinkClass} ${
+						className={compactActions && comment.sentAt ? PLAIN_SENT_BUTTON : `${SECONDARY_BUTTON} ${
 							comment.sentAt
 								? "border-success/40 bg-success/10 text-success"
 								: "secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
@@ -104,7 +101,7 @@ export function ReviewThreadView({
 						{compactActions && comment.sentAt && !sendingCommentIds[comment.id] && (
 							<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
 						)}
-						<span className={labelClass}>
+						<span>
 							{sendingCommentIds[comment.id]
 								? t("infoPanel.diffReviewSendCommentSending")
 								: comment.sentAt
@@ -131,9 +128,9 @@ export function ReviewThreadView({
 								{compactActions ? (
 									<>
 										<div className="text-sm text-fg whitespace-pre-wrap break-words">{comment.body}</div>
-										<div className="flex items-center justify-between gap-2">
+										<div className="flex flex-wrap items-center gap-2">
 											{statusButton}
-											<div className="flex shrink-0 gap-1">
+											<div className="ml-auto flex shrink-0 gap-1">
 												<button
 													type="button"
 													onClick={() => onStartEdit(comment.id)}
