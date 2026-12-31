@@ -325,6 +325,14 @@ async function launch(spec: CommandSpec, platform: NodeJS.Platform) {
 	}
 	// Loaded first: what the command starts before it is in the job escapes it.
 	const { createWindowsJobFor } = await import("../native-terminal-registry/windows-job");
+	// The Git Bash launcher may inherit MSYSTEM from the worker and skip its PATH setup. Scope MSYS utilities
+	// to this command: adding them to dev3 itself would replace Windows find.exe and sort.exe.
+	if (/[\\/]bin[\\/]bash\.exe$/i.test(shell)) {
+		const root = dirname(dirname(shell));
+		const path = spec.env.PATH ?? spec.env.Path ?? "";
+		for (const key of Object.keys(env)) if (key.toLowerCase() === "path" && key !== "PATH") env[key] = ENV_UNSET;
+		env.PATH = [join(root, "cmd"), join(root, "usr/bin"), path].filter(Boolean).join(";");
+	}
 	const viaStdin = commandTransport === "stdin";
 	const child = spawn([shell, ...args, ...(viaStdin ? [] : [spec.command])], { cwd: spec.cwd, env, stdin: viaStdin ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
 	if (viaStdin) {

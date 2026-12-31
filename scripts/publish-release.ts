@@ -15,6 +15,9 @@ import { parseArgs } from "node:util";
 import type { BundleIdentity } from "../src/shared/release-set";
 import { LIMIT_FLOOR_MS, type RepeatOptions, run, runRepeatedly } from "./limited-command";
 import { FEED_ROOT, readFeedObject } from "./release-bucket";
+import { ensureGitSources } from "./windows-git-licenses/publish";
+import { SOURCE_DIR, sourceBundleName } from "./windows-git-licenses/lib";
+import { RELEASE_BASE_URL } from "../src/shared/release-feed";
 import { prepareRelease, publishRelease, ReleaseError, type ReleaseRemotes } from "./release-publisher";
 
 /** Archived files are read back all at once, only when a stable release is finished by a rerun. */
@@ -83,7 +86,10 @@ function realRemotes(work: string): ReleaseRemotes {
 		// Two drafts can share one tag, so a create whose answer was lost is left to the rerun, which looks first.
 		createDraft: async (tag, notes) => void (await ask(`drafting release ${tag}`, "gh", inRepo("create", tag, "--draft", "--verify-tag", "--title", tag, "--notes-file", notesFile(notes)), { repeatHung: false })),
 		uploadAsset: async (tag, path) => void (await must(`attaching ${basename(path)}`, "gh", inRepo("upload", tag, path, "--clobber"), { bytes: statSync(path).size })),
-		publishRelease: async (tag, notes) => void (await ask(`publishing release ${tag}`, "gh", inRepo("edit", tag, "--draft=false", "--latest", "--notes-file", notesFile(notes)))),
+		async publishRelease(tag, notes) {
+			const sources = `[Git for Windows: corresponding source](${RELEASE_BASE_URL}/${SOURCE_DIR}/${sourceBundleName()})`;
+			await ask(`publishing release ${tag}`, "gh", inRepo("edit", tag, "--draft=false", "--latest", "--notes-file", notesFile(`${notes}\n${sources}\n`)));
+		},
 		async updateTap(files, message) {
 			const url = process.env.HOMEBREW_TAP_URL;
 			if (!url) throw new ReleaseError("HOMEBREW_TAP_URL is unset");
@@ -131,6 +137,7 @@ try {
 	const ready = await prepareRelease(request, files, remotes, { dryRun: values["dry-run"] });
 	let outcome: string;
 	if (ready.publish) {
+		await ensureGitSources(work);
 		await publishRelease(request, ready.identity, files, values["whats-new"] ? readFileSync(values["whats-new"], "utf8") : "", remotes);
 		outcome = `Published ${ready.identity.version} on every platform.`;
 	} else {

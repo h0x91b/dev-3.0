@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { expectedFiles, releaseFiles } from "../../shared/release-set";
+import { SOURCE_DIR, sourceBundleName } from "../../../scripts/windows-git-licenses/lib";
 import { digest, releaseContents, type ReleaseFixture } from "./helpers/release-fixture";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -17,6 +18,10 @@ const SHA = "a".repeat(40);
 
 const AWS = `#!/bin/bash
 echo "aws $*" >> "$WORLD/calls"
+if [ "$1 $2" = 's3api head-object' ]; then
+  [ -s "$WORLD/s3/$4/$6" ] || { echo 'access denied' >&2; exit 1; }
+  echo '{"ContentLength":42}'; exit 0
+fi
 [ "$1 $2" = "s3 cp" ] || exit 64
 shift 2; recursive=
 while [ "\${1#--}" != "$1" ]; do [ "$1" = --recursive ] && recursive=1; shift; done
@@ -53,7 +58,8 @@ case "$2" in
   create) [ -d "$r" ] && { echo "already exists" >&2; exit 1; }
     mkdir -p "$r/assets"; [[ "$*" == *--draft* ]] && echo true > "$r/draft" || echo false > "$r/draft" ;;
   upload) cp "$4" "$r/assets/" ;;
-  edit) [[ "$*" == *--draft=false* ]] && echo false > "$r/draft"; exit 0 ;;
+  edit) [[ "$*" == *--draft=false* ]] && echo false > "$r/draft"
+    while [ $# -gt 1 ]; do if [ "$1" = --notes-file ]; then cp "$2" "$r/notes"; break; fi; shift; done; exit 0 ;;
   *) exit 64 ;;
 esac
 `;
@@ -66,7 +72,8 @@ beforeEach(() => {
 		writeFileSync(join(world, "bin", name), body);
 		chmodSync(join(world, "bin", name), 0o755);
 	}
-	mkdirSync(join(world, "s3"));
+	mkdirSync(bucket(SOURCE_DIR), { recursive: true });
+	writeFileSync(bucket(`${SOURCE_DIR}/${sourceBundleName()}`), "corresponding source");
 	const seed = join(world, "tap-seed");
 	const git = (...args: string[]) => execFileSync("git", args, { cwd: seed, stdio: "pipe" });
 	mkdirSync(seed);
@@ -144,8 +151,20 @@ describe.skipIf(process.platform === "win32")("publish-release.ts", () => {
 		expect(readdirSync(bucket("v1.68.0")).sort()).toEqual([...expectedFiles("stable"), "release.json"].sort());
 		expect(readFileSync(join(world, "github/v1.68.0/draft"), "utf8").trim()).toBe("false");
 		expect(readdirSync(join(world, "github/v1.68.0/assets"))).toHaveLength(8);
+		expect(bytes(join(world, "github/v1.68.0/notes"))).toContain(`${SOURCE_DIR}/${sourceBundleName()}`);
+		expect(bytes(join(world, "calls"))).not.toMatch(/(?:s3 cp|put-object).*windows-git-sources/);
 		expect(tapGit("log", "--format=%s").trim().split("\n")).toEqual(["Update dev3 to 1.68.0", "seed"]);
 		expect(tapGit("show", "main:Casks/dev3.rb")).toContain(`sha256 "${digest(archived)}"`);
+	}, 60_000);
+
+	it("publishes no binaries if Git sources cannot be verified", () => {
+		rmSync(bucket(`${SOURCE_DIR}/${sourceBundleName()}`));
+		const fixture: ReleaseFixture = { channel: "stable", version: "1.68.0", sha: SHA, buildOrder: 200, build: "first" };
+		const result = publish(fixture, "v1.68.0");
+		expect(result.code, result.output).toBe(1);
+		expect(result.output).toContain("access denied");
+		expect(readdirSync(bucket(""))).toEqual([SOURCE_DIR]);
+		expect(existsSync(join(world, "github"))).toBe(false);
 	}, 60_000);
 
 	it("fills the Canary page although GitHub refuses to move its tag", () => {
@@ -173,6 +192,7 @@ describe.skipIf(process.platform === "win32")("publish-release.ts", () => {
 		const rerun = publish(second, sha);
 		expect(rerun.code, rerun.output).toBe(0);
 		expect(readdirSync(assets).sort()).toEqual(Object.keys(before).sort());
+		expect(bytes(join(world, "calls"))).not.toMatch(/(?:s3 cp|put-object|release upload).*PortableGit/);
 		for (const [name, old] of Object.entries(before)) expect(bytes(join(assets, name)), name).not.toBe(old);
 	}, 60_000);
 

@@ -68,6 +68,7 @@ import { harnessReadinessFrom, settledStockDefault, withDev3Readiness } from "..
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { validateEnvMap } from "../../shared/env-text";
 import { gitInstalled } from "../git-binary";
+import { configureWindowsGit, windowsGit, workingSystemGit } from "../windows-git";
 import { readFirstStart } from "../first-start";
 import type { FirstStart } from "../../shared/first-start";
 import { livesOnGitHub } from "../github-project";
@@ -335,6 +336,15 @@ async function getGlobalSettings(): Promise<GlobalSettings> {
 	return settings;
 }
 
+async function getWindowsGit() {
+	if (process.platform !== "win32") return null;
+	return serializeSettingsWrite(async () => {
+		await configureWindowsGit(await loadSettings());
+		const git = windowsGit();
+		return { source: git?.source ?? null, path: git?.path ?? null };
+	});
+}
+
 async function getGitHubCliStatus(): Promise<GitHubCliStatus> {
 	log.info("→ getGitHubCliStatus");
 	const status = await github.getGitHubCliStatus();
@@ -459,6 +469,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 	}
 	const next: GlobalSettings = {
 		...params,
+		windowsGit: params.windowsGit ?? stored.windowsGit,
 		...normalizeSimplifiedInterface({
 			...params,
 			simplifiedMode: params.simplifiedMode ?? stored.simplifiedMode,
@@ -498,6 +509,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 			: stored.localNetworkAccess,
 	};
 	await saveSettings(next);
+	if (stored.windowsGit !== next.windowsGit) await configureWindowsGit(next);
 	if (next.telemetryDisabled) {
 		takeWorkEvents();
 		initWorkHistory();
@@ -949,13 +961,16 @@ async function checkSystemRequirements(): Promise<RequirementCheckResult[]> {
 	log.info("-> checkSystemRequirements", { PATH: process.env.PATH });
 	const settings = await loadSettings();
 	const gitNeeded = await someProjectUsesGit();
+	if (process.platform === "win32" && !gitInstalled()) await getWindowsGit();
 	const results = getSystemRequirements(process.platform, gitNeeded).map((req) => {
 		const customPath = settings.customBinaryPaths?.[req.id];
 		// tmux ≥ 3.7 has a client busy-spin regression — prefer the bundled
 		// self-contained tmux, then the vendored tmux@3.6 keg, over PATH
 		// (see tmuxSearchPaths in shared-pure.ts and decisions/2026/07/16/bundle-tmux-macos.md).
 		const vendored = req.id === "tmux" ? tmuxSearchPaths() : undefined;
-		const { resolvedPath, customPathError } = req.id === "git" ? resolveGitPath(customPath) : resolveBinaryPath(req.id, customPath, vendored);
+		const { resolvedPath, customPathError } = req.id !== "git" ? resolveBinaryPath(req.id, customPath, vendored)
+			: process.platform === "win32" ? { resolvedPath: windowsGit()?.path, customPathError: !!customPath && !gitInstalled() }
+			: resolveGitPath(customPath);
 
 		if (resolvedPath) {
 			log.info(`  ${req.id}: found`, { path: resolvedPath });
@@ -1153,11 +1168,19 @@ async function setCustomBinaryPath(params: { requirementId: string; path: string
 		log.warn("<- setCustomBinaryPath rejected path that is not tmux", { path });
 		return { ok: false };
 	}
-	const settings = await loadSettings();
-	const paths = { ...(settings.customBinaryPaths ?? {}), [params.requirementId]: path };
-	await saveSettings({ ...settings, customBinaryPaths: paths });
-	log.info("<- setCustomBinaryPath saved");
-	return { ok: true };
+	return serializeSettingsWrite(async () => {
+		const settings = await loadSettings();
+		const paths = { ...(settings.customBinaryPaths ?? {}), [params.requirementId]: path };
+		const next = { ...settings, customBinaryPaths: paths };
+		if (process.platform === "win32" && params.requirementId === "git") {
+			if (!await workingSystemGit(path)) return { ok: false };
+			next.windowsGit = "system";
+		}
+		await saveSettings(next);
+		if (params.requirementId === "git") await configureWindowsGit(next);
+		log.info("<- setCustomBinaryPath saved");
+		return { ok: true };
+	});
 }
 
 async function checkAgentAvailability(): Promise<AgentCheckResult[]> {
@@ -1377,6 +1400,7 @@ export const settingsConfigHandlers = {
 	saveLocalConfig,
 	getRepoConfigSources,
 	getGlobalSettings,
+	getWindowsGit,
 	getGitHubCliStatus,
 	getShellAvailability,
 	previewShellPrompt: (params: { source: string; columns?: number }) => previewShellPrompt(params.source, params.columns),

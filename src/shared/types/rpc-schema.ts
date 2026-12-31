@@ -556,6 +556,10 @@ export type AppRPCSchema = {
 				params: void;
 				response: GlobalSettings;
 			};
+			getWindowsGit: {
+				params: Record<string, never>;
+				response: { source: "system" | "builtin" | null; path: string | null } | null;
+			};
 			getGitHubCliStatus: {
 				params: void;
 				response: GitHubCliStatus;

@@ -424,7 +424,9 @@ if (shellEnv.sshAuthSock) {
 	});
 }
 
-applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== false);
+const shellSettings = await loadSettings();
+applyFullShellEnvToProcess(shellEnv, shellSettings.importShellEnv !== false);
+if (process.platform === "win32") await (await import("./windows-git")).configureWindowsGit(shellSettings);
 
 // ── CLI socket server ──
 // Unix domain socket on POSIX, loopback-only TCP plus an endpoint record on

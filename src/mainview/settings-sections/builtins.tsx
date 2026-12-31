@@ -269,6 +269,8 @@ function BuiltinWorkspaceSection() {
 		<WorkspaceSettingsSection
 			t={s.t}
 			globalSettings={s.globalSettings}
+			windowsGit={s.windowsGit}
+			onWindowsGitChange={s.handleWindowsGitChange}
 			onAddExternalApp={s.handleAddExternalApp}
 			onDeleteExternalApp={s.handleDeleteExternalApp}
 			onPickCloneBaseDirectory={s.handlePickCloneBaseDirectory}

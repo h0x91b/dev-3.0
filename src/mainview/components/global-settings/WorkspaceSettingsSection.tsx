@@ -3,10 +3,14 @@ import { isPlainAppName } from "../../../shared/external-apps";
 import type { TFunction } from "../../i18n";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
+import WindowsGitSetting, { type WindowsGitChoice, type WindowsGitStatus } from "./WindowsGitSetting";
 
 interface WorkspaceSettingsSectionProps {
 	t: TFunction;
 	globalSettings: GlobalSettings;
+	/** Null on a host that is not Windows, and until the host answers. */
+	windowsGit: WindowsGitStatus | null;
+	onWindowsGitChange: (choice: WindowsGitChoice) => void;
 	onAddExternalApp: () => void;
 	onDeleteExternalApp: (appId: string) => void;
 	onPickCloneBaseDirectory: () => void;
@@ -16,6 +20,8 @@ interface WorkspaceSettingsSectionProps {
 export default function WorkspaceSettingsSection({
 	t,
 	globalSettings,
+	windowsGit,
+	onWindowsGitChange,
 	onAddExternalApp,
 	onDeleteExternalApp,
 	onPickCloneBaseDirectory,
@@ -118,6 +124,17 @@ export default function WorkspaceSettingsSection({
 				</button>
 			</div>
 			</SettingsEntry>
+
+			{windowsGit && (
+				<SettingsEntry anchor="windows-git">
+					<WindowsGitSetting
+						t={t}
+						choice={globalSettings.windowsGit ?? "auto"}
+						status={windowsGit}
+						onChange={onWindowsGitChange}
+					/>
+				</SettingsEntry>
+			)}
 		</SettingsSection>
 	);
 }

@@ -15,6 +15,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { packageWindowsTools } from "./windows-git";
 import { spawnSync } from "node:child_process";
 import {
 	copyFileSync,
@@ -219,6 +220,14 @@ try {
 	}
 	const packagedAppRuntime = resolve(appRuntimes[0]);
 	const appBundleRoot = appBundleRootFor(packageSource.root, packagedAppRuntime);
+	const gitRoot = join(appBundleRoot, "Resources", "git");
+	if (!verifyingArchive) await packageWindowsTools(join(appBundleRoot, "Resources"));
+	const rg = join(appBundleRoot, "Resources", "ripgrep", "rg.exe");
+	requireSuccess(run(rg, ["--version"], cleanDir, cleanEnv), "Packaged ripgrep");
+	const checkGit = requireSuccess(run(join(gitRoot, "bin", "bash.exe"), ["-c",
+		'test -n "$BASH_VERSION" && git init -q sample && cd sample && git -c user.name=dev3 -c user.email=dev3@localhost commit -q --allow-empty -m seed && git worktree add -q -b proof ../linked && git -C ../linked branch --show-current',
+	], cleanDir, cleanEnv, 30_000), "Packaged Git Bash and worktree");
+	if (checkGit.trim() !== "proof") throw new Error(`Packaged Git: unexpected branch ${checkGit}`);
 
 	const terminalEntrypoints = findFiles(packageSource.root, PACKAGED_HOST_ENTRYPOINT).filter(
 		(path) => !path.split(/[\\/]/).includes(PACKAGED_HOST_IMAGE_PARENT),

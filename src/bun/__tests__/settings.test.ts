@@ -239,6 +239,7 @@ describe("saveSettings", () => {
 			artifactTemplatePath: "/Users/me/my-template",
 			terminalPathOpenMode: "reveal",
 			terminalShell: "sh",
+			windowsGit: "system",
 			codexFullScreen: false,
 			dimInactivePanes: false,
 			terminalFullWidth: true,
