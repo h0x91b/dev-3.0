@@ -2302,31 +2302,38 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		execFileSync("mkfifo", [join(piped, ".gitignore")]);
 		mkdirSync(bin);
 		writeFileSync(join(bin, "git"), `#!/bin/sh\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
+		// Run in memory, pi looks for `rg` and `fd` on this process's own PATH, not on the worker's.
+		const hostPath = process.env.PATH;
+		process.env.PATH = bin;
 		const worker = spawnWorker({ PATH: bin });
 		const search = async (tool: "grep" | "find", args: object) => {
 			const { outcome, lastText } = await worker.runTurn(request({ cwd: folder, prompt: `${tool} ${JSON.stringify(args)}`, model: { provider: "fake", id: "fake-search" }, approvals: true, subagent: { role: "scout" } as never }), () => {});
 			return outcome === "settled" ? lastText : outcome;
 		};
-		return {
-			text: await search("grep", { pattern: "needle\\d", glob: "src/**/*.{ts,js}" }),
-			context: await search("grep", { pattern: "needle", path: "src/deep", context: 1 }),
-			limited: await search("grep", { pattern: "needle", limit: 1 }),
-			ignoredByName: await search("grep", { pattern: "needle", path: "built" }),
-			badPattern: await search("grep", { pattern: "needle(" }),
-			marked: await search("grep", { pattern: "needle", path: "marked" }),
-			markedByName: await search("grep", { pattern: "needle", path: "marked/y.bin" }),
-			linked: await search("grep", { pattern: "\\A\\<needle4\\>\\z", path: "link.md" }),
-			locked: await search("grep", { pattern: "needle", path: "locked.txt" }),
-			lineBreak: await search("grep", { pattern: "one\\nconst" }),
-			lookAhead: await search("grep", { pattern: "one(?!x)" }),
-			without: await search("grep", { pattern: "needle\\d", glob: "!{src,marked}" }),
-			names: await search("find", { pattern: "*.ts" }),
-			sameLetters: await search("find", { pattern: "case.{txt}" }),
-			path: await search("find", { pattern: "src/*.{ts,js}" }),
-			nothing: await search("find", { pattern: "*.py" }),
-			listed: [await search("grep", { pattern: "needle", path: listed }), await search("find", { pattern: "{.env,ok.ts,secret.ts}", path: listed })],
-			piped: [await search("grep", { pattern: "needle", path: piped }), await search("find", { pattern: "*", path: piped })],
-		};
+		try {
+			return {
+				text: await search("grep", { pattern: "needle\\d", glob: "src/**/*.{ts,js}" }),
+				context: await search("grep", { pattern: "needle", path: "src/deep", context: 1 }),
+				limited: await search("grep", { pattern: "needle", limit: 1 }),
+				ignoredByName: await search("grep", { pattern: "needle", path: "built" }),
+				badPattern: await search("grep", { pattern: "needle(" }),
+				marked: await search("grep", { pattern: "needle", path: "marked" }),
+				markedByName: await search("grep", { pattern: "needle", path: "marked/y.bin" }),
+				linked: await search("grep", { pattern: "\\A\\<needle4\\>\\z", path: "link.md" }),
+				locked: await search("grep", { pattern: "needle", path: "locked.txt" }),
+				lineBreak: await search("grep", { pattern: "one\\nconst" }),
+				lookAhead: await search("grep", { pattern: "one(?!x)" }),
+				without: await search("grep", { pattern: "needle\\d", glob: "!{src,marked}" }),
+				names: await search("find", { pattern: "*.ts" }),
+				sameLetters: await search("find", { pattern: "case.{txt}" }),
+				path: await search("find", { pattern: "src/*.{ts,js}" }),
+				nothing: await search("find", { pattern: "*.py" }),
+				listed: [await search("grep", { pattern: "needle", path: listed }), await search("find", { pattern: "{.env,ok.ts,secret.ts}", path: listed })],
+				piped: [await search("grep", { pattern: "needle", path: piped }), await search("find", { pattern: "*", path: piped })],
+			};
+		} finally {
+			process.env.PATH = hostPath;
+		}
 	},
 
 	/** The task's terminal: `read_terminal` exists only in a turn that carries it, comes back after one without, and waits for no approval. */
