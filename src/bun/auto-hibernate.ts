@@ -6,6 +6,7 @@ import * as data from "./data";
 import { loadSettings } from "./settings";
 import { dispatchGuardedLifecycleEvent } from "./lifecycle/service";
 import { confirmAutoHibernate } from "./auto-hibernate-guard";
+import { discoverPeerSockets } from "./instance-broadcast";
 import { createLogger } from "./logger";
 import { readAllFootprints } from "./memory-footprint";
 import { PressureHibernation } from "./pressure-hibernation";
@@ -20,7 +21,8 @@ let scheduler: AutoHibernateScheduler | null = null;
 export function startAutoHibernate(): void {
 	if (timer) return;
 	const pressure = new PressureHibernation({
-		enabled: async () => (await loadSettings()).memoryPressureHibernate !== false,
+		// Beside another dev3 app no task can be proven idle, and both would ask about the same ones.
+		enabled: async () => discoverPeerSockets().length === 0 && (await loadSettings()).memoryPressureHibernate !== false,
 		outputAt: readAutoHibernateOutputAt,
 		hasSoleLiveAgent,
 		footprints: readAllFootprints,

@@ -13,6 +13,8 @@ export interface MemorySample {
 	/** By task short id. */
 	tasks: ReadonlyMap<string, TaskProcess[]>;
 	outside: RawConsumer[];
+	/** Every running process, whoever it belongs to. */
+	isRunning: (pid: number) => boolean;
 	counters: (pid: number) => ProcessCounters | null;
 }
 
@@ -162,8 +164,7 @@ export class PressureHibernation {
 		const waited = sample.at - settling.since;
 		if (waited < SETTLE_MS || (sample.pressure !== "normal" && waited < SETTLE_LIMIT_MS)) return;
 		this.settling = null;
-		const alive = new Set([...[...sample.tasks.values()].flat(), ...sample.outside].map(({ pid }) => pid));
-		const freedBytes = sum([...settling.before].filter(([pid]) => !alive.has(pid)).map(([, bytes]) => bytes));
+		const freedBytes = sum([...settling.before].filter(([pid]) => !sample.isRunning(pid)).map(([, bytes]) => bytes));
 		const mainConsumer = sample.pressure === "normal" ? null : await this.mainConsumer(sample);
 		this.deps.report({ phase: "settled", count: settling.count, freedBytes, level: sample.pressure, mainConsumer });
 	}

@@ -231,7 +231,8 @@ async function collectSystemMemory(sample: Sample, processFacts: ProcessFacts): 
 	previousSwapOutCount = facts.swapOutCount;
 	const { pressure, estimated } = classifyPressure(facts, { swapping });
 	memorySampleListener?.({
-		at: Date.now(), pressure, tasks: taskProcesses(sample), outside: processesOf(sample, sample.usage.outsidePids), counters: processFacts.counters,
+		at: Date.now(), pressure, tasks: taskProcesses(sample), outside: processesOf(sample, sample.usage.outsidePids),
+		isRunning: (pid) => sample.resources.has(pid), counters: processFacts.counters,
 	});
 
 	const { usage, resources } = sample;

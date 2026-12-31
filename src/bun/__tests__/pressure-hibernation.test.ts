@@ -23,6 +23,7 @@ let counters: Map<number, ProcessCounters>;
 let outside: Array<{ pid: number; rss: number; cmdline: string }>;
 let footprints: Map<number, number>;
 let hibernated: string[];
+let running: Set<number>;
 let report: ReturnType<typeof vi.fn<PressureDependencies["report"]>>;
 let pressure: PressureHibernation;
 let scheduler: AutoHibernateScheduler;
@@ -36,6 +37,7 @@ function addTask(id: string, gb: number, patch: Partial<Task> = {}): number {
 	output.set(id, quietSince);
 	processes.set(shortId(id), [{ pid, ppid: 1, cmdline: "claude", rss: 1 }]);
 	counters.set(pid, { cpuMs: 0, writtenBytes: 0, startedMs: 0, memoryBytes: gb * GB });
+	running.add(pid);
 	return pid;
 }
 
@@ -49,7 +51,7 @@ function run(level: MemoryPressure, ms: number, work = () => {}): void {
 	for (let passed = 0; passed < ms; passed += 10_000) {
 		now += 10_000;
 		work();
-		pressure.observe({ at: now, pressure: level, tasks: new Map(processes), outside, counters: (pid) => counters.get(pid) ?? null });
+		pressure.observe({ at: now, pressure: level, tasks: new Map(processes), outside, isRunning: (pid) => running.has(pid), counters: (pid) => counters.get(pid) ?? null });
 	}
 }
 
@@ -66,6 +68,7 @@ beforeEach(() => {
 	outside = [];
 	footprints = new Map();
 	hibernated = [];
+	running = new Set();
 	report = vi.fn();
 	const probes = { outputAt: async (task: Task) => output.get(task.id) ?? null, hasSoleLiveAgent: async () => true, onError: vi.fn(), now: () => now };
 	pressure = new PressureHibernation({
@@ -75,6 +78,8 @@ beforeEach(() => {
 		hibernate: async (_project, task, confirm) => {
 			if (!await confirm(task)) return false;
 			hibernated.push(task.id);
+			// Of each task only the agent ends; a child that got away keeps its memory.
+			running.delete(processes.get(shortId(task.id))![0].pid);
 			processes.delete(shortId(task.id));
 			board = board.map((item) => (item.id === task.id ? { ...item, hibernated: true } : item));
 			return true;
@@ -191,6 +196,9 @@ describe("memory pressure suggestion", () => {
 
 	it("hibernates only what is chosen, spares a task that woke up, and measures what was freed", async () => {
 		addTask("idle", 2);
+		addChild("idle", 77, 100, "node detached.js", 0);
+		counters.get(77)!.memoryBytes = GB;
+		running.add(77);
 		addTask("woke", 3);
 		addTask("working", 4, { status: "in-progress" });
 		addTask("left", 5, { status: "in-progress" });
