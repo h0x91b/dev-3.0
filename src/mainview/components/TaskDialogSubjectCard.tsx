@@ -44,8 +44,6 @@ export interface TaskDialogSubjectCardProps {
 	titleHint?: string;
 }
 
-const OPEN_GLYPH = "\u{F0142}";
-
 /**
  * The "which task is this about" card shared by every dialog that acts on one
  * task — the agent completion confirm, the merge prompt, and the
@@ -126,16 +124,9 @@ function TaskDialogSubjectCard({
 						onClick={openTitle}
 						aria-label={t("confirmDialog.openTaskLabel", { title })}
 						{...(openHint ? { title: openHint, "aria-description": openHint } : {})}
-						className={`group/open ${titleClass} ${mask} min-w-0 rounded-sm text-left text-base-lg font-semibold leading-snug ${linkClass} underline decoration-1 underline-offset-[3px] hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
+						className={`${titleClass} ${mask} min-w-0 [overflow-wrap:anywhere] rounded-sm text-left text-base-lg font-semibold leading-snug ${linkClass} underline decoration-1 underline-offset-[3px] hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
 					>
 						{title}
-						<span
-							aria-hidden
-							className="ml-1 inline-block align-[-0.1em] opacity-60 transition-[opacity,transform] duration-150 group-hover/open:translate-x-0.5 group-hover/open:opacity-100 motion-reduce:transition-none"
-							style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}
-						>
-							{OPEN_GLYPH}
-						</span>
 					</button>
 				) : (
 					<div className={`${titleClass} ${mask} text-base-lg font-semibold leading-snug`}>
