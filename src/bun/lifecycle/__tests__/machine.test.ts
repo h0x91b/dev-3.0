@@ -451,12 +451,12 @@ describe("task lifecycle transition table", () => {
 			runId: "teardown-run",
 		});
 		expect(result.effects.map((effect) => effect.type)).toEqual([
-			// The chime leads: teardown takes seconds and aborts the chain when it
-			// fails, so a sound at the tail arrives late or never.
+			// The write that can still call the move off leads, so a refusal costs the live task nothing.
+			"persistRuntime",
+			// The chime comes before the slow teardown, which aborts the chain when it fails.
 			"emitTaskSound",
 			"clearTaskRuntime",
 			"releasePorts",
-			"persistRuntime",
 			"push",
 			"gracefulAgentExit",
 			"destroyTaskPty",

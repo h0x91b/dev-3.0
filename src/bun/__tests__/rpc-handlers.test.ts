@@ -1545,7 +1545,7 @@ describe("handlers.moveTask", () => {
 		expect(data.updateTask).toHaveBeenCalledTimes(1);
 	});
 
-	it("removes no workspace for a completion called off under the board's lock", async () => {
+	it("leaves the live task its ports and workspace when a completion is called off under the board's lock", async () => {
 		const task = makeTask({ status: "review-by-user", worktreePath: "/tmp/wt" });
 		vi.mocked(data.getProject).mockResolvedValue(makeProject());
 		mockTaskWrites(task);
@@ -1555,9 +1555,12 @@ describe("handlers.moveTask", () => {
 			expect(options?.stillWanted?.(task)).toBe(false);
 			return { ...task };
 		});
+		const releasePorts = vi.spyOn(portPool, "releasePorts");
 		const move = { taskId: "task-1", projectId: "proj-1", newStatus: "completed" } as const;
 		await expect(moveTaskIf(move, () => wanted)).resolves.toMatchObject({ status: "review-by-user" });
 		expect(data.updateTask).toHaveBeenCalledTimes(1);
+		expect(releasePorts).not.toHaveBeenCalled();
+		releasePorts.mockRestore();
 		expect(pty.destroySession).not.toHaveBeenCalled();
 		expect(git.removeWorktree).not.toHaveBeenCalled();
 	});
