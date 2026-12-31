@@ -31,7 +31,7 @@ const mixed = { id: "mixed", label: "ChatGPT", createdAt: 1, signIns: [signIn("o
 const codex = { id: "codex", label: "ChatGPT", createdAt: 2, signIns: [signIn("openai-codex", "oauth", "other@example.test")] };
 const claude = { id: "claude", label: "Claude", createdAt: 3, signIns: [signIn("anthropic", "oauth", "second@example.test")] };
 const billing = { id: "billing", label: "Billing", createdAt: 4, signIns: [signIn("anthropic", "api_key")] };
-const models: Record<string, unknown[]> = { mixed: [GPT, OPUS], codex: [{ ...GPT, provider: "openai-codex" }], claude: [OPUS], billing: [OPUS] };
+const models: Record<string, unknown[]> = { mixed: [GPT, OPUS], codex: [{ ...GPT, provider: "openai-codex", isDefault: true }], claude: [OPUS], billing: [OPUS] };
 
 const opusConfig = "dev3-ask-changes|model=anthropic/claude-opus-5-6";
 const gptConfig = "dev3-ask-changes|model=openai/gpt-6.2";
@@ -89,23 +89,210 @@ async function openPanel(user: ReturnType<typeof userEvent.setup>) {
 	await user.click(await trigger());
 	return screen.findByTestId("dev3-account-panel");
 }
-async function pickModel(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
-	await user.click(screen.getByLabelText("Model"));
-	await user.click(await screen.findByRole("option", { name }));
-}
 
 describe("Dev3AccountField", () => {
-	it("asks who pays when two subscriptions could, keeping mode and effort, and stores the pick with that account's model key", async () => {
+	it("lists only the picked account's models, and moves the launch to that account and its own model key", async () => {
 		const user = userEvent.setup();
 		render(<Launch start={start({ accountId: "claude", harnessThinkingLevel: "high" })} />);
 		await settled();
-		await pickModel(user, /GPT-6\.2/);
-		expect(variant.accountId).toBe("unpicked");
-		expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("Choose who pays for GPT-6.2.");
-		const panel = await openPanel(user);
-		await user.click(within(panel).getByText("other@example.test", { exact: false }));
+		await user.click(screen.getByLabelText("Model"));
+		expect(screen.queryByRole("option", { name: /GPT-6\.2/ })).toBeNull();
+		await user.keyboard("{Escape}");
+		await user.click(within(await openPanel(user)).getByText("other@example.test", { exact: false }));
 		expect(variant).toEqual({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai-codex/gpt-6.2", accountId: "codex", harnessThinkingLevel: "high" });
 		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
+	});
+
+	it("opens the picked account's models on the one it will run, so Enter keeps it", async () => {
+		const user = userEvent.setup();
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => accountId === "codex" ? [{ provider: "openai-codex", id: "gpt-7", name: "GPT-7" }, ...models.codex] : models[accountId]);
+		render(<Launch start={start({ accountId: "claude" })} />);
+		await settled();
+		// An earlier search leaves its text behind.
+		await user.click(screen.getByLabelText("Model"));
+		await user.keyboard("opus{Enter}");
+		await user.click(within(await openPanel(user)).getByText("other@example.test", { exact: false }));
+		expect(await screen.findByRole("option", { selected: true })).toHaveTextContent("GPT-6.2");
+		await user.keyboard("{Enter}");
+		expect(variant).toMatchObject({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
+	});
+
+	it("under All accounts asks which account only when several can run the model, and changes nothing until then", async () => {
+		const user = userEvent.setup();
+		render(<Launch start={start({ accountId: "claude" })} />);
+		await settled();
+		const browseAll = async () => user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
+		await browseAll();
+		await screen.findByRole("option", { name: /GPT-6\.2/ });
+		// Still held down when the question opens, Enter must not answer it.
+		await user.keyboard("gpt{Enter>4/}");
+		expect(await screen.findByRole("dialog", { name: /Choose an account for GPT-6\.2/ })).toBeInTheDocument();
+		// Nor reach the dialog behind it, whose Enter launches.
+		const launches = vi.fn();
+		const onKey = (event: KeyboardEvent) => void (event.key === "Enter" && !event.defaultPrevented && launches());
+		document.addEventListener("keydown", onKey);
+		await user.keyboard("{Enter}");
+		document.removeEventListener("keydown", onKey);
+		expect(launches).not.toHaveBeenCalled();
+		await user.keyboard("{Escape}");
+		expect(variant).toEqual(start({ accountId: "claude", harnessThinkingLevel: null }));
+		await browseAll();
+		await user.click(await screen.findByRole("option", { name: /GPT-6\.2/ }));
+		await user.click(within(await screen.findByTestId("dev3-account-panel")).getByText("other@example.test", { exact: false }));
+		expect(variant).toMatchObject({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
+	});
+
+	it("keeps its question in step with the accounts: a late one joins, a removed one leaves", async () => {
+		const user = userEvent.setup();
+		const key = { id: "key", label: "Key", createdAt: 5, signIns: [signIn("openai", "api_key")] };
+		serveAccounts([claude, key, codex], "claude");
+		let answer = (_: unknown[]) => {};
+		rpc.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => accountId === "codex" ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve(accountId === "key" ? [GPT] : [OPUS]));
+		render(<Launch start={start({ accountId: "claude" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(3));
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
+		await user.click(await screen.findByRole("option", { name: /GPT-6\.2/ }));
+		expect(await screen.findAllByTestId("dev3-account-row")).toHaveLength(1);
+		await act(async () => answer(models.codex));
+		expect(screen.getAllByTestId("dev3-account-row")).toHaveLength(2);
+		serveAccounts([claude, codex], "claude");
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => models[accountId]);
+		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
+		await waitFor(() => expect(screen.getAllByTestId("dev3-account-row")).toHaveLength(1));
+		await user.click(screen.getByTestId("dev3-account-row"));
+		expect(variant).toMatchObject({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
+	});
+
+	it("never moves to the account's API key when the subscription that was clicked lists nothing", async () => {
+		const user = userEvent.setup();
+		serveAccounts([{ id: "both", label: "Both", createdAt: 5, signIns: [signIn("openai", "api_key"), signIn("anthropic", "oauth", "sub@example.test")] }], "both");
+		rpc.listHarnessModels.mockResolvedValue([{ ...GPT, isDefault: true }]);
+		render(<Launch start={start({ accountId: "both" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalled());
+		await user.click(within(await openPanel(user)).getByText("sub@example.test", { exact: false }));
+		await act(async () => {});
+		expect(variant).toMatchObject({ accountId: "both", configId: opusConfig });
+	});
+
+	it("names every sign-in while nothing says which one the account's default pays with", async () => {
+		serveAccounts([mixed], "mixed");
+		rpc.listHarnessModels.mockRejectedValue(new Error("offline"));
+		render(<Launch start={start({ accountId: "mixed", configId: "dev3-ask-changes" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalled());
+		await act(async () => {});
+		expect(await screen.findByTestId("dev3-account-name")).toHaveTextContent(/gpt@example\.test.*claude@example\.test/);
+	});
+
+	it("asks before the one other account takes over the launch's model while its own list could not be read", async () => {
+		const user = userEvent.setup();
+		serveAccounts([claude, billing], "claude");
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {
+			if (accountId === "claude") throw new Error("offline");
+			return [OPUS];
+		});
+		render(<Launch start={start({ accountId: "claude" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(2));
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
+		await user.click(await screen.findByRole("option", { name: /Opus/ }));
+		expect(variant.accountId).toBe("claude");
+		expect(await screen.findByRole("dialog", { name: /Choose an account for/ })).toBeInTheDocument();
+	});
+
+	it("asks the same when the other account has the Bedrock model in another region", async () => {
+		const user = userEvent.setup();
+		const aws = (id: string, createdAt: number) => ({ id, label: id, createdAt, signIns: [signIn("amazon-bedrock", "api_key")] });
+		serveAccounts([aws("one", 5), aws("two", 6)], "one");
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {
+			if (accountId === "one") throw new Error("offline");
+			return [{ ...OPUS, provider: "amazon-bedrock", id: "eu.anthropic.claude-opus-5-6" }];
+		});
+		render(<Launch start={start({ accountId: "one", configId: "dev3-ask-changes|model=amazon-bedrock/us.anthropic.claude-opus-5-6" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(2));
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
+		await user.click(await screen.findByRole("option", { name: /^Claude Opus 5\.6/ }));
+		expect(variant.accountId).toBe("one");
+	});
+
+	it("keeps the model when Auto is picked again before the account that runs it answered", async () => {
+		const user = userEvent.setup();
+		serveAccounts([codex, { ...codex, id: "codex-2" }, claude], "claude");
+		rpc.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => accountId === "claude" ? new Promise(() => {}) : Promise.resolve(models.codex));
+		render(<Launch start={start({ accountId: "auto" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(3));
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-auto"));
+		expect(variant).toMatchObject({ accountId: "auto", configId: opusConfig });
+	});
+
+	it.each([
+		["failed to load", () => Promise.reject(new Error("offline"))],
+		["could not be confirmed", () => Promise.resolve([{ ...OPUS, unconfirmed: true }])],
+	])("keeps the model when Auto is picked again after the list of the account that runs it %s", async (_, answer) => {
+		const user = userEvent.setup();
+		serveAccounts([codex, { ...codex, id: "codex-2" }, claude], "claude");
+		rpc.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => accountId === "claude" ? answer() : Promise.resolve(models.codex));
+		render(<Launch start={start({ accountId: "auto" })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(3));
+		await act(async () => {});
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-auto"));
+		expect(variant).toMatchObject({ accountId: "auto", configId: opusConfig });
+	});
+
+	it("keeps the model when Auto is picked again while nobody is signed in", async () => {
+		const user = userEvent.setup();
+		serveAccounts([{ ...claude, signIns: [] }], "claude");
+		render(<Launch start={start({ accountId: "auto" })} />);
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-auto"));
+		expect(variant).toMatchObject({ accountId: "auto", configId: opusConfig });
+	});
+
+	it("moves a model kept under Auto from the API key's provider to the subscriptions' once their lists answer", async () => {
+		const user = userEvent.setup();
+		const key = { id: "key", label: "Key", createdAt: 5, signIns: [signIn("openai", "api_key")] };
+		serveAccounts([key, claude, { ...claude, id: "claude-2" }, codex, { ...codex, id: "codex-2" }], "key");
+		const answers: (() => void)[] = [];
+		rpc.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => accountId.startsWith("codex") ? new Promise((resolve) => { answers.push(() => resolve(models.codex)); }) : Promise.resolve(accountId === "key" ? [GPT] : [OPUS]));
+		render(<Launch start={start({ accountId: "key", configId: gptConfig })} />);
+		await waitFor(() => expect(answers).toHaveLength(2));
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-auto"));
+		expect(variant).toMatchObject({ accountId: "auto", configId: gptConfig });
+		await act(async () => answers.forEach((answer) => answer()));
+		expect(variant).toMatchObject({ accountId: "auto", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
+	});
+
+	it("never moves Auto to another provider's key while the lists of the stored one could not be read", async () => {
+		const user = userEvent.setup();
+		const codexConfig = "dev3-ask-changes|model=openai-codex/gpt-6.2";
+		serveAccounts([mixed, { ...mixed, id: "mixed-2" }, codex, { ...codex, id: "codex-2" }], "mixed");
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {
+			if (accountId.startsWith("codex")) throw new Error("offline");
+			return models.mixed;
+		});
+		render(<Launch start={start({ accountId: "auto", configId: codexConfig })} />);
+		await settled();
+		expect(variant.configId).toBe(codexConfig);
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-auto"));
+		await act(async () => {});
+		expect(variant).toMatchObject({ accountId: "auto", configId: codexConfig });
+	});
+
+	it("asks which account when each has the Bedrock model in another region", async () => {
+		const user = userEvent.setup();
+		const aws = (id: string, createdAt: number) => ({ id, label: id, createdAt, signIns: [signIn("amazon-bedrock", "api_key")] });
+		const three = [aws("two", 6), aws("three", 7)];
+		serveAccounts([codex, aws("one", 5), ...three], "codex");
+		const opusIn = (geo: string) => [{ ...OPUS, provider: "amazon-bedrock", id: `${geo}.anthropic.claude-opus-5-6` }];
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => accountId === "one" ? opusIn("us") : accountId === "codex" ? models.codex : opusIn("eu"));
+		render(<Launch start={start({ accountId: "codex", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" })} />);
+		await settled();
+		await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-all"));
+		await user.click(await screen.findByRole("option", { name: /Opus/ }));
+		expect(variant.accountId).toBe("codex");
+		expect(await screen.findAllByTestId("dev3-account-row")).toHaveLength(3);
+		serveAccounts([codex, ...three], "codex");
+		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
+		await waitFor(() => expect(screen.getAllByTestId("dev3-account-row")).toHaveLength(2));
+		await user.click(screen.getAllByTestId("dev3-account-row")[0]);
+		expect(variant).toMatchObject({ accountId: "two", configId: "dev3-ask-changes|model=amazon-bedrock/eu.anthropic.claude-opus-5-6" });
 	});
 
 	describe("a clicked favorite", () => {
@@ -136,15 +323,28 @@ describe("Dev3AccountField", () => {
 			await user.click(within(await openPanel(user)).getByText("“Key”"));
 			expect(variant).toEqual({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai/gpt-6.2", accountId: "key", harnessThinkingLevel: "high" });
 		});
-	});
 
-	it("never moves onto an API key by itself", async () => {
-		const user = userEvent.setup();
-		serveAccounts([codex, billing], "codex");
-		render(<Launch start={start({ configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" })} />);
-		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(2));
-		await pickModel(user, /Opus 5\.6/);
-		expect(variant.accountId).toBe("unpicked");
+		it("offers Auto among its accounts when two subscriptions have the model, and keeps that model", async () => {
+			const user = await click({ accountId: "claude" }, "dev3-ask-changes|model=openai-codex/gpt-6.2", [claude, codex, { ...codex, id: "codex-2" }]);
+			expect(variant.accountId).toBe("unpicked");
+			await user.click(within(await openPanel(user)).getByTestId("dev3-account-row-auto"));
+			expect(variant).toMatchObject({ accountId: "auto", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
+		});
+
+		it("stays on the account picked by hand before the lists answered", async () => {
+			const user = userEvent.setup();
+			serveAccounts([claude, codex], "claude");
+			const answers: (() => void)[] = [];
+			rpc.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => new Promise((resolve) => { answers.push(() => resolve(models[accountId])); }));
+			render(<Launch start={start()} favorites={[favorite("dev3-ask-changes|model=openai-codex/gpt-6.2")]} />);
+			await waitFor(() => expect(answers).toHaveLength(2));
+			await user.click(screen.getByRole("button", { name: "Favorites" }));
+			await user.click(await screen.findByRole("menuitemradio", { name: /gpt-6\.2/i }));
+			await user.click(within(await openPanel(user)).getByText("second@example.test", { exact: false }));
+			expect(variant.accountId).toBe("claude");
+			await act(async () => answers.forEach((answer) => answer()));
+			expect(variant.accountId).toBe("claude");
+		});
 	});
 
 	it("runs a Claude model on a Bedrock account under the name that account has it by, once the account is picked by hand", async () => {
@@ -154,7 +354,8 @@ describe("Dev3AccountField", () => {
 		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => (accountId === "aws" ? [onBedrock("us.anthropic.claude-opus-5-6"), onBedrock("global.anthropic.claude-opus-5-6")] : [OPUS]));
 		render(<Launch start={start({ accountId: "claude" })} />);
 		await userEvent.click(await trigger());
-		await userEvent.click(await screen.findByTestId("dev3-account-row-bedrock"));
+		await waitFor(() => expect(screen.getAllByTestId("dev3-account-row")).toHaveLength(2));
+		await userEvent.click(screen.getByRole("radio", { name: /Bedrock/ }));
 		expect(variant).toMatchObject({ accountId: "aws", configId: "dev3-ask-changes|model=amazon-bedrock/global.anthropic.claude-opus-5-6" });
 	});
 
@@ -203,14 +404,22 @@ describe("the account saved for new launches", () => {
 		);
 	}
 
-	it("keeps a fixed account that cannot run the new model, and says so", async () => {
+	it("saves a newly picked account together with a model it has", async () => {
 		const user = userEvent.setup();
 		render(<Settings start={start({ accountId: "claude" })} />);
 		await settled();
-		await pickModel(user, /GPT-6\.2/);
-		expect(variant.accountId).toBe("claude");
-		expect(saved).not.toHaveBeenCalled();
-		expect(await screen.findByTestId("dev3-account-problem")).toHaveTextContent("This account doesn't offer GPT-6.2");
-		expect(screen.getByTestId("dev3-account-name")).toHaveTextContent("second@example.test");
+		await user.click(within(await openPanel(user)).getByText("other@example.test", { exact: false }));
+		expect(saved).toHaveBeenCalledWith("codex");
+		expect(variant.configId).toBe("dev3-ask-changes|model=openai-codex/gpt-6.2");
+	});
+
+	it("saves the account shown only as the fallback once it is picked, and leaves the model", async () => {
+		const user = userEvent.setup();
+		serveAccounts([claude, codex], "claude");
+		render(<Settings start={start()} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(2));
+		await user.click(within(await openPanel(user)).getByText("second@example.test", { exact: false }));
+		expect(saved).toHaveBeenCalledWith("claude");
+		expect(variant.configId).toBe(opusConfig);
 	});
 });

@@ -2618,7 +2618,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 				// over, not that the agent ingested them, so the text must survive.
 				const marked = review.markSent([{ id: entry.id, body: entry.comment }]);
 				// Held behind the agent's open prompt: the host's toast says so instead.
-				if (!heldBehindPrompt(result)) toast.success(t("infoPanel.diffReviewSendCommentSuccess"), { taskId: task.id, keepsCorner: true });
+				if (!heldBehindPrompt(result)) toast.success(t("infoPanel.diffReviewSendCommentSuccess"), { taskId: task.id });
 				return marked;
 			})
 			.catch((err) => {

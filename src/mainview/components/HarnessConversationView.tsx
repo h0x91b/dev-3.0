@@ -1639,7 +1639,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 			tall: true,
 			card: <ApprovalCard approval={asked.approval} from={t("harness.approvalFromTask", { task: formatTaskRefFor(asked.task.seq, asked.task.projectId, projectId), title: asked.task.title })} onDecide={(binding, run) => decideTaskApproval({ projectId, taskId }, asked, binding, run)} projectId={projectId} taskId={taskId} docked />,
 		})),
-		...(subagentSetup.length ? [{ key: SUBAGENT_SETUP_DECISION, label: t(subagentSetup.some((item) => !item.replaces) ? "subagentRoles.setupHeading" : "subagentRoles.replaceHeading"), tall: true, card: <SubagentSetupCard projectId={projectId} taskId={taskId} items={subagentSetup} /> }] : []),
+		...(subagentSetup.length ? [{ key: SUBAGENT_SETUP_DECISION, label: t(subagentSetup.some((item) => item.images) ? "subagentRoles.imagesHeading" : subagentSetup.every((item) => item.replaces) ? "subagentRoles.replaceHeading" : "subagentRoles.title"), tall: true, card: <SubagentSetupCard projectId={projectId} taskId={taskId} items={subagentSetup} /> }] : []),
 		...kindProposals.map((proposal) => ({ key: `${KIND_PROPOSAL_DECISION}${proposal.id}`, label: t("subagentKinds.proposalTitle", { name: proposal.input.name }), tall: true, card: <SubagentKindProposalCard projectId={projectId} taskId={taskId} proposal={proposal} /> })),
 		...(docksQuestions ? forUser(openQuestions) : []).map((question) => ({
 			key: questionDecision(question.id),

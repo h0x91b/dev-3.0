@@ -1,5 +1,7 @@
 # Browse chat models by sign-in without switching accounts
 
+> **Extended on 2026-12-29** by [account-first-then-its-models](../29/account-first-then-its-models.md): the list opens on the chat's own account, not on All accounts.
+
 ## Context
 
 After a subscription limit, the next sign-in may be known before the next model. The Account section only offers ways to run the current model.

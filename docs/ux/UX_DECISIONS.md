@@ -44,7 +44,7 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-26 — Subagent accounts: Auto by default, one kept account per provider in settings. The dock asks only when no subscription can work or a key would pay; each button says under its label what it does and for how long. Record `subagents-take-auto-by-default`.
 
-2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, a missing one asked in the dock. Record `route-subagents-by-role`.
+2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, "Lighter model than the chat" is the default and "Same as the chat" a choice; the dock asks once for a model that reads images, and before a chat's API key pays. `route-subagents-by-role`, `subagent-roles-inherit-the-session`.
 
 2026-12-22 — Asleep, a dev3 chat shows a card and Send reads Wake and send. Record `user-send-wakes-a-hibernated-chat`.
 
@@ -712,7 +712,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, no "Runs in" on New Task. `dev3-harness-is-a-launch-variant`.
-2026-12-18 — dev3 composer: one settings chip; popover = every account's models, accounts serving the pick (`chat-model-first-picker`), effort slider, Context limits row, text size. Rejected: four limit rows. `harness-composer-settings-chip`, `context-limits-in-tokens-for-every-chat`.
+2026-12-18 - dev3 composer: one settings chip; popover = account, its models, effort slider, Context limits row, text size. Rejected: four limit rows. `harness-composer-settings-chip`, `context-limits-in-tokens-for-every-chat`.
 2026-12-26 - One Bedrock account: an Accounts block below the logins, offered in every Bedrock agent and dev3 Agent; a refusal card offers at most two other regions and never moves by itself. `one-bedrock-account`.
 2026-12-21 — dev3 chat text size: A−/100%/A+ in the settings chip + ⇧⌘P; 15px prose, 13px tools. Rejected: toolbar, Settings.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
@@ -736,7 +736,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-23 — Chats + tmux windows: one tab row. Rejected: two rows. `one-tab-row-for-chats-and-terminals`.
 2026-12-23 — Subagents at work: one strip above the composer; an ended one becomes a card in the stream. Rejected: cards that scroll away. `async-subagents`.
 2026-12-23 — `<media>` in a dev3 reply: web files are cards until Load, neighbours a gallery. Rejected: raw `<img>`, a proxy. `inline-media-element`.
-2026-12-23 — dev3 Agent launch: Model lists every account's models; Account below picks who runs it (Auto, subscriptions, API keys). `dev3-auto-account-by-usage`.
+2026-12-29 - Bobr, launch and chat: Account first (one row per sign-in, Auto at launch, All accounts), then only its models. `account-first-then-its-models`.
 2026-12-24 — Permission card: another task's Claude or Codex permission prompt answered in a dev3 chat; Allow once, Deny and stop (Codex goes on: Deny), Open terminal, none primary, no "always". Rejected: typed keys, a dialog. `answer-permission-prompts-through-the-hook`.
 2026-12-24 - Image gen: default on, payer shown. `image-gen-on-chatgpt-subscription`.
 2026-12-24 — dev3 account pickers draw the usage list's card. `dev3-account-cards-share-the-usage-list`.

@@ -42,6 +42,7 @@ export function BatchDialogFrame({ tone, labelledBy, describedBy, testId, attrs,
 				aria-describedby={describedBy}
 				tabIndex={-1}
 				data-testid={testId}
+				data-confirm-panel
 				{...attrs}
 				className={`glass-dialog rounded-2xl shadow-2xl border w-[34rem] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden outline-none ${FRAME_TONE[tone]}`}
 			>

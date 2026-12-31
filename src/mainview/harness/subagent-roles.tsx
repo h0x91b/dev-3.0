@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { harnessProviderName } from "../../shared/harness-accounts";
-import type { HarnessSubagentRole, RouteProblem, SubagentRoleView, SubagentRoute, SubagentSetupItem } from "../../shared/harness-subagent-roles";
+import { followsChat, type FollowsChat, type HarnessSubagentRole, type RouteProblem, type StoredRole, type SubagentRoleView, type SubagentRoute, type SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { type TFunction, type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { useStreamerMode } from "../streamer-mode";
@@ -13,6 +13,10 @@ export type ChatIds = { projectId: string; taskId: string } | null;
 
 export const ROLE_NAME: Record<HarnessSubagentRole, TranslationKey> = { worker: "subagentRoles.worker", scout: "subagentRoles.scout", vision: "subagentRoles.vision" };
 export const ROLE_DESCRIPTION: Record<HarnessSubagentRole, TranslationKey> = { worker: "subagentRoles.workerDesc", scout: "subagentRoles.scoutDesc", vision: "subagentRoles.visionDesc" };
+export const FOLLOWS_NAME: Record<FollowsChat, TranslationKey> = { lower: "subagentRoles.lower", inherit: "subagentRoles.session" };
+
+/** What a role runs on, in the words of its list. */
+export const roleModelName = (t: TFunction, choice: StoredRole): string => (followsChat(choice) ? t(FOLLOWS_NAME[choice]) : choice.modelLabel ?? choice.model.id);
 
 const ROLES_EVENT = "rpc:harnessSubagentRolesChanged";
 const SETUP_EVENT = "rpc:harnessSubagentSetupChanged";
@@ -96,7 +100,8 @@ function routeProblemText(t: TFunction, locale: string, problem: RouteProblem): 
 		case "model": return named(t("subagentRoles.problemModel", { account, model: problem.model }));
 		case "api-key": return named(t("subagentRoles.problemApiKey", { account, model: problem.model }));
 		case "effort": return named(t("subagentRoles.problemEffort", { account, model: problem.model, effort: t(effortLabelKey(problem.effort)) }));
-		case "images": return t("subagentRoles.problemImages", { model: problem.model });
+		case "no-session": return t("subagentRoles.problemNoSession");
+		case "images": return t(problem.none ? "subagentRoles.problemImagesNone" : "subagentRoles.problemImages", { model: problem.model });
 		case "auto-none": return t("subagentRoles.problemAutoNone", { model: problem.model });
 		case "auto-excluded": return t("subagentRoles.problemAutoExcluded", { model: problem.model });
 		case "auto-no-data": return t("subagentRoles.problemAutoNoData", { model: problem.model });

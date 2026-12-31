@@ -6,7 +6,7 @@ import { modelKey } from "./model-routes";
 import type { SubagentKindForm } from "./SubagentKindForm";
 import { SubagentRolePicker } from "./SubagentRolePicker";
 import { sameAsRole } from "./subagent-kinds";
-import { type ChatIds, useSubagentRoles } from "./subagent-roles";
+import { type ChatIds, roleModelName, useSubagentRoles } from "./subagent-roles";
 import { type Dev3Launch, useDev3Launch } from "./use-dev3-launch";
 
 interface SubagentKindModelProps {
@@ -22,7 +22,7 @@ interface SubagentKindModelProps {
 export function SubagentKindModel({ access, choice, onChange, idPrefix, launch, settings }: SubagentKindModelProps) {
 	const t = useT();
 	const role = KIND_ACCESS_ROLE[access];
-	const followed = settings && roleChoice(settings, role)?.choice;
+	const followed = settings && roleChoice(settings, role).choice;
 	const entry = choice && launch.entries.find((each) => each.key === modelKey(choice.model));
 	const model = choice?.modelLabel ?? choice?.model.id ?? "";
 	const problem = !choice || !launch.settled ? null
@@ -35,7 +35,7 @@ export function SubagentKindModel({ access, choice, onChange, idPrefix, launch, 
 				role={role}
 				idPrefix={idPrefix}
 				value={choice}
-				none={sameAsRole(t, access, followed ? followed.modelLabel ?? followed.model.id : undefined)}
+				none={sameAsRole(t, access, followed ? roleModelName(t, followed) : undefined)}
 				providers={settings?.providers ?? []}
 				onChange={(pick) => {
 					const label = pick && launch.entries.find((each) => each.key === modelKey(pick.model))?.label;

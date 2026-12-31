@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,6 +52,20 @@ afterEach(() => {
 });
 
 describe("who does a subagent role", () => {
+	it("saves \"Same as the chat\" for every chat, and the default only in a chat that sets it over a saved choice", async () => {
+		const follow = (scope: "shared" | "chat", how: "inherit" | "lower") => rpc.setHarnessSubagentRole({ ...main, scope, role: "worker", pick: how });
+		const saved = () => JSON.parse(readFileSync(join(DEV3_HOME, SUBAGENT_ROLES_FILE), "utf8"));
+		expect(await follow("shared", "inherit")).toMatchObject({ settings: { shared: { worker: "inherit" } } });
+		expect(saved()).toEqual({ roles: { worker: "inherit" } });
+		expect(await follow("chat", "lower")).toMatchObject({ settings: { chat: { worker: "lower" } } });
+		await follow("shared", "lower");
+		expect(saved()).toEqual({ roles: {} });
+		expect(await follow("chat", "lower")).toMatchObject({ settings: { shared: {}, chat: {} } });
+		await rpc.setHarnessSubagentRole({ ...main, scope: "chat", role: "worker", pick });
+		await follow("chat", "inherit");
+		expect((await data.getTask(project, task.id)).harnessSubagentRoles).toEqual({ worker: "inherit" });
+	});
+
 	describe("with several accounts", () => {
 		const signIns = (type: "oauth" | "api_key") => [{ provider: "openai", type }];
 		const accounts = [

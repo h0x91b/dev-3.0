@@ -27,6 +27,7 @@ export default function HarnessImageGenConsentModal({ account, onCancel, onConfi
 				ref={trapRef}
 				role="dialog"
 				aria-modal="true"
+				data-confirm-panel
 				aria-labelledby="harness-image-gen-title"
 				aria-describedby="harness-image-gen-intro"
 				tabIndex={-1}

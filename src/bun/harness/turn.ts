@@ -60,7 +60,7 @@ import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { claudeUserDir, readClaudeProjectInstructions, readClaudeUserInstructions, scopedRuleText } from "./claude-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions, type TrustedExtensionRef } from "./trusted-extensions";
-import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
+import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension, subagentSessionOf } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
 import { discussionCleanup, removedDiscussionsOf } from "./discussion-cleanup";
@@ -69,7 +69,7 @@ import { openStoredSession } from "./open-session";
 import { ADDS_NOTHING, previewInPlace, rememberSessionPath } from "./session-path";
 import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { basePromptExtension } from "./base-prompt";
-import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
+import { systemSections, systemSectionsExtension, turnAddendum, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
 import { CANCELLED_TOOL_REASON, ToolCallAborts } from "./tool-abort";
@@ -1008,7 +1008,7 @@ export function startHarnessTurn(
 			onSettled: () => listAgain(),
 		});
 		discovery = tools;
-		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userBlock ? [{ part: "user-global" as const, text: userBlock }] : [])];
+		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...turnAddendum(request, (provider, id) => accountModels.get(provider, id)?.name), ...(userBlock ? [{ part: "user-global" as const, text: userBlock }] : [])];
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		const laterRules = request.subagent || request.compact ? undefined : request.laterRules;
@@ -1061,7 +1061,11 @@ export function startHarnessTurn(
 							{
 								name: SUBAGENT_EXTENSION,
 								factory: subagentExtension({
-									launch: (call) => launch(call).finally(quiet.hold()),
+									launch: (call) => {
+										const model = session?.model;
+										if (model) call.session = subagentSessionOf(model, session?.thinkingLevel, pi.getSupportedThinkingLevels(model), subscriptions.has(model.provider));
+										return launch(call).finally(quiet.hold());
+									},
 									parentSessionFile: () => sessionFile,
 								}),
 							},

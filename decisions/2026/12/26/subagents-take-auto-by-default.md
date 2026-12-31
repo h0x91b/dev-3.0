@@ -1,5 +1,7 @@
 # Subagents take Auto by default, and old readings still count
 
+Superseded in part by [subagent-roles-inherit-the-session](../27/subagent-roles-inherit-the-session.md): a role with nothing saved keeps to the chat's account. Auto is the default only for a role with a model of its own.
+
 ## Context
 
 A dev3 Agent chat asked which Claude account should run its subagents, though it had used that account all along (user report, 2026-12-26). The card also held about 220 px of nothing and did not say what its buttons did.

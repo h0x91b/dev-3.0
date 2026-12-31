@@ -1,5 +1,7 @@
 # The dev3 chat picks a model first, then an account that serves it
 
+> **Superseded in part on 2026-12-29** by [account-first-then-its-models](../29/account-first-then-its-models.md): the account is picked first. What counts as a route, and that unknown is not unavailable, still holds.
+
 ## Context
 
 The chat's settings panel listed only the current account's models, with every account in a separate list below the
