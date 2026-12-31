@@ -8,6 +8,7 @@ import {
 	applyTheme,
 	copyTaskWorktreePath,
 	createPullRequest,
+	currentProjectId,
 	emitAppEvent,
 	importConversations,
 	moveCurrentTask,
@@ -26,6 +27,7 @@ import {
 } from "../app-actions";
 import { toggleTaskDockHiddenFor } from "../task-panels/dock-store";
 import { resetChatTextScale, stepChatTextScale } from "../harness/chat-text-size";
+import { resumeStoppedTasksWithToast } from "../components/StoppedTasksBanner";
 import { routeTaskId } from "../state";
 // Defines the slot before the plugin injects it.
 import "./registry";
@@ -98,6 +100,16 @@ const BUILTIN_COMMANDS: readonly BuiltinCommandDef[] = [
 
 	// ── Task (safe, non-destructive) ──
 	{ name: "task-toggle-watch", labelKey: "command.toggleWatch", category: "task", scope: "task", run: toggleTaskWatch },
+	{
+		name: "resume-all-stopped-tasks",
+		labelKey: "command.resumeAllStopped",
+		category: "task",
+		scope: "always",
+		run: (ctx) => {
+			const pid = currentProjectId(ctx.state);
+			void resumeStoppedTasksWithToast(ctx.t, pid ? [pid] : undefined);
+		},
+	},
 	// Its effect lands on the server host, so a remote user would see nothing happen.
 	{ name: "task-open-in-finder", labelKey: "command.openInFinder", category: "task", scope: "task", when: (c) => !c.remote, run: openTaskInFinder },
 	{ name: "task-copy-worktree-path", labelKey: "command.copyWorktreePath", category: "task", scope: "task", run: copyTaskWorktreePath },

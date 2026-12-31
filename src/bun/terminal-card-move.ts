@@ -19,6 +19,7 @@ export interface TerminalMove {
 	ifStatus: string;
 	skipQuestionsBadge?: boolean;
 	usageLimit?: Task["usageLimit"];
+	turnFailure?: Task["turnFailure"];
 }
 
 /**
@@ -26,7 +27,7 @@ export interface TerminalMove {
  * as it will stand when the board is busy. Any other error is the caller's. `held` calls a late move off.
  */
 export async function moveTerminalCard(stored: Task, move: TerminalMove, held: (task: Task) => boolean = () => false): Promise<Task> {
-	const { newStatus, usageLimit } = move;
+	const { newStatus, usageLimit, turnFailure } = move;
 	const asks = newStatus === "user-questions" && !move.skipQuestionsBadge && onItsWay(stored).status !== "user-questions";
 	const waiting = waitingStatus(stored);
 	if (!waiting) {
@@ -47,7 +48,13 @@ export async function moveTerminalCard(stored: Task, move: TerminalMove, held: (
 	// A waiting status that takes the card out of its custom column still has to.
 	const keepColumn = Boolean(move.keepCustomColumn) && (waiting?.keepColumn ?? true);
 	const { settled } = deliverStatus(stored.id, {
-		projectId: stored.projectId, status: newStatus, keepColumn, from: stored, questionsBadge: !move.skipQuestionsBadge, ...(usageLimit ? { usageLimit } : {}),
+		projectId: stored.projectId,
+		status: newStatus,
+		keepColumn,
+		from: stored,
+		questionsBadge: !move.skipQuestionsBadge,
+		...(usageLimit ? { usageLimit } : {}),
+		...(turnFailure ? { turnFailure } : {}),
 		owns: (task) => !terminalIsSecondary(task) && !held(task),
 	});
 	void trackCardMove(settled);

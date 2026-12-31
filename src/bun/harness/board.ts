@@ -5,7 +5,7 @@
  */
 import { approvalReason as approvalWords, questionReason as questionWords } from "../../shared/attention-reasons";
 import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
-import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
+import { ACTIVE_STATUSES, type TaskStatus, type TaskTurnFailure, type TurnFailureKind } from "../../shared/types";
 import { approvalSummary } from "./approvals";
 import { forUser, questionState } from "./questions";
 import { harnessProviderName } from "../../shared/harness-accounts";
@@ -51,6 +51,8 @@ export interface HarnessBoardMove {
 	status: TaskStatus;
 	/** Badge the card and tell the OS: the turn stopped on the user. */
 	attention?: string;
+	/** Persisted on the card when the turn ended on an error so the user can one-click resume. */
+	turnFailure?: TaskTurnFailure;
 }
 
 const HARNESS_STOP_TARGET: TaskStatus = "review-by-user";
@@ -134,6 +136,16 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 	return null;
 }
 
+/** Classify a harness turn failure for per-task and bulk resume eligibility. */
+export function harnessTurnFailureKind(failure?: HarnessProviderFailure): TurnFailureKind {
+	if (failure?.session === "aws-sso") return "auth";
+	if (failure) {
+		if (failure.kind === "rate-limit" || failure.kind === "usage-limit") return "rate-limit";
+		if (failure.kind === "sign-in" || failure.kind === "renewal" || failure.kind === "account-changed" || failure.kind === "access") return "auth";
+	}
+	return "api";
+}
+
 /** Where a card in `status` goes after `change`, or null to leave it. */
 export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus): HarnessBoardMove | null {
 	if (!ACTIVE_STATUSES.includes(status)) return null;
@@ -153,7 +165,13 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	}
 	if (change.kind === "ended") {
 		const failure = harnessTurnFailure(change);
-		if (failure) return { status: "user-questions", attention: failure };
+		if (failure) {
+			return {
+				status: "user-questions",
+				attention: failure,
+				turnFailure: { reason: failure, at: new Date().toISOString(), kind: harnessTurnFailureKind(change.failure) },
+			};
+		}
 		if (change.approval) return { status: "user-questions", attention: approvalReason(change.approval) };
 		if (change.reminder && status !== "in-progress") return null;
 		// The user was told about each question as it was asked: the card stays on them with no second alert.
@@ -173,7 +191,13 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 		// Already there: the user was told before dev3 went, or at an earlier start.
 		return target?.status === status ? null : target;
 	}
-	if (change.failed) return { status: "user-questions", attention: change.failed };
+	if (change.failed) {
+		return {
+			status: "user-questions",
+			attention: change.failed,
+			turnFailure: { reason: change.failed, at: new Date().toISOString(), kind: "api" },
+		};
+	}
 	if (change.interrupted) return { status: "user-questions", attention: "dev3 stopped during the harness turn: send a message to go on" };
 	if (change.approval) return { status: "user-questions", attention: approvalReason(change.approval) };
 	// dev3 died after the turn recorded its question and before the card moved (review 2576 N3).

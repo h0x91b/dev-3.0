@@ -1805,6 +1805,7 @@ function applyTaskUpdate(
 	const endsTask = statusChanged && (updates.status === "completed" || updates.status === "cancelled");
 	const updatesWithLifecycle: Partial<Task> = {
 		...(currentTask.usageLimit && (renderedColumnChanged || updates.hibernated) ? { usageLimit: undefined } : {}),
+		...(currentTask.turnFailure && (renderedColumnChanged || updates.hibernated) ? { turnFailure: undefined } : {}),
 		...updates,
 		...(lifecycleStartedAt ? { lifecycleStartedAt } : {}),
 		...(endsTask ? { prWatches: null, ...(currentTask.awaitedApprovals ? { awaitedApprovals: null } : {}) } : {}),

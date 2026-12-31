@@ -413,6 +413,7 @@ interface MoveTaskParams {
 	/** The move raises no questions badge: the caller raises its own, or the user just acted. */
 	skipQuestionsBadge?: boolean;
 	usageLimit?: Task["usageLimit"];
+	turnFailure?: Task["turnFailure"];
 	enforceAllowedTransition?: boolean;
 	/** A deliberate start from outside the task — see `explicitLaunch` on the event. */
 	explicitLaunch?: boolean;
@@ -443,6 +444,7 @@ function moveRequest(params: MoveTaskParams): Extract<LifecycleEvent, { type: "m
 		...soundBatchField({ soundBatchId: params.soundBatchId }),
 		skipQuestionsBadge: params.skipQuestionsBadge,
 		usageLimit: params.usageLimit,
+		turnFailure: params.turnFailure,
 		enforceAllowedTransition: params.enforceAllowedTransition,
 		explicitLaunch: params.explicitLaunch,
 	};

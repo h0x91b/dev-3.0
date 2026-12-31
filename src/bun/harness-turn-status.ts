@@ -78,7 +78,14 @@ async function applyChange(key: string, project: Project, task: Task, told: Harn
 		return { tried: Promise.resolve() };
 	}
 	const keepColumn = hookMoveKeepsCustomColumn(change.kind === "started", move.status) && (waiting?.keepColumn ?? true);
-	const { tried } = deliverStatus(task.id, { projectId: project.id, status: move.status, keepColumn, from: task, owns: (current) => ownsCard(current, key) });
+	const { tried } = deliverStatus(task.id, {
+		projectId: project.id,
+		status: move.status,
+		keepColumn,
+		from: task,
+		owns: (current) => ownsCard(current, key),
+		...(move.turnFailure ? { turnFailure: move.turnFailure } : {}),
+	});
 	if (move.attention) {
 		await raiseTurnAttention(project, task, move.attention).catch((error) => log.warn("Could not raise a harness turn's attention", { taskId: task.id.slice(0, 8), error: String(error) }));
 	}

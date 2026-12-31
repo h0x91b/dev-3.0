@@ -28,11 +28,17 @@ export function withdrawTurnAttention(task: Task, reason: string): void {
 }
 
 /** Raises the attention of a task whose turn failed, then parks it in Has Questions: a busy board must not eat the alert. */
-export async function parkFailedTurn(project: Project, stored: Task, reason: string, usageLimit: Task["usageLimit"]): Promise<Task> {
+export async function parkFailedTurn(
+	project: Project,
+	stored: Task,
+	reason: string,
+	usageLimit: Task["usageLimit"],
+	turnFailure?: Task["turnFailure"],
+): Promise<Task> {
 	const task = onItsWay(stored);
 	await raiseTurnAttention(project, task, reason);
-	if (usageLimit || task.status !== "user-questions" || task.customColumnId != null) {
-		return moveTerminalCard(stored, { newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true, usageLimit });
+	if (usageLimit || turnFailure || task.status !== "user-questions" || task.customColumnId != null) {
+		return moveTerminalCard(stored, { newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true, usageLimit, turnFailure });
 	}
 	return task;
 }

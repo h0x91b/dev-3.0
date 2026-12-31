@@ -880,6 +880,21 @@ const kanban = {
 	"task.prAuthor": "Autor: {author}",
 	"task.prLastCommit": "último commit {ago}",
 	"task.prLastCommitAt": "Último commit: {date}",
+	"task.resumeStopped": "Reanudar",
+	"task.resumingStopped": "Reanudando…",
+	"task.resumeStoppedDetail": "Enviar \"resume\" para continuar esta tarea detenida",
+	"task.resumeStoppedFailed": "No se pudo reanudar la tarea: {error}",
+	"taskMenu.resumeTurn": "Reanudar turno",
+	"stoppedTasks.title_one": "{count} tarea detenida por un error",
+	"stoppedTasks.title_other": "{count} tareas detenidas por un error",
+	"stoppedTasks.resumeOne": "Reanudar",
+	"stoppedTasks.resumeAll": "Reanudar todas",
+	"stoppedTasks.resuming": "Reanudando…",
+	"stoppedTasks.resumed_one": "Se reanudó {count} tarea detenida",
+	"stoppedTasks.resumed_other": "Se reanudaron {count} tareas detenidas",
+	"stoppedTasks.resumedPartial": "Reanudadas: {resumed}, fallidas: {failed}",
+	"stoppedTasks.noneToResume": "No hay tareas detenidas para reanudar",
+	"stoppedTasks.failed": "No se pudieron reanudar las tareas: {error}",
 };
 
 export default kanban;

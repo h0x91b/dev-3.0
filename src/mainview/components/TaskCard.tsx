@@ -2,7 +2,7 @@ import { Fragment, memo, useState, useRef, useEffect, useLayoutEffect, type Disp
 import { toast } from "../toast";
 import { createPortal } from "react-dom";
 import type { CodingAgent, DevServerSummary, Epic, PortInfo, Project, ResourceUsage, Task, TaskPRBadgeInfo, TaskPriority, TaskStatus } from "../../shared/types";
-import { ACTIVE_STATUSES, getAllowedTransitions, getPreparingStageProgress, getTaskTitle, isCoordinatorTask, isTaskAgentless, isTaskDisconnected, projectDisplayName } from "../../shared/types";
+import { ACTIVE_STATUSES, getAllowedTransitions, getPreparingStageProgress, getTaskTitle, isCoordinatorTask, isTaskAgentless, isTaskDisconnected, isTaskStoppedOnFailure, projectDisplayName } from "../../shared/types";
 import { earlierPullRequests } from "../../shared/task-pull-requests";
 import { getTaskOpenMode, type AppAction, type Route } from "../state";
 import { api } from "../rpc";
@@ -579,6 +579,25 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 
 	const displayTitle = getTaskTitle(task);
 	const usageLimit = taskUsageLimit(task);
+	const stoppedOnFailure = isTaskStoppedOnFailure(task);
+	const [resumingStopped, setResumingStopped] = useState(false);
+
+	async function handleResumeStopped(e: React.MouseEvent) {
+		e.stopPropagation();
+		if (resumingStopped) return;
+		setResumingStopped(true);
+		try {
+			const res = await api.request.resumeStoppedTask({ projectId: project.id, taskId: task.id });
+			if (res.task) dispatch({ type: "updateTask", task: res.task });
+			if (!res.resumed) {
+				toast.error(t("task.resumeStoppedFailed", { error: res.reason ?? "" }), { taskId: task.id });
+			}
+		} catch (err) {
+			toast.error(t("task.resumeStoppedFailed", { error: String(err) }), { taskId: task.id });
+		} finally {
+			setResumingStopped(false);
+		}
+	}
 	const hasLongDescription = task.description !== displayTitle;
 	const launchFailedText = isTodo && task.preparationError
 		? preparationBannerText(task.preparationError, t)
@@ -1485,7 +1504,25 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 							{devServerControl}
 							{watchButton}
 							<div className="flex-1" />
-							{isActive && !spawnVariantHidden && (
+							{stoppedOnFailure && (
+								<Tooltip
+									content={task.turnFailure?.reason ?? t("task.resumeStopped")}
+									detail={t("task.resumeStoppedDetail")}
+								>
+									<button
+										type="button"
+										data-testid="task-card-resume-stopped"
+										onClick={(e) => void handleResumeStopped(e)}
+										className="task-anim flex flex-shrink-0 items-center gap-1.5 rounded-lg bg-accent-fill px-2.5 py-1 text-xs font-semibold text-white transition-[background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] hover:bg-accent-fill-hover disabled:cursor-wait disabled:opacity-60"
+										disabled={isDisabled || resumingStopped}
+										aria-busy={resumingStopped}
+									>
+										<PlayIcon className="h-3 w-3" />
+										{resumingStopped ? t("task.resumingStopped") : t("task.resumeStopped")}
+									</button>
+								</Tooltip>
+							)}
+							{isActive && !stoppedOnFailure && !spawnVariantHidden && (
 								<Tooltip content={t("task.addVariant")} detail={t("ttip.task.addVariant")}>
 									<button
 										onClick={(e) => {

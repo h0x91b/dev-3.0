@@ -1794,6 +1794,7 @@ export async function executeLifecycleEffect(
 				case "status":
 					updates = {
 						...(effect.usageLimit ? { usageLimit: effect.usageLimit } : {}),
+						...(effect.turnFailure ? { turnFailure: effect.turnFailure } : {}),
 						status: effect.column.status,
 						customColumnId: effect.column.customColumnId,
 					};

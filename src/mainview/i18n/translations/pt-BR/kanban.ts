@@ -876,6 +876,21 @@ const kanban = {
 	"task.prAuthor": "Autor: {author}",
 	"task.prLastCommit": "último commit {ago}",
 	"task.prLastCommitAt": "Último commit {date}",
+	"task.resumeStopped": "Retomar",
+	"task.resumingStopped": "Retomando…",
+	"task.resumeStoppedDetail": "Enviar \"resume\" para continuar esta tarefa parada",
+	"task.resumeStoppedFailed": "Não foi possível retomar a tarefa: {error}",
+	"taskMenu.resumeTurn": "Retomar turno",
+	"stoppedTasks.title_one": "{count} tarefa parou por erro",
+	"stoppedTasks.title_other": "{count} tarefas pararam por erro",
+	"stoppedTasks.resumeOne": "Retomar",
+	"stoppedTasks.resumeAll": "Retomar todas",
+	"stoppedTasks.resuming": "Retomando…",
+	"stoppedTasks.resumed_one": "{count} tarefa parada retomada",
+	"stoppedTasks.resumed_other": "{count} tarefas paradas retomadas",
+	"stoppedTasks.resumedPartial": "Retomadas: {resumed}, falharam: {failed}",
+	"stoppedTasks.noneToResume": "Nenhuma tarefa parada para retomar",
+	"stoppedTasks.failed": "Não foi possível retomar as tarefas: {error}",
 } as const;
 
 export default kanban;

@@ -117,6 +117,23 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 	{ name: "open", region: "open", label: ({ t }) => t("taskMenu.open"), run: (s) => s.openTask() },
 	{ name: "details", region: "open", label: ({ t }) => t("taskMenu.details"), run: (s) => s.openDetails(false) },
 	{ name: "family", region: "open", label: ({ t }) => t("task.lineage.showFamily"), when: (s) => !!s.showFamily, run: (s) => s.showFamily?.() },
+	{
+		name: "resume-turn",
+		region: "open",
+		label: ({ t }) => t("taskMenu.resumeTurn"),
+		when: (s) => ACTIVE_STATUSES.includes(s.task.status) && hasSession(s),
+		run: async ({ task, project, dispatch, t }) => {
+			try {
+				const res = await api.request.resumeStoppedTask({ projectId: project.id, taskId: task.id });
+				if (res.task) dispatch({ type: "updateTask", task: res.task });
+				if (!res.resumed) {
+					toast.error(t("task.resumeStoppedFailed", { error: res.reason ?? "" }), { taskId: task.id });
+				}
+			} catch (err) {
+				toast.error(t("task.resumeStoppedFailed", { error: String(err) }), { taskId: task.id });
+			}
+		},
+	},
 
 	// ── Edit ──
 	{
