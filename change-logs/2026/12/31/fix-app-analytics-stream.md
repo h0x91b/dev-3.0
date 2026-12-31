@@ -1,0 +1,1 @@
+The app now counts first runs and returning sessions separately from website visits. Remote browsers use the desktop’s anonymous analytics ID instead of creating a new one for each address. Links opened from the app no longer send the private tunnel address as a referrer.

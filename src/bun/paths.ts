@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { resolveDev3Home } from "../shared/dev3-home";
 
 // Deliberately NOT re-exported. 45 suites mock this module with a factory that
@@ -15,6 +16,15 @@ import { resolveDev3Home } from "../shared/dev3-home";
  * `resolveDev3Home` directly instead.
  */
 export const DEV3_HOME = resolveDev3Home();
+
+// Snapshot before the logger or any other importer creates the data directory.
+export const freshDataHome = (() => {
+	try {
+		return !statSync(DEV3_HOME, { throwIfNoEntry: false });
+	} catch {
+		return false;
+	}
+})();
 
 /**
  * Root for virtual ("Operations") boards. A virtual project's synthetic `path`

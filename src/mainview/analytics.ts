@@ -8,17 +8,16 @@ import { findAgentConfig } from "../shared/agent-live-models";
 import { BUILD_COMMIT } from "../shared/build-info.generated";
 import { countryForTimezone, currentTimezone } from "../shared/timezone-country";
 import type { Route } from "./state";
-import { api } from "./rpc";
+import { api, isElectrobun } from "./rpc";
 import { redactPaths } from "../shared/redact-paths";
 import { agentTelemetryId } from "../shared/telemetry-agent";
 import { telemetryEnabled } from "./telemetry";
-import { randomUUID } from "./uuid";
 
-const GA_MEASUREMENT_ID = "G-L1NSQH6FGY";
+const GA_MEASUREMENT_ID = "G-8LSEY3YZ76";
 // Not a credential despite the name: a Measurement Protocol secret for a web
 // stream is write-only and has to ship in the client, exactly as gtag.js ships
 // the measurement id. Secret scanners flag it; there is nothing to protect.
-const GA_API_SECRET = "WlYPp7bSTVS5cMRMS4dJwQ";
+const GA_API_SECRET = "-HjKsC6gQM6zjo8ZOdqKNg";
 const GA_ENDPOINT = `https://www.google-analytics.com/mp/collect?measurement_id=${GA_MEASUREMENT_ID}&api_secret=${GA_API_SECRET}`;
 
 const HEARTBEAT_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
@@ -26,7 +25,7 @@ const HEARTBEAT_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
 let clientId = "";
 let sessionId = "";
 let userProperties: Record<string, { value: string }> = {};
-let currentScreen = "dashboard";
+let currentLocation = analyticsLocationForRoute({ screen: "dashboard" });
 let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
 let errorTrackingSetup = false;
 let sessionStartTime = 0;
@@ -89,31 +88,15 @@ function clearStaleIpCache(): void {
 	for (const key of STALE_IP_CACHE_KEYS) localStorage.removeItem(key);
 }
 
-function getOrCreateClientId(): string {
-	const key = "dev3-ga-client-id";
-	let id = localStorage.getItem(key);
-	if (!id) {
-		id = randomUUID();
-		localStorage.setItem(key, id);
-	}
-	return id;
-}
-
-function getOrCreateSessionId(): string {
-	// Session = app launch. Generate a numeric session ID (GA4 requires numeric string).
-	const key = "dev3-ga-session-id";
-	const keyTs = "dev3-ga-session-ts";
+function refreshSession(): boolean {
 	const now = Date.now();
-	const lastTs = Number(localStorage.getItem(keyTs) || "0");
-	let id = localStorage.getItem(key);
-
-	// New session if >30 min gap or no existing session
-	if (!id || now - lastTs > 30 * 60 * 1000) {
-		id = String(Math.floor(now / 1000));
-		localStorage.setItem(key, id);
-	}
-	localStorage.setItem(keyTs, String(now));
-	return id;
+	const last = Number(localStorage.getItem("dev3-ga-session-ts"));
+	const stored = localStorage.getItem("dev3-ga-session-id");
+	const started = !stored || now - last > 30 * 60 * 1000 || last > now;
+	sessionId = started ? String(Math.floor(now / 1000)) : stored;
+	if (started) localStorage.setItem("dev3-ga-session-id", sessionId);
+	localStorage.setItem("dev3-ga-session-ts", String(now));
+	return started;
 }
 
 function getOS(): string {
@@ -168,18 +151,6 @@ export function resolveCountry(): void {
 	country = countryForTimezone(currentTimezone());
 }
 
-function isFirstVisit(): boolean {
-	// Key string kept as-is (was the old first_open sentinel) so existing
-	// installs are already marked "seen" — renaming it would re-fire first_visit
-	// once for everyone and spike "New users".
-	const key = "dev3-ga-first-open-sent";
-	if (!localStorage.getItem(key)) {
-		localStorage.setItem(key, "1");
-		return true;
-	}
-	return false;
-}
-
 function getSessionDurationSec(): number {
 	if (!sessionStartTime) return 0;
 	return Math.floor((Date.now() - sessionStartTime) / 1000);
@@ -231,7 +202,7 @@ function flushEngagementMs(): number {
 }
 
 function sendToGA(events: Array<{ name: string; params?: Record<string, unknown> }>): void {
-	if (!telemetryEnabled()) return;
+	if (!telemetryEnabled() || !clientId) return;
 
 	// Flush once per hit and attach only to the first event — GA4 sums
 	// engagement_time_msec across events, so repeating it would multi-count the
@@ -255,6 +226,7 @@ function sendToGA(events: Array<{ name: string; params?: Record<string, unknown>
 				build_commit: BUILD_COMMIT,
 				...(index === 0 ? { engagement_time_msec: engagementMs } : {}),
 				...e.params,
+				page_location: pageLocation(currentLocation.path),
 			},
 		})),
 	};
@@ -279,6 +251,7 @@ function sendToGA(events: Array<{ name: string; params?: Record<string, unknown>
  */
 export function initAnalytics(
 	appVersion: string,
+	identity: { clientId: string; firstRun: boolean } | undefined,
 	buildChannel?: string,
 	profile?: TelemetryProfile,
 ): void {
@@ -293,10 +266,14 @@ export function initAnalytics(
 
 	// Gated separately from sendToGA: the heartbeat interval below never passes
 	// through the transport.
-	if (!telemetryEnabled()) return;
+	if (!telemetryEnabled() || !identity) return;
 
-	clientId = getOrCreateClientId();
-	sessionId = getOrCreateSessionId();
+	currentLocation = analyticsLocationForRoute({ screen: "dashboard" });
+	clientId = identity.clientId;
+	if (isElectrobun && !localStorage.getItem("dev3-ga-client-id")) {
+		localStorage.setItem("dev3-ga-client-id", clientId);
+	}
+	const started = refreshSession();
 	sessionStartTime = Date.now();
 
 	// Reset the engagement clock for this launch and start counting immediately
@@ -327,38 +304,32 @@ export function initAnalytics(
 
 	const initEvents: Array<{ name: string; params?: Record<string, unknown> }> = [];
 
-	// first_visit — only on the very first launch on this device. This is the
-	// WEB-stream new-user event and is what drives GA4's "New users" metric; the
-	// old `first_open` is the app/Firebase-stream equivalent and does NOT count
-	// on a web data stream (which is what we are — measurement_id "G-…").
-	if (isFirstVisit()) {
-		initEvents.push({ name: "first_visit" });
+	const previous = localStorage.getItem("dev3-ga-last-version");
+	const firstRun = identity.firstRun && !previous && !localStorage.getItem("dev3-ga-first-open-sent");
+	if (firstRun) initEvents.push({ name: "dev3_first_run" });
+	if (isElectrobun) {
+		localStorage.setItem("dev3-ga-first-open-sent", "1");
+		const releaseVersion = /^\d+\.\d+\.\d+$/;
+		if (previous && previous !== appVersion && releaseVersion.test(previous) && releaseVersion.test(appVersion)) {
+			initEvents.push({ name: "dev3_update", params: { previous_version: previous, current_version: appVersion } });
+		}
+		localStorage.setItem("dev3-ga-last-version", appVersion);
 	}
-
-	// app_update — fires when the app version changes (not on first open)
-	const previousAppVersion = localStorage.getItem("dev3-ga-last-version") || "";
-	if (previousAppVersion && previousAppVersion !== appVersion) {
-		initEvents.push({
-			name: "app_update",
-			params: {
-				previous_version: previousAppVersion,
-				current_version: appVersion,
-			},
-		});
+	if (started || firstRun) {
+		initEvents.push({ name: "dev3_session", params: { visit_type: firstRun ? "new" : "returning" } });
 	}
-	localStorage.setItem("dev3-ga-last-version", appVersion);
-
-	// session_start — always
-	initEvents.push({ name: "session_start" });
-
-	sendToGA(initEvents);
+	if (initEvents.length) sendToGA(initEvents);
 
 	// Start heartbeat — ping every 10 minutes to keep user alive in Realtime
 	if (heartbeatInterval) clearInterval(heartbeatInterval);
 	heartbeatInterval = setInterval(() => {
-		sessionId = getOrCreateSessionId();
+		if (!telemetryEnabled()) return;
+		if (refreshSession()) {
+			sessionStartTime = Date.now();
+			trackEvent("dev3_session", { visit_type: "returning" });
+		}
 		trackEvent("heartbeat", {
-			screen_name: currentScreen,
+			screen_name: currentLocation.screen,
 			session_duration_sec: getSessionDurationSec(),
 		});
 	}, HEARTBEAT_INTERVAL_MS);
@@ -366,6 +337,7 @@ export function initAnalytics(
 
 /** Tear down analytics (clears heartbeat interval). */
 export function destroyAnalytics(): void {
+	clientId = "";
 	if (heartbeatInterval) {
 		clearInterval(heartbeatInterval);
 		heartbeatInterval = null;
@@ -463,31 +435,14 @@ function pageLocation(path: string): string {
 
 /** Track a virtual page view for SPA navigation, derived from the route. */
 export function trackPageView(route: Route): void {
-	const loc = analyticsLocationForRoute(route);
-	currentScreen = loc.screen;
-	sendToGA([{
-		name: "page_view",
-		params: {
-			page_title: loc.title,
-			page_location: pageLocation(loc.path),
-		},
-	}]);
+	currentLocation = analyticsLocationForRoute(route);
+	trackEvent("page_view", { page_title: currentLocation.title });
 }
 
-/**
- * Track opening the inline diff viewer as its own virtual page view. The diff is
- * not a routable screen (it opens in-place over a task), so callers fire this
- * explicitly on open.
- */
+/** The diff opens over a task and has no route of its own. */
 export function trackDiffView(): void {
-	currentScreen = "diff";
-	sendToGA([{
-		name: "page_view",
-		params: {
-			page_title: "Diff",
-			page_location: pageLocation("/app/project/diff"),
-		},
-	}]);
+	currentLocation = { screen: "diff", title: "Diff", path: "/app/project/diff" };
+	trackEvent("page_view", { page_title: currentLocation.title });
 }
 
 /**

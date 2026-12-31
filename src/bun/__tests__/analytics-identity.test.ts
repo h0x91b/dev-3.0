@@ -3,6 +3,7 @@
  * without this the desktop window and a remote browser are two persons of the
  * same machine and a percentage rollout can half-enable it.
  */
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -17,9 +18,21 @@ vi.mock("../settings", () => ({
 	saveSettings: vi.fn(async (next: Record<string, unknown>) => { store.settings = { ...next }; }),
 }));
 
-import { telemetryBootstrapScript, telemetryOptOutSync, resolveAnalyticsDistinctId } from "../analytics-identity";
+vi.mock("../paths", () => ({
+	get DEV3_HOME() { return gaHome; },
+	get freshDataHome() { return fresh; },
+}));
+
+import { runAsRemoteRpc } from "../rpc-origin";
+import { telemetryBootstrapScript, telemetryOptOutSync, resolveAnalyticsDistinctId, resolveGaIdentity } from "../analytics-identity";
+import { requireTestSandbox } from "../../../test-isolation";
+
+const root = requireTestSandbox();
+let gaHome: string;
+let fresh: boolean;
 
 beforeEach(() => {
+	fresh = true;
 	store.channel = "stable";
 	store.settings = {};
 	// Settings are in memory; model a normal install even when Vitest lives under /tmp.
@@ -32,6 +45,34 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("analytics distinct id", () => {
+	it("lets only desktop seed GA, shares its existing id and withholds it after opt-out", async () => {
+		gaHome = mkdtempSync(join(root, "ga-"));
+		const remote = () => runAsRemoteRpc(async () => resolveGaIdentity("11111111-1111-4111-8111-111111111111"));
+		const clientId = "22222222-2222-4222-8222-222222222222";
+		expect(resolveGaIdentity(clientId)).toEqual({ clientId, firstRun: false });
+		expect(await remote()).toEqual({ clientId, firstRun: false });
+		store.settings.telemetryDisabled = true;
+		expect(await remote()).toBeNull();
+	});
+
+	it("counts an existing headless install across origins without replacing a later desktop's id", async () => {
+		gaHome = mkdtempSync(join(root, "ga-"));
+		fresh = false;
+		const desktop = "22222222-2222-4222-8222-222222222222";
+		const first = await runAsRemoteRpc(async () => resolveGaIdentity(desktop));
+		expect(first?.firstRun).toBe(false);
+		expect(first?.clientId).not.toBe(desktop);
+		expect(await runAsRemoteRpc(async () => resolveGaIdentity())).toEqual(first);
+		expect(resolveGaIdentity(desktop)).toEqual({ clientId: desktop, firstRun: false });
+	});
+
+	it("does not count a second desktop window or cleared renderer storage as a new install", () => {
+		gaHome = mkdtempSync(join(root, "ga-"));
+		const first = resolveGaIdentity();
+		expect(first?.firstRun).toBe(true);
+		expect(resolveGaIdentity()).toEqual({ clientId: first?.clientId, firstRun: false });
+	});
+
 	it("adopts the seed the first renderer offers, so an existing person survives", async () => {
 		const id = await resolveAnalyticsDistinctId("existing-posthog-id");
 		expect(id).toBe("existing-posthog-id");

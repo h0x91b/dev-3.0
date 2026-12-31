@@ -54,6 +54,12 @@
   "url": "https://dev3.h0x91b.com/"
 }
 </script>
+<script>
+// A trycloudflare referrer is someone's private dev3 tunnel. Hide it before any tag can read it.
+if (/^https?:\/\/([^\/?#]*\.)?trycloudflare\.com\.?([:\/?#]|$)/i.test(document.referrer)) {
+  Object.defineProperty(document, 'referrer', { configurable: true, get: () => '' });
+}
+</script>
 <!-- Google Analytics (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-L1NSQH6FGY"></script>
 <!-- Google Ads (gtag.js) -->

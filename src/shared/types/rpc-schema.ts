@@ -2063,8 +2063,8 @@ export type AppRPCSchema = {
 			};
 			/** Coarse, bucketed install facts for analytics — never names, paths or titles. */
 			getTelemetryProfile: {
-				params: void;
-				response: TelemetryProfile;
+				params: { desktopClientId?: string };
+				response: { profile: TelemetryProfile; identity: { clientId: string; firstRun: boolean } } | null;
 			};
 			/** The finished days of the attention counters, bucketed; each is handed out once. */
 			takeAttentionEvents: {
