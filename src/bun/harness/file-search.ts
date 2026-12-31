@@ -30,6 +30,10 @@ const MAX_LINE_BYTES = 8_192;
 const MAX_RULE_FILE_BYTES = 1_000_000;
 /** Entries or lines gone through before other work on the thread, a Stop included, gets its turn. */
 const ENTRIES_PER_TURN = 1_000;
+/** The same by time: a long ignore file makes a single entry slow. */
+const MS_PER_TURN = 10;
+/** Git reads its settings in a few milliseconds, unless one of them is a pipe nobody writes to. */
+const GIT_SETTINGS_TIMEOUT_MS = 10_000;
 /** Entries gone through before what they left behind is collected: a walk makes garbage faster than Bun looks for it. */
 const ENTRIES_PER_COLLECTION = 20_000;
 /** Files one git process is handed. */
@@ -41,26 +45,37 @@ const MAX_PROBLEMS = 20;
 const posix = (path: string) => path.split(sep).join("/");
 
 /** Git's answer must not depend on the caller's repository variables. */
-const GIT_ENV = Object.fromEntries(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"].map((name) => [name, ENV_UNSET]));
+const GIT_ENV = Object.fromEntries(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"].map((name) => [name, ENV_UNSET]));
 
 /** A search needs none of the user's git settings, which may be broken. `\w` and ignoring case need a UTF-8 locale. */
 const SEARCH_ENV = { ...GIT_ENV, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8" };
 
-function startGit(args: string[], cwd: string, signal?: AbortSignal, env: Record<string, string> = GIT_ENV) {
+function startGit(args: string[], cwd: string, signal: AbortSignal | undefined, env: Record<string, string>, timeout?: number) {
 	// A repository's own config may name a program for git to run (fsmonitor): never for a search.
-	return spawn(["git", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true", "--no-pager", ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, signal });
+	return spawn(["git", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true", "--no-pager", ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, signal, timeout });
 }
 
-async function askGit(args: string[], cwd: string, signal?: AbortSignal): Promise<{ code: number; out: string; said: string }> {
+const EXCLUDES_FILE = ["config", "-z", "--show-scope", "--type=path", "--get-all", "core.excludesFile"];
+
+/** `core.excludesFile` as each scope of git's settings names it, or why git could not say. */
+async function askExcludesFile(cwd: string, signal?: AbortSignal, env: Record<string, string> = {}): Promise<{ named?: { user?: string; repository?: string }; said: string; missing?: true }> {
+	let child: ReturnType<typeof startGit>;
 	try {
-		const child = startGit(args, cwd, signal);
-		const [out, said, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-		return { code, out, said };
+		child = startGit(EXCLUDES_FILE, cwd, signal, { ...GIT_ENV, ...env }, GIT_SETTINGS_TIMEOUT_MS);
 	} catch (error) {
 		signal?.throwIfAborted();
 		log.warn("git did not start: a file search reads the user's git settings itself", { error: String(error) });
-		return { code: -1, out: "", said: "Git is needed to read which ignore file its settings name" };
+		return { said: "Git is needed to read which ignore file its settings name", missing: true };
 	}
+	const [out, said, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+	signal?.throwIfAborted();
+	if (child.signalCode) throw new Error(`Git did not finish reading its settings in ${cwd}`);
+	// 1 is "not set".
+	if (code !== 0 && code !== 1) return { said: said.trim() || "git could not read its settings" };
+	const named: { user?: string; repository?: string } = {};
+	const fields = out.split("\0");
+	for (let at = 0; at + 1 < fields.length; at += 2) named[fields[at] === "local" || fields[at] === "worktree" ? "repository" : "user"] = fields[at + 1];
+	return { named, said };
 }
 
 /** Every pattern a glob with braces stands for. `{ts}` is `ts`, as for `rg` and `fd`; braces they refuse are an error here too. */
@@ -355,28 +370,38 @@ async function ownGitDir(dir: string, around: string[]): Promise<string | null> 
 	const link = /^gitdir: (.+?)\r?\n?$/.exec((await readRules(entry)) ?? "")?.[1];
 	const own = await realOrNull(link ? resolve(dir, link) : entry);
 	if (!own) return null;
-	if (basename(dirname(own)) === "worktrees") {
+	// Git takes a repository's settings and rules from where this file leads: only a worktree has one, and it leads two folders up.
+	const common = (await readRules(join(own, "commondir")))?.trim();
+	if (common) {
+		const main = dirname(dirname(own));
 		const back = (await readRules(join(own, "gitdir")))?.trim();
-		if (back && (await realOrNull(resolve(own, back))) === entry) return dirname(dirname(own));
+		return basename(dirname(own)) === "worktrees" && back && (await realOrNull(resolve(own, back))) === entry && (await realOrNull(resolve(own, common))) === main ? main : null;
 	}
 	return [dir, ...around].some((folder) => isInside(own, folder)) ? own : null;
 }
 
-/** `info/exclude` of a repository, unless a link leads there. */
+/** `info/exclude` of a repository. A link is not followed, and what it hides must not be shown either. */
 async function excludeRules(gitDir: string): Promise<string> {
 	const file = join(gitDir, "info", "exclude");
-	return ((await realOrNull(file)) ?? file) === file ? ((await readRules(file)) ?? "") : "";
+	const real = await realOrNull(file);
+	if (real && real !== file) throw new Error(`${file} is a link, which is not followed. Name its target in git's core.excludesFile instead`);
+	return (await readRules(file)) ?? "";
 }
 
 const settingsDir = () => process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
 
-/** `core.excludesFile` from the user's own settings when git cannot read them. Only a plain line is taken: a wrong guess would show what they hide. */
-async function excludesFileWithoutGit(said: string): Promise<string | undefined> {
+/** The same from these files, without git. Only a plain line is taken: a wrong guess would show what they hide. */
+async function readExcludesFile(files: string[], said: string): Promise<string | undefined> {
 	let named: string | undefined;
-	for (const file of process.env.GIT_CONFIG_GLOBAL ? [process.env.GIT_CONFIG_GLOBAL] : [join(settingsDir(), "git", "config"), join(homedir(), ".gitconfig")]) {
-		for (const line of ((await readRules(file, stat)) ?? "").split(/\r?\n/)) {
-			if (!/^[^#;]*excludesfile|^\s*\[include/i.test(line)) continue;
-			const plain = /^\s*(?:\[core\]\s*)?excludesfile\s*=\s*(?!"?(?:~[^/]|[%:]))(?:"([^"\\]*)"|([^\s"\\#;]+))\s*$/i.exec(line);
+	for (const file of files) {
+		let section = "";
+		for (const line of ((await readRules(file, stat)) ?? "").replace(/^\uFEFF/, "").split(/\r?\n/)) {
+			const [, header, setting] = /^\s*(\[(?:"[^"]*"|[^\]"])*\]?)?\s*(.*)$/.exec(line) as RegExpExecArray;
+			if (header) section = header.toLowerCase().replace(/\s/g, "");
+			if (section.startsWith("[include")) throw new Error(said);
+			// A header that is not closed may stand for any section.
+			if (!/^excludesfile/i.test(setting) || (section !== "[core]" && section.endsWith("]"))) continue;
+			const plain = /^excludesfile\s*=\s*(?!"?(?:~[^/]|[%:]))(?:"([^"\\]*)"|([^\s"\\#;]+))\s*$/i.exec(setting);
 			if (!plain) throw new Error(said);
 			named = plain[1] ?? plain[2];
 		}
@@ -384,18 +409,26 @@ async function excludesFileWithoutGit(said: string): Promise<string | undefined>
 	return named?.replace(/^~(?=\/)/, homedir());
 }
 
+async function excludesFiles(from: string, signal?: AbortSignal): Promise<{ user?: string; repository?: string }> {
+	const away = parse(from).root;
+	let answer = await askExcludesFile(from, signal);
+	// It may be the repository that is broken, which has no say in the rest.
+	if (!answer.named && !answer.missing) answer = await askExcludesFile(away, signal);
+	if (answer.named) return answer.named;
+	const { said, missing } = answer;
+	const { GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS } = process.env;
+	const own = GIT_CONFIG_GLOBAL ? [GIT_CONFIG_GLOBAL] : [join(settingsDir(), "git", "config"), join(homedir(), ".gitconfig")];
+	if (GIT_CONFIG_COUNT || GIT_CONFIG_PARAMETERS) throw new Error(said);
+	if (missing) return { user: await readExcludesFile([GIT_CONFIG_SYSTEM || "/etc/gitconfig", ...own], said) };
+	// It is the user's own file then, which git can leave out: it knows best where the computer's is.
+	const system = await askExcludesFile(away, signal, { GIT_CONFIG_GLOBAL: "/dev/null" });
+	if (!system.named) throw new Error(said);
+	return { user: (await readExcludesFile(own, said)) ?? system.named.user };
+}
+
 /** The ignore files the user keeps outside the tree: git's, and for `find` the one of `fd`. Pi runs `rg` without its settings, so that has none. */
 async function userRules(pi: PiModule, root: string, repository: string | undefined, gitDir: string | null, ownFile: OwnRuleFile, signal?: AbortSignal): Promise<Everywhere> {
-	const ask = (from: string) => askGit(["config", "-z", "--show-scope", "--type=path", "--get-all", "core.excludesFile"], from, signal);
-	const away = parse(root).root;
-	let answer = await ask(repository && !gitDir ? away : root);
-	// 1 is "not set". Anything above may be a broken repository, which has no say in this.
-	if (answer.code > 1) answer = await ask(away);
-	const known = answer.code === 0 || answer.code === 1;
-	const named: { user?: string; repository?: string } = known ? {} : { user: await excludesFileWithoutGit(answer.said.trim() || "git could not read its settings") };
-	const fields = known ? answer.out.split("\0") : [];
-	for (let at = 0; at + 1 < fields.length; at += 2) named[fields[at] === "local" || fields[at] === "worktree" ? "repository" : "user"] = fields[at + 1];
-
+	const named = await excludesFiles(repository && !gitDir ? parse(root).root : root, signal);
 	const top = repository ?? root;
 	// These may be links: no repository put them there.
 	const git = (await readRules(named.user === undefined ? join(settingsDir(), "git", "ignore") : resolve(top, named.user), stat)) ?? "";
@@ -403,7 +436,7 @@ async function userRules(pi: PiModule, root: string, repository: string | undefi
 	// What the repository's own settings name comes with the repository, so it has to be a file of its own, in this worktree or the main one.
 	const file = named.repository && (await realOrNull(resolve(top, named.repository)));
 	const own = [top, ...(gitDir ? [gitDir] : []), ...(gitDir && basename(gitDir) === SKIPPED_DIR ? [dirname(gitDir)] : [])];
-	if (file && !own.some((folder) => isInside(file, folder))) throw new Error(`core.excludesFile in this repository's settings leads outside it, to ${file}. Set it with git config --global instead`);
+	if (file && !own.some((folder) => isInside(file, folder))) throw new Error("core.excludesFile in this repository's settings leads outside it. Set it with git config --global instead");
 	const here = file ? ((await readRules(file)) ?? "") : "";
 	return (dir) => [...rulesOf(dir, fd), ...rulesOf(dir, git), ...(dir === top ? rulesOf(dir, here) : [])];
 }
@@ -481,6 +514,7 @@ async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (
 
 	const ruleFiles = new Set([SKIPPED_DIR, ownFile, ".ignore", ".gitignore"]);
 	let checked = 0;
+	let turnAt = performance.now();
 	// Names only, a folder's whole path is built when its turn comes.
 	const open = [{ parent: root, names: [""], above: scope }];
 	for (let at = open[0]; at; at = open[open.length - 1]) {
@@ -507,8 +541,9 @@ async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (
 		}
 		// Taken off the list, so that a large folder is let go of while it is gone through.
 		for (let entry = entries.pop(); entry; entry = entries.pop()) {
-			if (++checked % ENTRIES_PER_TURN === 0) {
+			if (++checked % ENTRIES_PER_TURN === 0 || performance.now() - turnAt > MS_PER_TURN) {
 				await nextTurn();
+				turnAt = performance.now();
 				if (checked % ENTRIES_PER_COLLECTION === 0) globalThis.Bun?.gc(false);
 				signal?.throwIfAborted();
 			}

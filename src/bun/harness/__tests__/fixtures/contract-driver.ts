@@ -2321,6 +2321,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(file, content);
 		}
+		// Whole enough for git to follow `commondir` to the stranger's settings.
+		for (const name of ["objects", "refs"]) mkdirSync(join(led, "fake", name));
+		writeFileSync(join(led, "fake", "HEAD"), "ref: refs/heads/main\n");
+		writeFileSync(join(stranger, "config"), `[core]\n\texcludesFile = ${join(stranger, "info", "exclude")}\n`);
 		for (const dir of [linked, led, join(led, "inner")]) for (const name of ["ok.ts", "everywhere.ts", "for-fd.ts", "here.ts"]) writeFileSync(join(dir, name), "needle\n");
 		mkdirSync(bin);
 		writeFileSync(join(bin, "git"), `#!/bin/sh\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
@@ -2359,7 +2363,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				piped: [await search("grep", { pattern: "needle", path: piped }), await search("find", { pattern: "*", path: piped })],
 			};
 			appendFileSync(join(settings, "git", "config"), "[broken\n");
-			return { ...answers, userRulesUnreadByGit: await both(linked) };
+			const userRulesUnreadByGit = await both(linked);
+			rmSync(join(kept, ".git", "info", "exclude"));
+			symlinkSync(join(settings, "mine"), join(kept, ".git", "info", "exclude"));
+			return { ...answers, userRulesUnreadByGit, linkedRules: await both(linked) };
 		} finally {
 			process.env.PATH = hostPath;
 			if (hostSettings === undefined) delete process.env.XDG_CONFIG_HOME;
