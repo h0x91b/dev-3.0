@@ -697,7 +697,7 @@ describe("boot runtime reconciliation", () => {
 			runtime: { phase: "tearing-down", targetStatus: "cancelled", runId: "teardown-crash" },
 		}), { type: "bootObserved", reality: { worktreeExists: true, terminalAlive: false } });
 		const leftTypes = worktreeLeft.effects.map((effect) => effect.type);
-		expect(leftTypes.indexOf("killDevServer")).toBeLessThan(leftTypes.indexOf("releasePorts"));
+		expect(leftTypes.filter((type) => type === "killDevServer" || type === "releasePorts")).toEqual(["killDevServer", "releasePorts"]);
 		expect(worktreeLeft.effects.find((candidate) => candidate.type === "removeWorktree")).toMatchObject({
 			type: "removeWorktree",
 			onError: "abort",
