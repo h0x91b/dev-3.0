@@ -110,7 +110,7 @@ interface RunResult { code: number; stdout: string; stderr: string }
 async function runCli(exe: string, home: string, args: string[]): Promise<RunResult> {
 	const proc = Bun.spawn([exe, ...args], {
 		cwd: home,
-		env: { ...process.env, HOME: home, USERPROFILE: home, DEV3_TASK_ID: TASK_ID },
+		env: { ...process.env, HOME: home, USERPROFILE: home, DEV3_TASK_ID: TASK_ID, DEV3_TELEMETRY: "off" },
 		stdout: "pipe",
 		stderr: "pipe",
 	});

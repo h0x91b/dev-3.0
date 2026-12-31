@@ -83,6 +83,7 @@ function probeEnv(stagingRoot: string): NodeJS.ProcessEnv {
 		USERPROFILE: process.env.USERPROFILE,
 		SystemRoot: process.env.SystemRoot,
 		TMPDIR: process.env.TMPDIR ?? tmpdir(),
+		DEV3_TELEMETRY: "off",
 		DEV3_NATIVE_HOST_IMAGES_DIR: stagingRoot,
 	};
 }

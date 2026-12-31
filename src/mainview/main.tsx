@@ -2,14 +2,15 @@ import "./random-uuid-polyfill";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { init } from "ghostty-web";
-import "./posthog";
+import posthogClient from "./posthog";
 import "./index.css";
 import "./ui-kit/styles";
 import "./rpc";
 import App from "./App";
 import { I18nProvider, resolveInitialLocale } from "./i18n";
 import { MobileProvider, detectMobile } from "./hooks/useMobile";
-import { initAnalytics } from "./analytics";
+import { destroyAnalytics, initAnalytics } from "./analytics";
+import { setRuntimeTelemetryOptOut, telemetryEnabled } from "./telemetry";
 import { startAttentionReports } from "./attention-report";
 import { initFeatureFlags } from "./feature-flags";
 import type { GlobalSettings } from "../shared/types";
@@ -100,7 +101,14 @@ applySavedTheme();
 // The cached tone painted the first frame; the host's tone, now and on every change, wins.
 api.request.getGlobalSettings().then(adoptHostBeigeTone).catch(() => {});
 window.addEventListener("rpc:globalSettingsUpdated", (e) => {
-	adoptHostBeigeTone((e as CustomEvent<GlobalSettings>).detail);
+	const settings = (e as CustomEvent<GlobalSettings>).detail;
+	// A different window or phone may have turned telemetry off.
+	if (settings.telemetryDisabled && telemetryEnabled()) {
+		setRuntimeTelemetryOptOut(true);
+		destroyAnalytics();
+		posthogClient.opt_out_capturing();
+	}
+	adoptHostBeigeTone(settings);
 });
 systemThemeMq.addEventListener("change", applySavedTheme);
 initThemeColorSync();
@@ -188,19 +196,17 @@ async function bootstrap() {
 			api.request.getAppVersion(),
 			new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 5000)),
 		]);
-		// The profile is a nice-to-have: a slow or failing probe must not delay the
-		// launch or cost us the hit, so it degrades to no profile properties.
-		const profile = await api.request
-			.getTelemetryProfile()
-			.catch(() => undefined);
-		initAnalytics(version, buildChannel, profile);
+		const telemetry = telemetryEnabled() ? await api.request.getTelemetryProfile({
+			desktopClientId: isElectrobun ? localStorage.getItem("dev3-ga-client-id") || undefined : undefined,
+		}).catch(() => null) : null;
+		initAnalytics(version, telemetry?.identity, buildChannel, telemetry?.profile);
 		startAttentionReports(buildChannel);
 		// Non-stable channels get a visible prefix so the window is unmistakable next to
 		// an installed stable one — shared with the native window title.
 		document.title = `${buildChannelTitlePrefix(buildChannel)}dev-3.0 v${version}`;
 	} catch (err) {
 		console.warn("[main] Failed to init analytics:", err);
-		initAnalytics("unknown");
+		initAnalytics("unknown", undefined);
 		document.title = "dev-3.0";
 	}
 

@@ -46,6 +46,7 @@ const child = spawn(
 		env: {
 			...process.env,
 			HOME: home,
+			DEV3_TELEMETRY: "off",
 			// 0 = pick a free port, so concurrent runs never collide.
 			DEV3_REMOTE_PORT: "0",
 			// Would abort any desktop launch immediately; headless must not care.

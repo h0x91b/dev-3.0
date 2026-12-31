@@ -164,6 +164,8 @@ jobs:
       # stub. On x64 this runs on a native Intel runner, so the smoke run exercises the
       # exact code path that crashed for Intel users.
       - name: Verify signed binaries (Mach-O gate + launcher smoke run)
+        env:
+          DEV3_TELEMETRY: "off"
         run: |
           if [ -z "$(find ./build -maxdepth 2 -name '*.app' -type d)" ]; then
             echo "::error::no .app found under ./build — nothing to verify"

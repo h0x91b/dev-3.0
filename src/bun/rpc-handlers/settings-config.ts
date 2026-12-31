@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync } from "node:
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PATHS } from "../electrobun-platform";
-import type { AgentCheckResult, AgentModelAvailability, BedrockProfile, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TelemetryProfile, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
+import type { AgentCheckResult, AgentModelAvailability, BedrockProfile, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
 import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { SHELL_FALLBACK_ORDER, type ShellFlavor, shellCandidatePaths } from "../../shared/posix-shell";
 import { getUserShell, resolveUserShell, setShellPreference } from "../shell-env";
@@ -44,7 +44,7 @@ import { spawn } from "../spawn";
 import { getRuntimeVersions } from "../runtime-versions";
 import { getCurrentUiTheme, setCurrentUiTheme } from "../theme-state";
 import { getAllFeatureFlags, setFeatureFlags as cacheFeatureFlags } from "../feature-flags";
-import { resolveAnalyticsDistinctId as resolveDistinctId } from "../analytics-identity";
+import { resolveAnalyticsDistinctId as resolveDistinctId, resolveGaIdentity } from "../analytics-identity";
 import { collectTelemetryProfile } from "../telemetry-profile";
 import { takeAttentionEvents } from "../attention-counts";
 import { runBoardCopy } from "../board-copy";
@@ -887,8 +887,10 @@ async function getAppVersion(): Promise<{ version: string; channel: string; buil
 	return result;
 }
 
-async function getTelemetryProfile(): Promise<TelemetryProfile> {
-	return collectTelemetryProfile();
+async function getTelemetryProfile(params: { desktopClientId?: string }) {
+	const profile = await collectTelemetryProfile();
+	const identity = resolveGaIdentity(params?.desktopClientId);
+	return identity ? { profile, identity } : null;
 }
 
 /**
