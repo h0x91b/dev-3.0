@@ -54,7 +54,8 @@ import { handleNotificationClick } from "./notification-click";
 import { markPendingDeepLinkNav } from "./deep-link-nav";
 import { resolveDeepLink } from "./deep-link";
 import { parseDeepLink } from "../shared/deep-link";
-import { createLogger, getLogPath, writeLogOffThread, writeLogOnTheSpot } from "./logger";
+import { createLogger, getLogFile, getLogPath, writeLogOffThread, writeLogOnTheSpot } from "./logger";
+import { showWindowsLaunchFailure, webView2Missing, windowsLaunchMessage } from "./windows-launch";
 import { redirectHostStderr, scheduleReportPreviousHostCrashes } from "./host-crash-capture";
 import { dropTaskEnvFromOsLaunch, readParentPid } from "./launch-origin";
 import { writeAppReadyMarker } from "./app-ready-marker";
@@ -151,6 +152,9 @@ let lastBuildTime = BUILD_TIME;
 log.info(`=== dev-3.0 starting [${lastBuildTime}] ===`);
 log.info("All data at", { dir: DEV3_HOME });
 log.info("Log files", { dir: getLogPath() });
+
+// Before starting background work or opening any window, including a restored one.
+if (process.platform === "win32" && await webView2Missing()) await failDesktopLaunch("missing-webview2");
 
 const httpRequestLimit = takeHttpRequestLimit(process.env);
 log.info("HTTP requests at once", { limit: httpRequestLimit });
@@ -560,15 +564,21 @@ const readiness = createRendererReadinessWatchdog({
  * confirm, and there is no renderer to answer — without this the app would sit
  * alive forever (proven on Windows, decision 174).
  */
-function failDesktopLaunch(timeoutMs: number): void {
-	const diagnostic = buildRendererUnavailableDiagnostic(timeoutMs);
-	log.error("Desktop launch failed: no renderer", { timeoutMs, exitCode: CLI_EXIT_CODE_RENDERER_UNAVAILABLE });
+async function failDesktopLaunch(reason: number | "missing-webview2"): Promise<void> {
+	const diagnostic = buildRendererUnavailableDiagnostic(reason);
+	writeLogOnTheSpot();
+	log.error(diagnostic);
 	// Synchronous, because hardExit() below skips any buffered flush.
 	try { writeSync(2, `${diagnostic}\n`); } catch { /* stderr is closed — the log file still has it */ }
 	markQuitConfirmed();
-	try { runGlobalQuitCleanup(); }
-	catch (err) { log.error("Cleanup failed after an unusable desktop launch", { error: String(err) }); }
-	hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
+	if (process.platform === "win32") {
+		await showWindowsLaunchFailure(windowsLaunchMessage(reason === "missing-webview2", resolve(getLogFile())));
+	}
+	if (reason !== "missing-webview2") {
+		try { runGlobalQuitCleanup(); }
+		catch (err) { log.error("Cleanup failed after an unusable desktop launch", { error: String(err) }); }
+	}
+	await hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
 }
 
 async function openMainWindow(restore?: WindowState, background = false) {

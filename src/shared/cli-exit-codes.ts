@@ -117,7 +117,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_RENDERER_UNAVAILABLE",
 		code: CLI_EXIT_CODE_RENDERER_UNAVAILABLE,
 		description:
-			"The desktop launch created a window but no renderer ever reported dom-ready within the readiness budget (missing/broken WebView2 runtime, or no interactive desktop). The process prints an actionable diagnostic and leaves instead of running without a UI.",
+			"The desktop launch could not find WebView2 or the renderer did not become ready in time. The process logs an actionable diagnostic and exits instead of running without a UI.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_TASK_IS_DRAFT",

@@ -36,7 +36,7 @@ import {
 } from "../src/bun/native-terminal-registry/host-images/packaged-image";
 import { HTTP_REQUEST_LIMIT } from "../src/shared/http-request-limit";
 import type { AppReadyMarker } from "../src/bun/app-ready-marker";
-import { RENDERER_READY_TIMEOUT_MS } from "../src/bun/renderer-readiness";
+import { RENDERER_READY_TIMEOUT_MS, RENDERER_UNAVAILABLE_MARKER } from "../src/bun/renderer-readiness";
 import { cliBinaryName } from "../electrobun.config";
 
 /**
@@ -350,6 +350,30 @@ function tailOf(text: string, lines = 40): string {
 /** What electrobun prints when the window has no room for a page: the app then runs with nothing on screen. */
 const NO_WEBVIEW_CONTAINER = "Failed to create container";
 
+/** Exercise Microsoft's real loader without uninstalling Evergreen from the runner. */
+function proveMissingWebView2(executable: string, workspace: string) {
+	const home = mkdtempSync(join(workspace, "missing-runtime-"));
+	const empty = join(home, "empty");
+	mkdirSync(empty);
+	const marker = join(home, "ready.json");
+	const logs = join(home, "logs");
+	const start = Date.now();
+	const result = run(executable, [], dirname(executable), {
+		...process.env, CI: "true", DEV3_TELEMETRY: "off", ELECTROBUN_CONSOLE: "1",
+		DEV3_HOME: home, DEV3_LOG_DIR: logs, DEV3_READY_MARKER_FILE: marker,
+		WEBVIEW2_BROWSER_EXECUTABLE_FOLDER: empty,
+	}, 60_000);
+	const elapsedMs = Date.now() - start;
+	// The launcher translates the app's exit code. Its own status is not the contract.
+	const text = existsSync(logs) ? readdirSync(logs, { recursive: true }).map(String)
+		.filter((name) => name.endsWith(".log")).map((name) => readFileSync(join(logs, name), "utf8")).join("\n") : "";
+	if (result.error || result.status === null || existsSync(marker) || !text.includes(RENDERER_UNAVAILABLE_MARKER) ||
+		!text.includes("0x80070002") || text.includes("Main window created")) {
+		throw new Error(`Missing WebView2 did not fail before window creation: ${result.error ?? result.status}\n${tailOf(text)}\n${tailOf(result.stderr)}`);
+	}
+	return { elapsedMs, launcherExit: result.status, runtimeOverride: "empty folder" };
+}
+
 async function main(): Promise<void> {
 	const repoRoot = resolve(import.meta.dir, "..");
 	const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
@@ -632,6 +656,7 @@ async function main(): Promise<void> {
 			);
 		}
 		launcherPid = null;
+		const missingWebView2 = proveMissingWebView2(desktopExecutable, workspace);
 		const removedLaunchLeftovers = removeLaunchLeftovers(bundleRoot, packagedTree);
 
 		const proof = {
@@ -667,6 +692,7 @@ async function main(): Promise<void> {
 			readyTimeoutMs: READY_TIMEOUT_MS,
 			// The two halves of readyAfterMs, kept apart because only the second one
 			// is what the app's renderer budget is set against.
+			missingWebView2,
 			rendererReadyMs: marker.rendererReadyMs,
 			rendererReadyBudgetMs: RENDERER_READY_TIMEOUT_MS,
 			ownedProcessesBeforeShutdown,
