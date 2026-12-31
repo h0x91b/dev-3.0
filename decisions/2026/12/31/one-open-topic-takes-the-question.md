@@ -9,7 +9,7 @@ A coordinator discussed a task in a topic, then asked about the same task withou
 ## Decision
 
 - **Where a question goes** (`onAskUser` in `src/bun/harness/conversation.ts`): with no `topicId` it joins the task's one open topic, also when it is passed on for a task. With several open it is refused with their list. With none, or for a question passed on about another task or board, a new topic opens. `topicId: "new"` starts one unless the same words already wait for an answer. When a question joins a topic, the result names it, whatever ends the call; a repeat names only the question already open.
-- **A dismissed or withdrawn question decides nothing** (`src/bun/harness/discussions.ts`): a topic reopened only for it closes again unless it moved on. An agent message that only asks or tells while a question is open sets no turn. If it answered the user's message, that answer goes when all those questions end unanswered, unless a later reply there stands: then the message waits again and blocks closing.
+- **A dismissed or withdrawn question decides nothing** (`src/bun/harness/discussions.ts`): a topic reopened only for it closes again unless it moved on. An agent message that only asks or tells while a question is open sets no turn. If it answered the user's message and all those questions end unanswered, that answer goes too: the message waits again and blocks closing, unless a later reply there stands.
 - **Words beside a passed-on answer are held** for the coordinator when the topic holds other talk (`otherTalk` in `src/bun/harness/passed-answer.ts`). An answer without words goes to the task at once.
 
 ## Risks

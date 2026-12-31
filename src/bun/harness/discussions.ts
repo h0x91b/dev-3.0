@@ -335,6 +335,20 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		}
 		if (message.from === "user") pending.delete(thread.id);
 	};
+	/** `reply` answers the messages it names in `thread`: for good, or under the questions it was written about. */
+	const answer = (thread: DiscussionThread, reply: AgentMessage, named: readonly string[] = []) => {
+		const { under } = reply;
+		for (const message of thread.messages) {
+			// An older ledger left out of its real reply what a provisional one had answered.
+			if (!own(message) || !(named.includes(message.id) || message.answeredUnder || message.lostAnswer)) continue;
+			if (!under) markAnswered(message);
+			else if (waitsForAnswer(message)) {
+				message.answered = true;
+				delete message.lostAnswer;
+				message.answeredUnder = [...new Set([...(message.answeredUnder ?? []), ...under])];
+			}
+		}
+	};
 	const said = new Map<string, Readonly<Said>>(base?.said);
 	const opening = new Set(base?.opening);
 	/** The user's chat message as run `run` took it; none once an edit dropped it, or its steer came back. */
@@ -388,7 +402,11 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				say(id, { id: record.messageId, at: record.at, from: "agent", text: record.text, ...(next ? { next } : {}) } as AgentMessage);
 			}
 		} else if (record.type === "topic-post") {
-			say(record.id, { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}), ...(record.late ? { late: true } : {}) } as AgentMessage);
+			const post = { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}), ...(record.late ? { late: true } : {}) } as AgentMessage;
+			say(record.id, post);
+			// A run's filed final reply answers as a reply does; a `manage_topic` post answers nothing.
+			const thread = threads.get(resolve(record.id));
+			if (record.toolCallId.startsWith("reply:") && !record.late && thread?.messages.includes(post)) answer(writable(thread.id), post);
 		} else if (record.type === "topic-action") {
 			const id = resolve(record.id);
 			if (!threads.has(id)) continue;
@@ -487,16 +505,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				const reply = { id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage;
 				thread.messages.push(reply);
 				turnTo(thread, reply);
-				const { under } = reply;
-				for (const message of thread.messages) {
-					// An older ledger left a provisionally answered message out of `answers`.
-					if (!own(message) || !(record.answers.includes(message.id) || message.answeredUnder)) continue;
-					if (!under) markAnswered(message);
-					else if (!message.answered || message.answeredUnder) {
-						message.answered = true;
-						message.answeredUnder = [...new Set([...(message.answeredUnder ?? []), ...under])];
-					}
-				}
+				answer(thread, reply, record.answers);
 				if (record.next === "none") {
 					// A reply does not end a linked request.
 					if (!thread.action?.event) endAction(thread);
@@ -726,10 +735,10 @@ interface Side {
 	ended?: string;
 }
 
-/** Whose turn `thread` is, the Topics panel's rule. An answer not yet with its task keeps it on the agent. */
+/** Whose turn `thread` is, the Topics panel's rule. An answer not yet with its task, or a lost reply, keeps it on the agent. */
 function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadContext>): Side {
 	const side = ruledTurn(thread, context);
-	if (side.turn !== "none" || !context.settled.get(thread.id)?.some(handOverOwed)) return side;
+	if (side.turn !== "none" || !(context.settled.get(thread.id)?.some(handOverOwed) || thread.messages.some((message) => own(message) && message.lostAnswer))) return side;
 	// The user's own close, with nothing since, stays.
 	return thread.resolvedAt && !thread.resolvedBy && side.at === thread.resolvedAt ? side : { turn: "agent" };
 }

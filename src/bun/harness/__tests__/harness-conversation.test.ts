@@ -2071,9 +2071,9 @@ describe("a coordinator's topics", () => {
 		await askTo({ action: "ask", toolCallId: "c1", question: "Open the PR?", options: [], wait: false, context: "More.", topicId: id });
 		expect(await discussTo({ toolCallId: "r1", discussionId: id, text: "Depends on this.", next: "user" })).toMatchObject({ ok: true });
 		expect(await finish("t2")).toMatchObject({ ok: false });
-		expect((await topic())?.turn).not.toBe("none");
 		expect(await discussTo({ toolCallId: "r2", discussionId: id, text: "Yes, today.", next: "agent" })).toMatchObject({ ok: true });
 		await conversations.dismissQuestion(project, task, (await asked(conversations))[0].id);
+		expect(await topic()).toMatchObject({ turn: "agent" });
 		expect(await finish("t3")).toMatchObject({ ok: true });
 		release();
 		await ended(1);

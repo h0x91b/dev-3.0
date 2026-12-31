@@ -221,6 +221,8 @@ describe("whose turn a topic is", () => {
 		["7 the agent's reply under a dismissed question still owes the user's words", [news("agent"), wrote("d-1", 2, "And?"), asked("q-1", 3, "d-1"), { type: "discussion-replied", at: at(4), id: "d-1", runId: "r1", toolCallId: "t", text: "Which one?", answers: ["n-2"], next: "user" } as LedgerRecord, { ...dismissed, at: at(5) } as LedgerRecord], idle, agent],
 		["7 reopened only for a question, dismissed: closed as before", [news("agent"), resolved("d-1", 2), resolved("d-1", 3, { resolved: false, forQuestion: "q-1" }), asked("q-1", 4, "d-1"), post("d-1", 5, "user"), { ...dismissed, at: at(6) } as LedgerRecord], idle, none(2)],
 		["7 a quote whose run failed after a question that was then dismissed", [...chat, asked("q-1", 2, "d-1"), post("d-1", 3, "user"), end("r1", { outcome: "error" }), { ...dismissed, at: at(59) } as LedgerRecord], idle, user],
+		["7 a lost reply outweighs another question's answer", [news("agent"), wrote("d-1", 2, "And?"), start("r2", 3, [], { inbox: ["n-2"] }), end("r2", { at: at(4) }), asked("q-1", 5, "d-1"), { type: "discussion-replied", at: at(6), id: "d-1", runId: "r2", toolCallId: "t", text: "Which one?", answers: ["n-2"], next: "user" } as LedgerRecord, asked("q-2", 7, "d-1"), { ...answered({ notice: "n3" }), id: "q-2", at: at(8) } as LedgerRecord, start("r3", 9, [], { inbox: ["n3"] }), end("r3", { at: at(10) }), { ...dismissed, at: at(11) } as LedgerRecord], idle, agent],
+		["7 a lost reply outweighs a merge into a finished topic", [news("agent"), wrote("d-1", 2, "And?"), start("r2", 3, [], { inbox: ["n-2"] }), end("r2", { at: at(4) }), asked("q-1", 5, "d-1"), { type: "discussion-replied", at: at(6), id: "d-1", runId: "r2", toolCallId: "t", text: "Which one?", answers: ["n-2"], next: "user" } as LedgerRecord, openedByAgent("d-2", 7, { text: "Done", next: "none" }), merged("d-1", "d-2", 8), { ...dismissed, at: at(9) } as LedgerRecord], idle, agent],
 		["8 the agent goes on", [news("agent")], idle, agent],
 		["8 the agent needs the user", [news("user")], idle, user],
 		["8 the agent only told", [news()], idle, none(1)],
@@ -244,6 +246,11 @@ describe("whose turn a topic is", () => {
 		expect(blocked([...under, { ...answered(), at: at(5) } as LedgerRecord])).toBeNull();
 		// An older ledger named no message in the genuine reply.
 		expect(blocked([...under, reply(6, "agent", []), { ...dismissed, at: at(7) } as LedgerRecord])).toBeNull();
+		expect(blocked([...gone, reply(6, "agent", [])])).toBeNull();
+		// Nor did it name one in a run's filed final reply, unlike a `manage_topic` post, which answers nothing.
+		const filed = { ...post("d-1", 6), toolCallId: "reply:e1" } as LedgerRecord;
+		expect(blocked([...under, filed, { ...dismissed, at: at(7) } as LedgerRecord])).toBeNull();
+		expect(blocked([...under, post("d-1", 6), { ...dismissed, at: at(7) } as LedgerRecord])).not.toBeNull();
 		expect(blocked([...typed, reply(3, "agent"), asked("q-1", 4, "d-1"), reply(5, "user"), { ...dismissed, at: at(6) } as LedgerRecord])).toBeNull();
 	});
 
