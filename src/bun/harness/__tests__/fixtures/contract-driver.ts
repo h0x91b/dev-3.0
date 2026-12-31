@@ -2313,6 +2313,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			[join(settings, "mine")]: "everywhere.ts\n",
 			[join(settings, "fd", "ignore")]: "for-fd.ts\n",
 			[join(kept, ".git", "info", "exclude")]: "here.ts\n",
+			[join(kept, "own-list")]: "set-here.ts\n",
 			[join(stranger, "info", "exclude")]: "ok.ts\n",
 			[join(led, "fake", "commondir")]: `${stranger}\n`,
 			[join(led, ".git")]: "gitdir: ./fake\n",
@@ -2325,7 +2326,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		for (const name of ["objects", "refs"]) mkdirSync(join(led, "fake", name));
 		writeFileSync(join(led, "fake", "HEAD"), "ref: refs/heads/main\n");
 		writeFileSync(join(stranger, "config"), `[core]\n\texcludesFile = ${join(stranger, "info", "exclude")}\n`);
-		for (const dir of [linked, led, join(led, "inner")]) for (const name of ["ok.ts", "everywhere.ts", "for-fd.ts", "here.ts"]) writeFileSync(join(dir, name), "needle\n");
+		for (const dir of [linked, led, join(led, "inner")]) for (const name of ["ok.ts", "everywhere.ts", "for-fd.ts", "here.ts", "set-here.ts"]) writeFileSync(join(dir, name), "needle\n");
+		execFileSync("git", ["-C", kept, "config", "core.excludesFile", join(kept, "own-list")]);
 		mkdirSync(bin);
 		writeFileSync(join(bin, "git"), `#!/bin/sh\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
 		// Run in memory, pi looks for `rg` and `fd` on this process's own PATH, not on the worker's.
