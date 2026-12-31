@@ -1,28 +1,23 @@
-import { spawn } from "./spawn";
+// kCGEventSourceStateHIDSystemState and kCGAnyInputEventType (CGEventTypes.h).
+const HID_SYSTEM_STATE = 1;
+const ANY_INPUT = 0xffffffff;
 
-/**
- * Seconds since the user last touched the keyboard/mouse, i.e. how long the
- * machine has been idle from a human-input standpoint. Lets `dev3 ui state`
- * tell an agent whether the user is even at the computer before it pings.
- *
- * macOS: read `HIDIdleTime` (nanoseconds) from IOKit via `ioreg`.
- * Other platforms: returns null (unknown) — no portable, dependency-free probe.
- * Any failure also yields null so callers degrade gracefully.
- */
+let elapsed: ((source: number, event: number) => number) | null | undefined;
+
+/** Seconds since keyboard, mouse or tablet input. Cache the binding, never the reading. */
 export async function getUserIdleSeconds(): Promise<number | null> {
 	if (process.platform !== "darwin") return null;
 	try {
-		const proc = spawn(["ioreg", "-c", "IOHIDSystem"], { stdout: "pipe", stderr: "pipe" });
-		const out = await new Response(proc.stdout).text();
-		const exitCode = await proc.exited;
-		if (exitCode !== 0) return null;
-		// "HIDIdleTime" = 12345678 (nanoseconds since last HID event)
-		const match = out.match(/"HIDIdleTime"\s*=\s*(\d+)/);
-		if (!match) return null;
-		const ns = Number(match[1]);
-		if (!Number.isFinite(ns)) return null;
-		return Math.round(ns / 1_000_000_000);
+		if (elapsed === undefined) {
+			const { dlopen, FFIType } = await import("bun:ffi");
+			elapsed = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", {
+				CGEventSourceSecondsSinceLastEventType: { args: [FFIType.i32, FFIType.u32], returns: FFIType.f64 },
+			}).symbols.CGEventSourceSecondsSinceLastEventType;
+		}
+		const seconds = elapsed?.(HID_SYSTEM_STATE, ANY_INPUT);
+		return seconds !== undefined && Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds) : null;
 	} catch {
+		if (elapsed === undefined) elapsed = null;
 		return null;
 	}
 }

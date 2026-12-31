@@ -1505,6 +1505,13 @@ export function startHarnessTurn(
 			}
 			edit = branched;
 		}
+		if (!request.subagent && !request.compact) {
+			await skills.preparePaths(skillContext(session), cancel.signal);
+			if (cancel.signal.aborted) {
+				finish("aborted");
+				return;
+			}
+		}
 		// A resumed run carries the choices its message went out with; anything newer waits for the next message.
 		if (request.contextChoices && !request.subagent && !request.compact && !request.planned && !request.continuation) applyContextChoices(session);
 		if (!request.subagent && !request.compact && !request.planned && !request.continuation) takeOldResultsOut(session);

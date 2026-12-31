@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { cp, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { HARNESS_TASKS_FILE_NAME, TASKS_FILE_NAME, storesInProject } from "../shared/project-storage";
 import { qualifyRefsFor, renumberSelfRefs } from "../shared/task-refs";
@@ -171,21 +171,20 @@ function sameFileIdentity(a: FileIdentity, b: FileIdentity): boolean {
 	return a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.size === b.size;
 }
 
-/** The stat is synchronous for the reason given at `identityOf` in board-file-cache.ts. */
-function fileIdentity(file: string): FileIdentity | null {
+async function fileIdentity(file: string): Promise<FileIdentity | null> {
 	try {
-		const { mtimeNs, size, ino } = statSync(file, { bigint: true });
+		const { mtimeNs, size, ino } = await stat(file, { bigint: true });
 		return { mtimeNs, size, ino };
 	} catch {
 		return null;
 	}
 }
 
-function cacheLookup<T>(
+async function cacheLookup<T>(
 	cache: Map<string, FileCacheEntry<T>>,
 	file: string,
-): { hit: T[] | null; stat: FileIdentity | null } {
-	const fileStat = fileIdentity(file);
+): Promise<{ hit: T[] | null; stat: FileIdentity | null }> {
+	const fileStat = await fileIdentity(file);
 	if (!fileStat) return { hit: null, stat: null };
 	const entry = cache.get(file);
 	if (entry && sameFileIdentity(entry, fileStat)) {
@@ -225,7 +224,7 @@ async function rawLoadAllProjects(options?: { strict?: boolean; persistMigration
 	const useCache = !options?.strict && !options?.persistMigrations;
 	let preReadStat: FileIdentity | null = null;
 	if (useCache) {
-		const { hit, stat: st } = cacheLookup(projectsCache, PROJECTS_FILE);
+		const { hit, stat: st } = await cacheLookup(projectsCache, PROJECTS_FILE);
 		if (hit) return hit;
 		preReadStat = st;
 	}
@@ -377,7 +376,7 @@ async function rawLoadAllVirtualProjects(options?: { strict?: boolean }): Promis
 	const useCache = !options?.strict;
 	let preReadStat: FileIdentity | null = null;
 	if (useCache) {
-		const { hit, stat: st } = cacheLookup(virtualProjectsCache, VIRTUAL_PROJECTS_FILE);
+		const { hit, stat: st } = await cacheLookup(virtualProjectsCache, VIRTUAL_PROJECTS_FILE);
 		if (hit) return hit;
 		preReadStat = st;
 	}
@@ -939,7 +938,7 @@ function parseLegacyHarnessFile(text: string): LegacyHarnessFile {
 /** The legacy harness file, or null without one. Parsed once per state of the file: every board change asks for it. */
 async function readLegacyHarnessFile(project: Project): Promise<LegacyHarnessFile | null> {
 	const file = harnessTasksFile(project);
-	const stat = fileIdentity(file);
+	const stat = await fileIdentity(file);
 	if (!stat) return null;
 	const known = legacyHarnessCache.get(file);
 	if (known && sameFileIdentity(known, stat)) return known.legacy;
@@ -2051,9 +2050,7 @@ const DEFAULT_TIP_STATE: TipState = {
 
 async function rawLoadTipState(): Promise<TipState> {
 	try {
-		const file = Bun.file(TIP_STATE_FILE);
-		if (!(await file.exists())) return { ...DEFAULT_TIP_STATE };
-		const data = await file.json();
+		const data = JSON.parse(await readFile(TIP_STATE_FILE, "utf8"));
 		return { ...DEFAULT_TIP_STATE, ...data };
 	} catch {
 		return { ...DEFAULT_TIP_STATE };
