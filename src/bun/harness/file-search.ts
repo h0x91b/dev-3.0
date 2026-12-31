@@ -62,16 +62,19 @@ async function askGit(args: string[], cwd: string, signal?: AbortSignal): Promis
 	}
 }
 
-/** Every pattern a glob with braces stands for. `{ts}` is `ts`, as for `rg` and `fd`; what they refuse is an error here too. */
+/** Every pattern a glob with braces stands for. `{ts}` is `ts`, as for `rg` and `fd`; braces they refuse are an error here too. */
 function braceChoices(pi: Pick<PiModule, "Minimatch">, glob: string): string[] {
 	const bare = glob.replace(/\\./gs, "");
 	if (bare.split("{").length !== bare.split("}").length) throw new Error(`Invalid glob ${JSON.stringify(glob)}: a brace is not closed`);
-	const choices = new pi.Minimatch(glob.replace(/(?<!\\)\{([^{},]*)\}/g, (all, only: string) => (only.includes("..") ? all : only)), { braceExpandMax: MAX_BRACE_CHOICES + 1 }).braceExpand();
+	const choices = new pi.Minimatch(glob.replace(/(?<!\\)\{([^{},]*)\}/g, (all, only: string) => (only.includes("..") ? all : only)), { braceExpandMax: MAX_BRACE_CHOICES + 1, nonegate: true, nocomment: true }).braceExpand();
 	if (choices.length > MAX_BRACE_CHOICES) throw new Error(`Invalid glob: its braces stand for more than ${MAX_BRACE_CHOICES} patterns`);
 	return choices;
 }
 
 const cleanGlob = (glob: string) => (process.platform === "win32" ? glob.replaceAll("\\", "/") : glob).replace(/^(?:\.\/)+/, "");
+
+/** `rg` takes such a glob for none. */
+const NAMES_NOTHING = /^!*(?:\.?\/)*\s*$/;
 
 /** `rg`'s `--glob`: which files it keeps. Its patterns read like ignore rules, plus braces; `!` leaves files and folders out. */
 function globFilter(pi: Pick<PiModule, "Minimatch">, glob: string): (path: string, isDir: boolean) => boolean {
@@ -185,7 +188,7 @@ async function* fileGroups(pi: PiModule, dir: string, glob: string | undefined, 
 		hidden = [];
 		canBeWhole = true;
 	}
-	for await (const { path, isFile, isHidden } of walk(pi, dir, ".rgignore", report, signal, glob ? globFilter(pi, glob) : undefined)) {
+	for await (const { path, isFile, isHidden } of walk(pi, dir, ".rgignore", report, signal, glob && !NAMES_NOTHING.test(glob) ? globFilter(pi, glob) : undefined)) {
 		if (dirname(path) !== folder) {
 			yield* closeFolder();
 			folder = dirname(path);
@@ -315,16 +318,15 @@ interface Scope {
 
 type OwnRuleFile = ".rgignore" | ".fdignore";
 
-/** The package takes a lone `!` for "hide nothing" and finds nothing for a rule that starts with the folder `/**`, unlike git and `rg`. */
-const rulesOf = (dir: string, text: string): Rules[] => (text.trim() ? [{ dir, rules: ignore({ ignorecase: false }).add(text.replace(/^!\/?[ \t\r]*$/gm, "").replace(/^(!?)\/(?=\*\*(?:\/|[ \t\r]*$))/gm, "$1")), tested: 0 }] : []);
+const rulesOf = (dir: string, text: string): Rules[] => (text.trim() ? [{ dir, rules: ignore({ ignorecase: false }).add(text), tested: 0 }] : []);
 
 /** `.ignore` and its like belong to `rg` and `fd`, which know braces. A line whose braces make no sense stays as it is. */
 function withBraces(pi: Pick<PiModule, "Minimatch">, text: string): string {
-	return text.split(/\r?\n/).flatMap((line) => {
+	return text.replace(/^\uFEFF/, "").split(/\r?\n/).flatMap((line) => {
 		if (!line.includes("{") || line.startsWith("#")) return [line];
 		const not = line.startsWith("!") ? "!" : "";
 		try {
-			return braceChoices(pi, line.slice(not.length)).map((each) => not + each);
+			return braceChoices(pi, line.slice(not.length)).map((each) => not + each.replace(/^[#!]/, "\\$&"));
 		} catch (error) {
 			log.warn("an ignore rule with braces is read as plain text", { error: String(error) });
 			return [line];
