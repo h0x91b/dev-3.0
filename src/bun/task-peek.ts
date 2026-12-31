@@ -23,7 +23,7 @@ import { isDev3Variant } from "../shared/dev3-agent";
 import { harnessTaskDataDir } from "../shared/project-storage";
 import { getProject } from "./data";
 import { readHarnessTranscript } from "./harness/transcript";
-import { harnessSessionId, readLedger } from "./harness/ledger";
+import { currentConversation, harnessSessionId, readLedger } from "./harness/ledger";
 import { DEV3_HOME } from "./paths";
 import { liveStorage } from "./project-storage-live";
 import {
@@ -257,7 +257,19 @@ async function dev3Peek(task: Task, params: TaskPeekParams, observedAt: string):
 	const project = await getProject(task.projectId);
 	const dir = harnessTaskDataDir(DEV3_HOME, liveStorage(project), task.id);
 	const lines = clampPeekLines(params.lines);
-	const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, readLedger(dir)), lines);
+	const records = readLedger(dir);
+	const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, records), lines);
+	// pi also aborts for deadlines and mid-turn steering. Only the last message of a confirmed Stop belongs to the user.
+	const userStops = new Set<string>();
+	let start: { runId: string; at: string } | undefined;
+	let next = 0;
+	for (const record of currentConversation(records)) {
+		if (record.type === "run-start") start = record;
+		if (record.type !== "run-end" || record.stoppedBy !== "user" || record.runId !== start?.runId) continue;
+		while (next < messages.length && messages[next].at <= record.at) next++;
+		const last = messages[next - 1];
+		if (last?.role === "assistant" && last.stopped && last.at >= start.at) userStops.add(last.id);
+	}
 	const lastOutputAt = messages[messages.length - 1]?.at ?? null;
 	const pane: PeekPane = {
 		index: 1,
@@ -270,7 +282,7 @@ async function dev3Peek(task: Task, params: TaskPeekParams, observedAt: string):
 		granularity: "pane",
 	};
 	if (params.pane !== undefined && !selectPeekPane([pane], params.pane)) return liveSnapshot(task, "dev3", observedAt, [pane], null, paneNotFound(params.pane));
-	return liveSnapshot(task, "dev3", observedAt, [pane], tailOf(pane, tailLines(renderHarnessTranscriptText(messages), lines)));
+	return liveSnapshot(task, "dev3", observedAt, [pane], tailOf(pane, tailLines(renderHarnessTranscriptText(messages, userStops), lines)));
 }
 
 /**

@@ -518,7 +518,7 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				error?: string;
 				/** Why the provider did not answer, when dev3 could tell. */
 				failure?: HarnessProviderFailure;
-				/** Set when the user stopped it: whatever it has is all it wrote. */
+				/** pi cut this reply short. Only the run ledger says who stopped it. */
 				stopped?: true;
 				/** The agent dropped this reply, with its tool results, from its own context (H10a); it stays here. */
 				dropped?: true;
