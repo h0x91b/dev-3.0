@@ -7,7 +7,7 @@ Chats added with "+ Agent" stayed in the tab row until the task was completed. M
 ## Decision
 
 - `closeHarnessChat` (`harness-chats.ts`) stops the chat, then takes it out of `harnessChats`. No reader needs to know about closed chats, older versions included, so nothing wakes one or delivers to it. Its PR watches go with it.
-- The conversation stays on disk under `harness/<task>/chats/<id>`. Deleting or moving a task now takes the folder whether or not the record still lists a chat.
+- The conversation stays on disk under `harness/<task>/chats/<id>`. A task whose chats are all closed keeps an empty `harnessChats`, so deleting or moving it still takes the folder.
 - The host decides whether work would be cut off (`holdsWork`: a turn, subagents, background commands, a handoff, a retry, queued messages, an open question or approval). The page adds unsent text. An idle chat closes without a question.
 - If something does not stop, or another dev3 runs it, the close fails and the chat stays open.
 - The primary chat has no close and the host refuses it, checked again in the write that removes the chat. Handing the role on by itself would start a turn in an agent the user did not pick. "Make primary" on another tab is that choice.
