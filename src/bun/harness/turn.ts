@@ -1177,7 +1177,8 @@ export function startHarnessTurn(
 			settingsManager,
 			thinkingLevel: thinkingLevelFor(request.thinkingLevel, settingsManager, model ?? undefined, pi.DEFAULT_THINKING_LEVEL) as ThinkingLevelOption,
 			customTools: [aborts.wrap(sampledBash(bash) as never) as typeof bash],
-			...(request.subagent && READ_ONLY_ROLES.has(request.subagent.role) ? { tools: [...READ_ONLY_TOOLS] } : {}),
+			...(request.subagent?.role === "reviewer" ? { tools: [...READ_ONLY_TOOLS, "bash"] }
+				: request.subagent && READ_ONLY_ROLES.has(request.subagent.role) ? { tools: [...READ_ONLY_TOOLS] } : {}),
 		});
 		onSession?.(created.session);
 		if (finished) {

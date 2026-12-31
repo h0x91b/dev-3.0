@@ -11,8 +11,8 @@ import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 /** The chat whose own choices are read; null reads only the ones every chat shares. */
 export type ChatIds = { projectId: string; taskId: string } | null;
 
-export const ROLE_NAME: Record<HarnessSubagentRole, TranslationKey> = { worker: "subagentRoles.worker", scout: "subagentRoles.scout", vision: "subagentRoles.vision" };
-export const ROLE_DESCRIPTION: Record<HarnessSubagentRole, TranslationKey> = { worker: "subagentRoles.workerDesc", scout: "subagentRoles.scoutDesc", vision: "subagentRoles.visionDesc" };
+export const ROLE_NAME: Record<HarnessSubagentRole, TranslationKey> = { worker: "subagentRoles.worker", scout: "subagentRoles.scout", vision: "subagentRoles.vision", reviewer: "subagentRoles.reviewer" };
+export const ROLE_DESCRIPTION: Record<HarnessSubagentRole, TranslationKey> = { worker: "subagentRoles.workerDesc", scout: "subagentRoles.scoutDesc", vision: "subagentRoles.visionDesc", reviewer: "subagentRoles.reviewerDesc" };
 export const FOLLOWS_NAME: Record<FollowsChat, TranslationKey> = { lower: "subagentRoles.lower", inherit: "subagentRoles.session" };
 
 /** What a role runs on, in the words of its list. */

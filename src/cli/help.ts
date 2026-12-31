@@ -1221,7 +1221,7 @@ const COMMANDS: CommandHelp[] = [
 	},
 	{
 		name: "subagent",
-		summary: `The user's own subagents for ${OWN_AGENT_FULL_NAME.en}, beside Worker, Scout and Vision.`,
+		summary: `The user's own subagents for ${OWN_AGENT_FULL_NAME.en}, beside Worker, Scout, Vision and Reviewer.`,
 		subcommands: [
 			{
 				name: "propose",

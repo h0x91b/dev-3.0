@@ -180,7 +180,7 @@ export interface HarnessSpend {
 	usage: { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h?: number; totalTokens: number; cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number } };
 }
 
-/** `worker` has the parent's tools; `scout` only reads. */
+/** Worker has the parent's tools; Scout and Vision only read; Reviewer can also run commands. */
 export type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 
 /** A subagent's own event: it waits for the user (queued or asked) or, with `commands`, for its own commands; or stopped waiting. */

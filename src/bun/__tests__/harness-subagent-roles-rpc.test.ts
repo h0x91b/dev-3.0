@@ -16,7 +16,8 @@ import * as data from "../data";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { _setHarnessAutoDeps } from "../harness/auto-account";
-import { saveSharedRoles, SUBAGENT_ACCOUNTS_FILE, SUBAGENT_ROLES_FILE } from "../harness/subagent-role-store";
+import { subagentRequest } from "../harness/subagents";
+import { saveSharedRoles, SUBAGENT_INSTRUCTIONS_FILE, SUBAGENT_ACCOUNTS_FILE, SUBAGENT_ROLES_FILE } from "../harness/subagent-role-store";
 import { DEV3_HOME } from "../paths";
 import { _setHarnessConversationDeps } from "../rpc-handlers/harness-conversation";
 import { harnessSubagentRoleHandlers as rpc, routedChat, subagentRouting } from "../rpc-handlers/harness-subagent-roles";
@@ -28,7 +29,7 @@ const pick = { model: { provider: "openai", id: "terra" }, thinkingLevel: "high"
 
 beforeEach(async () => {
 	requireTestSandbox();
-	for (const file of [SUBAGENT_ROLES_FILE, SUBAGENT_ACCOUNTS_FILE]) rmSync(join(DEV3_HOME, file), { force: true });
+	for (const file of [SUBAGENT_ROLES_FILE, SUBAGENT_ACCOUNTS_FILE, SUBAGENT_INSTRUCTIONS_FILE]) rmSync(join(DEV3_HOME, file), { force: true });
 	pushed.length = 0;
 	setOwnHarnessEnabled(true);
 	const path = mkdtempSync(join(tmpdir(), "dev3-test-roles-"));
@@ -64,6 +65,20 @@ describe("who does a subagent role", () => {
 		await rpc.setHarnessSubagentRole({ ...main, scope: "chat", role: "worker", pick });
 		await follow("chat", "inherit");
 		expect((await data.getTask(project, task.id)).harnessSubagentRoles).toEqual({ worker: "inherit" });
+	});
+
+	it("keeps old model choices and sends additions only to the intended built-in role", async () => {
+		await saveSharedRoles({ worker: "inherit" });
+		expect(await rpc.getHarnessSubagentRoles({})).toMatchObject({ shared: { worker: "inherit" }, instructions: {} });
+		const text = "Check dates in UTC.";
+		await rpc.setHarnessSubagentInstructions({ role: "reviewer", text });
+		await rpc.setHarnessSubagentRole({ scope: "shared", role: "reviewer", pick: "lower" });
+		expect(await rpc.getHarnessSubagentRoles({})).toMatchObject({ shared: { worker: "inherit", reviewer: "lower" }, instructions: { reviewer: text } });
+		const prompt = (role: "reviewer" | "worker") => subagentRequest({ sessionDir: project.path, sessionId: "chat", runId: "run" } as Parameters<typeof subagentRequest>[0], "1", { role, task: "Check" }, undefined).appendSystemPrompt?.[0].text;
+		expect(prompt("reviewer")).toContain(text);
+		expect(prompt("worker")).not.toContain(text);
+		await rpc.setHarnessSubagentInstructions({ role: "reviewer", text: "" });
+		expect(prompt("reviewer")).not.toContain(text);
 	});
 
 	describe("with several accounts", () => {

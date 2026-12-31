@@ -6,9 +6,33 @@ import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "./agent-accounts";
 import { providerFamily } from "./harness-accounts";
 import { type HarnessModelRef, type HarnessThinkingLevel, isHarnessThinkingLevel } from "./harness-conversation";
 
-export const SUBAGENT_ROLES = ["worker", "scout", "vision"] as const;
-/** `worker` has the chat's tools and permissions; `scout` and `vision` only read, and `vision` gets the chat's images. */
+export const SUBAGENT_ROLES = ["worker", "scout", "vision", "reviewer"] as const;
+/** `worker` has the chat's tools and permissions; `scout` and `vision` only read; `reviewer` also runs commands. */
 export type HarnessSubagentRole = (typeof SUBAGENT_ROLES)[number];
+
+export const ROLE_PROMPTS: Record<HarnessSubagentRole, string> = {
+	worker: `Deliver a working result, not a plan or first draft. Stop only for decisions you cannot make.
+Keep the diff to the requested change, even in files you already touch.
+Run the smallest check that could expose a wrong result, then inspect the output.
+If it fails, trace the cause and rerun the check after the fix.
+Report the observed result and any gaps in verification.`,
+	scout: `Search across likely directories using alternate names, spellings and related symbols.
+Cite file paths and line numbers for each answer.
+For missing evidence, say what you searched for and where.
+Leave judgments outside the question to the caller.`,
+	vision: `Locate each observation by image and position within it.
+Describe visible details separately from guesses about their meaning.
+Flag unreadable or obscured areas rather than filling in missing text.`,
+	reviewer: `Change nothing: no fixes, commits, pushes or comments. Use only non-mutating commands.
+Check for wrong results, data loss, security flaws, missed callers and unmet requirements.
+Rank findings by severity. Give a file, line and concrete failing case for each.
+Separate suspicions from proven failures. Skip style remarks.
+If nothing broke, say so. State what you did not check.`,
+};
+
+/** The tool name cannot be a user's kind name. Plain Reviewer may already belong to the user. */
+export const REVIEWER_TOOL_ROLE = "builtin:reviewer";
+export const roleToolName = (role: HarnessSubagentRole): string => role === "reviewer" ? REVIEWER_TOOL_ROLE : role;
 
 export function isSubagentRole(value: unknown): value is HarnessSubagentRole {
 	return typeof value === "string" && (SUBAGENT_ROLES as readonly string[]).includes(value);
@@ -90,9 +114,11 @@ export interface SubagentProvider {
 
 /**
  * A role that follows its chat, on the chat's account. `inherit`: the chat's own model. `lower`: a lighter one where the
- * account has it (`lowerClassModel`), as a role with nothing saved does; on disk only in a chat, over a saved choice.
+ * account has it (`lowerClassModel`).
  */
 export type FollowsChat = "inherit" | "lower";
+export const defaultRoleChoice = (role: HarnessSubagentRole): FollowsChat => role === "reviewer" ? "inherit" : "lower";
+export type RoleInstructions = Partial<Record<HarnessSubagentRole, string>>;
 export type SubagentRoleSelection = SubagentRolePick | FollowsChat;
 export type StoredRole = SubagentRoleChoice | FollowsChat;
 export const followsChat = (value: unknown): value is FollowsChat => value === "inherit" || value === "lower";
@@ -106,6 +132,8 @@ export interface SubagentRoleSettings {
 
 /** The setting as a view reads it. */
 export interface SubagentRoleView extends SubagentRoleSettings {
+	/** Only in global settings, never sent to the parent model. */
+	instructions?: RoleInstructions;
 	/** Only providers with an account to choose. */
 	providers: SubagentProvider[];
 	/** Keys the user let subagents use for good, where they follow their chat. */
@@ -281,8 +309,8 @@ export function withRoleChoice(choices: SubagentRoleChoices, role: HarnessSubage
 	return choice ? { ...rest, [role]: choice } : rest;
 }
 
-/** The choice in force for `role` and the layer it comes from. With nothing saved it runs on a lighter model than its chat. */
+/** The choice in force for `role` and the layer it comes from. */
 export function roleChoice({ shared, chat }: SubagentRoleSettings, role: HarnessSubagentRole): { choice: StoredRole; from: SubagentRoleScope } {
 	const own = chat[role];
-	return own ? { choice: own, from: "chat" } : { choice: shared[role] ?? "lower", from: "shared" };
+	return own ? { choice: own, from: "chat" } : { choice: shared[role] ?? defaultRoleChoice(role), from: "shared" };
 }

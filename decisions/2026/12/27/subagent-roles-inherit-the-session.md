@@ -1,3 +1,5 @@
+Superseded in part on 2026-12-31 by `decisions/2026/12/31/built-in-reviewer-and-role-instructions.md`: Reviewer defaults to `inherit` and can save `lower` globally.
+
 # A subagent follows its chat, on a lighter model, unless its role has a choice
 
 ## Context

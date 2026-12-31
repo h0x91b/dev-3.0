@@ -24,7 +24,7 @@ import { StopSubagentButton } from "./StopSubagentButton";
 import { failureText, providerFailureHint } from "./provider-failure";
 import { ACCESS_NAME, ROLE_ACCESS } from "./subagent-kinds";
 import { ROLE_NAME, RouteProblemText } from "./subagent-roles";
-import { isSubagentRole, type OwnSubagentRef, type SubagentAsked, type SubagentRoute } from "../../shared/harness-subagent-roles";
+import { REVIEWER_TOOL_ROLE, isSubagentRole, type OwnSubagentRef, type SubagentAsked, type SubagentRoute } from "../../shared/harness-subagent-roles";
 import { useSubagentLive, type SubagentLiveTool } from "./subagent-live";
 import { SUBAGENT_STATE } from "./subagent-words";
 
@@ -199,7 +199,7 @@ function useSubagentView({ id, args, result, state, projectId, taskId, subagentI
 		phase: verdict === "running" ? phase : undefined,
 		stoppable: verdict === "running" && phase !== undefined && !elsewhere,
 		label: summary?.label ?? live?.label ?? (typeof args.label === "string" && args.label ? args.label : typeof args.to === "string" && args.to ? args.to : t("harnessSubagent.kind")),
-		role: summary?.role ?? live?.role ?? (isSubagentRole(args.role) ? args.role : "worker"),
+		role: summary?.role ?? live?.role ?? (args.role === REVIEWER_TOOL_ROLE ? "reviewer" : isSubagentRole(args.role) ? args.role : "worker"),
 		own: summary?.own ?? live?.own ?? own,
 		route: shownRoute,
 		model,
@@ -256,7 +256,7 @@ function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView
 			{/* One line, as the mockup: the label keeps its length up to 60% of the row, then the facts truncate first. */}
 			<span className={`flex min-w-0 items-center gap-2 ${facts ? "max-w-[60%] flex-none max-sm:max-w-none max-sm:flex-1" : "flex-1"}`}>
 				<HarnessIcon name="bot" className="size-3.5 shrink-0 text-agent" />
-				<span className={facts ? "shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent max-sm:sr-only" : "sr-only"}>{own?.name ?? t("harnessSubagent.kind")}</span>
+				<span className={facts ? "shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent max-sm:sr-only" : "sr-only"}>{own?.name ?? (role === "reviewer" ? t("subagentRoles.builtInReviewer") : t("harnessSubagent.kind"))}</span>
 				<span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg" data-testid="harness-subagent-label">{plainRefs(label)}</span>
 				{run && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro tabular-nums text-fg-3" data-testid="harness-subagent-run">{t("harnessSubagent.run", { number: String(run) })}</span>}
 			</span>
@@ -266,7 +266,7 @@ function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView
 					{phase ? <SubagentStateMark state={phase} /> : <VerdictMark verdict={verdict} />}
 					{word}
 				</span>
-				{role !== "worker" && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro text-fg-3 max-sm:sr-only">{t("harnessSubagent.readOnly")}</span>}
+				{(role === "scout" || role === "vision") && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro text-fg-3 max-sm:sr-only">{t("harnessSubagent.readOnly")}</span>}
 				{facts && <SubagentMeta view={view} />}
 				{trailing}
 			</span>
@@ -279,7 +279,7 @@ function SubagentFacts({ view }: { view: SubagentView }) {
 	const t = useT();
 	const { role, own, route, model, modelName, usage, durationMs } = view;
 	const asked = (what: SubagentAsked) => route?.asked?.includes(what) && <span className="text-fg-3"> · {t("subagentRoles.detailAsked")}</span>;
-	const rows: [TranslationKey, React.ReactNode][] = [["subagentRoles.detailRole", own ? <>{own.name}<span className="text-fg-3"> · {t("subagentKinds.yours")} · {t(ACCESS_NAME[ROLE_ACCESS[role]])}</span></> : t(ROLE_NAME[role])]];
+	const rows: [TranslationKey, React.ReactNode][] = [["subagentRoles.detailRole", own && role !== "reviewer" ? <>{own.name}<span className="text-fg-3"> · {t("subagentKinds.yours")} · {t(ACCESS_NAME[ROLE_ACCESS[role]])}</span></> : t(ROLE_NAME[role])]];
 	if (model) rows.push(["subagentRoles.detailModel", <>{modelName}{modelName !== model && <span className="text-fg-3"> ({model})</span>}{asked("model")}</>]);
 	if (route) {
 		rows.push(["subagentRoles.detailAccount", <><StoredAccountName accountId={route.accountId} stored={route.accountLabel} provider={route.model.provider} />{route.auto && ` · ${t("subagentRoles.auto")}`}{route.from === "attempt" && <span className="text-fg-3"> · {t("subagentRoles.detailAttempt")}</span>}</>]);
