@@ -1,7 +1,7 @@
 import type { HarnessProviderFailure } from "../../../shared/harness-provider-failure";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
-import type { HarnessSubagentRole, SubagentAccounts, SubagentRoleChoices, SubagentRoute, SubagentSetupItem } from "../../../shared/harness-subagent-roles";
+import { followsChat, type HarnessSubagentRole, type StoredRole, type SubagentAccounts, type SubagentRoleChoices, type SubagentRoute, type SubagentSetupItem } from "../../../shared/harness-subagent-roles";
 import type { HarnessAccountWorker } from "../account-worker";
 import { noteHarnessAccountRefused, _resetUsageReadings } from "../usage-readings";
 import type { HarnessUsageReading } from "../../../shared/harness-usage";
@@ -87,6 +87,7 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 const spawn = (childId: string, role: HarnessSubagentRole, rest = {}) => ({ childId, label: `job ${childId}`, role, ...rest });
 const claude = { accountId: "claude", model: OPUS, thinkingLevel: null, payment: "subscription" as const };
 const gpt = { accountId: "gpt", model: TERRA, thinkingLevel: "high" as const, payment: "subscription" as const };
+const modelOf = (role?: StoredRole) => (role && !followsChat(role) ? role.model : role);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 beforeEach(() => _resetUsageReadings());
 afterEach(() => _setHarnessAutoDeps({}));
@@ -720,7 +721,7 @@ describe("a restarted subagent", () => {
 		const accountId = ids[ids.length - 1];
 		await routing.answer("chat-a", [{ key: "account:amazon-bedrock", accountId, once: true }], "shared");
 		expect(await waiting).toMatchObject({ ok: true, route: { accountId, model: BEDROCK, payment: "api", from: "attempt" } });
-		expect([state.shared.worker?.model, state.chosen]).toEqual([TERRA, {}]);
+		expect([modelOf(state.shared.worker), state.chosen]).toEqual([TERRA, {}]);
 	});
 
 	it("asks again before the account paid for one start pays for the next restart, until the user keeps to it", async () => {
@@ -830,7 +831,7 @@ describe("a subagent whose provider is at its limit", () => {
 		const { routing, routed, state, chat, work } = await limited({ shared: { worker: gpt }, chat: { worker: gpt } });
 		await routing.answer("chat-a", [{ ...onBedrock, accountId: "aws", payment: "api", keep: "chat" }], "shared");
 		expect(await work).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
-		expect([state.shared.worker, chat.choices.worker?.model, state.chosen]).toEqual([gpt, BEDROCK, {}]);
+		expect([state.shared.worker, modelOf(chat.choices.worker), state.chosen]).toEqual([gpt, BEDROCK, {}]);
 		void routing.prepare(routed, spawn("2", "worker"));
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", account: { why: { code: "key" } } }]));
 	});
@@ -948,5 +949,25 @@ describe("a subagent whose provider is at its limit", () => {
 		await routing.answer("chat-a", [{ ...subscription, jobs: ["1", "2"], keep: "chat" }], "shared");
 		expect(chat.choices.worker).toMatchObject({ model: OPUS });
 		expect(routing.setup("chat-a")).toMatchObject([{ jobs: [{ id: "3" }], keeps: { roles: ["worker"], scope: "chat" } }]);
+	});
+
+	it("offers the same to subagents that follow their chat, and asks before a kept key pays for one that was not on the card", async () => {
+		const { routing, routed, state, chat } = setup({ recheckMs: HOUR });
+		state.accounts.push(account("aws", "amazon-bedrock", "api_key"));
+		state.models.aws = [bedrockOption];
+		noteHarnessAccountRefused("gpt", "openai", Date.now() + HOUR);
+		const [once, kept, unseen] = ["1", "2", "3"].map((id) => routing.prepare(routed, spawn(id, "worker", { session: gpt })));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ jobs: [{ id: "1" }, { id: "2" }, { id: "3" }], account: { waits: true }, moves: { jobs: ["1", "2", "3"], out: [{ accountId: "gpt", provider: "openai" }] }, keeps: { roles: ["worker"], scope: "shared" } }]));
+		const [{ key }] = routing.setup("chat-a");
+		await routing.answer("chat-a", [{ ...subscription, key, jobs: ["1"] }], "shared");
+		expect(await once).toMatchObject({ ok: true, route: { accountId: "claude", model: OPUS, from: "attempt" } });
+		expect([state.shared, chat.choices, state.chosen, routing.setup("chat-a")]).toMatchObject([{}, {}, {}, [{ key, jobs: [{ id: "2" }, { id: "3" }] }]]);
+		await routing.answer("chat-a", [{ ...paid, key, jobs: ["2"], keep: "shared" }], "shared");
+		expect(await kept).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
+		expect([modelOf(state.shared.worker), state.chosen]).toEqual([BEDROCK, {}]);
+		// It follows the role, whose model is another now.
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", jobs: [{ id: "3" }], account: { why: { code: "key" } } }]));
+		await routing.answer("chat-a", [{ key: "account:amazon-bedrock" }], "shared");
+		expect(await unseen).toMatchObject({ ok: false, code: "cancelled" });
 	});
 });
