@@ -1999,9 +1999,133 @@ describe("a coordinator's topics", () => {
 		const taskOf = async () => (await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === first.topicId)?.taskSeq;
 		expect(await taskOf()).toBe(4);
 		const about = { action: "ask" as const, options: [], wait: false, context: "More.", topicId: first.topicId };
-		expect(await askTo({ ...about, toolCallId: "c2", question: "Which branch?", task: 7 })).toMatchObject({ ok: false, error: `Not asked: topic ${first.topicId} is about task #4: omit topicId to start another` });
+		expect(await askTo({ ...about, toolCallId: "c2", question: "Which branch?", task: 7 })).toMatchObject({ ok: false });
+		expect(await asked(conversations)).toHaveLength(1);
 		await askTo({ ...about, toolCallId: "c3", question: "Which day?" });
 		expect(await taskOf()).toBe(4);
+		release();
+		await ended(1);
+	});
+
+	it("puts a question that names no topic into its task's one open topic", async () => {
+		const { conversations } = coordinator();
+		await conversations.send(project, task, "work");
+		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", task: 4, text: "Started.", next: "agent" });
+		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const put = (toolCallId: string, question: string, over: { task?: number; topicId?: string } = {}) => askTo({ action: "ask", toolCallId, question, options: [], wait: false, context: "More.", task: 4, ...over });
+		const started = () => ledger().filter((record) => record.type === "topic-opened").length;
+		expect(await put("c1", "Open the PR?")).toMatchObject({ ok: true, joined: id });
+		const [first] = await asked(conversations);
+		expect(first.topicId).toBe(id);
+		expect(await put("c2", "Open the PR?")).toMatchObject({ questionId: first.id, repeated: true });
+		expect(started()).toBe(1);
+		await put("c3", "Merge it?", { task: 7 });
+		expect(await put("c4", "Which day?", { topicId: "new" })).not.toHaveProperty("joined");
+		expect(started()).toBe(3);
+		// Two open topics about the task: no telling which, so the agent names one.
+		const separate = (await asked(conversations)).find((question) => question.question === "Which day?")?.topicId as string;
+		const refused = await put("c5", "Which branch?");
+		expect(refused).toMatchObject({ ok: false, error: expect.stringContaining(id) });
+		expect(refused).toMatchObject({ error: expect.stringContaining(separate) });
+		expect(started()).toBe(3);
+		expect(await put("c6", "Open the PR?")).toMatchObject({ questionId: first.id, repeated: true });
+		// Only an archived topic of the task, or one of no task: the question opens its own.
+		await topicTo({ action: "manage", toolCallId: "t2", title: "Prices", task: 5, text: "It is out.", next: "none" });
+		await topicTo({ action: "manage", toolCallId: "t3", title: "Docs", text: "Looking.", next: "agent" });
+		expect(await put("c7", "Tag it?", { task: 5 })).not.toHaveProperty("joined");
+		expect(started()).toBe(6);
+		await conversations.answer(project, task, first.id, { text: "Yes" });
+		expect((await conversations.conversation(project, task)).questions?.settled).toMatchObject([{ id: first.id, topicId: id }]);
+		release();
+		await ended(1);
+	});
+
+	it("names the joined topic in what a blocking question ends with", async () => {
+		const time = handClock();
+		const { conversations } = coordinator(undefined, true, { questionClock: time.clock });
+		await conversations.send(project, task, "work");
+		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", task: 4, text: "Started.", next: "agent" });
+		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const wait = (toolCallId: string, question: string) => askTo({ action: "ask", toolCallId, question, options: [], wait: true, context: "More.", task: 4 });
+		const answered = wait("c1", "Open the PR?");
+		await conversations.answer(project, task, (await asked(conversations))[0].id, { text: "Yes, today" });
+		await expect(answered).resolves.toMatchObject({ status: "answered", answer: "Yes, today", joined: id });
+		const late = wait("c2", "Merge it?");
+		expect(await asked(conversations)).toHaveLength(1);
+		time.advance(300_000);
+		await expect(late).resolves.toMatchObject({ status: "timeout", joined: id });
+		release();
+		await ended(1);
+	});
+
+	it("keeps a message waiting while only a reply under an open question answered it", async () => {
+		const { conversations } = coordinator();
+		await conversations.send(project, task, "work");
+		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", task: 4, text: "Started.", next: "agent" });
+		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const topic = async () => (await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === id);
+		const finish = (toolCallId: string) => topicTo({ action: "manage", toolCallId, topicId: id, text: "Done.", next: "none" });
+		await conversations.discussionMessage(project, task, { discussionId: id, text: "Ship it today?", messageId: randomUUID() });
+		await vi.waitFor(() => expect(steered).toHaveLength(1));
+		takeSteer(steered[0].id);
+		await askTo({ action: "ask", toolCallId: "c1", question: "Open the PR?", options: [], wait: false, context: "More.", topicId: id });
+		expect(await discussTo({ toolCallId: "r1", discussionId: id, text: "Depends on this.", next: "user" })).toMatchObject({ ok: true });
+		expect(await finish("t2")).toMatchObject({ ok: false });
+		expect(await discussTo({ toolCallId: "r2", discussionId: id, text: "Yes, today.", next: "agent" })).toMatchObject({ ok: true });
+		await conversations.dismissQuestion(project, task, (await asked(conversations))[0].id);
+		expect(await topic()).toMatchObject({ turn: "agent" });
+		expect(await finish("t3")).toMatchObject({ ok: true });
+		release();
+		await ended(1);
+	});
+
+	it("opens a closed topic when the user asks again for a message left without a reply", async () => {
+		const { conversations } = coordinator();
+		await conversations.send(project, task, "work");
+		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", text: "Started.", next: "agent" });
+		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const messageId = randomUUID();
+		await conversations.discussionMessage(project, task, { discussionId: id, text: "Ship it today?", messageId });
+		await vi.waitFor(() => expect(steered).toHaveLength(1));
+		takeSteer(steered[0].id);
+		release();
+		await ended(1);
+		await conversations.resolveDiscussion(project, task, id, true);
+		await conversations.retryDiscussion(project, task, id, messageId);
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(requests[1].prompt).toContain("Ship it today?");
+		const topic = async () => (await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === id);
+		expect(await topic()).not.toHaveProperty("resolvedAt");
+		// Closed again and reopened only for a question: asking again keeps it open once that is dismissed.
+		await conversations.resolveDiscussion(project, task, id, true);
+		await askTo({ action: "ask", toolCallId: "c1", question: "Open the PR?", options: [], wait: false, context: "More.", topicId: id });
+		release();
+		await ended(2);
+		await conversations.retryDiscussion(project, task, id, messageId);
+		await vi.waitFor(() => expect(requests).toHaveLength(3));
+		await conversations.dismissQuestion(project, task, (await asked(conversations))[0].id);
+		expect(await topic()).not.toHaveProperty("resolvedAt");
+		release();
+		await ended(3);
+	});
+
+	it("gives a topic back how it stood when a question in it ends unanswered", async () => {
+		const { conversations } = coordinator();
+		await conversations.send(project, task, "work");
+		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", task: 4, text: "Started.", next: "agent" });
+		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const topic = async () => (await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === id);
+		const put = (toolCallId: string) => askTo({ action: "ask", toolCallId, question: "Open the PR?", options: [], wait: false, context: "More.", topicId: id });
+		await conversations.resolveDiscussion(project, task, id, true);
+		const closed = (await topic())?.resolvedAt;
+		vi.setSystemTime(Date.now() + 1_000);
+		await put("c1");
+		await conversations.dismissQuestion(project, task, (await asked(conversations))[0].id);
+		expect(await topic()).toMatchObject({ turn: "none", resolvedAt: closed });
+		await topicTo({ action: "manage", toolCallId: "t2", topicId: id, text: "Going on.", next: "agent" });
+		await put("c2");
+		await askTo({ action: "withdraw", questionId: (await asked(conversations))[0].id, reason: "Moot" });
+		expect(await topic()).toMatchObject({ turn: "agent" });
 		release();
 		await ended(1);
 	});

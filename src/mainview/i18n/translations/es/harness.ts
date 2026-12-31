@@ -1522,7 +1522,6 @@ const harness = {
 	"topics.emptyFilter": "No hay nada aquí.",
 	"topics.waits": "Te espera",
 	"topics.newAnswer": "Respuesta nueva",
-	"topics.unreadAnswers": "hay respuestas sin leer",
 	"topics.draft": "Borrador",
 	"topics.selectedText": "Texto seleccionado",
 	"topics.actionReason": "Por qué está detenido",

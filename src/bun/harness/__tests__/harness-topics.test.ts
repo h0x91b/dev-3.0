@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { turnQuestions } from "../conversation";
 import { replyRecords } from "../reply-filing";
-import { type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, quotedMessage, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, userWrote, withoutUnheardWords, wordsForTask } from "../discussions";
+import { type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, quotedMessage, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "../discussions";
 import { appendLedger, type LedgerRecord, type LedgerWords, readLedger } from "../ledger";
 import { hostEvent } from "../host-event";
 import { QUESTION_NOTE_TYPE, questionNoteExtension, questionNoteText } from "../question-note";
@@ -216,13 +216,68 @@ describe("whose turn a topic is", () => {
 		["7 the last question dismissed", [...open, dismissed], idle, none(3)],
 		["7 an open action outlasts a dismissed question", [...open, action("d-1", 2), dismissed], idle, user],
 		["7 an open action outlasts an answered question", [...open, action("d-1", 2), answered()], idle, user],
+		["7 a dismissed question leaves the topic in progress", [news("agent"), asked("q-1", 2, "d-1"), dismissed], idle, agent],
+		["7 what the agent asked of the user during a dismissed question goes with it", [news("agent"), asked("q-1", 2, "d-1"), post("d-1", 3, "user"), { ...dismissed, at: at(4) } as LedgerRecord], idle, { ...agent, turnAt: at(1) }],
+		["7 the agent's reply under a dismissed question still owes the user's words", [news("agent"), wrote("d-1", 2, "And?"), asked("q-1", 3, "d-1"), { type: "discussion-replied", at: at(4), id: "d-1", runId: "r1", toolCallId: "t", text: "Which one?", answers: ["n-2"], next: "user" } as LedgerRecord, { ...dismissed, at: at(5) } as LedgerRecord], idle, agent],
+		["7 reopened only for a question, dismissed: closed as before", [news("agent"), resolved("d-1", 2), resolved("d-1", 3, { resolved: false, forQuestion: "q-1" }), asked("q-1", 4, "d-1"), post("d-1", 5, "user"), { ...dismissed, at: at(6) } as LedgerRecord], idle, none(2)],
+		["7 a quote whose run failed after a question that was then dismissed", [...chat, asked("q-1", 2, "d-1"), post("d-1", 3, "user"), end("r1", { outcome: "error" }), { ...dismissed, at: at(59) } as LedgerRecord], idle, user],
+		["7 a lost reply outweighs another question's answer", [news("agent"), wrote("d-1", 2, "And?"), start("r2", 3, [], { inbox: ["n-2"] }), end("r2", { at: at(4) }), asked("q-1", 5, "d-1"), { type: "discussion-replied", at: at(6), id: "d-1", runId: "r2", toolCallId: "t", text: "Which one?", answers: ["n-2"], next: "user" } as LedgerRecord, asked("q-2", 7, "d-1"), { ...answered({ notice: "n3" }), id: "q-2", at: at(8) } as LedgerRecord, start("r3", 9, [], { inbox: ["n3"] }), end("r3", { at: at(10) }), { ...dismissed, at: at(11) } as LedgerRecord], idle, agent],
+		["7 a lost reply outweighs a merge into a finished topic", [news("agent"), wrote("d-1", 2, "And?"), start("r2", 3, [], { inbox: ["n-2"] }), end("r2", { at: at(4) }), asked("q-1", 5, "d-1"), { type: "discussion-replied", at: at(6), id: "d-1", runId: "r2", toolCallId: "t", text: "Which one?", answers: ["n-2"], next: "user" } as LedgerRecord, openedByAgent("d-2", 7, { text: "Done", next: "none" }), merged("d-1", "d-2", 8), { ...dismissed, at: at(9) } as LedgerRecord], idle, agent],
+		["7 a finish an older dev3 made after a dismissal stands", [news("agent"), wrote("d-1", 2, "And?"), start("r2", 3, [], { inbox: ["n-2"] }), end("r2", { at: at(4) }), asked("q-1", 5, "d-1"), { type: "discussion-replied", at: at(6), id: "d-1", runId: "r2", toolCallId: "t", text: "Which one?", answers: ["n-2"], next: "user" } as LedgerRecord, { ...dismissed, at: at(7) } as LedgerRecord, resolved("d-1", 8, { by: "agent" })], idle, none(8)],
 		["8 the agent goes on", [news("agent")], idle, agent],
 		["8 the agent needs the user", [news("user")], idle, user],
 		["8 the agent only told", [news()], idle, none(1)],
 		["8 the newest next in the ledger, though its words are older", [...hi, post("d-1", 3, "user"), quote("d-1", 4, "w-1", "Hi", { next: "none" }), end("r1")], idle, none(3)],
 	])("says whose turn it is: %s", (_row, records, live, expected) => {
 		const [thread] = shownDiscussions(records, live, true).discussions;
-		expect({ turn: thread.turn, ...(thread.turn === "none" ? { turnAt: thread.turnAt } : {}) }).toEqual(expected);
+		expect({ turn: thread.turn, ...(thread.turn === "none" || "turnAt" in expected ? { turnAt: thread.turnAt } : {}) }).toEqual(expected);
+	});
+
+	it("leaves the user's message without an answer when the reply to it went with a dismissed question", () => {
+		const typed = [news("agent"), wrote("d-1", 2, "And?"), start("r2", 2, [], { inbox: ["n-2"] }), end("r2")];
+		const reply = (second: number, next: string, answers = ["n-2"]) => ({ type: "discussion-replied", at: at(second), id: "d-1", runId: "r2", toolCallId: `t-${second}`, text: "Which one?", answers, next }) as LedgerRecord;
+		const under = [...typed, asked("q-1", 3, "d-1"), reply(4, "user")];
+		const gone = [...under, { ...dismissed, at: at(5) } as LedgerRecord];
+		const blocked = (records: LedgerRecord[]) => unansweredQuestionOrMessage(records, discussionThreads(records)[0]);
+		expect(blocked(under)).toContain("q-1");
+		// Still to be answered for good, though the agent has nothing to be told of.
+		expect(unansweredRead(under, discussionThreads(under)[0], new Set())).toEqual(["n-2"]);
+		expect(blocked(gone)).not.toBeNull();
+		expect(shownDiscussions(gone, idle, true).discussions[0].turn).toBe("agent");
+		expect(blocked([...under, { ...answered(), at: at(5) } as LedgerRecord])).toBeNull();
+		// An older ledger named no message in the genuine reply.
+		expect(blocked([...under, reply(6, "agent", []), { ...dismissed, at: at(7) } as LedgerRecord])).toBeNull();
+		expect(blocked([...gone, reply(6, "agent", [])])).toBeNull();
+		expect(blocked([...gone, post("d-1", 6, "none")])).toBeNull();
+		// A late filed reply settles nothing, its close neither.
+		const late = { type: "topic-post", at: at(7), id: "d-1", runId: "r1", toolCallId: "reply:e1", text: "On it", late: true } as LedgerRecord;
+		expect(blocked([...gone, resolved("d-1", 6), resolved("d-1", 7, { by: "agent", toolCallId: "reply:e1" }), late])).not.toBeNull();
+		// Nor did it name one in a run's filed final reply, unlike an ordinary `manage_topic` post that does not finish the topic.
+		const filed = { ...post("d-1", 6), toolCallId: "reply:e1" } as LedgerRecord;
+		expect(blocked([...under, filed, { ...dismissed, at: at(7) } as LedgerRecord])).toBeNull();
+		expect(blocked([...under, post("d-1", 6), { ...dismissed, at: at(7) } as LedgerRecord])).not.toBeNull();
+		expect(blocked([...typed, reply(3, "agent"), asked("q-1", 4, "d-1"), reply(5, "user"), { ...dismissed, at: at(6) } as LedgerRecord])).toBeNull();
+	});
+
+	it("goes back to finished when a question asked after its answered one is dismissed", () => {
+		const finished = [news("agent"), asked("q-1", 2, "d-1"), answered(), start("r2", 4, [], { inbox: ["n"] }), end("r2")];
+		const again = [asked("q-2", 60, "d-1"), post("d-1", 61, "user"), { ...dismissed, id: "q-2", at: at(62), notice: "n2" } as LedgerRecord];
+		const stands = (records: LedgerRecord[]) => shownDiscussions(records, idle, true).discussions.map(({ turn, turnAt }) => ({ turn, turnAt }));
+		expect(stands([...finished, ...again])).toEqual(stands(finished));
+	});
+
+	it("keeps since when a topic waits when one with a dismissed question is merged into it", () => {
+		const waiting = [openedByAgent("d-2", 1, { text: "News", next: "agent" }), post("d-2", 3, "user")];
+		const joined = [openedByAgent("d-1", 1), asked("q-1", 2, "d-1"), ...waiting, merged("d-1", "d-2", 4), { ...dismissed, at: at(5) } as LedgerRecord];
+		const stands = (records: LedgerRecord[]) => shownDiscussions(records, idle, true).discussions.map(({ id, turn, turnAt }) => ({ id, turn, turnAt }));
+		expect(stands(joined)).toEqual(stands(waiting));
+	});
+
+	it("stays open for the user's words when an edit takes away the question that had reopened it", () => {
+		const records = [openedByAgent("d-1", 1), resolved("d-1", 2), resolved("d-1", 3, { resolved: false, forQuestion: "q-1" }), asked("q-1", 4, "d-1")];
+		const edited = start("r2", 6, [], { droppedQuestions: ["q-1"] });
+		expect(discussionThreads([...records, edited])[0].resolvedAt).toBe(at(2));
+		expect(discussionThreads([...records, wrote("d-1", 5, "Wait"), edited])[0].resolvedAt).toBeUndefined();
 	});
 
 	it("brings an action back only after the user's own close, and dev3 closes only the request it saw end", () => {

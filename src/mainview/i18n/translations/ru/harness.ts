@@ -1643,7 +1643,6 @@ const harness = {
 	"topics.emptyFilter": "Здесь пусто.",
 	"topics.waits": "Ждёт вас",
 	"topics.newAnswer": "Новый ответ",
-	"topics.unreadAnswers": "есть непрочитанные ответы",
 	"topics.draft": "Черновик",
 	"topics.selectedText": "Выделенный текст",
 	"topics.actionReason": "Почему стоит",
