@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { withBorrowed } from "./borrowed-codex";
 
 /** pi's `SettingsStorage`: one scope's file, read and optionally rewritten under its lock. */
 export interface SettingsStorageLike {
@@ -101,11 +102,15 @@ type ModelRuntimeFactory<R> = { create(options: { authPath: string; modelsPath: 
 /**
  * The only way the worker builds pi's `ModelRuntime` for an account: a turn, the model list and a sign-in alike.
  * Creating one may resolve every key in `auth.json`, so the files are checked first, each time.
+ * `ownOnly`: without a sign-in the account borrows, for writing one of its own.
  */
-export function createAccountRuntime<R>(runtime: ModelRuntimeFactory<R>, agentDir: string, options: { refreshOnCreate?: boolean } = {}): Promise<R> {
+export async function createAccountRuntime<R>(runtime: ModelRuntimeFactory<R>, agentDir: string, { ownOnly, ...options }: { refreshOnCreate?: boolean; ownOnly?: boolean } = {}): Promise<R> {
 	const refusal = configCommandRefusal(agentDir);
-	if (refusal) return Promise.reject(new AccountFilesRefused(refusal));
-	return runtime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), ...options });
+	if (refusal) throw new AccountFilesRefused(refusal);
+	const created = await runtime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), ...options });
+	const { credentials } = created as { credentials?: { store: Parameters<typeof withBorrowed>[0] } };
+	if (credentials && !ownOnly) credentials.store = withBorrowed(credentials.store, agentDir);
+	return created;
 }
 
 /** pi's own model lists from the network, kept beside `models.json`; pi writes `{}` when it has none. */

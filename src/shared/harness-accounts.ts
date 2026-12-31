@@ -8,6 +8,22 @@ import { codexPlanLabel } from "./agent-accounts";
 /** Whose plan a sign-in runs on. A team without a name: the provider told dev3 the plan only. */
 export type SignInTeam = { kind: "personal" } | { kind: "team"; name?: string };
 
+/** A sign-in that belongs to another program: dev3 uses it while it lasts and never renews it. */
+export interface BorrowedSignIn {
+	from: "codex";
+	/** When it ends, ms; null once it has ended or was refused. */
+	endsAt: number | null;
+}
+/** Offered with at least this much left. */
+export const BORROW_OFFER_MS = 60 * 60_000;
+/** Closer to its end than this, the user is told before they give it work. */
+export const BORROW_WARN_MS = 15 * 60_000;
+/** Minutes left while they are few enough to tell; null otherwise, and once it has ended. */
+export function borrowMinutesLeft(borrowed: BorrowedSignIn | undefined, now = Date.now()): number | null {
+	const left = borrowed?.endsAt ? borrowed.endsAt - now : 0;
+	return left > 0 && left < BORROW_WARN_MS ? Math.max(1, Math.floor(left / 60_000)) : null;
+}
+
 /** One provider the account is signed in to, and whose sign-in it is. Never a key or token. */
 export interface HarnessSignIn {
 	provider: string;
@@ -22,6 +38,7 @@ export interface HarnessSignIn {
 	awsProfile?: string;
 	/** Signed in before dev3 kept whose it is: the next sign-in, or a token renewal, can tell. */
 	signInAgain?: true;
+	borrowed?: BorrowedSignIn;
 }
 
 /** A sign-in without its email: enough to name what the account is signed in with. */
@@ -33,6 +50,8 @@ export interface HarnessAccountInfo {
 	label: string;
 	named?: "auto" | "user";
 	signIns: HarnessSignIn[];
+	/** Also once it has ended, when `signIns` no longer has it. */
+	borrowed?: BorrowedSignIn;
 	createdAt: number;
 }
 

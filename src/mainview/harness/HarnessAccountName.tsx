@@ -18,6 +18,7 @@ export const accountLabelWords = (t: TFunction): AccountLabelWords => ({
 	unnamedTeam: t("harness.accountUnnamedTeam"),
 	unknown: t("harness.accountUnknown"),
 	signInAgain: t("harness.accountSignInAgain"),
+	borrowed: t("harness.borrowedFrom"),
 	ownName: (name) => t("harness.accountOwnName", { name }),
 });
 

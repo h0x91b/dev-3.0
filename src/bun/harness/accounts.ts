@@ -20,6 +20,7 @@ import { DEV3_HOME } from "../paths";
 import { PROFILE_FILE, oauthAccessTokens, openaiProfile, readProfiles } from "./profile-store";
 import type { HarnessModelInfo } from "./protocol";
 import type { HarnessAccount } from "./runner";
+import { borrowedOf, codexSignInEnd, forgetBorrow, noteBorrow } from "./borrowed-codex";
 import { unchangedRead } from "./unchanged-read";
 
 const log = createLogger("harness-accounts");
@@ -186,7 +187,9 @@ type ListedModel = Pick<HarnessModelInfo, "provider" | "id" | "contextWindow" | 
 
 /** The account's sign-ins, from its own auth.json; an owner the token does not name comes from dev3's profile lookup. */
 export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
-	return accountFiles(root, id).signIns.map((signIn) => ({ ...signIn }));
+	const own = accountFiles(root, id).signIns.map((signIn) => ({ ...signIn }));
+	const borrowed = borrowedOf(harnessAccountDir(root, id))?.signIn;
+	return borrowed ? [...own, borrowed] : own;
 }
 
 /**
@@ -194,7 +197,9 @@ export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
  * where the provider named both the person and the organization or workspace: an email proves nothing. Host only, never sent on.
  */
 export function harnessSubscriptionKeys(root: string, id: string): Readonly<Record<string, string>> {
-	return accountFiles(root, id).subscriptions;
+	const { subscriptions } = accountFiles(root, id);
+	const borrowed = borrowedOf(harnessAccountDir(root, id))?.subscription;
+	return borrowed ? { ...subscriptions, "openai-codex": borrowed } : subscriptions;
 }
 
 interface AccountFiles {
@@ -235,9 +240,14 @@ function readSignIns(dir: string, signIns: HarnessSignIn[], looked: ReturnType<t
 	});
 }
 
+function borrowedPart(root: string, id: string): Pick<HarnessAccountInfo, "borrowed"> {
+	const borrowed = borrowedOf(harnessAccountDir(root, id))?.state;
+	return borrowed ? { borrowed } : {};
+}
+
 export function listHarnessAccounts(root: string = defaultHarnessAccountsRoot()): HarnessAccountsState {
 	const registry = loadRegistry(root);
-	const accounts: HarnessAccountInfo[] = registry.accounts.map((entry) => ({ ...entry, signIns: readHarnessSignIns(root, entry.id) }));
+	const accounts: HarnessAccountInfo[] = registry.accounts.map((entry) => ({ ...entry, signIns: readHarnessSignIns(root, entry.id), ...borrowedPart(root, entry.id) }));
 	return { accounts, defaultId: registry.defaultId };
 }
 
@@ -310,6 +320,31 @@ export function registerHarnessAccount(id: string, label: string, root: string =
 	return { ...entry, signIns: readHarnessSignIns(root, id) };
 }
 
+/** Whether Codex's sign-in may be offered: it lasts long enough, and dev3 has no account of its own. */
+export function canBorrowCodex(root: string = defaultHarnessAccountsRoot()): boolean {
+	return !listHarnessAccounts(root).accounts.some((account) => account.signIns.length > 0 || account.borrowed) && codexSignInEnd() !== null;
+}
+
+/** An account on Codex's own sign-in, made on the user's click alone. Null when it can no longer be offered. */
+export function borrowCodexSignIn(root: string = defaultHarnessAccountsRoot()): string | null {
+	if (!canBorrowCodex(root)) return null;
+	const id = createHarnessAccountDir(root);
+	try {
+		noteBorrow(harnessAccountDir(root, id));
+		registerHarnessAccount(id, "ChatGPT (Codex)", root);
+		setDefaultHarnessAccount(id, root);
+		return id;
+	} catch (error) {
+		discardHarnessAccountDir(id, root);
+		throw error;
+	}
+}
+
+/** Once the account has a ChatGPT sign-in of its own, Codex's is not needed. */
+export function endBorrowOnOwnSignIn(id: string, root: string = defaultHarnessAccountsRoot()): void {
+	if (accountFiles(root, id).signIns.some(({ provider, type }) => type === "oauth" && (provider === "openai-codex" || provider === "openai"))) forgetBorrow(harnessAccountDir(root, id));
+}
+
 function update(root: string, mutate: (registry: Registry) => void): void {
 	const registry = loadRegistry(root);
 	mutate(registry);
@@ -380,6 +415,7 @@ export function harnessComposerAccounts(root: string = defaultHarnessAccountsRoo
 			...(account.named ? { named: account.named } : {}),
 			signedIn: account.signIns.length > 0,
 			signIns: account.signIns,
+			...(account.borrowed ? { borrowed: account.borrowed } : {}),
 		})),
 		activeId: defaultId,
 	};

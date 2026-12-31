@@ -3,6 +3,8 @@ import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn,
 import { accountOwnName, signInFacts } from "../../../shared/harness-account-label";
 import { confirm } from "../../confirm";
 import { accountLabelWords, harnessAccountText, harnessSignInKindText } from "../../harness/HarnessAccountName";
+import { ownChatgptSignIn } from "../../harness/BorrowedSignIn";
+import { useHarnessSignIn } from "../../harness/use-harness-sign-in";
 import { HarnessIcon } from "../../harness/HarnessIcon";
 import type { TFunction } from "../../i18n";
 import { api } from "../../rpc";
@@ -52,6 +54,7 @@ function AccountRow({
 	onDefault,
 	onRename,
 	onAddSignIn,
+	onReplaceBorrowed,
 	onSignOut,
 	onRemove,
 	t,
@@ -61,6 +64,8 @@ function AccountRow({
 	onDefault: () => void;
 	onRename: (label: string) => void;
 	onAddSignIn: () => void;
+	/** dev3's own ChatGPT sign-in in place of the one borrowed from Codex. */
+	onReplaceBorrowed: () => void;
 	onSignOut: (signIn: HarnessSignIn) => void;
 	onRemove: () => void;
 	t: TFunction;
@@ -83,6 +88,7 @@ function AccountRow({
 		const trimmed = draft.trim();
 		if (trimmed !== (ownName ?? "")) onRename(trimmed);
 	}
+	const borrowEnded = !!account.borrowed && !account.borrowed.endsAt;
 	const shownName = ownName ?? (account.signIns.length ? null : account.label);
 	const rename = editing ? null : (
 		<button
@@ -150,7 +156,7 @@ function AccountRow({
 					<SignInChip key={signIn.provider} signIn={signIn} onSignOut={() => onSignOut(signIn)} t={t} />
 				))}
 				{!shownName && rename}
-				{account.signIns.length === 0 ? <span className="text-fg-muted text-xs">{t("harnessAccounts.notSignedIn")}</span> : null}
+				{borrowEnded ? <span className="text-warning-strong text-xs">{t("harness.borrowedEnded")}</span> : account.signIns.length === 0 ? <span className="text-fg-muted text-xs">{t("harnessAccounts.notSignedIn")}</span> : null}
 			</div>
 			<div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
 				{isDefault ? <span className="text-success text-xs px-1.5 py-0.5 bg-success/15 rounded">{t("harnessAccounts.default")}</span> : null}
@@ -165,6 +171,18 @@ function AccountRow({
 				>
 					{t("harnessAccounts.connectProvider")}
 				</button>
+				{account.borrowed && (
+					<button
+						type="button"
+						onClick={(event) => {
+							event.stopPropagation();
+							onReplaceBorrowed();
+						}}
+						className={`text-accent hover:text-accent-emphasis text-xs hover:bg-elevated-hover px-1.5 py-0.5 rounded ${PRESS}`}
+					>
+						{t("harness.borrowedSignIn")}
+					</button>
+				)}
 				<button
 					type="button"
 					onClick={(event) => {
@@ -204,6 +222,7 @@ function AccountRow({
 export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 	const [state, setState] = useState<HarnessAccountsState | null>(null);
 	const [busy, setBusy] = useState(false);
+	const own = useHarnessSignIn();
 	const [session, setSession] = useState<{ state: HarnessSignInState; account: HarnessAccountInfo | null } | null>(null);
 
 	const load = useCallback(() => {
@@ -239,7 +258,7 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 		const ok = await confirm({
 			title: t("harnessAccounts.removeTitle", { label: harnessAccountText(t, account) }),
 			personal: true,
-			message: t("harnessAccounts.removeBody"),
+			message: t(account.borrowed ? "harnessAccounts.removeBorrowedBody" : "harnessAccounts.removeBody"),
 			confirmLabel: t("settings.accountsRemoveConfirmLabel"),
 			danger: true,
 		});
@@ -250,7 +269,7 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 		const provider = harnessSignInKindText(t, signIn);
 		const ok = await confirm({
 			title: t("harnessAccounts.signOutTitle", { provider }),
-			message: t("harnessAccounts.signOutBody", { label: harnessAccountText(t, account) }),
+			message: t(signIn.borrowed ? "harnessAccounts.signOutBorrowedBody" : "harnessAccounts.signOutBody", { label: harnessAccountText(t, account) }),
 			personal: true,
 			confirmLabel: t("harnessAccounts.signOut"),
 			danger: true,
@@ -278,6 +297,7 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 							onDefault={() => void run(() => api.request.setDefaultHarnessAccount({ accountId: account.id }))}
 							onRename={(label) => void run(() => api.request.renameHarnessAccount({ accountId: account.id, label }))}
 							onAddSignIn={() => openSignIn(account)}
+							onReplaceBorrowed={() => own.open(account, ownChatgptSignIn())}
 							onSignOut={(signIn) => void signOut(account, signIn)}
 							onRemove={() => void remove(account)}
 							t={t}
@@ -289,6 +309,7 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 			) : (
 				<p className="text-fg-muted text-xs">…</p>
 			)}
+			{own.modal}
 			{session ? (
 				<HarnessSignInModal
 					key={session.state.sessionId}
