@@ -640,6 +640,8 @@ function bootTransition(
 
 	const terminalStatus = state.runtime.targetStatus;
 	const teardownFailed = teardownFailureEvent(state.runtime.runId);
+	// The app may have quit right after the teardown was recorded, with the ports still assigned.
+	const releasePorts = effect({ type: "releasePorts" });
 	const next: LifecycleState = {
 		...state,
 		column: { status: terminalStatus, customColumnId: null },
@@ -650,6 +652,7 @@ function bootTransition(
 		return {
 			next,
 			effects: [
+				releasePorts,
 				effect({ type: "persistTerminalTask", status: terminalStatus }, "abort"),
 				effect({ type: "push", message: "taskUpdated", view: "current" }),
 			],
@@ -666,6 +669,8 @@ function bootTransition(
 			// The app may have quit while this archive waited for others.
 			effect({ type: "dumpTaskConversations", allowDerivedPath: true }),
 			effect({ type: "reapWorktreeProcesses", allowDerivedPath: true }),
+			// Not earlier: stopping the dev server finds its detached processes by these ports.
+			releasePorts,
 			...(state.facts.usesWorktrees
 				? [effect({ type: "removeWorktree", allowDerivedPath: true }, "abort", teardownFailed)]
 				: state.facts.opsWorktree

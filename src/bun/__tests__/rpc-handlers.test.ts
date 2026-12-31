@@ -1561,7 +1561,6 @@ describe("handlers.moveTask", () => {
 		await expect(moveTaskIf(move, () => wanted)).resolves.toMatchObject({ status: "review-by-user" });
 		expect(data.updateTask).toHaveBeenCalledTimes(1);
 		expect(releasePorts).not.toHaveBeenCalled();
-		releasePorts.mockRestore();
 		expect(pty.destroySession).not.toHaveBeenCalled();
 		expect(git.removeWorktree).not.toHaveBeenCalled();
 	});
