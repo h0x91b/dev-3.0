@@ -435,7 +435,8 @@ export class SubagentRouting {
 			const item = entry.items.find((each) => each.key === answer.key && !each.answering);
 			return item ? [{ item, answer }] : [];
 		});
-		for (const { item } of open) item.answering = true;
+		const held = new Set(open.map(({ item }) => item));
+		for (const item of held) item.answering = true;
 		try {
 			const outcomes: { item: Setup; outcome: Outcome; only?: Waiting[] }[] = [];
 			const problems: Record<string, SubagentSetupProblem> = {};
@@ -495,13 +496,14 @@ export class SubagentRouting {
 				this.close(entry, item, outcome, only);
 				// What is left on the card waits on, and hears of a role or account like any other.
 				delete item.answering;
+				held.delete(item);
 			}
 			this.accountsChosen(Object.keys(accounts));
 			// Another chat may be asking the same, or a job of this one that came while the answer was saved.
 			if (saved.length > 0) await this.roleChosen(forAll ? null : chatId).catch((error) => log.warn("Could not tell waiting subagents of a role's model", { error: String(error) }));
 			return { problems };
 		} finally {
-			for (const { item } of open) delete item.answering;
+			for (const item of held) delete item.answering;
 			this.changed(entry);
 		}
 	}

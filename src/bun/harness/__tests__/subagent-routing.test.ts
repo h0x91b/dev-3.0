@@ -970,4 +970,28 @@ describe("a subagent whose provider is at its limit", () => {
 		await routing.answer("chat-a", [{ key: "account:amazon-bedrock" }], "shared");
 		expect(await unseen).toMatchObject({ ok: false, code: "cancelled" });
 	});
+
+	it("keeps a card closed to other answers while its second one is saved, though the first ends meanwhile", async () => {
+		const { routing, routed } = setup({ recheckMs: HOUR });
+		noteHarnessAccountRefused("gpt", "openai", Date.now() + HOUR);
+		const [one, two] = (["worker", "scout"] as const).map((role, i) => routing.prepare(routed, spawn(`${i + 1}`, role, { session: gpt })));
+		await vi.waitFor(() => expect(routing.setup("chat-a")[0]?.jobs).toHaveLength(2));
+		const [{ key }] = routing.setup("chat-a");
+		const answer = (id: string) => routing.answer("chat-a", [{ ...subscription, key, jobs: [id], keep: "chat" }], "shared");
+		const [told, saved] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		const { choices, saveChoices } = routed;
+		const first = answer("1");
+		// The first has moved its job and still tells the others of the role; the second saves.
+		routed.choices = async () => (await told.promise, choices());
+		await one;
+		routed.saveChoices = async (change) => (await saved.promise, saveChoices(change));
+		const second = answer("2");
+		await settle();
+		told.resolve();
+		await first;
+		await routing.answer("chat-a", [{ key }], "shared");
+		saved.resolve();
+		await second;
+		expect(await two).toMatchObject({ ok: true, route: { accountId: "claude" } });
+	});
 });
