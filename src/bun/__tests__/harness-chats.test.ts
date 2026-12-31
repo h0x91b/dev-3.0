@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
+import { harnessChatId, harnessChatNumbers, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES } from "../../shared/dev3-agent";
 import type { Project, Task } from "../../shared/types";
@@ -218,6 +218,76 @@ describe("a tmux task's native conversations", () => {
 		expect(() => harnessChatId("task_chat_a_chat_b")).toThrow();
 		expect(harnessOwnerTaskId(key("abc"))).toBe(task.id);
 		expect(harnessConversationKey(task.id)).toBe(task.id);
+	});
+});
+
+describe("closing an added chat", () => {
+	const close = (chatId: string, force?: boolean) => harnessChatHandlers.closeHarnessChat({ projectId: project.id, taskId: task.id, chatId, force });
+	const ids = async () => (await stored()).harnessChats?.map(({ id }) => id);
+
+	it("asks before it cuts a turn off, then ends that turn only; the chat takes no more messages and its files stay", async () => {
+		markDev3HostThread();
+		const ends = new Map<string, () => void>();
+		_setHarnessConversationDeps({
+			harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "Sample", signedIn: true }], activeId: "qa" }),
+			account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
+			worker: () => {
+				let end = () => {};
+				return {
+					piVersion: "1.7.0", models: async () => [],
+					runTurn: (turn: { taskId: string }) => new Promise((resolve) => { end = () => resolve({ outcome: "aborted", lastText: "" }); ends.set(turn.taskId, end); }),
+					abort: () => { end(); return true; },
+				} as never;
+			},
+			defaultModel: () => ({ provider: "fake", id: "one" }),
+			liveTask: async () => null, push: () => {}, reconcile: async () => {}, turnStatus: async () => {}, turnContext: async () => ({}),
+		});
+		const [first, second] = [(await add()).chatId, (await add()).chatId];
+		for (const id of [first, second]) await harnessConversationHandlers.sendHarnessMessage({ ...request(id), text: "work" });
+		await vi.waitFor(() => expect(ends.size).toBe(2));
+		const watch = { id: "w", until: "ci", prNumber: null };
+		await data.updateTask(project, task.id, { prWatches: [{ ...watch, chatId: first }, { ...watch, id: "own" }] as never });
+		const running = async (id: string) => (await harnessConversationHandlers.getHarnessConversation(request(id))).runningRunId;
+
+		await expect(close(first)).resolves.toEqual({ closed: false });
+		expect(await running(first)).toBeTruthy();
+		await expect(close(first, true)).resolves.toMatchObject({ closed: true });
+
+		expect(await ids()).toEqual([second]);
+		expect(await running(second)).toBeTruthy();
+		await expect(enqueueHarnessPrompt(task, "late", { chatId: first })).rejects.toThrow(/belong/);
+		await expect(harnessConversationHandlers.sendHarnessMessage({ ...request(first), text: "late" })).rejects.toThrow(/belong/);
+		const record = await stored();
+		expect(record.prWatches?.map(({ id }) => id)).toEqual(["own"]);
+		expect(record).toMatchObject({ sessionState: task.sessionState, worktreePath: task.worktreePath, status: task.status });
+		expect(existsSync(dir(first))).toBe(true);
+		// A second window's click on the same tab changes nothing.
+		await expect(close(first)).resolves.toMatchObject({ closed: true });
+		await close(second, true);
+		await data.deleteTask(project, task.id);
+		expect(existsSync(dir(first))).toBe(false);
+	});
+
+	it("never closes the primary, closes an idle chat unasked, and keeps the other chats' numbers", async () => {
+		const [first, second] = [(await add()).chatId, (await add()).chatId];
+		await promote(second);
+		await expect(close(second, true)).rejects.toThrow(/primary/);
+		await expect(close(first)).resolves.toMatchObject({ closed: true });
+		const third = (await add()).chatId;
+		expect([...harnessChatNumbers((await stored()).harnessChats!)]).toEqual([[second, 2], [third, 3]]);
+		expect((await stored()).primaryChatId).toBe(second);
+	});
+
+	it("cancels a handoff: a summary that ends late neither brings the chat back nor makes it primary", async () => {
+		const finish = deferHandoff();
+		const { chatId } = await migrate();
+		await expect(close(chatId)).resolves.toEqual({ closed: false });
+		await close(chatId, true);
+		expect(vi.mocked(prepareHarnessHandoff).mock.lastCall?.[4]?.aborted).toBe(true);
+		finish({ state: "ready", summary: "late" });
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(await ids()).toEqual([]);
+		expect((await stored()).primaryChatId).toBeUndefined();
 	});
 });
 

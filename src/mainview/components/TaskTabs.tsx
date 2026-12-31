@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type MouseEvent } from "react";
 import { hasUserTerminal, isDev3Variant, terminalIsNative } from "../../shared/dev3-agent";
-import type { HarnessChat } from "../../shared/harness-chats";
+import { harnessChatNumbers, harnessConversationKey, type HarnessChat } from "../../shared/harness-chats";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { isTaskAgentless, isTaskWorking, type Task, type TmuxWindowEntry } from "../../shared/types";
 import { confirm } from "../confirm";
 import { clearTaskTerminalEnded, focusHarnessChat } from "../harness/chat-selection";
+import { hasUnsentDraft } from "../harness/HarnessComposer";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import { useAgents } from "../hooks/useAgents";
 import { useTaskPaneState } from "../hooks/useTaskPaneState";
@@ -62,6 +63,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, onShown, di
 	const agents = useAgents();
 	const [pending, setPending] = useState(false);
 	const [stopSent, setStopSent] = useState(false);
+	const [closing, setClosing] = useState<string | null>(null);
 	const ids = { projectId: task.projectId, taskId: task.id };
 	const dev3 = isDev3Variant(task);
 	const chatLeads = dev3 || !!primary;
@@ -101,9 +103,10 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, onShown, di
 	const canPromote = !dev3 && !asleep && (terminalOnScreen ? canStop : chatId !== primaryId);
 
 	// Chat numbers follow creation order; the primary leads.
+	const numbers = harnessChatNumbers(chats);
 	const numbered = dev3
 		? [{ id: DEV3_CONVERSATION_TAB, name: t("harness.dev3Tab") }]
-		: chats.map(({ id }, index) => ({ id, name: t("harness.chatTab", { number: String(index + 1) }) }));
+		: chats.map(({ id }) => ({ id, name: t("harness.chatTab", { number: String(numbers.get(id)) }) }));
 	const chatTabs = primary ? [...numbered.filter(({ id }) => id === primary.id), ...numbered.filter(({ id }) => id !== primary.id)] : numbered;
 
 	const shown = chatTabs.length + windows.length + (singleTab ? 1 : 0) > 1;
@@ -205,6 +208,36 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, onShown, di
 		void closeTmuxWindow(task.id, undefined, t).catch((error) => toast.error(t("panes.actionFailed", { error: String(error) }), { taskId: task.id }));
 	}
 
+	async function closeChat(id: string, name: string, fromKeyboard = false) {
+		if (closing) return;
+		setClosing(id);
+		try {
+			const force = hasUnsentDraft(harnessConversationKey(task.id, id));
+			let result = force ? null : await api.request.closeHarnessChat({ ...ids, chatId: id });
+			if (!result?.closed) {
+				if (!await confirm({
+					title: t("harness.closeChatTitle", { name }),
+					message: t("harness.closeChatBody"),
+					confirmLabel: t("harness.closeChat"),
+					danger: true,
+				})) return;
+				result = await api.request.closeHarnessChat({ ...ids, chatId: id, force: true });
+			}
+			if (!result.closed) return;
+			dispatch({ type: "updateTask", task: result.task });
+			// The tab that had the keyboard is gone: the one now on screen takes it, or the terminal when no row is left.
+			if (fromKeyboard) requestAnimationFrame(() => {
+				const tab = strip.listRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+				if (tab) tab.focus();
+				else requestTaskTerminalFocus(task.id, { currentPane: true });
+			});
+		} catch (error) {
+			toast.error(t("harness.closeChatFailed", { name, error: String(error) }), { taskId: task.id });
+		} finally {
+			setClosing(null);
+		}
+	}
+
 	async function promote() {
 		setPending(true);
 		try {
@@ -240,23 +273,37 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, onShown, di
 
 	const chatGroup = (
 		<Fragment key="chats">
-			{chatTabs.map(({ id, name }) => (
-				<button
-					type="button"
-					role="tab"
-					key={id}
-					id={agentTabId(task.id, id)}
-					aria-controls={`${agentTabId(task.id, id)}-panel`}
-					aria-selected={chatId === id}
-					tabIndex={chatId === id ? 0 : -1}
-					className={`${tabClass(chatId === id)} px-2 ${TOUCH_TARGET}`}
-					onClick={(event) => selectChat(event, id)}
-				>
-					<Dev3EyeGlyph className={`h-3 w-3 flex-shrink-0 ${chatId === id ? "text-accent" : "text-fg-muted"}`} />
-					{name}
-					{(dev3 || id === primaryId) && <span className={TAB_BADGE}>{t("harness.primaryChat")}</span>}
-				</button>
-			))}
+			{chatTabs.map(({ id, name }) => {
+				// The task's main agent has no close: another one takes over first.
+				const close = dev3 || id === primaryId ? undefined : (fromKeyboard?: boolean) => void closeChat(id, name, fromKeyboard);
+				return (
+					<div key={id} role="presentation" className="group relative flex flex-shrink-0">
+						<button
+							type="button"
+							role="tab"
+							id={agentTabId(task.id, id)}
+							aria-controls={`${agentTabId(task.id, id)}-panel`}
+							aria-selected={chatId === id}
+							aria-busy={closing === id || undefined}
+							tabIndex={chatId === id ? 0 : -1}
+							className={`${tabClass(chatId === id)} pl-2 ${close ? "pr-6" : "pr-2"} ${closing === id ? "opacity-50" : ""} ${TOUCH_TARGET}`}
+							onClick={(event) => selectChat(event, id)}
+							onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
+							onAuxClick={(event) => { if (event.button === 1) close?.(); }}
+							onKeyDown={(event) => {
+								if (!close || (event.key !== "Delete" && event.key !== "Backspace")) return;
+								event.preventDefault();
+								close(true);
+							}}
+						>
+							<Dev3EyeGlyph className={`h-3 w-3 flex-shrink-0 ${chatId === id ? "text-accent" : "text-fg-muted"}`} />
+							{name}
+							{(dev3 || id === primaryId) && <span className={TAB_BADGE}>{t("harness.primaryChat")}</span>}
+						</button>
+						{close && <TabCloseButton label={t("windowNav.close", { name })} selected={chatId === id} tabIndex={-1} onClick={() => close()} />}
+					</div>
+				);
+			})}
 		</Fragment>
 	);
 

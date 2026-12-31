@@ -2618,6 +2618,10 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; configId: string | null; accountId?: string | null; thinkingLevel?: HarnessThinkingLevel | null; handoff: boolean; handoffFromPaneId?: string; prompt?: string; migrate?: boolean; asMain?: boolean; closeSource?: boolean };
 				response: { chatId: string; existing?: boolean };
 			};
+			closeHarnessChat: {
+				params: { taskId: string; projectId: string; chatId: string; force?: boolean };
+				response: { closed: true; task: Task } | { closed: false };
+			};
 			setPrimaryChat: {
 				params: { taskId: string; projectId: string; chatId: string | null };
 				response: Task;

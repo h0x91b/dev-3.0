@@ -38,6 +38,7 @@ const request = vi.hoisted(() => ({
 	retryHarnessTurn: vi.fn(),
 	abortHarnessTurn: vi.fn().mockResolvedValue({ aborted: true }),
 	setPrimaryChat: vi.fn(),
+	closeHarnessChat: vi.fn(),
 	wakeDev3Task: vi.fn(),
 	stopFormerPrimary: vi.fn(),
 	tmuxWindowNavigate: vi.fn(),
@@ -351,6 +352,52 @@ describe("one row for chats and tmux windows", () => {
 		await user.pointer({ keys: "[MouseRight]", target: await screen.findByRole("tab", { name: "zsh" }) });
 		await user.click(screen.getByRole("menuitem", { name: "Close window" }));
 		expect(request.tmuxCloseWindow).toHaveBeenCalledWith({ taskId: task.id, windowId: "@1" });
+	});
+});
+
+describe("closing a chat tab", () => {
+	const second = `${OWN_AGENT_NAME} 2`;
+	const left = { ...task, harnessChats: [task.harnessChats![0]] };
+
+	it("closes an idle chat at once with Delete, and asks before it cuts off work or unsent text", async () => {
+		const user = userEvent.setup();
+		request.closeHarnessChat.mockResolvedValue({ closed: true, task: left });
+		const { dispatch } = mount();
+		const tab = await screen.findByRole("tab", { name: second });
+		act(() => tab.focus());
+		await user.keyboard("{Delete}");
+		expect(request.closeHarnessChat).toHaveBeenCalledExactlyOnceWith({ ...ids, chatId: "second" });
+		expect(confirm).not.toHaveBeenCalled();
+		await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: left }));
+
+		request.closeHarnessChat.mockClear().mockResolvedValueOnce({ closed: false });
+		confirm.mockResolvedValueOnce(false);
+		await user.click(screen.getByRole("button", { name: `Close ${second}` }));
+		await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+		expect(request.closeHarnessChat).toHaveBeenCalledOnce();
+
+		request.closeHarnessChat.mockClear();
+		act(() => focusHarnessChat(task.id, "second"));
+		await user.type(await composer(), "half a thought");
+		confirm.mockResolvedValueOnce(true);
+		await user.click(screen.getByRole("button", { name: `Close ${second}` }));
+		await waitFor(() => expect(request.closeHarnessChat).toHaveBeenCalledExactlyOnceWith({ ...ids, chatId: "second", force: true }));
+	});
+
+	it("offers no close on the primary, and shows it once the chat on screen is closed", async () => {
+		windowsAre([win(1, "zsh", { home: true, active: true })]);
+		focusHarnessChat(task.id, "second");
+		const record = { ...task, primaryChatId: "first" };
+		const view = mount(record);
+		await screen.findByRole("tab", { name: second, selected: true });
+		expect(screen.queryByRole("button", { name: `Close ${OWN_AGENT_NAME} 1` })).toBeNull();
+		const closed = { ...record, harnessChats: left.harnessChats };
+		view.rerender(
+			<I18nProvider>
+				<TaskWorkspacePane {...ids} tasks={[closed]} projects={[]} navigate={vi.fn()} dispatch={vi.fn()} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
+			</I18nProvider>,
+		);
+		await screen.findByRole("tab", { name: `${OWN_AGENT_NAME} 1 Primary`, selected: true });
 	});
 });
 

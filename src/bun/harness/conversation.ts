@@ -5321,6 +5321,44 @@ export class HarnessConversations {
 		this.closing.delete(taskId);
 	}
 
+	/** Throws while anything of a stopped chat still runs, here or in another dev3. */
+	private assertStopped(taskId: string, dir: string): void {
+		if (this.turns.has(taskId) || runLockLive(dir)) throw new Error("The task's turn has not stopped yet: try again in a moment");
+		if (this.subagents.count(taskId) > 0) throw new Error("A subagent has not stopped yet: try again in a moment");
+		if (this.commands.count(taskId) > 0) throw new Error("A background command has not stopped yet: try again in a moment");
+		if (this.subagents.elsewhere(dir)) throw new Error("Another dev3 still runs this chat's subagents: stop them there first");
+	}
+
+	/** Whether closing this chat would cut something off: work under way, a message it has not read, or a card that waits for the user. */
+	holdsWork(project: StorageProject & { id: string }, task: ConversationTask): boolean {
+		const dir = this.dir(project, task.id);
+		const records = readLedger(dir);
+		return this.turns.has(task.id) || runLockLive(dir) || this.longRetries.has(task.id)
+			|| this.subagents.count(task.id) > 0 || this.commands.count(task.id) > 0 || this.subagents.elsewhere(dir)
+			|| questionState(records).open.length > 0 || !!pendingApproval(records) || this.waiting(project, task).length > 0;
+	}
+
+	/**
+	 * The user closes this chat for good: all it runs ends, and nothing starts here again. The conversation stays on disk.
+	 * Throws, with the chat open as before, when something of it does not stop.
+	 */
+	async close(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		await this.stopTask(task.id);
+		const dir = this.dir(project, task.id);
+		try {
+			this.assertStopped(task.id, dir);
+		} catch (error) {
+			this.reopen(task.id);
+			throw error;
+		}
+		this.longRetries.delete(task.id);
+		this.desk.forget(task.id);
+		forgetConversationBoard(task.id);
+		const records = readLedger(dir);
+		const shared = [...frontedQuestions(records), ...questionState(records).open.filter((each) => each.coordinator).map(({ id }) => id)];
+		for (const id of shared) await this.closeOtherSide(project, task, id, true);
+	}
+
 	/**
 	 * The user's Restart: the running turn stops, later turns go to a fresh pi session, and the task's description
 	 * is its first message again, as a terminal agent's launch prompt is. What waited for the old conversation,
@@ -5331,10 +5369,7 @@ export class HarnessConversations {
 		await this.stopTask(task.id);
 		try {
 			const dir = this.dir(project, task.id);
-			if (this.turns.has(task.id) || runLockLive(dir)) throw new Error("The task's turn has not stopped yet: try again in a moment");
-			if (this.subagents.count(task.id) > 0) throw new Error("A subagent has not stopped yet: try again in a moment");
-			if (this.commands.count(task.id) > 0) throw new Error("A background command has not stopped yet: try again in a moment");
-			if (this.subagents.elsewhere(dir)) throw new Error("Another dev3 still runs this chat's subagents: stop them there first");
+			this.assertStopped(task.id, dir);
 			mkdirSync(dir, { recursive: true });
 			const acquired = acquireRunLock(dir, randomUUID());
 			if (!acquired.ok) throw new HarnessTaskBusyError(task.id, acquired.holder);

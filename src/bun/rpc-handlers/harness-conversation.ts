@@ -591,6 +591,18 @@ export function stopHarnessTaskTurn(taskId: string): Promise<void> {
 	return conversations.stopTask(taskId);
 }
 
+/** Whether closing this chat would cut something off, so the user is asked first. */
+export async function harnessChatHoldsWork(ids: { projectId: string; taskId: string }): Promise<boolean> {
+	const { project, task } = await harnessTask(ids);
+	return conversations.holdsWork(project, task);
+}
+
+/** Ends all an added chat runs, for good. Throws, with the chat open as before, when something does not stop. */
+export async function closeHarnessConversation(ids: { projectId: string; taskId: string }): Promise<void> {
+	const { project, task } = await harnessTask(ids);
+	await conversations.close(project, task);
+}
+
 /** dev3 Agent was turned off: the background commands of every chat stop. */
 export function stopHarnessCommands(): void {
 	conversations.stopAllCommands();
