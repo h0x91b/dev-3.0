@@ -335,7 +335,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		}
 		if (message.from === "user") pending.delete(thread.id);
 	};
-	/** `reply` answers the messages it names in `thread`: for good, or under the questions it was written about. */
+	/** Answers the messages `named` in `thread`, and any with a provisional or lost answer: for good, or under the questions `under`. */
 	const answer = (thread: DiscussionThread, under: AgentMessage["under"], named: readonly string[] = []) => {
 		for (const message of thread.messages) {
 			// An older ledger left out of its real reply what a provisional one had answered.
@@ -529,7 +529,8 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 					thread.resolvedAt = record.at;
 					if (record.by) thread.resolvedBy = record.by;
 					endAction(thread);
-					if (record.by) answer(thread, undefined);
+					// A filed close stands before its post, which settles the message or, late, does not.
+					if (record.by && !record.toolCallId?.startsWith("reply:")) answer(thread, undefined);
 					// The user's own close says nothing was done; the agent's and dev3's say it is over.
 					if (record.by) delete thread.undoable;
 					else if (open) thread.undoable = open;
