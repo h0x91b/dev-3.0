@@ -564,6 +564,9 @@ const {
 	triggerColumnAgentIfNeeded,
 	notifyWatchedTaskStatusChange,
 	_resetWatchedNotificationState,
+	setFocusMode,
+	setTerminalFocus,
+	setStreamerPrivacy,
 	setAppForeground,
 	setActiveContext,
 	runCleanupScript,
@@ -7023,6 +7026,63 @@ describe("startMergeDetectionPoller / stopMergeDetectionPoller", () => {
 		vi.mocked(mergeOfferHeld).mockReset().mockReturnValue(false);
 	});
 
+	it("holds notice-only branchMerged pushes while Focus Mode is on and delivers once when it ends", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "review-by-user", worktreePath: "/tmp/test-worktree", branchName: "dev3/task-test" });
+		const push = vi.fn();
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first", suggestCompletingTasksAfterMerge: false } as any);
+		vi.mocked(data.loadProjects).mockResolvedValue([project]);
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		vi.mocked(git.fetchOrigin).mockResolvedValue(true);
+		vi.mocked(git.getCurrentBranch).mockResolvedValue("dev3/task-test");
+		vi.mocked(git.getUnpushedCount).mockResolvedValue(0);
+		vi.mocked(git.isContentMergedInto).mockResolvedValue(true);
+		setPushMessage(push);
+		setFocusMode(true);
+
+		try {
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(push).not.toHaveBeenCalledWith("branchMerged", expect.anything());
+
+			setFocusMode(false);
+			const delivered = push.mock.calls.filter(([message]) => message === "branchMerged");
+			expect(delivered).toHaveLength(1);
+			expect(delivered[0][1]).toMatchObject({ taskId: task.id, shouldPrompt: false, shouldNotify: true });
+		} finally {
+			_resetWatchedNotificationState();
+		}
+	});
+
+	it("drops a held branchMerged notice if its task is deleted before Focus Mode ends", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "review-by-user", worktreePath: "/tmp/test-worktree", branchName: "dev3/task-test" });
+		const push = vi.fn();
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first", suggestCompletingTasksAfterMerge: false } as any);
+		vi.mocked(data.loadProjects).mockResolvedValue([project]);
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockResolvedValue(task);
+		vi.mocked(git.fetchOrigin).mockResolvedValue(true);
+		vi.mocked(git.getCurrentBranch).mockResolvedValue("dev3/task-test");
+		vi.mocked(git.getUnpushedCount).mockResolvedValue(0);
+		vi.mocked(git.isContentMergedInto).mockResolvedValue(true);
+		setPushMessage(push);
+		setFocusMode(true);
+
+		try {
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(push).not.toHaveBeenCalledWith("branchMerged", expect.anything());
+
+			await handlers.deleteTask({ taskId: task.id, projectId: project.id });
+			setFocusMode(false);
+			expect(push).not.toHaveBeenCalledWith("branchMerged", expect.anything());
+		} finally {
+			_resetWatchedNotificationState();
+		}
+	});
+
 	it("stays quiet for a task the user pulled back out of Completed on the same merged head", async () => {
 		const project = makeProject();
 		const dismissedAt = new Date().toISOString();
@@ -7293,6 +7353,49 @@ describe("listPendingMergeOffers (replay after a reload)", () => {
 		vi.mocked(data.loadTasks).mockResolvedValue([task]);
 		vi.mocked(git.getHeadSha).mockResolvedValue("def456");
 		expect(await handlers.listPendingMergeOffers()).toEqual([]);
+	});
+
+	it("returns nothing while Focus Mode or immersive fullscreen holds notifications back, and skips silenced projects", async () => {
+		const task = offeredTask();
+		await reserve(task);
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		setFocusMode(true);
+		try {
+			expect(await handlers.listPendingMergeOffers()).toEqual([]);
+			setFocusMode(false);
+			expect(await handlers.listPendingMergeOffers()).toHaveLength(1);
+
+			setTerminalFocus(true);
+			expect(await handlers.listPendingMergeOffers()).toEqual([]);
+			setTerminalFocus(false);
+
+			setStreamerPrivacy({ streamerMode: true, sensitiveProjectIds: [project.id] });
+			expect(await handlers.listPendingMergeOffers()).toEqual([]);
+		} finally {
+			setStreamerPrivacy({ streamerMode: false, sensitiveProjectIds: [] });
+			_resetWatchedNotificationState();
+		}
+	});
+
+	it("holds non-forced prepareMergeCompletionPrompt notice during Focus Mode and flushes once", async () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		const task = makeTask({ status: "review-by-user", worktreePath: "/tmp/test-worktree", branchName: "dev3/task-test" });
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first", suggestCompletingTasksAfterMerge: false } as any);
+		vi.mocked(data.getTask).mockResolvedValue(task);
+		setFocusMode(true);
+		try {
+			const res = await handlers.prepareMergeCompletionPrompt({ taskId: task.id, projectId: project.id, fingerprint: FINGERPRINT });
+			expect(res).toMatchObject({ shouldPrompt: false, shouldNotify: false });
+			expect(push).not.toHaveBeenCalledWith("branchMerged", expect.anything());
+
+			setFocusMode(false);
+			const delivered = push.mock.calls.filter(([message]) => message === "branchMerged");
+			expect(delivered).toHaveLength(1);
+			expect(delivered[0][1]).toMatchObject({ taskId: task.id, shouldPrompt: false, shouldNotify: true });
+		} finally {
+			_resetWatchedNotificationState();
+		}
 	});
 });
 
