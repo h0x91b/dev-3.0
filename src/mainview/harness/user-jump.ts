@@ -76,6 +76,13 @@ export function useUserJump({ projectId, taskId, paging, view, atEnd, onFailed, 
 		return scroller && stream ? nearestUserWords(userWordsIn(stream), scroller, side, { current: current.current, atEnd }) : null;
 	};
 
+	// Use the same destination as a click, without paging or copying hidden attachment and control text.
+	const preview = (side: JumpSide) => {
+		const text = nearest(side)?.querySelector<HTMLElement>("[data-jump-text]");
+		if (!text || text.closest(".streamer-private") || text.querySelector(".streamer-private")) return;
+		return text.innerText.trim().split(/\r?\n/, 1)[0]?.slice(0, 120);
+	};
+
 	/** Settled from the page after each render and scroll: only a change renders again. */
 	const refresh = () => {
 		const { window } = paging;
@@ -165,5 +172,11 @@ export function useUserJump({ projectId, taskId, paging, view, atEnd, onFailed, 
 		current.current = null;
 	}, []);
 
-	return { busy, canGoBack, canGoForward: !atEnd, jump: useCallback((side: JumpSide) => void latestJump.current(side), []), onMove };
+	const toLatest = () => {
+		onMove();
+		unmark.current?.();
+		paging.toLatest();
+	};
+
+	return { busy, canGoBack, canGoForward: !atEnd, preview, toLatest, jump: useCallback((side: JumpSide) => void latestJump.current(side), []), onMove };
 }
