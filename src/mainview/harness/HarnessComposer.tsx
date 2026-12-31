@@ -36,7 +36,7 @@ import type { StrayDropPlace } from "./stray-drop";
 import type { OpenChatSearch } from "./ChatSearch";
 import { subscribeTerminalPaste } from "../terminal-paste-request";
 import { toast } from "../toast";
-import { selectingElsewhere } from "./composer-entry-focus";
+import { selectingElsewhere } from "../utils/popup-focus";
 import { uploadOrHostPath } from "../utils/droppedFiles";
 import { quoteForShell } from "../utils/quoteForShell";
 import { trapCovers } from "../utils/useFocusTrap";

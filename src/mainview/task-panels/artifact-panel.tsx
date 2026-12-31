@@ -4,7 +4,6 @@ import type { LiveArtifact, SharedArtifact, TaskStatus } from "../../shared/type
 import TaskArtifactViewer from "../components/TaskArtifactViewer";
 import { getCachedGlobalSettings, patchGlobalSettings } from "../global-settings-cache";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
-import { isTouchPrimary } from "../utils/platform";
 import { activeDockKey, closeTaskPanel, getTaskDockSeat, openTaskPanel, taskCanDock } from "./dock-store";
 import type { TaskPanelProps } from "./registry";
 import { PanelCrashed } from "./TaskPanelInstances";
@@ -34,8 +33,6 @@ let viewerDock: string | null = null;
 let shown = 0;
 let popupPreference = false;
 let dev3Docked = false;
-/** What had the keyboard before a dev3 Agent popup took it. */
-let returnFocus: HTMLElement | null = null;
 const listeners = new Set<() => void>();
 
 function floats(state: ArtifactViewerState): boolean {
@@ -53,9 +50,6 @@ function notify(): void {
  */
 function setViewer(next: ArtifactViewerState | null, reveal = false): void {
 	const previous = viewerDock;
-	if (next?.dev3Agent && floats(next) && !(viewer && floats(viewer))) {
-		returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-	}
 	viewerDock = next && activeDockKey(next.taskId);
 	viewer = next;
 	if (next) shown++;
@@ -74,29 +68,12 @@ export function closeArtifactViewer(): void {
 	const taskId = viewer?.taskId;
 	const dev3Popup = viewer?.dev3Agent && floats(viewer);
 	setViewer(null);
-	if (dev3Popup && taskId) return focusChat(taskId);
+	if (dev3Popup) return; // The popup focus trap owns the return.
 	const focusBadge = () => document.querySelector<HTMLButtonElement>("[data-testid='shared-artifacts-badge']")?.focus();
 	requestAnimationFrame(() => {
 		if (!taskId || getTaskDockSeat(activeDockKey(taskId)) === undefined) return focusBadge();
 		if (activeDockKey(taskId) === taskId) requestTaskTerminalFocus(taskId, { currentPane: true });
 		else document.querySelector<HTMLElement>(`[data-task-workspace="${CSS.escape(taskId)}"] [data-testid="harness-composer-input"]`)?.focus();
-	});
-}
-
-/**
- * Hands the keyboard back to the chat a popup covered: the field that had it, caret and draft included,
- * else the composer. A phone gets no composer focus, which would open its keyboard.
- */
-function focusChat(taskId: string): void {
-	const before = returnFocus;
-	returnFocus = null;
-	requestAnimationFrame(() => {
-		const typedIn = before?.isConnected && before.matches("textarea, input, [contenteditable='true']") && before.getClientRects().length > 0;
-		// Opened from a dialog that is still up: the keyboard stays with it.
-		if (typedIn || document.querySelector("[aria-modal='true']")) return before?.focus({ preventScroll: true });
-		if (isTouchPrimary()) return;
-		const composer = document.querySelector<HTMLElement>(`[data-task-workspace="${CSS.escape(taskId)}"] [data-testid="harness-composer-input"]`);
-		(composer ?? document.querySelector<HTMLElement>("[data-testid='shared-artifacts-badge']"))?.focus({ preventScroll: true });
 	});
 }
 
@@ -160,7 +137,6 @@ export function resetArtifactViewerForTests(): void {
 	shown = 0;
 	popupPreference = false;
 	dev3Docked = false;
-	returnFocus = null;
 	notify();
 }
 
