@@ -40,7 +40,8 @@ import { setOwnHarnessEnabled } from "./harness-visibility";
 import { ownHarnessOn } from "../shared/own-harness";
 import { configureHarnessRuntime, harnessWorkerHeapsHereMb, harnessWorkerHeapsMb } from "./harness/runner";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
-import { telemetryBootstrapScript } from "./analytics-identity";
+import { telemetryBootstrapScript, telemetryOptOutSync } from "./analytics-identity";
+import { claimThanksPage, openInDefaultBrowser } from "./thanks-page";
 import { initWorkHistory } from "./work-history";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
 import { holdQuitForCardMoves, installSignalQuitConfirmation, isQuitConfirmed, isUpdateRelaunch, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
@@ -67,8 +68,8 @@ import {
 } from "./renderer-readiness";
 import { hardExit } from "./hard-exit";
 import { CLI_EXIT_CODE_RENDERER_UNAVAILABLE } from "../shared/cli-exit-codes";
-import { DEV3_HOME } from "./paths";
-import { resolveUserHome } from "../shared/user-home";
+import { DEV3_HOME, freshDataHome } from "./paths";
+import { resolveAccountHome, resolveUserHome } from "../shared/user-home";
 import { normalizeEnvPath } from "../shared/env-path";
 import { applyFullShellEnvToProcess, getShellRcFiles, getUserShell, resolveShellEnv } from "./shell-env";
 import { resetEnvFromDev3Pane } from "./pane-launch-env";
@@ -109,7 +110,7 @@ import { setExtensionsKillSwitch } from "./extensions";
 import type { WindowState } from "./window-state";
 import { pushEverywhere } from "./push-targets";
 import electrobunConfig, { cliBinaryName } from "../../electrobun.config";
-import { BUILD_BRANCH, BUILD_COMMIT, BUILD_TIME, UPDATES_DISABLED } from "../shared/build-info.generated";
+import { BUILD_BRANCH, BUILD_CHANNEL, BUILD_COMMIT, BUILD_TIME, UPDATES_DISABLED } from "../shared/build-info.generated";
 import { installManagedCli } from "./managed-cli-install";
 import { existsSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
@@ -159,6 +160,18 @@ if (process.platform === "win32" && await webView2Missing()) await failDesktopLa
 
 const httpRequestLimit = takeHttpRequestLimit(process.env);
 log.info("HTTP requests at once", { limit: httpRequestLimit });
+
+// Claimed before the launch env is cleaned below; sent only once a renderer is up (readiness below).
+const sendThanksPage = claimThanksPage({
+	freshDataHome,
+	dev3Home: DEV3_HOME,
+	buildChannel: BUILD_CHANNEL,
+	platform: process.platform,
+	env: { ...process.env },
+	accountHome: resolveAccountHome(),
+	optedOut: () => telemetryOptOutSync() !== null,
+	open: (page) => openInDefaultBrowser(page, process.platform, Utils.openExternal),
+});
 
 // First: before skills install into the Claude config dir, any tmux server start, or any env read.
 {
@@ -553,6 +566,8 @@ const readiness = createRendererReadinessWatchdog({
 		// gets its marker, carrying the measurement the budget is set against.
 		// No-op without DEV3_READY_MARKER_FILE.
 		writeAppReadyMarker(APP_VERSION, elapsedMs, httpRequestLimit);
+		// Not before: the page says dev3 is open, and a launch with no window must not.
+		sendThanksPage?.();
 	},
 	onTimeout: (timeoutMs) => failDesktopLaunch(timeoutMs),
 });

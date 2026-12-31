@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { resolveDev3Home } from "../shared/dev3-home";
 
 // Deliberately NOT re-exported. 45 suites mock this module with a factory that
@@ -20,7 +20,8 @@ export const DEV3_HOME = resolveDev3Home();
 // Snapshot before the logger or any other importer creates the data directory.
 export const freshDataHome = (() => {
 	try {
-		return !statSync(DEV3_HOME, { throwIfNoEntry: false });
+		// lstat: a dangling link is an existing data root whose disk is missing, not a new install.
+		return !lstatSync(DEV3_HOME, { throwIfNoEntry: false });
 	} catch {
 		return false;
 	}
