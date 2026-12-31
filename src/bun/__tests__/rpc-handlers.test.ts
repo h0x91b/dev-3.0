@@ -1555,6 +1555,7 @@ describe("handlers.moveTask", () => {
 			expect(options?.stillWanted?.(task)).toBe(false);
 			return { ...task };
 		});
+		const portPool = await import("../port-pool");
 		const releasePorts = vi.spyOn(portPool, "releasePorts");
 		const move = { taskId: "task-1", projectId: "proj-1", newStatus: "completed" } as const;
 		await expect(moveTaskIf(move, () => wanted)).resolves.toMatchObject({ status: "review-by-user" });
