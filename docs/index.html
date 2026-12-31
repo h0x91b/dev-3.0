@@ -62,8 +62,14 @@
 window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());
+// Keep visitor-supplied query strings and fragments out of analytics.
+gtag('set', { page_location: location.origin + location.pathname, page_referrer: document.referrer ? new URL(document.referrer).origin : '' });
 gtag('config', 'G-L1NSQH6FGY');
 gtag('config', 'AW-1005164906');
+function track(name, params) {
+  // Do not fan out every interaction to the Ads remarketing endpoints.
+  gtag('event', name, { ...params, send_to: 'G-L1NSQH6FGY' });
+}
 </script>
 <style>
 /* ======= RESET & BASE ======= */
@@ -2227,7 +2233,7 @@ dev3 remote</code>
       </div>
     </div>
 
-    <details class="tips-more reveal">
+    <details class="tips-more reveal" data-name="all_tips">
       <summary>
         <span class="tips-more-label">Show all 110+ tips</span>
         <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
@@ -2474,14 +2480,18 @@ dev3 remote</code>
 <!-- SCRIPTS -->
 <script>
 // Download: start the right file. Without this script the button opens the latest release.
-(function () {
-  const files = 'https://github.com/h0x91b/dev-3.0/releases/latest/download/';
-  const site = 'https://dev3.h0x91b.com/';
+const files = 'https://github.com/h0x91b/dev-3.0/releases/latest/download/';
+const visitorSystem = (() => {
   const ua = navigator.userAgent;
   // iPadOS calls itself a Mac; a Mac has no touch screen.
-  const handheld = /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-  const system = handheld ? 'handheld' : /Windows/.test(ua) ? 'windows' : /Macintosh/.test(ua) ? 'mac' : /Linux/.test(ua) ? 'linux' : '';
-  if (!system) return;
+  if (/Android/i.test(ua)) return 'android';
+  if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ios';
+  return /Mobile/i.test(ua) ? 'mobile' : /Windows/.test(ua) ? 'windows' : /Macintosh/.test(ua) ? 'mac' : /Linux/.test(ua) ? 'linux' : 'unknown';
+})();
+(function () {
+  const site = 'https://dev3.h0x91b.com/';
+  const system = ['android', 'ios', 'mobile'].includes(visitorSystem) ? 'handheld' : visitorSystem;
+  if (system === 'unknown') return;
 
   const next = {
     // A browser cannot tell the two kinds of Mac apart, so both are offered.
@@ -2575,6 +2585,7 @@ document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const views = [...document.querySelectorAll('[data-clip]')];
   const seen = new Map();
+  const watched = new Set();
   let paused = still.matches;
   let current = null;
   let filmOpen = false;
@@ -2591,7 +2602,20 @@ document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
     v.tabIndex = -1;
     // The hero has a cut of its own for phones.
     v.src = 'clips/' + view.dataset.clip + (view === views[0] && phone.matches ? '-phone' : '') + '.mp4';
-    v.addEventListener('playing', () => v.classList.add('is-ready'));
+    const clip_name = v.src.split('/').pop();
+    let timer;
+    v.addEventListener('playing', () => {
+      v.classList.add('is-ready');
+      if (watched.has(clip_name)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!v.isConnected || v.paused || document.hidden || filmOpen || !inView(view)) return;
+        watched.add(clip_name);
+        track('clip_view', { clip_name });
+      }, 1000);
+    });
+    v.addEventListener('pause', () => clearTimeout(timer));
+    v.addEventListener('waiting', () => clearTimeout(timer));
     v.addEventListener('ended', () => {
       const next = nextInView(view);
       if (next) play(next);
@@ -2639,7 +2663,11 @@ document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
     button.type = 'button';
     button.className = 'clip-pause';
     button.innerHTML = '<svg class="i-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg><svg class="i-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
-    button.addEventListener('click', () => setPaused(!paused));
+    button.addEventListener('click', () => {
+      const active = current?.querySelector('video');
+      if (!paused && active && !active.paused) track('clip_pause', { clip_name: active.src.split('/').pop() });
+      setPaused(!paused);
+    });
     place.append(button);
   });
   const watch = new IntersectionObserver(entries => {
@@ -2693,8 +2721,26 @@ document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
       filmOpen = true;
       update();
       film.showModal();
+      const film_name = view.dataset.film.split('/').pop();
+      let milestone = 0;
+      let completed = false;
+      const percent = () => Math.floor(v.currentTime / v.duration * 100) || 0;
+      v.addEventListener('playing', () => track('promo_video_play', { film_name }), { once: true });
+      v.addEventListener('timeupdate', () => {
+        if (v.seeking || !v.played.length) return;
+        while (milestone < 75 && percent() >= milestone + 25) {
+          milestone += 25;
+          track('promo_video_progress', { film_name, percent: milestone });
+        }
+      });
+      v.addEventListener('ended', () => {
+        completed = true;
+        track('promo_video_progress', { film_name, percent: 100 });
+      }, { once: true });
+      film.addEventListener('close', () => {
+        track('promo_video_close', { film_name, percent: percent(), closed_early: completed ? 'no' : 'yes' });
+      }, { once: true });
       v.play().catch(() => {});
-      if (typeof gtag === 'function') gtag('event', 'promo_video_play');
     });
     view.append(area);
     document.querySelector('.film-slot').append(open);
@@ -2725,39 +2771,51 @@ document.querySelectorAll('.copy-btn').forEach(btn => {
     navigator.clipboard.writeText(btn.dataset.copy).then(() => {
       btn.classList.add('copied');
       setTimeout(() => btn.classList.remove('copied'), 1500);
-      if (typeof gtag === 'function') {
-        gtag('event', 'install_command_copy', { command: btn.dataset.copy });
-      }
+      const command = btn.dataset.copy;
+      const install_target = btn.closest('#install-linux') ? 'linux' : command.startsWith('brew') ? 'mac' : 'agent';
+      track('install_command_copy', { command, install_target });
     });
   });
 });
 
 // ======= ANALYTICS EVENTS =======
 (function() {
-  function track(eventName, params) {
-    if (typeof gtag === 'function') {
-      gtag('event', eventName, params);
-    }
-  }
+  document.querySelectorAll('details[data-name]').forEach(details => {
+    details.addEventListener('toggle', () => {
+      if (details.open) track('details_open', { details_name: details.dataset.name });
+    });
+  });
 
-  // --- Button & link clicks ---
-  document.querySelectorAll('a[href], button').forEach(function(el) {
-    el.addEventListener('click', function() {
-      var href = el.getAttribute('href') || '';
-      var text = (el.textContent || '').trim().substring(0, 60);
-      var section = el.closest('section, nav, footer');
-      var sectionId = section ? (section.id || section.className.split(' ')[0]) : 'unknown';
+  // Only a known release file counts as a download, never the release list or instructions.
+  const platforms = new Map([
+    ['stable-macos-arm64-dev-3.0.dmg', 'mac_apple'],
+    ['stable-macos-x64-dev-3.0.dmg', 'mac_intel'],
+    ['dev3-setup.exe', 'windows_installer'],
+    ['stable-win-x64-dev-3.0.zip', 'windows_zip'],
+    ['dev3-cli-linux-x64.tar.gz', 'linux'],
+    ['dev3-cli-linux-arm64.tar.gz', 'linux'],
+  ]);
+  document.addEventListener('click', function(event) {
+    const el = event.target.closest('a[href], button');
+    if (el) {
+      const href = (el.getAttribute('href') || '').split('?')[0];
+      const text = (el.textContent || '').trim().substring(0, 60);
+      const section = el.closest('section, nav, footer');
+      const sectionId = section?.id || section?.classList[0] || section?.localName || 'unknown';
 
       // Categorize click
-      if (href.includes('/releases')) {
-        track('download_click', { link_text: text, section: sectionId, url: href });
+      const file_name = href.startsWith(files) && href.slice(files.length);
+      if (platforms.has(file_name)) {
+        track('download_click', { link_text: text, section: sectionId, url: href, file_name, download_platform: platforms.get(file_name), visitor_system: visitorSystem });
         // Google Ads conversion — user clicked Download
         gtag('event', 'conversion', {
           'send_to': 'AW-1005164906/oovsCJP3yoYcEOqypt8D',
           'value': 1.0,
           'currency': 'ILS'
         });
-      } else if (href.includes('github.com/h0x91b/dev-3.0') && !href.includes('/releases') && !href.includes('/issues')) {
+      } else if (href.includes('/releases')) {
+        track('releases_click', { link_text: text, section: sectionId });
+      } else if (href.includes('github.com/h0x91b/dev-3.0') && !href.includes('/issues')) {
         track('github_repo_click', { link_text: text, section: sectionId });
       } else if (href.includes('/issues')) {
         track('issues_click', { link_text: text, section: sectionId });
@@ -2768,7 +2826,7 @@ document.querySelectorAll('.copy-btn').forEach(btn => {
       } else if (text) {
         track('element_click', { link_text: text, section: sectionId, url: href });
       }
-    });
+    }
   });
 
   // --- Scroll depth tracking ---
@@ -2799,11 +2857,17 @@ document.querySelectorAll('.copy-btn').forEach(btn => {
   document.querySelectorAll('section[id]').forEach(function(s) { sectionObserver.observe(s); });
 
   // --- Time on page ---
-  var startTime = Date.now();
-  window.addEventListener('beforeunload', function() {
-    var seconds = Math.round((Date.now() - startTime) / 1000);
-    track('time_on_page', { seconds: seconds, transport_type: 'beacon' });
-  });
+  let visibleSince = document.hidden ? null : performance.now();
+  function flushTime() {
+    if (visibleSince === null) return;
+    const seconds = Math.round((performance.now() - visibleSince) / 1000);
+    visibleSince = null;
+    track('time_on_page', { seconds });
+  }
+  function resumeTime() { visibleSince ??= performance.now(); }
+  document.addEventListener('visibilitychange', () => document.hidden ? flushTime() : resumeTime());
+  window.addEventListener('pagehide', flushTime);
+  window.addEventListener('pageshow', () => { if (!document.hidden) resumeTime(); });
 })();
 </script>
 
