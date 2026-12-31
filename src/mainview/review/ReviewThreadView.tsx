@@ -283,7 +283,7 @@ function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mo
 				readOnly={sending}
 				aria-label={placeholder}
 				placeholder={placeholder}
-				className="dev3-inline-comment__textarea block w-full min-h-10 resize-none rounded-md border border-edge bg-base py-[0.5625rem] ps-2.5 pe-[max(3rem,48px)] text-sm text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-edge-active focus:bg-elevated read-only:opacity-60 [&::-webkit-scrollbar-track]:mb-[max(2.5rem,44px)]"
+				className="dev3-inline-comment__textarea send-in-field-input block w-full min-h-10 resize-none rounded-md border border-edge bg-base py-[0.5625rem] ps-2.5 pe-[max(3rem,48px)] text-sm text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-edge-active focus:bg-elevated read-only:opacity-60"
 			/>
 			<SendInField
 				label={mode === "reply" ? t("infoPanel.diffReviewReply") : t("infoPanel.diffReviewAddition")}

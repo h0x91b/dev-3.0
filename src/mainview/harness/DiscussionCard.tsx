@@ -5,7 +5,7 @@ import { type TranslationKey, useLocale, useT } from "../i18n";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HarnessIcon } from "./HarnessIcon";
-import { PRESS, SendInField } from "./SendInField";
+import { SendInField } from "./SendInField";
 import { isTouchPrimary } from "../utils/platform";
 import { useChatTextScale } from "./chat-text-size";
 import { cardBusy, cardFailure, claimMemoryNote, discussionUnread, hasMemoryNote, replyDraftOf, setCardBusy, setCardFailure, subscribeDrafts } from "./discussion-store";
@@ -15,6 +15,7 @@ import { clockMinute, SpeakerBadge } from "./StreamRow";
 import { useReadWhenSeen } from "./useReadWhenSeen";
 import { UserText } from "./UserText";
 
+const PRESS = "transition-[background-color,color,scale] duration-150 motion-safe:active:scale-[0.96]";
 /** 40px on a desk, 44px to the finger. */
 const TARGET = "min-h-8 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 const ICON_BUTTON = `relative grid size-7 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-fg/10 hover:text-fg after:absolute after:-inset-1.5 after:content-[''] [@media(pointer:coarse)]:after:-inset-2 ${PRESS}`;
@@ -273,7 +274,7 @@ export function DiscussionForm({ text, sending = false, onChange, onSend, error,
 						onChange(event.target.value);
 					}}
 					onKeyDown={onKeyDown}
-					className="harness-discussion-field block w-full resize-none border-0 bg-transparent py-2.5 pe-[max(3rem,48px)] ps-3 font-mono text-sm-plus text-fg !outline-none placeholder:text-fg-3"
+					className="harness-discussion-field send-in-field-input block w-full resize-none border-0 bg-transparent py-2.5 pe-[max(3rem,48px)] ps-3 font-mono text-sm-plus text-fg !outline-none placeholder:text-fg-3"
 					data-own-size=""
 					data-testid="harness-discussion-field"
 				/>

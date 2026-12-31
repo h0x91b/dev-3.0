@@ -44,16 +44,6 @@
 	overflow-y: auto;
 }
 
-/* The scrollbar ends above Send and its hit area, which stand at the field's edge. Where it cannot, there is none. */
-.harness-discussion-field::-webkit-scrollbar-track {
-	margin-bottom: max(2.75rem, 44px);
-}
-@supports not selector(::-webkit-scrollbar-track) {
-	.harness-discussion-field {
-		scrollbar-width: none;
-	}
-}
-
 /* iOS zooms into a field under 16px. The element in the selector outranks the `text-sm-plus` class. */
 @media (max-width: 639.98px), (pointer: coarse) {
 	textarea.harness-discussion-field {

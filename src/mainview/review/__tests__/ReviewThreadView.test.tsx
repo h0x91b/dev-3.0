@@ -19,7 +19,7 @@ describe("ReviewThreadView reply field", () => {
 
 	it("fits its height to the draft, stops at the limit and shrinks back", () => {
 		vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLTextAreaElement) {
-			return this.value.split("\n").length * LINE_PX;
+			return Math.max(this.value.split("\n").length * LINE_PX, Number.parseInt(this.style.height, 10) || 0);
 		});
 		render(
 			<I18nProvider>

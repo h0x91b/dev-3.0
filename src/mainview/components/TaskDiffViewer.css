@@ -62,11 +62,9 @@
 	border-color: rgb(var(--border-default));
 }
 
-.diff-tailwindcss-wrapper .diff-line-widget-wrapper .dev3-inline-comment__send,
-.diff-tailwindcss-wrapper .diff-line-widget-wrapper .dev3-inline-comment__send *,
 .diff-tailwindcss-wrapper .diff-line-extend-wrapper .dev3-inline-comment__send,
 .diff-tailwindcss-wrapper .diff-line-extend-wrapper .dev3-inline-comment__send * {
-	color: rgb(255 255 255);
+	color: theme("colors.white");
 }
 
 /* WKWebView sometimes mispaints git-diff-view rows when sticky cells live
