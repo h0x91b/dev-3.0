@@ -332,9 +332,8 @@ export function settleRestoredCompletion(
 	project: Project,
 	task: Task,
 	request: { requestId: string; decision: Promise<AgentRequestDecision> },
-	sourceTaskId?: string,
 ) {
-	return settleDestructiveRequest({ kind: "complete", params: { sourceTaskId }, project, task, request });
+	return settleDestructiveRequest({ kind: "complete", params: {}, project, task, request });
 }
 
 /** Waits for the user's answer and carries it out. */
@@ -346,7 +345,7 @@ async function settleDestructiveRequest({ kind, params, project, task, request }
 	request: { requestId: string; decision: Promise<AgentRequestDecision> };
 }): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; keptBranches?: ResetKeptBranch[] }> {
 	const targetStatus = DESTRUCTIVE_APPROVAL_TARGET[kind];
-	const { approved, stale, newWork, attachedRepo, parked, description } = await request.decision;
+	const { approved, stale, newWork, attachedRepo, parked, description, sourceTaskId } = await request.decision;
 	const unpark = async () => {
 		if (parked) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
 	};
@@ -384,8 +383,8 @@ async function settleDestructiveRequest({ kind, params, project, task, request }
 	// Every caller joined to this request lands here; a repeat move to the same
 	// status is a no-op in the lifecycle machine.
 	try {
-		// Rows of one bulk call are answered together: they share one chime.
-		const move = { taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null, ...soundBatchField(params), ...completionActor(params) };
+		// Rows of one bulk call are answered together: they share one chime. A completion counts as its first asker's.
+		const move = { taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null, ...soundBatchField(params), ...completionActor(kind === "complete" ? { sourceTaskId } : params) };
 		let calledOff = false;
 		// A description rewritten since the ask is work the yes never saw. A finished task has nothing left to protect.
 		const updated = kind === "complete"

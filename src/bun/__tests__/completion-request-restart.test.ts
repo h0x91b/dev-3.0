@@ -431,8 +431,20 @@ describe("a completion request across a dev3 restart", { timeout: 30_000 }, () =
 		await vi.waitFor(() => expect(task(FIRST).status).toBe("completed"));
 		expect(completedIds()).toEqual([FIRST]);
 		expect(task(SECOND).status).toBe("review-by-user");
-		// Counted as the agent's completion, as without the restart.
-		expect(spies.moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "completed", launchSource: "agent" }));
+	});
+
+	it.each([false, true])("counts a completion as the agent's that asked, though a person joined its request (restart: %s)", async (restart) => {
+		addTask(FIRST);
+		let dev3 = await startDev3();
+		await dev3.ask(FIRST, { sourceTaskId: FIRST });
+		if (restart) dev3 = await startDev3();
+		await dev3.ask(FIRST);
+		dev3.resolveAgentRequest(dev3.pending(FIRST), { approved: true });
+
+		await vi.waitFor(() => expect(task(FIRST).status).toBe("completed"));
+		// Whichever waiter gets there first, its move names the agent.
+		await vi.waitFor(() => expect(completedIds()).toHaveLength(restart ? 1 : 2));
+		for (const [move] of spies.moveTask.mock.calls.filter(([each]) => each.newStatus === "completed")) expect(move.launchSource).toBe("agent");
 	});
 
 	it("takes the card out of Has Questions on a late decline, though another task's agent asked first", async () => {

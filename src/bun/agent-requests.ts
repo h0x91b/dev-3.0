@@ -33,6 +33,8 @@ export interface AgentRequestDecision {
 	parked?: boolean;
 	/** Complete only: the task description when the agent asked. */
 	description?: string;
+	/** Complete only: the task whose agent asked, whoever joined later. */
+	sourceTaskId?: string;
 }
 
 /**
@@ -120,6 +122,8 @@ export interface PendingAgentRequest {
 	parked?: boolean;
 	/** Completion only: the task description when the agent asked, saved or not. */
 	description?: string;
+	/** Completion only: the task whose agent asked; absent when a person typed the command. */
+	sourceTaskId?: string;
 	/** What is on disk for it; completion requests only. */
 	stored?: StoredCompletionRequest;
 }
@@ -266,7 +270,7 @@ export function createAgentRequest(
 		startWithinMs,
 		startBy: startWithinMs > 0 ? Date.now() + startWithinMs : null,
 		...(opts.dialog ? { dialog: opts.dialog } : {}),
-		...(opts.persist ? { description: opts.persist.description } : {}),
+		...(opts.persist ? { description: opts.persist.description, sourceTaskId: opts.persist.sourceTaskId } : {}),
 	};
 	pendingByRequestId.set(requestId, entry);
 	requestIdByKey.set(key, requestId);
@@ -302,7 +306,7 @@ export function registerStoredCompletionRequest(record: StoredCompletionRequest)
 	});
 	pendingByRequestId.set(requestId, {
 		requestId, kind: "complete", taskId, projectId, createdAt, dialog, decision, resolve,
-		autoApproveAt: null, autoApproveMs: 0, startBy: null, startWithinMs: 0, unconfirmed: true, parked: record.parked, description: record.description, stored: record,
+		autoApproveAt: null, autoApproveMs: 0, startBy: null, startWithinMs: 0, unconfirmed: true, parked: record.parked, description: record.description, sourceTaskId: record.sourceTaskId, stored: record,
 	});
 	requestIdByKey.set(key, requestId);
 	return decision;
@@ -812,6 +816,7 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 		...decision,
 		...(entry.parked ? { parked: true } : {}),
 		...(entry.description !== undefined ? { description: entry.description } : {}),
+		...(entry.sourceTaskId !== undefined ? { sourceTaskId: entry.sourceTaskId } : {}),
 	});
 	// The dialog was broadcast to every connected client (windows + remote
 	// browsers); whoever answered first owns the decision, so tell the rest to
