@@ -395,6 +395,7 @@ const kanban = {
 	"task.warnUnpushedButKeptUnknownCount": "Esta branch não está em nenhum remoto, mas outra branch ou tag ainda tem os commits dela",
 	"task.warnUnmerged_one": "{count} commit enviado por push, mas não mesclado em {branch}",
 	"task.warnUnmerged_other": "{count} commits enviados por push, mas não mesclados em {branch}",
+	"task.keepFolderFooter": "A pasta e os arquivos serão mantidos. Os terminais abertos da tarefa serão fechados.",
 	"task.warnCompletionFooter": "O worktree e a branch serão excluídos. Continuar?",
 	"task.confirmCompleteTitle": "Concluir a tarefa?",
 	"task.confirmCompleteFooter": "Esta tarefa será movida para Concluída.",

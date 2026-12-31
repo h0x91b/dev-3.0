@@ -820,6 +820,7 @@ const harness = {
 	"harness.activityThinking": "Думает…",
 	"harness.activityTool": "Выполняет {tool}…",
 	"harness.toolRunning": "Выполняется",
+	"harness.missingBash": "Bash не найден. Файлы можно менять.",
 	"harness.toolFailed": "Ошибка",
 	"harness.toolNoResult": "Нет результата",
 	"harness.toolNotRun": "Не запущено",

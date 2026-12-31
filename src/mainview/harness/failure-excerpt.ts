@@ -1,5 +1,5 @@
 /** The one line a folded failed call shows: what failed, not the first thing it printed. */
-export type FailureExcerpt = { kind: "line"; text: string } | { kind: "exit"; code: number };
+export type FailureExcerpt = { kind: "line"; text: string } | { kind: "exit"; code: number } | { kind: "missingBash" };
 
 const ERRNO = "E(?:NOENT|ACCES|PERM|BUSY|EXIST|NOTDIR|ISDIR|NOTEMPTY|MFILE|PIPE|CONNREFUSED|CONNRESET|TIMEDOUT|ADDRINUSE|AGAIN|NOSPC|ROFS|INVAL)";
 /** An error class as Python, Node and the JVM print it: `ValueError: …`, `Error: boom`, `json.JSONDecodeError: …`. */
@@ -43,7 +43,11 @@ function leadWithMessage(line: string): string {
 	return `${message} · ${path.split(/[\\/]/).pop()}${at}`;
 }
 
-export function failureExcerpt(output: string, exitCode?: number): FailureExcerpt | null {
+export function failureExcerpt(output: string, exitCode: number | undefined, toolName: string): FailureExcerpt | null {
+	// A shell lookup fails before a process starts. A command can print the same diagnostic and then exit.
+	if (toolName === "bash" && exitCode === undefined && /^No bash shell found(?:\.|$)/.test(output)) {
+		return { kind: "missingBash" };
+	}
 	const candidates = output.split(/\r?\n/).filter((line) => line.trim() && !BASH_EXIT_TAIL.test(line.trim()));
 	const failing = (test: (line: string) => boolean) => candidates.flatMap((line, index) => (test(line) && !PASSED.test(line) ? [index] : []));
 	const lineAt = (index: number): FailureExcerpt => {

@@ -394,6 +394,7 @@ const kanban = {
 	"task.warnUnpushedButKeptUnknownCount": "Esta rama no está en ningún remoto, pero otra rama o etiqueta todavía tiene sus commits",
 	"task.warnUnmerged_one": "{count} commit enviado pero no fusionado en {branch}",
 	"task.warnUnmerged_other": "{count} commits enviados pero no fusionados en {branch}",
+	"task.keepFolderFooter": "Se conservan la carpeta y los archivos. Se cerrarán las terminales abiertas de la tarea.",
 	"task.warnCompletionFooter": "El worktree y la rama se eliminarán. ¿Continuar?",
 	"task.confirmCompleteTitle": "¿Completar la tarea?",
 	"task.confirmCompleteFooter": "La tarea pasará a Completed.",
