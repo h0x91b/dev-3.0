@@ -5,6 +5,7 @@
  */
 import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { copied } from "./subagent-fork";
 import { cutCalls, sessionStamp, worktreeIdentity } from "./continuation";
 import { type HarnessTurnRequest, SUBAGENT_DIR } from "./protocol";
 import { MAX_RETRIES } from "./retry";
@@ -56,7 +57,7 @@ function branchOf(text: string): SessionEntry[] {
 	return branch.reverse();
 }
 
-const since = (branch: SessionEntry[], began: string) => branch.filter((entry) => Date.parse(entry.timestamp) >= Date.parse(began));
+const since = (branch: SessionEntry[], began: string) => branch.filter((entry) => Date.parse(entry.timestamp) >= Date.parse(began) && !(entry.type === "message" && copied(entry.message)));
 
 export const subagentWork = (session: string, began: string): SubagentWork => workOf(since(branchOf(session), began));
 
@@ -93,7 +94,7 @@ export async function subagentResume(dir: string, saved: RunningSubagent, option
 	if (prompt < 0) {
 		if (saved.awsSignIn && saved.toolCalls) return { how: "refused", why: "its earlier work cannot be verified" };
 		if (file && !request.subagent?.continues) {
-			if (branch.some((entry) => entry.type === "message")) return { how: "refused", why: "its session is not the one it was started with" };
+			if (branch.some((entry) => entry.type === "message" && !copied(entry.message))) return { how: "refused", why: "its session is not the one it was started with" };
 			await rm(file, { force: true });
 		}
 		return { how: "goes-on", more: {}, messages, wallMs, toolCalls: 0 };

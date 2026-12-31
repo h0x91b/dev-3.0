@@ -783,4 +783,6 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-30 — A restart or quit by hand that would cut off background commands asks in one dialog, named commands with their times: When Done (primary), Now, Cancel; services get one quiet line and never ask. The wait lives in the update chip. Rejected: a warning only in the Update popover, a checkbox per command, "don't ask again". `a-restart-names-the-commands-it-cuts`.
 2026-12-30 — Closed background commands and coordinator buttons share a row. `commands-share-the-buttons-row`.
 
+2026-12-31 — A subagent started with a copy of the conversation carries a "Chat copy" mark on its strip row, card and tab; the card's line ends with what it cost, never truncated. On a subscription only a copy's line names a cost, beside the plan, labelled as an approximate list price. Rejected: the cost only in the open card.
+
 2026-12-31 — My messages and Latest end that row in every chat: below the composer the arrows went unnoticed. Fold names before splitting off the command. `message-jumps-share-the-chat-edge`.

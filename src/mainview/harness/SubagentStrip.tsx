@@ -14,7 +14,7 @@ import { childItemId, itemPanelId, openHarnessItem, useItemInFront, useItemTabsA
 import { SMALL_ACTION } from "./small-action";
 import { StopAllButton, StopSubagentButton } from "./StopSubagentButton";
 import { SubagentStateMark } from "./SubagentStateMark";
-import { activeSubagentItem, SubagentDetail } from "./SubagentCard";
+import { activeSubagentItem, ForkMark, SubagentDetail } from "./SubagentCard";
 import { RouteSummary, ROLE_NAME } from "./subagent-roles";
 import { SUBAGENT_STATE } from "./subagent-words";
 
@@ -22,7 +22,7 @@ const STATE_TONE = { setup: "text-fg-3", choosing: "text-warning-strong", queued
 
 function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: HarnessActiveSubagent; projectId: string; taskId: string; open: boolean; onToggle: () => void }) {
 	const t = useT();
-	const { subagentId, label, role, own, state, elsewhere, route } = child;
+	const { subagentId, label, role, own, fork, state, elsewhere, route } = child;
 	const asTab = useItemTabsAvailable(taskId);
 	const tabIcon = useDockTabIcon();
 	const itemId = childItemId(subagentId);
@@ -43,6 +43,7 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 					<span className="min-w-0 truncate text-xs font-semibold text-fg [@container(min-width:36rem)]:order-2 [@container(min-width:36rem)]:flex-1" title={plainRefs(label)} data-testid="harness-active-label"><TaskRefText text={label} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></span>
 					<span className="flex min-w-0 items-center gap-1.5 text-micro [@container(min-width:36rem)]:contents">
 						<span className="max-w-40 shrink-0 truncate text-agent [@container(min-width:36rem)]:order-1 [@container(min-width:36rem)]:rounded-full [@container(min-width:36rem)]:bg-agent/15 [@container(min-width:36rem)]:px-2 [@container(min-width:36rem)]:py-px [@container(min-width:36rem)]:font-semibold" data-testid="harness-active-role" title={own?.name}>{own?.name ?? t(role === "reviewer" ? "subagentRoles.builtInReviewer" : ROLE_NAME[role])}</span>
+						{fork && <ForkMark className="[@container(min-width:36rem)]:order-1" />}
 						<span aria-hidden="true" className="text-fg-muted [@container(min-width:36rem)]:hidden">·</span>
 						{route && <RouteSummary route={route} className="min-w-0 truncate text-fg-3 [@container(min-width:36rem)]:order-3 [@container(min-width:36rem)]:max-w-[45%] [@container(min-width:36rem)]:text-xs" />}
 						{route && <span aria-hidden="true" className="text-fg-muted [@container(min-width:36rem)]:hidden">·</span>}

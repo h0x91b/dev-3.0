@@ -97,6 +97,8 @@ export interface HarnessSubagentStart {
 	label: string;
 	role: HarnessSubagentRole;
 	own?: OwnSubagentRef;
+	/** It started with a copy of the parent's conversation. */
+	fork?: boolean;
 	/** From 2 on: it goes on with what it did before, on a new message of its parent's. */
 	run?: number;
 	/** What the call did when it started none: wrote to one that had not ended, or stopped it. */
@@ -266,6 +268,8 @@ export interface HarnessSubagentSummary {
 	label: string;
 	role: HarnessSubagentRole;
 	own?: OwnSubagentRef;
+	/** It started with a copy of the parent's conversation. */
+	fork?: boolean;
 	model: string | null;
 	/** The model's display name, when the account knew it. */
 	modelLabel: string | null;
