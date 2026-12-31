@@ -12,7 +12,7 @@
  */
 import "./exit-with-parent";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { execFileSync, spawn as spawnChild } from "node:child_process";
 import { dirname, join, resolve, sep } from "node:path";
@@ -2293,25 +2293,52 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			for (const name of [".env", "secret.ts", "ok.ts"]) writeFileSync(join(repo, name), "needle\n");
 		}
 		writeFileSync(join(listed, ".gitignore"), "*\n!*/\n!*.ts\nsecret.ts\n!/**.md\n*secret*.ts\n");
-		// So many files that git is handed the folder whole, the hidden one included.
+		// Git would name each hidden file it was let near: none of them can be opened.
 		mkdirSync(join(listed, "wide"));
-		for (let i = 0; i < 250; i++) writeFileSync(join(listed, "wide", `${i}.ts`), "");
+		for (let i = 0; i < 250; i++) {
+			writeFileSync(join(listed, "wide", `${i}.ts`), "");
+			writeFileSync(join(listed, "wide", `hidden-${i}.md`), "", { mode: 0o000 });
+		}
 		// `/**.md` speaks of the root alone.
 		for (const name of ["secret.ts", "secret.md", "aws-secret.ts"]) writeFileSync(join(listed, "wide", name), "needle\n");
 		writeFileSync(join(piped, ".ignore"), ".*\nsecret.ts\n");
 		execFileSync("mkfifo", [join(piped, ".gitignore")]);
+		// What the user hides everywhere, and in one repository, which has a linked worktree. `led` is a `.git` that leads to a stranger's rules.
+		const [settings, kept, linked, led, stranger] = ["settings", "kept", "linked", "led", "stranger"].map((name) => join(workDir, name));
+		execFileSync("git", ["init", "-q", kept]);
+		execFileSync("git", ["-C", kept, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"]);
+		execFileSync("git", ["-C", kept, "worktree", "add", "-q", linked]);
+		for (const [file, content] of Object.entries({
+			[join(settings, "git", "config")]: `[core]\n\texcludesFile = ${join(settings, "mine")}\n`,
+			[join(settings, "mine")]: "everywhere.ts\n",
+			[join(settings, "fd", "ignore")]: "for-fd.ts\n",
+			[join(kept, ".git", "info", "exclude")]: "here.ts\n",
+			[join(stranger, "info", "exclude")]: "ok.ts\n",
+			[join(led, "fake", "commondir")]: `${stranger}\n`,
+			[join(led, ".git")]: "gitdir: ./fake\n",
+			[join(led, "inner", ".git")]: `gitdir: ${stranger}\n`,
+		})) {
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, content);
+		}
+		for (const dir of [linked, led, join(led, "inner")]) for (const name of ["ok.ts", "everywhere.ts", "for-fd.ts", "here.ts"]) writeFileSync(join(dir, name), "needle\n");
 		mkdirSync(bin);
 		writeFileSync(join(bin, "git"), `#!/bin/sh\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
 		// Run in memory, pi looks for `rg` and `fd` on this process's own PATH, not on the worker's.
-		const hostPath = process.env.PATH;
+		const { PATH: hostPath, XDG_CONFIG_HOME: hostSettings } = process.env;
 		process.env.PATH = bin;
-		const worker = spawnWorker({ PATH: bin });
-		const search = async (tool: "grep" | "find", args: object) => {
-			const { outcome, lastText } = await worker.runTurn(request({ cwd: folder, prompt: `${tool} ${JSON.stringify(args)}`, model: { provider: "fake", id: "fake-search" }, approvals: true, subagent: { role: "scout" } as never }), () => {});
+		process.env.XDG_CONFIG_HOME = settings;
+		const worker = spawnWorker({ PATH: bin, XDG_CONFIG_HOME: settings });
+		const search = async (tool: "grep" | "find", args: object, role = "scout") => {
+			const { outcome, lastText } = await worker.runTurn(request({ cwd: folder, prompt: `${tool} ${JSON.stringify(args)}`, model: { provider: "fake", id: "fake-search" }, approvals: true, subagent: { role } as never }), () => {});
 			return outcome === "settled" ? lastText : outcome;
 		};
+		const both = async (path: string) => [await search("grep", { pattern: "needle", path }), await search("find", { pattern: "*.ts", path })];
 		try {
-			return {
+			const answers = {
+				userRules: await both(linked),
+				led: await both(led),
+				reviewer: await search("grep", { pattern: "needle", path: "built" }, "reviewer"),
 				text: await search("grep", { pattern: "needle\\d", glob: "src/**/*.{ts,js}" }),
 				context: await search("grep", { pattern: "needle", path: "src/deep", context: 1 }),
 				limited: await search("grep", { pattern: "needle", limit: 1 }),
@@ -2331,8 +2358,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				listed: [await search("grep", { pattern: "needle", path: listed }), await search("find", { pattern: "{.env,ok.ts,secret.ts}", path: listed })],
 				piped: [await search("grep", { pattern: "needle", path: piped }), await search("find", { pattern: "*", path: piped })],
 			};
+			appendFileSync(join(settings, "git", "config"), "[broken\n");
+			return { ...answers, userRulesUnreadByGit: await both(linked) };
 		} finally {
 			process.env.PATH = hostPath;
+			if (hostSettings === undefined) delete process.env.XDG_CONFIG_HOME;
+			else process.env.XDG_CONFIG_HOME = hostSettings;
 		}
 	},
 

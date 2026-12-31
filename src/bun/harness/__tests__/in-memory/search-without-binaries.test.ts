@@ -22,10 +22,26 @@ it("lets a scout search text and file names without rg and fd, and without an ap
 	expect(out.names.split("\n").sort()).toEqual(["src/deep/a.ts", "src/empty.ts"]);
 	expect(out.path.split("\n").sort()).toEqual(["src/b.js", "src/empty.ts"]);
 	expect(out.nothing).toBe("No files found matching pattern");
+	expect(out.reviewer).toBe("c.ts:1: needle3");
 });
 
 it("never shows a scout an ignored file it did not ask for, nor waits on a rule file that never ends", () => {
 	const out = output<Record<string, string[]>>("search-without-rg-and-fd");
 	expect(out.listed).toEqual(["ok.ts:1: needle", "ok.ts"]);
 	expect(out.piped).toEqual(["ok.ts:1: needle", "ok.ts"]);
+});
+
+it("keeps hidden what the user hides everywhere or in one repository, also when git cannot read its settings", () => {
+	const { userRules, userRulesUnreadByGit } = output<Record<string, string[]>>("search-without-rg-and-fd");
+	for (const [text, names] of [userRules, userRulesUnreadByGit]) {
+		expect(text.split("\n").sort()).toEqual(["for-fd.ts:1: needle", "ok.ts:1: needle"]);
+		expect(names).toBe("ok.ts");
+	}
+});
+
+it("takes no rules from where a .git in the searched folder leads", () => {
+	const [text, names] = output<Record<string, string[]>>("search-without-rg-and-fd").led;
+	expect(text).toContain("inner/ok.ts:1: needle");
+	expect(text).toMatch(/^ok\.ts:1: needle$/m);
+	expect(names.split("\n")).toEqual(expect.arrayContaining(["ok.ts", "inner/ok.ts"]));
 });
