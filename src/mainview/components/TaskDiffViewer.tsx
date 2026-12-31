@@ -2620,7 +2620,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 				// Held behind the agent's open prompt: the host's toast says so instead.
 				if (!heldBehindPrompt(result)) toast.success(result?.spilledPath
 					? t("infoPanel.diffReviewSendCommentSuccessFile", { path: result.spilledPath })
-					: t("infoPanel.diffReviewSendCommentSuccess"), { taskId: task.id, keepsCorner: true });
+					: t("infoPanel.diffReviewSendCommentSuccess"), { taskId: task.id });
 				return marked;
 			})
 			.catch((err) => {

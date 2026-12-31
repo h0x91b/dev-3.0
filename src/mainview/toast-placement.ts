@@ -21,8 +21,6 @@ const COVER_WEIGHT = { control: 1, field: 8, panel: 1e-6 };
 
 const FIELD_SELECTOR = "textarea,select,input:not([type='hidden']),[contenteditable='true'],[role='textbox']";
 const CONTROL_SELECTOR = `${FIELD_SELECTOR},button,a[href],summary,[role='button'],[role='menuitem'],[role='option'],[role='tab'],[role='slider'],[role='switch']`;
-/** The still box around a toast card: the card itself slides in from outside the window. */
-const TOAST_SLOT_SELECTOR = "[data-toast-slot]";
 const PANEL_SELECTOR = "[data-confirm-panel]";
 /** A confirmation's heading names what is approved: a control, even when the panel fills the window. */
 const PANEL_HEADING_SELECTOR = "[data-confirm-panel] h2";
@@ -76,22 +74,22 @@ export function placeToast(
 	return best;
 }
 
-/** Controls, confirmations, their headings and toasts the user can reach now, bar what is inside `own`; a popup's backdrop hides the rest. */
+/** Controls, confirmations and their headings the user can reach now, bar what is inside `own`; a popup's backdrop hides the rest. */
 function reachableObstacles(own: HTMLElement): Obstacle[] {
 	const found: Obstacle[] = [];
-	for (const el of document.querySelectorAll(`${CONTROL_SELECTOR},${PANEL_SELECTOR},${PANEL_HEADING_SELECTOR},${TOAST_SLOT_SELECTOR}`)) {
+	for (const el of document.querySelectorAll(`${CONTROL_SELECTOR},${PANEL_SELECTOR},${PANEL_HEADING_SELECTOR}`)) {
 		if (own.contains(el)) continue;
-		const rect = el.getBoundingClientRect();
+		// A styled checkbox is a hidden 1 px input: its label is what the user clicks.
+		const target = el.closest("label") ?? el;
+		const rect = target.getBoundingClientRect();
 		const left = Math.max(0, rect.left);
 		const top = Math.max(0, rect.top);
 		const width = Math.min(window.innerWidth, rect.right) - left;
 		const height = Math.min(window.innerHeight, rect.bottom) - top;
 		if (width <= 0 || height <= 0) continue;
-		if (!el.matches(TOAST_SLOT_SELECTOR)) {
-			const hit = document.elementsFromPoint(left + width / 2, top + height / 2)
-				.find((node) => !own.contains(node) && !node.closest(TOAST_SLOT_SELECTOR));
-			if (hit && !el.contains(hit) && !hit.contains(el)) continue;
-		}
+		const hit = document.elementsFromPoint(left + width / 2, top + height / 2)
+			.find((node) => !own.contains(node));
+		if (hit && !target.contains(hit) && !hit.contains(target)) continue;
 		found.push({ left, top, width, height, kind: el.matches(PANEL_SELECTOR) ? "panel" : el.matches(FIELD_SELECTOR) ? "field" : "control" });
 	}
 	return found;
@@ -99,11 +97,8 @@ function reachableObstacles(own: HTMLElement): Obstacle[] {
 
 /** The stack's place in the top-right column, also while it is out of that column. */
 function homeSpot(stack: HTMLElement): { left: number; top: number } {
-	const column = stack.parentElement!;
-	const { right, top } = column.getBoundingClientRect();
-	const above = stack.previousElementSibling?.getBoundingClientRect();
-	const gap = Number.parseFloat(getComputedStyle(column).rowGap) || 0;
-	return { left: right - stack.offsetWidth, top: above ? above.bottom + gap : top };
+	const { right, top } = stack.parentElement!.getBoundingClientRect();
+	return { left: right - stack.offsetWidth, top };
 }
 
 /** Keeps the stack inside `ref` clear of the popup's fields and buttons while `active`. */

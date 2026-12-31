@@ -100,7 +100,6 @@ export interface ToastEntry extends ToastOrigin, ToastDestinations {
 	quietWhileTaskInView?: boolean;
 	skipOverflowBell?: boolean;
 	background?: boolean;
-	keepsCorner?: boolean;
 }
 
 export interface ToastOpts extends ToastOrigin, ToastDestinations {
@@ -119,8 +118,6 @@ export interface ToastOpts extends ToastOrigin, ToastDestinations {
 	 * while a popup or a viewer is open. Leave it unset for the result of the user's own action.
 	 */
 	background?: boolean;
-	/** Stays in the top-right corner over a popup too, instead of moving to a measured free spot. */
-	keepsCorner?: boolean;
 }
 
 /** Compact source line for a task-scoped toast, e.g. "#804 · dev-3.0 · Task title". */
@@ -291,7 +288,6 @@ function emit(message: string, variant: ToastVariant, opts?: ToastOpts): void {
 		quietWhileTaskInView: opts?.quietWhileTaskInView,
 		skipOverflowBell: opts?.skipOverflowBell,
 		background: opts?.background,
-		keepsCorner: opts?.keepsCorner,
 	};
 	// Queue while immersive fullscreen suppresses toasts, and also while no host is
 	// subscribed yet: `ToastHost` subscribes from a passive effect, so a toast raised
@@ -461,13 +457,11 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 		pinnedRef.current = node;
 		setPinnedSlot(node);
 	}, []);
-	const restRef = useRef<HTMLDivElement>(null);
+	const cardsRef = useRef<HTMLDivElement>(null);
 	const [popupOpen, setPopupOpen] = useState(false);
 	const [holding, setHolding] = useState(false);
 	const [pinnedFilled, setPinnedFilled] = useState(false);
-	const cornerToasts = toasts.filter(({ entry }) => entry.keepsCorner);
-	const restToasts = toasts.filter(({ entry }) => !entry.keepsCorner);
-	const placement = useToastPlacement(restRef, popupOpen && restToasts.length > 0, toasts, stackTop);
+	const placement = useToastPlacement(cardsRef, popupOpen && toasts.length > 0, toasts, stackTop);
 	tRef.current = t;
 	overflowHandlerRef.current = onTaskOverflow;
 	resolveOriginRef.current = resolveOrigin;
@@ -769,12 +763,12 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 	}, []);
 
 	// The slot outlives each replacing card, so the deck behind a burst settles in place
-	// instead of sliding in with every message. `order` keeps arrival order across the two places.
+	// instead of sliding in with every message.
 	function renderSlot(view: RenderedToast) {
 		const { entry, paused, context, onClick, slotId, earlier, resumedMs } = view;
 		const covered = burstSize(earlier);
 		return (
-			<div key={slotId} data-toast-slot="" className="relative isolate" style={{ order: toasts.indexOf(view) }}>
+			<div key={slotId} data-toast-slot="" className="relative isolate">
 				{covered > 0 && <ToastDeck depth={Math.min(covered, narrow ? 1 : 2)} covered={covered} />}
 				<ToastCard
 					key={entry.id}
@@ -795,7 +789,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 	// Centered under the stack, sized to its own content: the control belongs to the pile
 	// without pretending to be another card. It floats over app content, hence the border.
 	const clearAll = toasts.length > 1 && (
-		<div className="flex justify-center" style={{ order: toasts.length }}>
+		<div className="flex justify-center">
 			<button
 				type="button"
 				// A press must not pull focus out of the modal the toasts float over.
@@ -842,17 +836,16 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 				// The update prompt is news too: it steps aside, mounted, until the popup closes.
 				className={`flex flex-col gap-2.5 empty:hidden ${popupOpen ? "hidden" : ""}`}
 			/>
-			{/* Corner cards sit in the column; the rest wrapper always exists and holds "Clear all", so
-			    neither ever changes parent. With no popup it is `contents`: one column, by `order`. */}
+			{/* The outer div marks the cards' home in the column. A popup only pins the inner one
+			    elsewhere, so no card ever changes parent. */}
 			{toasts.length > 0 && (
 				<div className="flex flex-col gap-2.5">
-					{cornerToasts.map(renderSlot)}
 					<div
-						ref={restRef}
-						className={popupOpen ? `flex flex-col gap-2.5 ${placement ? "fixed" : ""}` : "contents"}
-						style={{ order: toasts.length, ...(placement && { left: placement.left, top: placement.top }) }}
+						ref={cardsRef}
+						className={`flex flex-col gap-2.5 ${placement ? "fixed" : ""}`}
+						style={placement ? { left: placement.left, top: placement.top } : undefined}
 					>
-						{restToasts.map(renderSlot)}
+						{toasts.map(renderSlot)}
 						{clearAll}
 					</div>
 				</div>

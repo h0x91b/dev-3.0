@@ -80,32 +80,29 @@ describe("background toasts under a popup", () => {
 		expect(alerts()[0]).toHaveTextContent("Could not add the comment");
 	});
 
-	it("keeps a corner toast in the corner while other results move off the popup's controls", async () => {
-		// The comment field reaches under the corner cards; everything unnamed has no height, so it is no obstacle.
+	it("moves every result off the popup's controls and back without remounting it", async () => {
+		// The switch is a label around a hidden 1 px checkbox; everything else has no height, so it is no obstacle.
 		vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-			if (this.matches("textarea")) return new DOMRect(600, 200, 400, 90);
-			return new DOMRect(592, 100, 416, this.matches("[data-toast-slot]") ? 72 : 0);
+			if (this.matches("label")) return new DOMRect(880, 120, 80, 30);
+			return this.matches("input") ? new DOMRect(890, 134, 1, 1) : new DOMRect(592, 100, 416, 0);
 		});
 		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(72);
 		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(416);
 		document.elementsFromPoint = () => [];
-		const { rerender } = rtlRender(<Host>{modal}</Host>);
-		act(() => toast.success("Comment sent", { keepsCorner: true }));
-		act(() => toast.success("Second comment sent", { keepsCorner: true }));
-		const clearAll = screen.getByRole("button", { name: /clear all/i });
+		const { rerender } = rtlRender(<Host><div role="dialog"><label><input type="checkbox" />Read</label></div></Host>);
+		act(() => toast.success("Comment sent"));
 		act(() => toast.error("Could not add the comment"));
 		await settle();
 		const nodes = () => [...document.querySelectorAll("[data-toast-id]")];
 		const before = nodes();
-		const placedAt = (text: string) => screen.getByText(text).closest("[data-toast-slot]")!.parentElement!.style.top;
-		expect(placedAt("Comment sent")).toBe("");
-		expect(placedAt("Could not add the comment")).toBe("296px");
-		expect(screen.getByRole("button", { name: /clear all/i })).toBe(clearAll);
+		const placedAt = () => ["Comment sent", "Could not add the comment"]
+			.map((text) => screen.getByText(text).closest("[data-toast-slot]")!.parentElement!.style.top);
+		expect(placedAt()).toEqual(["156px", "156px"]);
 
 		rerender(<Host />);
 		await settle();
-		expect(placedAt("Could not add the comment")).toBe("");
-		expect(nodes()).toHaveLength(3);
+		expect(placedAt()).toEqual(["", ""]);
+		expect(nodes()).toHaveLength(2);
 		nodes().forEach((node, index) => expect(node).toBe(before[index]));
 	});
 
