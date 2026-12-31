@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AutoHibernateSuggestion } from "../../shared/auto-hibernate";
+import type { AutoHibernateSuggestion, HibernateSuggestionAction } from "../../shared/auto-hibernate";
 import { api } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { toast } from "../toast";
@@ -110,7 +110,7 @@ export default function AutoHibernateSuggestions({ blocked = false }: { blocked?
 		document.addEventListener("visibilitychange", changed);
 		return () => document.removeEventListener("visibilitychange", changed);
 	}, []);
-	const respond = useCallback(async (action: "hibernate" | "snooze" | "hold", taskIds: string[]) => {
+	const respond = useCallback(async (action: HibernateSuggestionAction, taskIds: string[]) => {
 		if (!suggestion) return;
 		try { await api.request.respondAutoHibernateSuggestion({ id: suggestion.id, action, taskIds }); }
 		catch (error) { toast.error(String(error)); throw error; }

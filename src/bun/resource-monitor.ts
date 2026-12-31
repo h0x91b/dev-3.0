@@ -5,7 +5,9 @@ import type { MemoryTaskConsumer, ResourceUsage, SystemLoadSnapshot, SystemMemor
 import { collectProcessInfo, getAllSessionPanePids, listNativeTaskIds, nativeTaskPaneRoots, readNativePanes } from "./port-scanner";
 import { EngineShare } from "./engine-usage";
 import { bindProcessFacts, type ProcessFacts } from "./process-facts";
-import { type OwnedUsage, ProcessOwners, usageByOwner } from "./process-owners";
+import { type OwnedUsage, type ProcessOwner, ProcessOwners, usageByOwner } from "./process-owners";
+import type { MemorySample } from "./pressure-hibernation";
+import type { TaskProcess } from "./task-work";
 import { engineProcesses, startedProcesses } from "./started-processes";
 import { DEFAULT_TMUX_SOCKET, devServerSessionForTaskSession, parseDev3SessionName, TASK_SESSION_PREFIX } from "./tmux";
 import { createLogger } from "./logger";
@@ -78,6 +80,12 @@ const engineShare = new EngineShare();
 let processFacts: Promise<ProcessFacts> | null = null;
 /** The JS heap of each dev3 Agent worker, in MB. */
 let engineHeapsMb: () => readonly number[] = () => [];
+let memorySampleListener: ((sample: MemorySample) => void) | null = null;
+
+/** Hands every memory reading to the hibernation suggestion, with the processes it was taken from. */
+export function setMemorySampleListener(listener: ((sample: MemorySample) => void) | null): void {
+	memorySampleListener = listener;
+}
 
 /** Aggregate resource usage for a set of PIDs from pre-collected data. */
 export function aggregateResources(pids: Iterable<number>, resources: ReadonlyMap<number, ResourceUsage>): ResourceUsage {
@@ -184,7 +192,21 @@ interface Sample {
 	resources: ReadonlyMap<number, ResourceUsage>;
 	cmdlines: ReadonlyMap<number, string>;
 	usage: OwnedUsage;
+	owners: ReadonlyMap<number, ProcessOwner>;
+	tree: ReadonlyMap<number, number[]>;
 	tasks: TaskIndex | null;
+}
+
+function taskProcesses({ owners, tree, resources, cmdlines }: Sample): Map<string, TaskProcess[]> {
+	const parents = new Map([...tree].flatMap(([ppid, children]) => children.map((pid) => [pid, ppid] as const)));
+	const tasks = new Map<string, TaskProcess[]>();
+	for (const [pid, owner] of owners) {
+		if (owner.kind !== "task") continue;
+		const own = tasks.get(owner.shortId) ?? [];
+		own.push({ pid, ppid: parents.get(pid) ?? 0, cmdline: cmdlines.get(pid) ?? "", rss: resources.get(pid)?.rss ?? 0 });
+		tasks.set(owner.shortId, own);
+	}
+	return tasks;
 }
 
 /** `pids` with their figures and command lines, ready to group by program. */
@@ -201,13 +223,16 @@ const processesOf = ({ resources, cmdlines }: Sample, pids: number[]) =>
  * total come from the SAME `ps` sample, so the popover can never show two
  * figures taken at different moments.
  */
-async function collectSystemMemory(sample: Sample): Promise<void> {
+async function collectSystemMemory(sample: Sample, processFacts: ProcessFacts): Promise<void> {
 	const facts = await probeMemoryFacts();
 	if (!facts) return;
 
 	const swapping = isSwapping(previousSwapOutCount, facts.swapOutCount);
 	previousSwapOutCount = facts.swapOutCount;
 	const { pressure, estimated } = classifyPressure(facts, { swapping });
+	memorySampleListener?.({
+		at: Date.now(), pressure, tasks: taskProcesses(sample), outside: processesOf(sample, sample.usage.outsidePids), counters: processFacts.counters,
+	});
 
 	const { usage, resources } = sample;
 	const heapsMb = engineHeapsMb();
@@ -360,7 +385,7 @@ async function poll() {
 			isKnownTask: (shortId) => tasks?.has(shortId) ?? true,
 			facts,
 		});
-		const sample: Sample = { resources, cmdlines, usage: usageByOwner(owners, resources), tasks };
+		const sample: Sample = { resources, cmdlines, usage: usageByOwner(owners, resources), owners, tree, tasks };
 
 		for (const [shortId, usage] of sample.usage.tasks) {
 			const prev = usageData.get(shortId);
@@ -379,7 +404,7 @@ async function poll() {
 		// per-task usage above has already been pushed.
 		run.stage = "system-memory";
 		try {
-			await collectSystemMemory(sample);
+			await collectSystemMemory(sample, facts);
 		} catch (err) {
 			log.warn("System memory snapshot failed", { error: String(err) });
 		}

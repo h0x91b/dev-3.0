@@ -355,6 +355,8 @@ const settings = {
 	"settings.autoHibernateConfirmAfter": "Confirmar a janela automaticamente após",
 	"settings.autoHibernateMinutes": "minutos",
 	"settings.autoHibernateWarning": "Padrões: 1440 minutos (24 horas) de inatividade e, quando a janela aparece, uma contagem regressiva de 30 minutos. Interagir com a janela interrompe a contagem de vez. Agora não pergunta de novo depois de outro período completo de inatividade. Hibernar encerra o agente e o terminal e limpa o scrollback; worktree, arquivos, conversas e processos não relacionados sobrevivem. Acorde manualmente.",
+	"settings.memoryPressureHibernate": "Sugerir hibernar quando faltar memória",
+	"settings.memoryPressureHibernateDesc": "Quando o sistema relata pressão de memória por cerca de um minuto, o dev3 lista as tarefas em execução e a memória que cada uma ocupa. As inativas já vêm marcadas, e nada é hibernado até você confirmar. Tarefas com Manter ativa e colunas personalizadas ficam de fora. Ativado por padrão.",
 	"settings.agentLaunchAutoApprove": "Aprovar automaticamente pedidos de lançamento de agentes",
 	"settings.agentLaunchAutoApproveDesc": "Quando um agente pede para iniciar outra tarefa, a janela se aprova sozinha depois deste tempo para que o agente que pediu não fique esperando. Se você tocar na janela, a contagem para de vez — e ela passa a esperar a sua resposta. Recusar continua cancelando. Nunca vale para pedidos de conclusão.",
 	"settings.resourceLevels": "Níveis de alerta de CPU e disco",

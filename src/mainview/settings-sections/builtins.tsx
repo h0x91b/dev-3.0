@@ -70,6 +70,7 @@ function BuiltinBehaviorSection() {
 			onConfirmExtraAgentCloseToggle={s.handleConfirmExtraAgentCloseToggle}
 			onAutoHibernateChange={s.handleAutoHibernateChange}
 			onAutoHibernateConfirmChange={s.handleAutoHibernateConfirmChange}
+			onMemoryPressureHibernateToggle={s.handleMemoryPressureHibernateToggle}
 			prOriginTaskLinkSupported={s.prOriginTaskLinkSupported}
 			onTaskSortOrderChange={s.handleTaskSortOrderChange}
 			onTaskOpenModeChange={s.handleTaskOpenModeChange}

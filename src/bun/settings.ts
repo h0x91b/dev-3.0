@@ -346,6 +346,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		prOriginTaskLink: d.prOriginTaskLink === false ? false : undefined,
 		autoHibernateMinutes: normalizeAutoHibernateMinutes(d.autoHibernateMinutes),
 		autoHibernateConfirmMinutes: normalizeAutoHibernateConfirmMinutes(d.autoHibernateConfirmMinutes),
+		// Default-on toggle — only an explicit false is a stored opt-out.
+		memoryPressureHibernate: d.memoryPressureHibernate === false ? false : undefined,
 		agentsLayoutRevision: typeof d.agentsLayoutRevision === "number" ? d.agentsLayoutRevision : undefined,
 		// Default-off experimental toggle — only an explicit true is a stored opt-in.
 		pxpipeProxyEnabled: d.pxpipeProxyEnabled === true ? true : undefined,

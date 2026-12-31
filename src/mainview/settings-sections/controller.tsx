@@ -528,6 +528,11 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		[persistSettingChange],
 	);
 
+	const handleMemoryPressureHibernateToggle = useCallback(
+		(enabled: boolean) => persistSettingChange({ memoryPressureHibernate: enabled }),
+		[persistSettingChange],
+	);
+
 	const handleTipsDisabledToggle = useCallback(
 		(disabled: boolean) => {
 			persistSettingChange({ tipsDisabled: disabled });
@@ -1262,6 +1267,7 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		handleAutoCleanupTaskHistoryToggle,
 		handleAutoHibernateChange,
 		handleAutoHibernateConfirmChange,
+		handleMemoryPressureHibernateToggle,
 		handleCompletionOfferStyleChange,
 		handleConfirmClosePaneToggle,
 		handleCoordinatorDefaultChange,

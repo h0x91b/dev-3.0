@@ -15,11 +15,22 @@ export interface ProcessFacts {
 	cwd(pid: number): string | null;
 	/** macOS: the app that answers for it. The only link from WebKit's XPC services, all children of launchd, to their app. */
 	responsible(pid: number): number | null;
+	/** What it has used since it started. A process of another user answers null on macOS. */
+	counters(pid: number): ProcessCounters | null;
 	/** CPU time each thread of this process has used, with its name. */
 	threads(): Array<{ id: string; name: string; cpuMs: number }>;
 }
 
-const NOTHING: ProcessFacts = { taskEnv: () => null, group: () => null, cwd: () => null, responsible: () => null, threads: () => [] };
+export interface ProcessCounters {
+	cpuMs: number;
+	writtenBytes: number;
+	/** On the machine's own clock: compare only with another process's. */
+	startedMs: number;
+	/** Memory it would give back, compressed and swapped pages included, which RSS leaves out. */
+	memoryBytes: number;
+}
+
+const NOTHING: ProcessFacts = { counters: () => null, taskEnv: () => null, group: () => null, cwd: () => null, responsible: () => null, threads: () => [] };
 
 const MARKER = "\0DEV3_TASK_ID=";
 
@@ -48,7 +59,16 @@ async function macFacts(): Promise<ProcessFacts> {
 		getpgid: { args: [T.i32], returns: T.i32 },
 		proc_pidinfo: { args: [T.i32, T.i32, T.u64, T.ptr, T.i32], returns: T.i32 },
 		responsibility_get_pid_responsible_for_pid: { args: [T.i32], returns: T.i32 },
+		proc_pid_rusage: { args: [T.i32, T.i32, T.ptr], returns: T.i32 },
+		mach_timebase_info: { args: [T.ptr], returns: T.i32 },
 	}).symbols;
+	// `rusage_info_v2` in <sys/resource.h>; its times are Mach ticks, not nanoseconds.
+	const RUSAGE_INFO_V2 = 2, RUSAGE_BYTES = 160;
+	const USER_TIME = 16, SYSTEM_TIME = 24, FOOTPRINT = 72, STARTED = 80, DISK_WRITTEN = 152;
+	const rusage = Buffer.alloc(RUSAGE_BYTES);
+	const timebase = new Uint32Array(2);
+	lib.mach_timebase_info(ptr(timebase));
+	const msPerTick = timebase[0] / timebase[1] / 1e6;
 	const CTL_KERN = 1, KERN_PROCARGS2 = 49;
 	const PROC_PIDVNODEPATHINFO = 9, VNODE_PATHS_BYTES = 2352, CWD_OFFSET = 152, PATH_BYTES = 1024;
 	const PROC_PIDTHREADID64INFO = 15, THREAD_BYTES = 112, THREAD_NAME_OFFSET = 48;
@@ -77,6 +97,16 @@ async function macFacts(): Promise<ProcessFacts> {
 		responsible: (pid) => {
 			const owner = lib.responsibility_get_pid_responsible_for_pid(pid);
 			return owner > 0 ? owner : null;
+		},
+		counters(pid) {
+			if (lib.proc_pid_rusage(pid, RUSAGE_INFO_V2, ptr(rusage)) !== 0) return null;
+			const at = (offset: number) => Number(rusage.readBigUInt64LE(offset));
+			return {
+				cpuMs: (at(USER_TIME) + at(SYSTEM_TIME)) * msPerTick,
+				writtenBytes: at(DISK_WRITTEN),
+				startedMs: at(STARTED) * msPerTick,
+				memoryBytes: at(FOOTPRINT),
+			};
 		},
 		threads() {
 			const ids = new BigUint64Array(1024);
@@ -107,6 +137,18 @@ function linuxFacts(): ProcessFacts {
 		taskEnv: (pid) => orNull(() => taskIdIn(Buffer.concat([Buffer.from([0]), readFileSync(`/proc/${pid}/environ`)]))),
 		group: (pid) => orNull(() => Number(statFields(`/proc/${pid}/stat`)[2]) || null),
 		cwd: (pid) => orNull(() => readlinkSync(`/proc/${pid}/cwd`)),
+		counters: (pid) => orNull(() => {
+			const stat = statFields(`/proc/${pid}/stat`);
+			const status = readFileSync(`/proc/${pid}/status`, "utf8");
+			const kb = (label: string) => Number(status.match(new RegExp(`^${label}:\\s+(\\d+) kB`, "m"))?.[1] ?? 0);
+			const io = orNull(() => readFileSync(`/proc/${pid}/io`, "utf8"));
+			return {
+				cpuMs: (Number(stat[11]) + Number(stat[12])) * TICK_MS,
+				writtenBytes: Number(io?.match(/^write_bytes: (\d+)/m)?.[1] ?? 0),
+				startedMs: Number(stat[19]) * TICK_MS,
+				memoryBytes: (kb("VmRSS") + kb("VmSwap")) * 1024,
+			};
+		}),
 		responsible: () => null,
 		threads: () => (orNull(() => readdirSync("/proc/self/task")) ?? []).flatMap((id) => {
 			const read = orNull(() => {

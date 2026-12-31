@@ -193,6 +193,7 @@ interface BehaviorSettingsSectionProps {
 	onConfirmExtraAgentCloseToggle: (enabled: boolean) => void;
 	onAutoHibernateChange: (minutes: number) => void;
 	onAutoHibernateConfirmChange: (minutes: number) => void;
+	onMemoryPressureHibernateToggle: (enabled: boolean) => void;
 	/** False on a host with no OS-registered `dev3://` handler (Windows, Linux) — the
 	 *  toggle then reads Off and inert, while the stored preference on disk is untouched. */
 	prOriginTaskLinkSupported: boolean;
@@ -224,6 +225,7 @@ export default function BehaviorSettingsSection({
 	onConfirmExtraAgentCloseToggle,
 	onAutoHibernateChange,
 	onAutoHibernateConfirmChange,
+	onMemoryPressureHibernateToggle,
 	prOriginTaskLinkSupported,
 	onTaskSortOrderChange,
 	onTaskOpenModeChange,
@@ -354,6 +356,20 @@ export default function BehaviorSettingsSection({
 
 			<SettingsEntry anchor="auto-hibernate">
 				<AutoHibernateEntry t={t} minutes={normalizeAutoHibernateMinutes(globalSettings.autoHibernateMinutes)} confirmMinutes={normalizeAutoHibernateConfirmMinutes(globalSettings.autoHibernateConfirmMinutes)} onChange={onAutoHibernateChange} onConfirmChange={onAutoHibernateConfirmChange} />
+			</SettingsEntry>
+
+			<SettingsEntry anchor="memory-pressure-hibernate">
+			<div>
+				<p className="block text-fg text-sm font-semibold mb-2">{t("settings.memoryPressureHibernate")}</p>
+				<p className="text-fg-3 text-sm mb-3">{t("settings.memoryPressureHibernateDesc")}</p>
+				<SettingsToggle
+					checked={globalSettings.memoryPressureHibernate !== false}
+					ariaLabel={t("settings.memoryPressureHibernate")}
+					onLabel={t("settings.on")}
+					offLabel={t("settings.off")}
+					onToggle={() => onMemoryPressureHibernateToggle(globalSettings.memoryPressureHibernate === false)}
+				/>
+			</div>
 			</SettingsEntry>
 
 			<SettingsEntry anchor="agent-launch-auto-approve">

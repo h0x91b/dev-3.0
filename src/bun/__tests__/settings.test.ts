@@ -225,6 +225,7 @@ describe("saveSettings", () => {
 			resourceLevels: { cpuBusyWarnPercent: 70, diskCriticalGb: 10 },
 			autoHibernateMinutes: 60,
 			autoHibernateConfirmMinutes: 45,
+			memoryPressureHibernate: false,
 			defaultAgentId: "builtin-codex",
 			defaultConfigId: "codex-default",
 			taskSortOrder: "newest-first",

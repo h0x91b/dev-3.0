@@ -355,6 +355,8 @@ const settings = {
 	"settings.autoHibernateConfirmAfter": "Confirmar el diálogo después de",
 	"settings.autoHibernateMinutes": "minutos",
 	"settings.autoHibernateWarning": "Valores iniciales: 1440 minutos (24 horas) de inactividad y 30 minutos de cuenta atrás desde que aparece el diálogo. Interactuar con el diálogo detiene la cuenta atrás definitivamente. «Ahora no» repite la pregunta tras otro periodo completo de inactividad. La hibernación detiene el agente y el terminal y borra su historial; conserva el árbol de trabajo, archivos, conversaciones y procesos ajenos. Reactivación manual.",
+	"settings.memoryPressureHibernate": "Sugerir hibernar cuando falte memoria",
+	"settings.memoryPressureHibernateDesc": "Cuando el sistema informa de presión de memoria durante un minuto aproximadamente, dev3 muestra las tareas en ejecución y la memoria que ocupa cada una. Las inactivas ya están marcadas y nada se hiberna hasta que confirmes. Se excluyen las tareas con Keep alive y las columnas personalizadas. Activado por defecto.",
 	"settings.agentLaunchAutoApprove": "Aprobar solo las solicitudes de inicio de los agentes",
 	"settings.agentLaunchAutoApproveDesc": "Cuando un agente pide iniciar otra tarea, el diálogo se aprueba solo pasado este tiempo para no dejar al agente esperando. Si tocas el diálogo, la cuenta atrás se detiene definitivamente y espera tu respuesta. Rechazar sigue cancelándolo. Nunca se aplica a las solicitudes de finalización.",
 	"settings.resourceLevels": "Niveles de aviso de CPU y disco",

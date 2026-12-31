@@ -6,7 +6,7 @@ import type { MeshUserAction, MeshView } from "../mesh";
 import type { AnswerLevelEdit, KnowledgeLevel, UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AgentLossNotice } from "../agent-loss";
-import type { AutoHibernateSuggestion } from "../auto-hibernate";
+import type { AutoHibernateSuggestion, HibernateSuggestionAction, MemoryPressureRelief } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
 import type { ButtonReplyResult } from "../extension-reply";
@@ -3147,7 +3147,7 @@ export type AppRPCSchema = {
 			getAutoHibernateSuggestion: { params: {}; response: AutoHibernateSuggestion | null };
 			presentAutoHibernateSuggestion: { params: { id: string }; response: void };
 			respondAutoHibernateSuggestion: {
-				params: { id: string; action: "hibernate" | "snooze" | "hold"; taskIds: string[] };
+				params: { id: string; action: HibernateSuggestionAction; taskIds: string[] };
 				response: void;
 			};
 			/**
@@ -3482,6 +3482,7 @@ export type AppRPCSchema = {
 			/** Automatic hibernation notification; the renderer owns localized copy. */
 			taskAutoHibernated: { projectId: string; taskId: string };
 			autoHibernateSuggestionChanged: { suggestion: AutoHibernateSuggestion | null };
+			memoryPressureRelief: MemoryPressureRelief;
 			/**
 			 * CLI-initiated in-app toast (`dev3 notify`). When `taskId`/`projectId`
 			 * are present the toast is clickable and navigates to that task.

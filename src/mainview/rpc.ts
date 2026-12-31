@@ -111,6 +111,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	awsSignInChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:awsSignInChanged", { detail: payload })),
 	harnessAccountsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged", { detail: payload })),
 	autoHibernateSuggestionChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:autoHibernateSuggestionChanged", { detail: payload })),
+	memoryPressureRelief: (payload) => window.dispatchEvent(new CustomEvent("rpc:memoryPressureRelief", { detail: payload })),
 	taskAutoHibernated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskAutoHibernated", { detail: payload })),
 	taskRemoved: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskRemoved", { detail: payload })),
 	projectUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:projectUpdated", { detail: payload })),

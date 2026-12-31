@@ -464,7 +464,8 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 	// settings change and the install got a new id on every launch.
 	const stored = await loadSettings();
 	if (normalizeAutoHibernateMinutes(stored.autoHibernateMinutes) !== normalizeAutoHibernateMinutes(params.autoHibernateMinutes)
-		|| normalizeAutoHibernateConfirmMinutes(stored.autoHibernateConfirmMinutes) !== normalizeAutoHibernateConfirmMinutes(params.autoHibernateConfirmMinutes)) {
+		|| normalizeAutoHibernateConfirmMinutes(stored.autoHibernateConfirmMinutes) !== normalizeAutoHibernateConfirmMinutes(params.autoHibernateConfirmMinutes)
+		|| (stored.memoryPressureHibernate === false) !== (params.memoryPressureHibernate === false)) {
 		recordAutoHibernatePolicyChange();
 	}
 	const next: GlobalSettings = {
