@@ -141,6 +141,24 @@ describe("a limit another provider can take over", () => {
 		expect(sent()).toEqual([[{ key: "attempt:c9", pick: OPUS }], [{ key: "attempt:c9", pick: OPUS, keep: "shared" }]]);
 	});
 
+	it("does not keep a model that took the place of the one shown when the box was ticked", async () => {
+		const late = Promise.withResolvers<void>();
+		request.listHarnessAccounts.mockResolvedValue({ accounts: [account("late", "Claude", "anthropic"), account("early", "Work", "openai")], defaultId: "late" });
+		request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {
+			if (accountId !== "late") return [model("openai", "terra", "Terra")];
+			await late.promise;
+			return [model("anthropic", "opus", "Opus")];
+		});
+		card([{ ...items[1], replaces: { problem: { code: "refused", account: "Work" }, current: null }, keeps: { roles: ["scout"], scope: "shared" } }]);
+		await waitFor(() => expect(start()).toBeEnabled());
+		expect(screen.getByLabelText("Model")).toHaveTextContent("Terra");
+		await userEvent.click(screen.getByTestId("subagent-setup-keep"));
+		late.resolve();
+		await waitFor(() => expect(screen.getByLabelText("Model")).toHaveTextContent("Opus"));
+		await userEvent.click(start());
+		expect(sent()).toEqual([[{ key: "attempt:c9", pick: OPUS }]]);
+	});
+
 	it("offers the efforts of the account that pays, and drops one the next account lacks", async () => {
 		request.listHarnessAccounts.mockResolvedValue({ accounts: [account("a1", "One", "anthropic"), account("a4", "Two", "anthropic")], defaultId: "a1" });
 		request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => [{ ...model("anthropic", "opus", "Opus"), thinkingLevels: accountId === "a1" ? ["low", "high"] : ["low"] }]);

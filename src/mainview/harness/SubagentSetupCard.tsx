@@ -31,9 +31,8 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	const providers = settings && settings !== "failed" ? settings.providers : undefined;
 	const [picks, setPicks] = useState<Record<string, SubagentRolePick | null>>({});
 	const [problems, setProblems] = useState<Record<string, SubagentSetupProblem>>({});
-	/** What each box said when it was ticked: it counts for that alone. */
+	/** What each box said, and of which model, when it was ticked: it counts for that alone. */
 	const [kept, setKept] = useState<Record<string, string | null>>({});
-	const keeps = (item: SubagentSetupItem) => !!item.keeps && kept[item.key] === JSON.stringify(item.keeps);
 	const [onlyChat, setOnlyChat] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [sending, setSending] = useState(false);
@@ -46,6 +45,11 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 		return !images || !pick || images.usable.some(({ model }) => modelKey(model) === modelKey(pick.model));
 	};
 	const pickOf = (item: SubagentSetupItem) => (item.key in picks && offered(item) ? picks[item.key] : (item.images ? firstUsable(item.images.usable) : item.replaces?.current ?? suggestedPick(item.role, launch)));
+	const saidOf = (item: SubagentSetupItem) => {
+		const pick = pickOf(item);
+		return item.keeps && pick ? JSON.stringify([item.keeps, modelKey(pick.model)]) : null;
+	};
+	const keeps = (item: SubagentSetupItem) => !!kept[item.key] && kept[item.key] === saidOf(item);
 	const clearProblem = (key: string) => setProblems(({ [key]: _changed, ...rest }) => rest);
 	const choose = (key: string, pick: SubagentRolePick | null) => {
 		setPicks((current) => ({ ...current, [key]: pick }));
@@ -119,19 +123,14 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 											idPrefix={`${id}-${item.key}`}
 											value={pickOf(item)}
 											providers={providers}
-											onChange={(pick) => {
-												const before = pickOf(item);
-												// Kept was said of the model shown then.
-												if (pick && before && modelKey(pick.model) !== modelKey(before.model)) setKept((current) => ({ ...current, [item.key]: null }));
-												choose(item.key, pick);
-											}}
+											onChange={(pick) => choose(item.key, pick)}
 											usable={item.images?.usable}
 										/>
 										{cancel(item)}
 									</div>
 									{item.replaces && <>
 										<ReplaceReason item={item} problem={item.replaces.problem} kept={keeps(item)} />
-										{item.keeps && <KeepModel keeps={item.keeps} checked={keeps(item)} disabled={sending} onChange={(keep) => setKept((current) => ({ ...current, [item.key]: keep ? JSON.stringify(item.keeps) : null }))} />}
+										{item.keeps && <KeepModel keeps={item.keeps} checked={keeps(item)} disabled={sending} onChange={(keep) => setKept((current) => ({ ...current, [item.key]: keep ? saidOf(item) : null }))} />}
 									</>}
 									{problem(item)}
 								</li>
