@@ -137,6 +137,7 @@ export function ExitDialog({ testId, title, onClose, children, buttons }: ExitDi
 				ref={trapRef}
 				role="dialog"
 				aria-modal="true"
+				data-confirm-panel
 				aria-labelledby={`${testId}-title`}
 				aria-describedby={`${testId}-body`}
 				data-testid={testId}

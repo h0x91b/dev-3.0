@@ -68,6 +68,7 @@ export default function ExtensionConsentModal({
 				ref={trapRef}
 				role="dialog"
 				aria-modal="true"
+				data-confirm-panel
 				aria-labelledby="extension-consent-title"
 				aria-describedby="extension-consent-intro"
 				tabIndex={-1}

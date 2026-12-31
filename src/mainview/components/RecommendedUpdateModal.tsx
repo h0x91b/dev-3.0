@@ -90,6 +90,7 @@ export default function RecommendedUpdateModal({
 				ref={trapRef}
 				role="dialog"
 				aria-modal="true"
+				data-confirm-panel
 				aria-labelledby="recommended-update-title"
 				data-testid="recommended-update-modal"
 				tabIndex={-1}
