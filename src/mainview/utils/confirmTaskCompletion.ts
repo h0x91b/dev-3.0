@@ -2,7 +2,7 @@ import { api } from "../rpc";
 import { confirm } from "../confirm";
 import { taskDialogInfo } from "./taskDialogInfo";
 import type { Task, Project, TaskStatus, BranchStatus, UnsavedWork } from "../../shared/types";
-import { isAttachedRepoInTaskFolder, isOpsWorktreeTask } from "../../shared/types";
+import { inUsersFolder, isAttachedRepoInTaskFolder, isOpsWorktreeTask } from "../../shared/types";
 import { hasUserTerminal } from "../../shared/dev3-agent";
 import type { TFunction } from "../i18n";
 
@@ -82,7 +82,7 @@ function gitWarnings(status: BranchStatus | UnsavedWork, task: Task, project: Pr
  * worktree inside its folder, which closing removes.
  */
 function completionSkipsGitCheck(task: Task, project: Project): boolean {
-	return !task.worktreePath || (Boolean(task.existingBranch) && !isOpsWorktreeTask(task))
+	return !task.worktreePath || inUsersFolder(project, task) || (Boolean(task.existingBranch) && !isOpsWorktreeTask(task))
 		|| (project.kind === "virtual" && !isOpsWorktreeTask(task) && !isAttachedRepoInTaskFolder(task));
 }
 
@@ -121,6 +121,8 @@ export async function confirmTaskCompletion(
 
 	const tail = inOwnFolder
 		? t("task.attachedWorktreeNote")
+		: task.worktreePath && inUsersFolder(project, task)
+		? t("task.keepFolderFooter")
 		: task.worktreePath
 		? t("task.warnCompletionFooter")
 		: t(newStatus === "completed" ? "task.confirmCompleteFooter" : "task.confirmCancelFooter");
