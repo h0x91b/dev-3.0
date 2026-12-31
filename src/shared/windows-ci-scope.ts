@@ -95,6 +95,7 @@ export const WINDOWS_SCOPE_PATHS = [
 	"scripts/verify-windows-conpty-update-archive.ts",
 	"src/bun/app-ready-marker.ts",
 	"src/bun/renderer-readiness.ts",
+	"src/bun/windows-launch.ts",
 	"src/bun/index.ts",
 	// (1) the size the window opens with; an unusable one leaves the packaged app without a webview.
 	"src/bun/window-manager.ts",

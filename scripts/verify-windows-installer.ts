@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { buildWindowsInstaller } from "./windows-installer/build";
 import { formerWindowsDisplayName, windowsDisplayName } from "../src/shared/windows-names";
 
 const READY_TIMEOUT_MS = 4 * 60_000;
@@ -248,6 +249,25 @@ assert.equal(readFileSync(keep, "utf8"), "work of the user");
 const missing = before.filter((path) => !existsSync(join(dev3Home, path)) && !/\.(tmp|lock|sock|port)$/.test(path));
 assert.deepEqual(missing, [], "the uninstaller touched ~/.dev3.0");
 console.log(`Left in ${base}: ${existsSync(base) ? readdirSync(base).join(", ") : "nothing"}`);
+
+// Tiny throwaway Setup with no Evergreen. No permission to download, no launch of the placeholder.
+const fixture = join(work, "no-webview2");
+mkdirSync(join(fixture, "Resources"), { recursive: true });
+mkdirSync(join(fixture, "bin"));
+writeFileSync(join(fixture, "Resources", "version.json"), readFileSync(join(source, "Resources", "version.json")));
+writeFileSync(join(fixture, "bin", "launcher.exe"), "not executable");
+const testSetup = await buildWindowsInstaller(fixture, channel, work, true);
+const testLog = join(shots, "9-no-webview2.log");
+const silent = spawnSync(testSetup.path, ["/VERYSILENT", "/SUPPRESSMSGBOXES", `/LOG=${testLog}`], { timeout: 60_000 });
+assert.equal(silent.status, 0, String(silent.error));
+const output = readFileSync(testLog, "utf8");
+assert.match(output, /WebView2: nothing offered, Setup is unattended/);
+assert.doesNotMatch(output, /MicrosoftEdgeWebview2Setup\.exe|WebView2: the download|WebView2: the bootstrapper/i);
+assert.equal(spawnSync(uninstaller, ["/VERYSILENT", "/SUPPRESSMSGBOXES"]).status, 0);
+const unsigned = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+	resolve("scripts/windows-installer/verify-microsoft-signature.ps1"), "-Path", testSetup.path]);
+assert.equal(unsigned.status, 1, "an unsigned installer must not pass the Microsoft signature check");
+console.log("[windows-installer] no WebView2: unattended install, no download; unsigned file rejected");
 
 rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
 console.log("[windows-installer] installed, opened, replaced while running, kept a newer version, removed");
