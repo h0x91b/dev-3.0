@@ -353,7 +353,7 @@ function ownMessage(message: InboxMessage): HarnessQueuedMessage {
 /** What a row says of the user's own message: a review's comments and an artifact's words, not the envelope the agent reads. */
 function rowText(text: string): string {
 	const shown = splitDev3Envelopes(text).flatMap((segment) => {
-		if (segment.kind === "reviews") return segment.reviews.map(({ comment, replies }) => replies[replies.length - 1]?.body ?? comment);
+		if (segment.kind === "reviews") return segment.reviews.map(({ comment, replies }) => replies[replies.length - 1]?.body ?? comment ?? "");
 		return segment.kind === "artifact-message" ? [segment.body] : segment.kind === "text" ? [userTextWithoutMarks(segment.text)] : [];
 	});
 	return clip(shown.map((each) => each.trim()).filter(Boolean).join(" · ") || text, QUEUE_ROW_CHARS);

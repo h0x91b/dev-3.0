@@ -104,7 +104,7 @@ function userSegments(part: HarnessUserPart, pastes: readonly string[]): SearchS
 			case "artifact-message":
 				return [segment.title, segment.body].flatMap((text) => textSegments(text, "you"));
 			case "reviews":
-				return segment.reviews.flatMap((review) => [review.comment, ...review.replies.map((reply) => reply.body)]).flatMap((text) => textSegments(text, "you"));
+				return segment.reviews.flatMap((review) => [review.comment ?? "", ...review.replies.map((reply) => reply.body)]).flatMap((text) => textSegments(text, "you"));
 			// Machine status, repeated with every delivery: a board's titles would bury every real hit.
 			default:
 				return [];

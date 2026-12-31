@@ -85,7 +85,8 @@ export interface ReviewView {
 	github: boolean;
 	author: string | null;
 	anchor: ReviewAnchorView;
-	comment: string;
+	/** Null on a reply in a thread: the block points at the thread's history and leaves the comment out. */
+	comment: string | null;
 	replies: { author: string; body: string }[];
 }
 
@@ -266,9 +267,10 @@ function board(openLine: string, inner: string[], raw: string): BoardEvent | nul
 	return event;
 }
 
-const REVIEW_TEXT_TAG = /&lt;(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
+const REVIEW_TEXT_TAG = /&lt;(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply|history)\b/gi;
 const REVIEW_OPEN = /^<review((?: (?:id|origin|author)="[^"]*")*)>$/;
-const REPLY_OPEN = /^<reply author="([^"]*)">/;
+const REPLY_OPEN = /^<reply(?: n="\d+")? author="([^"]*)">/;
+const HISTORY_LINE = /^<history(?: src="[^"<]*")? messages="\d+"\/>$/;
 const FOOTER_SUBJECTS = new Set<string>([REVIEW_FOOTER.github, REVIEW_FOOTER.other, REVIEW_FOOTER.code]);
 const FOOTER_ORDER: string[] = Object.values(REVIEW_FOOTER).filter((line) => !FOOTER_SUBJECTS.has(line));
 
@@ -350,20 +352,24 @@ function reviewsBlock(inner: string[], raw: string): ReviewsEvent | null {
 		const open = REVIEW_OPEN.exec(inner[at]);
 		if (!open) return null;
 		const attrs = attrsOf(open[1]);
-		let commentAt = at + 1;
-		while (commentAt < inner.length && !inner[commentAt].startsWith("<comment>")) commentAt++;
-		const anchor = reviewAnchor(inner.slice(at + 1, commentAt));
-		const comment = tagged(inner, commentAt, /^<comment>/, "comment");
-		if (!anchor || !comment) return null;
-		at = comment.next;
+		let anchorEnd = at + 1;
+		while (anchorEnd < inner.length && !inner[anchorEnd].startsWith("<comment>") && !REPLY_OPEN.test(inner[anchorEnd]) && !HISTORY_LINE.test(inner[anchorEnd])) anchorEnd++;
+		const anchor = reviewAnchor(inner.slice(at + 1, anchorEnd));
+		const comment = tagged(inner, anchorEnd, /^<comment>/, "comment");
+		if (!anchor) return null;
+		at = comment ? comment.next : anchorEnd;
 		const replies: ReviewView["replies"] = [];
 		for (let reply = tagged(inner, at, REPLY_OPEN, "reply"); reply; reply = tagged(inner, at, REPLY_OPEN, "reply")) {
 			replies.push({ author: unescapeXml(reply.head[1]), body: reply.text });
 			at = reply.next;
 		}
+		const history = HISTORY_LINE.test(inner[at] ?? "");
+		if (history) at++;
+		// The producer writes a comment, or else replies and the history that holds the comment.
+		if (comment ? history : !history || replies.length === 0) return null;
 		if (inner[at] !== "</review>") return null;
 		at++;
-		reviews.push({ github: attrs.get("origin") === "github", author: attrs.get("author") ?? null, anchor, comment: comment.text, replies });
+		reviews.push({ github: attrs.get("origin") === "github", author: attrs.get("author") ?? null, anchor, comment: comment?.text ?? null, replies });
 	}
 	return reviews.length ? { kind: "reviews", raw, reviews } : null;
 }
@@ -526,7 +532,7 @@ export function userOwnWords(text: string): string[] {
 			return segment.reviews.flatMap(({ github, comment, replies }) => {
 				const last = replies[replies.length - 1];
 				if (last) return last.author === "user" ? [last.body] : [];
-				return github ? [] : [comment];
+				return github || comment === null ? [] : [comment];
 			});
 		})
 		.map((each) => each.trim())

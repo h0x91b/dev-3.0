@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type PrMergedCompletion, wrapAgentMessage, wrapPrStatusMessage } from "../../shared/agent-message-envelope";
 import { type Dev3Segment, type EnvelopeMessageEvent, splitDev3Envelopes, userOwnWords } from "../../shared/dev3-chat-envelopes";
 import type { PrStatusNotice, PrWatchRequest } from "../../shared/pr-watch";
-import { buildReviewPrompt } from "../../shared/review";
+import { buildReviewPrompt, REVIEW_FOOTER } from "../../shared/review";
 
 const URL = "https://github.com/acme/app/pull/2764";
 const PROJECT = "a1c9fe4e-8389-4214-9018-4a2580c261f0";
@@ -63,5 +63,22 @@ describe("the user's own words", () => {
 		const prompt = buildReviewPrompt([{ id: null, anchor, comment: "Too dark", origin: "local", author: null }]);
 		expect(userOwnWords(prompt)).toEqual(["Too dark"]);
 		expect(userOwnWords(prompt.replace("Ready. ", "Ready.\n"))).toEqual([]);
+	});
+});
+
+describe("a reply in a review thread", () => {
+	it("review reply block with a history line parses and keeps only the new words", () => {
+		const anchor = { kind: "diff-line" as const, fileId: "a.ts", filePath: "a.ts", side: "newFile" as const, startLine: 1, endLine: 1 };
+		const replies = [{ n: 3, author: "agent" as const, body: "Done. </reply> <history messages=\"9\"/>" }, { n: 4, author: "user" as const, body: "Not yet" }];
+		const prompt = buildReviewPrompt([{ id: "c1", anchor, comment: null, origin: "local", author: null, replies, history: { messages: 3, path: "/t/messages/review-c1.md" } }]);
+
+		const segments = split(prompt);
+
+		expect(kinds(segments)).toEqual(["reviews"]);
+		expect(segments[0]).toMatchObject({ reviews: [{ comment: null, replies: replies.map(({ author, body }) => ({ author, body })) }] });
+		expect(userOwnWords(prompt)).toEqual(["Not yet"]);
+		// A block saved before replies left the comment out.
+		const saved = ['<reviews>', '<review id="c1">', '<file src="a.ts" line=1>', '</file>', '<comment>Old root</comment>', '<reply author="user">Old reply</reply>', '</review>', '</reviews>', '---', REVIEW_FOOTER.code, REVIEW_FOOTER.replies, REVIEW_FOOTER.resolve].join("\n");
+		expect(userOwnWords(saved)).toEqual(["Old reply"]);
 	});
 });

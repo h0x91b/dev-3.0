@@ -483,9 +483,11 @@ function ReviewsCard({ event, projectId, taskId }: { event: ReviewsEvent } & Sco
 									{where}
 								</p>
 							)}
-							<p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-fg">
-								<Refs text={review.comment} projectId={projectId} taskId={taskId} />
-							</p>
+							{review.comment !== null && (
+								<p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-fg">
+									<Refs text={review.comment} projectId={projectId} taskId={taskId} />
+								</p>
+							)}
 							{review.replies.map((reply, at) => (
 								<p key={at} className="mt-1 whitespace-pre-wrap break-words border-s border-edge ps-2.5 text-sm text-fg-2" data-testid="harness-review-reply">
 									<span className="text-fg-3">{reply.author}: </span>

@@ -1,0 +1,23 @@
+# A review reply sends the current exchange, not the thread
+
+## Context
+
+Replying in a review thread rebuilt the prompt with the root comment and every past reply. It grew with each round, could pass the message limit, and for a terminal agent each send spilled another full copy to disk.
+
+## Decision
+
+A reply carries the anchor, the latest agent reply, the user's own message right before the new one, the new one, and the path of the thread's history file (`sendReviewReply`, `src/bun/review-history.ts`). The root comment goes by reference only: its text is message 1 of that file, never in the reply.
+
+- One file per thread, `messages/review-<comment id>.md`, appended to: an agent keeps one path per thread and the earlier text is not copied again. It is rewritten only when the root comment or its anchor changed.
+- How many replies came before the new one is the count the user's view held, not the record's, so an agent reply that landed meanwhile is not presented as the one being answered.
+- When the file cannot be written the reply is still sent: it says the history is unavailable and names `dev3 review list --json`.
+- The task store is written as before: the whole thread stays on the task record.
+- The file stays as long as the other files in `messages/`.
+
+## Risks
+
+An agent that lost the context has to open the file to see what the thread is about.
+
+## Alternatives considered
+
+Repeating or clipping the root comment in each reply: rejected, the agent has already had it and can open the file.
