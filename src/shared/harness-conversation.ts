@@ -152,6 +152,16 @@ export interface HarnessActiveCommand {
 	elsewhere?: true;
 	/** Silent or running for so long that dev3 no longer waits for its end: it may hang. */
 	stuck?: true;
+	/** A server or a watcher, as the agent said: it need not end. */
+	service?: true;
+}
+
+/** A look at a running background command. */
+export interface HarnessCommandOutput {
+	/** The end of its output so far; null once it has ended, or when this dev3 does not run it. */
+	output: string | null;
+	/** Since its last output; null when it printed nothing yet, absent when dev3 cannot tell. */
+	quietMs?: number | null;
 }
 
 /** A background command that ended badly while others run on: the views name it until the user has seen it or written. */

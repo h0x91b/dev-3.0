@@ -56,6 +56,7 @@ import type {
 	HarnessSteerResult,
 	HarnessUserPart,
 	HarnessSubagents,
+	HarnessCommandOutput,
 	HarnessCommands,
 	HarnessSubagentTranscript,
 	HarnessQuestionPart,
@@ -2785,8 +2786,7 @@ export class HarnessConversations {
 		return { stopped: this.commands.stop(task.id, "user", { ...(commandId !== undefined ? { id: commandId } : {}), quiet: !this.turns.has(task.id) }) };
 	}
 
-	/** The end of a running command's output so far; null once it has ended. */
-	commandOutput(task: ConversationTask, commandId: string): Promise<string | null> {
+	commandOutput(task: ConversationTask, commandId: string): Promise<HarnessCommandOutput> {
 		this.assertEnabled();
 		return this.commands.output(task.id, commandId);
 	}

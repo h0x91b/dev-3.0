@@ -53,7 +53,7 @@ import type { HarnessContextChange, HarnessContextChoicesState } from "../harnes
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRoleSelection, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
-import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessBackgroundWork,
+import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessBackgroundWork, HarnessCommandOutput,
 	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSettledQuestion, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { FinishedTopicsCursor, HarnessDiscussion, HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
@@ -1639,10 +1639,10 @@ export type AppRPCSchema = {
 				params: Record<string, never>;
 				response: Record<string, HarnessBackgroundWork>;
 			};
-			/** The end of a running background command's output so far; null once it has ended. */
+			/** The end of a running background command's output so far, and how long it has been silent. */
 			getHarnessCommandOutput: {
 				params: { taskId: string; projectId: string; commandId: string };
-				response: { output: string | null };
+				response: HarnessCommandOutput;
 			};
 			/** Asks the chat's agent to finish what a failed subagent left; false when it was asked already. */
 			restartHarnessSubagent: {

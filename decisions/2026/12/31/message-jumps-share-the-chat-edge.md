@@ -1,3 +1,5 @@
+Superseded on 2026-12-31 by `decisions/2026/12/31/command-line-above-the-composer.md`: jump placement stays, but the upper row no longer budgets space for commands.
+
 # Message jumps share the chat edge
 
 ## Context

@@ -1,3 +1,5 @@
+Superseded on 2026-12-31 by `decisions/2026/12/31/command-line-above-the-composer.md`: the shared-row extension is reversed; grouping and failure priority stay.
+
 # Background commands of a chat are one line
 
 > Extended the same day by [commands-share-the-buttons-row](commands-share-the-buttons-row.md): the shared row named below as not built is built.

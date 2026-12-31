@@ -781,8 +781,8 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-29 — One conversation has no tab row; a chat that took over from a terminal agent gets the header's New terminal, like a task born on Bobr. Rejected: a lone tab kept for resuming the old terminal. `no-tab-row-for-one-chat`.
 2026-12-30 — What stands between a dev3 chat and its message box is one height budget: 6px between its rows, and any number of background commands is one closed line that names a failed or stuck one, else the newest. The list is remembered per chat. Rejected: a badge alone, a line per command. `one-line-for-background-commands`.
 2026-12-30 — A restart or quit by hand that would cut off background commands asks in one dialog, named commands with their times: When Done (primary), Now, Cancel; services get one quiet line and never ask. The wait lives in the update chip. Rejected: a warning only in the Update popover, a checkbox per command, "don't ask again". `a-restart-names-the-commands-it-cuts`.
-2026-12-30 — Closed background commands and coordinator buttons share a row. `commands-share-the-buttons-row`.
+2026-12-31 — Commands get their own line again: with jumps above the composer the shared row cut off both news and titles. `command-line-above-the-composer`.
 
 2026-12-31 — A subagent started with a copy of the conversation carries a "Chat copy" mark on its strip row, card and tab; the card's line ends with what it cost, never truncated. On a subscription only a copy's line names a cost, beside the plan, labelled as an approximate list price. Rejected: the cost only in the open card.
 
-2026-12-31 — My messages and Latest end that row in every chat: below the composer the arrows went unnoticed. Fold names before splitting off the command. `message-jumps-share-the-chat-edge`.
+2026-12-31 — My messages and Latest end the decision row: below the composer the arrows went unnoticed. `message-jumps-share-the-chat-edge`.
