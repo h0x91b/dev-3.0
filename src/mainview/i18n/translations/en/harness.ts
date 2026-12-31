@@ -1458,7 +1458,6 @@ const harness = {
 	"topics.emptyFilter": "Nothing here.",
 	"topics.waits": "Waiting for you",
 	"topics.newAnswer": "New answer",
-	"topics.unreadAnswers": "unread answers",
 	"topics.draft": "Draft",
 	"topics.selectedText": "Selected text",
 	"topics.actionReason": "Why it is stuck",

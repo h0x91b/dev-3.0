@@ -213,7 +213,6 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 	const currentKey = current?.topic.key ?? null;
 	const count = (place: TopicPlace) => listed.filter((each) => each.place === place).length;
 	const finishedCount = conversation?.finishedTopics ?? listed.filter(({ topic }) => topic.discussion?.turn === "none").length;
-	const unreadFinished = listed.some(({ topic }) => !!topic.discussion && finishedUnread(taskId, topic.discussion));
 
 	const offset = (node: Element) => node.getBoundingClientRect().top - (list.current?.getBoundingClientRect().top ?? 0);
 	const holdAt = (node: Element, card: Element) => {
@@ -465,26 +464,21 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 		<div className="flex h-full min-h-0 flex-col [container-type:inline-size]" data-help-id="workspace.topics" data-testid="topics-panel">
 			<div className="shrink-0 border-b border-edge p-3">
 				<div role="group" aria-label={t("topics.filterLabel")} className="flex w-fit max-w-full overflow-hidden rounded-lg border border-edge">
-					{FILTERS.map(([value, label]) => {
-						const unread = value === "finished" && unreadFinished;
-						return (
-							<button
-								key={value}
-								type="button"
-								aria-pressed={filter === value}
-								onClick={() => pick(value)}
-								title={unread ? `${t(label)}, ${t("topics.unreadAnswers")}` : t(label)}
-								// Narrow or wordy (es, ru, pt-BR): the words give way, never the counts, and the row never wraps.
-								className={`flex min-h-[30px] min-w-0 items-center gap-1.5 border-s border-edge px-2.5 pb-0.5 [@container(max-width:26rem)]:px-2 text-xs transition-colors first:border-s-0 ${filter === value ? "bg-accent-fill text-white" : "text-fg-2 hover:bg-raised-hover hover:text-fg"} ${TOUCH_TARGET} ${FOCUS}`}
-								data-testid={`topic-filter-${value}`}
-							>
-								<span className="truncate">{t(label)}</span>
-								{unread && <span aria-hidden className={`size-1.5 shrink-0 rounded-full bg-current ${filter === value ? "" : "text-accent"}`} data-testid="topic-unread-dot" />}
-								<span className="shrink-0 tabular-nums opacity-80">{value === "finished" ? finishedCount : count(value)}</span>
-								{unread && <span className="sr-only">{t("topics.unreadAnswers")}</span>}
-							</button>
-						);
-					})}
+					{FILTERS.map(([value, label]) => (
+						<button
+							key={value}
+							type="button"
+							aria-pressed={filter === value}
+							onClick={() => pick(value)}
+							title={t(label)}
+							// Narrow or wordy (es, ru, pt-BR): the words give way, never the counts, and the row never wraps.
+							className={`flex min-h-[30px] min-w-0 items-center gap-1.5 border-s border-edge px-2.5 pb-0.5 [@container(max-width:26rem)]:px-2 text-xs transition-colors first:border-s-0 ${filter === value ? "bg-accent-fill text-white" : "text-fg-2 hover:bg-raised-hover hover:text-fg"} ${TOUCH_TARGET} ${FOCUS}`}
+							data-testid={`topic-filter-${value}`}
+						>
+							<span className="truncate">{t(label)}</span>
+							<span className="shrink-0 tabular-nums opacity-80">{value === "finished" ? finishedCount : count(value)}</span>
+						</button>
+					))}
 				</div>
 			</div>
 			<ReplyChatContext.Provider value={replyChat}>
