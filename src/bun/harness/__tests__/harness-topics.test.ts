@@ -250,7 +250,7 @@ describe("whose turn a topic is", () => {
 		expect(blocked([...gone, reply(6, "agent", [])])).toBeNull();
 		expect(blocked([...gone, post("d-1", 6, "none")])).toBeNull();
 		// A late filed reply settles nothing, its close neither.
-		const late = { ...post("d-1", 7, "none"), toolCallId: "reply:e1", late: true } as LedgerRecord;
+		const late = { type: "topic-post", at: at(7), id: "d-1", runId: "r1", toolCallId: "reply:e1", text: "On it", late: true } as LedgerRecord;
 		expect(blocked([...gone, resolved("d-1", 6), resolved("d-1", 7, { by: "agent", toolCallId: "reply:e1" }), late])).not.toBeNull();
 		// Nor did it name one in a run's filed final reply, unlike an ordinary `manage_topic` post that does not finish the topic.
 		const filed = { ...post("d-1", 6), toolCallId: "reply:e1" } as LedgerRecord;

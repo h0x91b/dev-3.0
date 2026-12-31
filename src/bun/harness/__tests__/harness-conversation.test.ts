@@ -2079,6 +2079,26 @@ describe("a coordinator's topics", () => {
 		await ended(1);
 	});
 
+	it("opens a closed topic when the user asks again for a message left without a reply", async () => {
+		const { conversations } = coordinator();
+		await conversations.send(project, task, "work");
+		const opened = await topicTo({ action: "manage", toolCallId: "t1", title: "Release", text: "Started.", next: "agent" });
+		const id = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const messageId = randomUUID();
+		await conversations.discussionMessage(project, task, { discussionId: id, text: "Ship it today?", messageId });
+		await vi.waitFor(() => expect(steered).toHaveLength(1));
+		takeSteer(steered[0].id);
+		release();
+		await ended(1);
+		await conversations.resolveDiscussion(project, task, id, true);
+		await conversations.retryDiscussion(project, task, id, messageId);
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(requests[1].prompt).toContain("Ship it today?");
+		expect((await conversations.conversation(project, task)).discussions?.find((thread) => thread.id === id)).not.toHaveProperty("resolvedAt");
+		release();
+		await ended(2);
+	});
+
 	it("gives a topic back how it stood when a question in it ends unanswered", async () => {
 		const { conversations } = coordinator();
 		await conversations.send(project, task, "work");

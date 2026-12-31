@@ -3572,7 +3572,10 @@ export class HarnessConversations {
 		const message = discussionView(records, this.discussionLive(task.id, dir, records), id)?.messages.find((each) => each.id === messageId);
 		if (!message) throw new Error("That discussion is no longer part of this conversation");
 		if (!discussionNeedsRetry(message)) return;
-		appendLedger(dir, { type: "discussion-notice", at: new Date().toISOString(), id, messageId, notice: randomUUID() });
+		const at = new Date().toISOString();
+		// Nothing goes out of a resolved thread: asking again opens it, as writing there does.
+		if (threadOf(records, id)?.resolvedAt) appendLedger(dir, { type: "discussion-resolved", at, id, resolved: false });
+		appendLedger(dir, { type: "discussion-notice", at, id, messageId, notice: randomUUID() });
 		this.discussionChanged(project, task);
 	}
 
