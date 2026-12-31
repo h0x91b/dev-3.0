@@ -18,10 +18,15 @@ import { pullRequestsByEntry, selectReleaseWindowFromGit } from "./release-windo
 const root = join(import.meta.dir, "..");
 const version = process.argv[2] || process.env.RELEASE_TAG || undefined;
 
+/** GitHub drops text like `<name>` as an unknown HTML tag, unless it sits in inline code. */
+function escapeTags(text: string): string {
+	return text.replace(/`[^`]*`|</g, (match) => (match === "<" ? "\\<" : match));
+}
+
 function releaseNoteLine(entry: ChangelogEntry, pr: string | undefined): string {
 	const number = pr ? `#${pr} - ` : "";
 	const headline = entry.type === "feature" && entry.short ? `**${entry.short.replace(/\.$/, "")}**: ` : "";
-	return `${number}${headline}${fullEntryTitle(entry)}`;
+	return `${number}${escapeTags(`${headline}${fullEntryTitle(entry)}`)}`;
 }
 
 async function main() {
