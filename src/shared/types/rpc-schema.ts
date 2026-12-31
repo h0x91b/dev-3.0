@@ -947,7 +947,7 @@ export type AppRPCSchema = {
 				 * `renameTask`'s customTitle: this does NOT mark the title user-edited,
 				 * so an agent may still rename it.
 				 */
-				params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean };
+				params: { projectId: string; intentId?: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean };
 				response: Task;
 			};
 			/** Stored PR a review task reviews; looks it up once for tasks created before it was stored. */
@@ -2919,6 +2919,10 @@ export type AppRPCSchema = {
 					/** `owner/repo` of this project's GitHub remote, when it has one. */
 					projectRepo?: string | null;
 				};
+			};
+			getTaskStartBranch: {
+				params: { projectId: string };
+				response: { branch: string | null; isBaseBranch: boolean; isDirty: boolean };
 			};
 			getProjectCurrentBranch: {
 				params: { projectId: string };

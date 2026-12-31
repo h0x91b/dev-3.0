@@ -77,6 +77,8 @@ const kanban = {
 	"createTask.generatedTitle": "Заголовок:",
 	"createTask.statusLabel": "Статус",
 	"createTask.create": "Сохранить",
+	"createTask.noAnswer": "Ответа пока нет. Текст остался здесь. Повторите попытку в этом окне — дубля не будет.",
+	"createTask.alreadySaved": "Первая задача сохранена. Ваши изменения остались здесь. Внесите их в задачу на доске.",
 	"createTask.creating": "Сохраняется...",
 	"createTask.submitHint": "\u2318Enter для сохранения",
 	"createTask.createAndRun": "Сохранить и начать",

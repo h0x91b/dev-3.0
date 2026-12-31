@@ -72,6 +72,8 @@ const kanban = {
 	"createTask.generatedTitle": "Title:",
 	"createTask.statusLabel": "Status",
 	"createTask.create": "Save",
+	"createTask.noAnswer": "No answer yet. Your text is still here. You can safely retry in this window.",
+	"createTask.alreadySaved": "The earlier task was saved. Your changes are still here. Edit that task on the board.",
 	"createTask.creating": "Saving...",
 	"createTask.submitHint": "\u2318Enter to save",
 	"createTask.createAndRun": "Save & Start",

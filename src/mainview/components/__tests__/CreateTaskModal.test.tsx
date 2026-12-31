@@ -16,7 +16,7 @@ vi.mock("../../rpc", () => ({
 			fetchBranches: vi.fn(),
 			setTaskLabels: vi.fn(),
 			createLabel: vi.fn(),
-			getProjectCurrentBranch: vi.fn(),
+			getTaskStartBranch: vi.fn(),
 			resolvePrUrl: vi.fn(),
 			uploadFileBase64: vi.fn(),
 			uploadImageBase64: vi.fn(),
@@ -139,7 +139,7 @@ describe("CreateTaskModal", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockedApi.request.createTask.mockResolvedValue(mockTask);
-		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.getTaskStartBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false });
 		mockedApi.request.uploadFileBase64.mockResolvedValue({ path: "/tmp/uploaded-drop.png" });
 		mockedApi.request.uploadImageBase64.mockResolvedValue({ path: "/tmp/uploaded-drop.png" });
 		mockedApi.request.readImageBase64.mockResolvedValue({ dataUrl: "data:image/png;base64,abc" });
@@ -174,6 +174,7 @@ describe("CreateTaskModal", () => {
 
 		await waitFor(() => {
 			expect(mockedApi.request.createTask).toHaveBeenCalledWith({
+				intentId: expect.any(String),
 				projectId: otherProject.id,
 				description: "Task for another project",
 			});
@@ -280,6 +281,7 @@ describe("CreateTaskModal", () => {
 
 		await waitFor(() => {
 			expect(mockedApi.request.createTask).toHaveBeenCalledWith({
+				intentId: expect.any(String),
 				projectId: "p1",
 				description: "Continue login",
 				existingBranch: "feature/login",
@@ -290,7 +292,7 @@ describe("CreateTaskModal", () => {
 	// ---- Current branch choice guardrail ----
 
 	it("uses the current branch after explicit confirmation", async () => {
-		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "feat/login", isBaseBranch: false, isDirty: true, behindOrigin: 0 });
+		mockedApi.request.getTaskStartBranch.mockResolvedValue({ branch: "feat/login", isBaseBranch: false, isDirty: true });
 		renderModal({ dispatch: vi.fn() });
 
 		const textarea = screen.getByPlaceholderText("Describe what needs to be done...");
@@ -300,6 +302,7 @@ describe("CreateTaskModal", () => {
 
 		await waitFor(() => {
 			expect(mockedApi.request.createTask).toHaveBeenCalledWith({
+				intentId: expect.any(String),
 				projectId: "p1",
 				description: "Continue login work",
 				existingBranch: "feat/login",
@@ -320,6 +323,7 @@ describe("CreateTaskModal", () => {
 
 		await waitFor(() => {
 			expect(mockedApi.request.createTask).toHaveBeenCalledWith({
+				intentId: expect.any(String),
 				projectId: "p1",
 				description: "",
 				scratch: true,
@@ -329,16 +333,43 @@ describe("CreateTaskModal", () => {
 		expect(onCreateAndRun).toHaveBeenCalledWith(mockTask, mockProject);
 	});
 
+	it("creates once when two scratch clicks and Save race a slow branch check", async () => {
+		let finish!: () => void;
+		mockedApi.request.getTaskStartBranch.mockReturnValue(new Promise((resolve) => {
+			finish = () => resolve({ branch: "main", isBaseBranch: true, isDirty: false });
+		}));
+		const onCreateAndRun = vi.fn();
+		renderModal({ onCreateAndRun, initialText: "One intent" });
+		await userEvent.dblClick(screen.getByText("Scratch Task"));
+		await userEvent.click(screen.getByLabelText("Description"));
+		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+		await act(async () => finish());
+		expect(mockedApi.request.createTask).toHaveBeenCalledTimes(1);
+		expect(onCreateAndRun).toHaveBeenCalledOnce();
+	});
+
+	it("keeps the text and retries the same intent after a lost answer", async () => {
+		mockedApi.request.createTask.mockRejectedValueOnce(new Error("timeout"));
+		const onClose = vi.fn();
+		renderModal({ onClose, initialText: "Keep my text" });
+		await userEvent.click(screen.getByText("Save"));
+		await userEvent.click(await screen.findByText("Save"));
+		await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+		const [first, retry] = mockedApi.request.createTask.mock.calls;
+		expect(first[0].intentId).toBeTruthy();
+		expect(retry[0]).toMatchObject({ intentId: first[0].intentId, description: "Keep my text" });
+	});
+
 	it("still asks on a fast Save click while branch lookup is in-flight", async () => {
-		// Reproduce the race: user clicks Save before getProjectCurrentBranch
+		// Reproduce the race: user clicks Save before getTaskStartBranch
 		// resolves. The closed-over `selectedBranch` is still null (auto-fill
 		// hasn't committed yet); the confirmation must still fire instead of
 		// silently creating from the base branch.
-		let resolveBranch: (value: { branch: string | null; isBaseBranch: boolean; isDirty: boolean; behindOrigin: number }) => void = () => {};
-		const branchPromise = new Promise<{ branch: string | null; isBaseBranch: boolean; isDirty: boolean; behindOrigin: number }>((resolve) => {
+		let resolveBranch: (value: { branch: string | null; isBaseBranch: boolean; isDirty: boolean }) => void = () => {};
+		const branchPromise = new Promise<{ branch: string | null; isBaseBranch: boolean; isDirty: boolean }>((resolve) => {
 			resolveBranch = resolve;
 		});
-		mockedApi.request.getProjectCurrentBranch.mockReturnValue(branchPromise);
+		mockedApi.request.getTaskStartBranch.mockReturnValue(branchPromise);
 		renderModal();
 
 		const textarea = screen.getByPlaceholderText("Describe what needs to be done...");
@@ -346,7 +377,7 @@ describe("CreateTaskModal", () => {
 		await userEvent.click(screen.getByText("Save"));
 
 		// Now let the lookup complete with a non-base branch.
-		resolveBranch({ branch: "feat/login", isBaseBranch: false, isDirty: false, behindOrigin: 0 });
+		resolveBranch({ branch: "feat/login", isBaseBranch: false, isDirty: false });
 
 		await waitFor(() => {
 			expect(screen.getByText("Start task from which branch?")).toBeInTheDocument();
@@ -372,7 +403,7 @@ describe("CreateTaskModal labels", () => {
 		vi.clearAllMocks();
 		mockedApi.request.createTask.mockResolvedValue(mockTask);
 		mockedApi.request.setTaskLabels.mockResolvedValue(mockTask);
-		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.getTaskStartBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false });
 		mockedApi.request.listAgentSkills.mockResolvedValue([]);
 	});
 
@@ -434,7 +465,7 @@ describe("CreateTaskModal — partial create failure", () => {
 		mockedApi.request.createTask.mockResolvedValue(mockTask);
 		mockedApi.request.renameTask.mockResolvedValue(mockTask);
 		mockedApi.request.setTaskLabels.mockResolvedValue(mockTask);
-		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.getTaskStartBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false });
 		mockedApi.request.listAgentSkills.mockResolvedValue([]);
 	});
 
@@ -476,7 +507,7 @@ describe("CreateTaskModal — PR link banner", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockedApi.request.createTask.mockResolvedValue(mockTask);
-		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.getTaskStartBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false });
 		mockedApi.request.listAgentSkills.mockResolvedValue([]);
 		mockedApi.request.getGlobalSettings.mockResolvedValue({} as GlobalSettings);
 	});
@@ -540,7 +571,7 @@ describe("CreateTaskModal skill autocomplete", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockedApi.request.createTask.mockResolvedValue(mockTask);
-		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.getTaskStartBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false });
 		mockedApi.request.listAgentSkills.mockResolvedValue([
 			{ name: "dev3", description: "Manage dev3 tasks", source: "claude" },
 			{ name: "dev3-bug-hunter", description: "Hunt bugs", source: "claude" },
@@ -581,7 +612,7 @@ describe("CreateTaskModal — virtual (Operations) project", () => {
 		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Backup prod");
 		await userEvent.click(screen.getByText("Save"));
 		await waitFor(() => {
-			expect(mockedApi.request.createTask).toHaveBeenCalledWith({ projectId: "p1", description: "Backup prod" });
+			expect(mockedApi.request.createTask).toHaveBeenCalledWith({ intentId: expect.any(String), projectId: "p1", description: "Backup prod" });
 		});
 	});
 });
@@ -669,7 +700,7 @@ describe("CreateTaskModal — project with the git workflow off", () => {
 		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Map the Azure estate");
 		await userEvent.click(screen.getByText("Save"));
 		await waitFor(() => {
-			expect(mockedApi.request.createTask).toHaveBeenCalledWith({ projectId: "p1", description: "Map the Azure estate" });
+			expect(mockedApi.request.createTask).toHaveBeenCalledWith({ intentId: expect.any(String), projectId: "p1", description: "Map the Azure estate" });
 		});
 	});
 });
@@ -694,7 +725,7 @@ const draftTask: Task = {
 describe("CreateTaskModal — Save as draft (create mode)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.getTaskStartBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false });
 	});
 
 	it("creates the task as a draft and closes without launching", async () => {
@@ -720,7 +751,7 @@ describe("CreateTaskModal — Save as draft (create mode)", () => {
 describe("CreateTaskModal — draft-edit mode", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "other", isBaseBranch: false, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.getTaskStartBranch.mockResolvedValue({ branch: "other", isBaseBranch: false, isDirty: false });
 	});
 
 	it("saves the whole draft in one editTask call and keeps it a draft", async () => {
@@ -776,7 +807,7 @@ describe("CreateTaskModal — draft-edit mode", () => {
 describe("CreateTaskModal — Save as draft from the discard confirmation", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.getTaskStartBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false });
 	});
 
 	it("parks the new task as a draft instead of losing it", async () => {
@@ -803,7 +834,7 @@ describe("CreateTaskModal — task type presets", () => {
 		vi.clearAllMocks();
 		mockedApi.request.getSystemMemory.mockResolvedValue(null);
 		mockedApi.request.getGlobalSettings.mockResolvedValue({} as GlobalSettings);
-		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: null, isBaseBranch: true, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.getTaskStartBranch.mockResolvedValue({ branch: null, isBaseBranch: true, isDirty: false });
 		mockedApi.request.listBranches.mockResolvedValue([]);
 		mockedApi.request.listAgentSkills.mockResolvedValue([]);
 	});

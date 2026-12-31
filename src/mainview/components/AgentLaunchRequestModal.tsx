@@ -182,7 +182,14 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 
 	// Escape declines: the CLI is blocked waiting, so dismissing without an
 	// answer would leave the requesting agent hanging for the full timeout.
-	useEscapeKey(() => onRespond(false));
+	// One answer per dialog: a second click or Escape can land before the queue drops it.
+	const answeredRef = useRef(false);
+	function respond(...answer: Parameters<typeof onRespond>) {
+		if (answeredRef.current) return;
+		answeredRef.current = true;
+		onRespond(...answer);
+	}
+	useEscapeKey(() => respond(false));
 
 	// Countdown only — the timer that actually approves lives in the bun process
 	// and closes this dialog through `agentRequestResolved`. Rendering it from
@@ -351,7 +358,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 		if (agentNotInstalled || dev3Blocked) return;
 		setLaunching(true);
 		const resumeChoice = request.resume && resumeAccount !== undefined ? { variants: [], resumeAccountId: resumeAccount } : undefined;
-		onRespond(true, noAgentChoice ? resumeChoice : { variants, ...(request.spawn ? {} : { priority }), ...(job && jobsAtOnce ? { startJobsAtOnce: true } : {}) });
+		respond(true, noAgentChoice ? resumeChoice : { variants, ...(request.spawn ? {} : { priority }), ...(job && jobsAtOnce ? { startJobsAtOnce: true } : {}) });
 	}
 
 	// The backdrop deliberately does not dismiss: a CLI is blocked on this answer,
@@ -672,7 +679,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 					<button
 						type="button"
 						autoFocus={!job}
-						onClick={() => onRespond(false)}
+						onClick={() => respond(false)}
 						disabled={launching}
 						className={`px-4 py-2 text-sm whitespace-nowrap rounded-lg text-fg-2 hover:text-fg hover:bg-overlay-hover disabled:opacity-50 ${pressFeedback}`}
 					>

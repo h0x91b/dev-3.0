@@ -66,8 +66,8 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 	const accountBlocked = useDev3LaunchBlocked([{ agentId, accountId, configId, harnessThinkingLevel: thinkingLevel }], project.id);
 	const chatBlocked = accountBlocked;
 	const [spawning, setSpawning] = useState(false);
-	// A double click lands before the disabled state renders; one migration per dialog.
-	const migratingRef = useRef(false);
+	// A double click lands before the disabled state renders; one spawn per dialog.
+	const spawningRef = useRef(false);
 	const [error, setError] = useState<string | null>(null);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 	// Null until the scan answers, and null forever when this task has no parseable
@@ -360,16 +360,15 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 	}
 
 	async function handleSpawn() {
-		if (agentNotInstalled || chatBlocked || nothingToMigrate || spawning) return;
+		if (agentNotInstalled || chatBlocked || nothingToMigrate || spawningRef.current) return;
+		spawningRef.current = true;
 		setSpawning(true);
 		setError(null);
 		if (migrate) {
-			if (migratingRef.current) return;
-			migratingRef.current = true;
 			try {
 				await handleMigrate();
 			} catch (err) {
-				migratingRef.current = false;
+				spawningRef.current = false;
 				setError(err instanceof Error ? err.message : String(err));
 			} finally {
 				setSpawning(false);
@@ -433,6 +432,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			requestTaskTerminalFocus(task.id);
 			onClose();
 		} catch (err) {
+			spawningRef.current = false;
 			setError(String(err));
 		} finally {
 			setSpawning(false);

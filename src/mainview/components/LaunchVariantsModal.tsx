@@ -168,6 +168,8 @@ function LaunchVariantsModal({
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [coordinatorBlock]);
 	const [launching, setLaunching] = useState(false);
+	// A double click lands before the disabled state renders; held after success, the dialog closes.
+	const launchingRef = useRef(false);
 	const [error, setError] = useState<string | null>(null);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 	const [agentCheckState, setAgentCheckState] = useState<AgentCheckState>("checking");
@@ -318,7 +320,8 @@ function LaunchVariantsModal({
 	}
 
 	async function handleLaunch() {
-		if (missingAgent || dev3Blocked) return;
+		if (missingAgent || dev3Blocked || launchingRef.current) return;
+		launchingRef.current = true;
 		setLaunching(true);
 		setError(null);
 		try {
@@ -353,6 +356,7 @@ function LaunchVariantsModal({
 			}
 			onClose();
 		} catch (err) {
+			launchingRef.current = false;
 			setError(startErrorMessage(err, t));
 			// The host refused: the picker's view was stale, so refresh it.
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
@@ -365,7 +369,8 @@ function LaunchVariantsModal({
 	// variants captured here when the moment arrives. The in/at picker + its pure
 	// time resolution live in the shared SchedulePicker (also used by "Send later").
 	async function handleSchedule() {
-		if (!scheduleTarget || missingAgent || dev3Blocked) return;
+		if (!scheduleTarget || missingAgent || dev3Blocked || launchingRef.current) return;
+		launchingRef.current = true;
 		const delayMs = scheduleTarget.getTime() - Date.now();
 		setLaunching(true);
 		setError(null);
@@ -392,6 +397,7 @@ function LaunchVariantsModal({
 			});
 			onClose();
 		} catch (err) {
+			launchingRef.current = false;
 			setError(startErrorMessage(err, t));
 			// The host refused: the picker's view was stale, so refresh it.
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
@@ -403,7 +409,8 @@ function LaunchVariantsModal({
 	// "Starts after #N" chip; the scheduler starts it with this one variant once the
 	// prerequisite completes or its PR merges.
 	async function handleScheduleAfter() {
-		if (!afterChoice.prerequisiteId || variants.length !== 1 || missingAgent || dev3Blocked) return;
+		if (!afterChoice.prerequisiteId || variants.length !== 1 || missingAgent || dev3Blocked || launchingRef.current) return;
+		launchingRef.current = true;
 		setLaunching(true);
 		setError(null);
 		try {
@@ -418,6 +425,7 @@ function LaunchVariantsModal({
 			dispatch({ type: "updateTask", task: updated });
 			onClose();
 		} catch (err) {
+			launchingRef.current = false;
 			setError(startErrorMessage(err, t));
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
 		}
