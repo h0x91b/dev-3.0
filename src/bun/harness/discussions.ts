@@ -336,8 +336,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		if (message.from === "user") pending.delete(thread.id);
 	};
 	/** `reply` answers the messages it names in `thread`: for good, or under the questions it was written about. */
-	const answer = (thread: DiscussionThread, reply: AgentMessage, named: readonly string[] = []) => {
-		const { under } = reply;
+	const answer = (thread: DiscussionThread, under: AgentMessage["under"], named: readonly string[] = []) => {
 		for (const message of thread.messages) {
 			// An older ledger left out of its real reply what a provisional one had answered.
 			if (!own(message) || !(named.includes(message.id) || message.answeredUnder || message.lostAnswer)) continue;
@@ -404,9 +403,10 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		} else if (record.type === "topic-post") {
 			const post = { id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}), ...(record.late ? { late: true } : {}) } as AgentMessage;
 			say(record.id, post);
-			// A run's filed final reply answers as a reply does; a `manage_topic` post answers nothing.
+			// A run's filed final reply answers as a reply does; of `manage_topic` posts only one that finishes the topic.
+			// An older dev3 could finish one after a dismissal, the message being answered to it: that finish settles it.
 			const thread = threads.get(resolve(record.id));
-			if (record.toolCallId.startsWith("reply:") && !record.late && thread?.messages.includes(post)) answer(writable(thread.id), post);
+			if (!record.late && (record.toolCallId.startsWith("reply:") || record.next === "none") && thread?.messages.includes(post)) answer(writable(thread.id), post.under);
 		} else if (record.type === "topic-action") {
 			const id = resolve(record.id);
 			if (!threads.has(id)) continue;
@@ -505,7 +505,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				const reply = { id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage;
 				thread.messages.push(reply);
 				turnTo(thread, reply);
-				answer(thread, reply, record.answers);
+				answer(thread, reply.under, record.answers);
 				if (record.next === "none") {
 					// A reply does not end a linked request.
 					if (!thread.action?.event) endAction(thread);
@@ -529,6 +529,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 					thread.resolvedAt = record.at;
 					if (record.by) thread.resolvedBy = record.by;
 					endAction(thread);
+					if (record.by) answer(thread, undefined);
 					// The user's own close says nothing was done; the agent's and dev3's say it is over.
 					if (record.by) delete thread.undoable;
 					else if (open) thread.undoable = open;
