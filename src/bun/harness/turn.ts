@@ -69,7 +69,7 @@ import { openStoredSession } from "./open-session";
 import { ADDS_NOTHING, previewInPlace, rememberSessionPath } from "./session-path";
 import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { basePromptExtension } from "./base-prompt";
-import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
+import { systemSections, systemSectionsExtension, turnAddendum, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
 import { CANCELLED_TOOL_REASON, ToolCallAborts } from "./tool-abort";
@@ -1008,7 +1008,7 @@ export function startHarnessTurn(
 			onSettled: () => listAgain(),
 		});
 		discovery = tools;
-		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userBlock ? [{ part: "user-global" as const, text: userBlock }] : [])];
+		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...turnAddendum(request, (provider, id) => accountModels.get(provider, id)?.name), ...(userBlock ? [{ part: "user-global" as const, text: userBlock }] : [])];
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		const laterRules = request.subagent || request.compact ? undefined : request.laterRules;
