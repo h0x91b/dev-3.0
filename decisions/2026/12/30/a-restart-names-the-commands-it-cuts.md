@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-31 by `decisions/2026/12/31/restartable-background-waits.md`: explicit services and restartable waits never hold a restart; only the latter can start again.
+
 # A restart by hand names the background commands it cuts off, and waits for them unless told not to
 
 Extends [quit-asks-while-agents-work](../27/quit-asks-while-agents-work.md) and [manual-restart-parks-agents](../23/manual-restart-parks-agents.md).

@@ -19,6 +19,10 @@ The same text is injected as the system prompt at launch, and for every agent ex
 
 Before you change `ask_user`, the coordinator brief (`src/shared/types/prompts.ts`) or anything that decides when an agent asks, read `decisions/2026/12/27/human-attention-is-the-scarcest-resource.md`. It says what is decided, only proposed, and not built yet. The rule that no change may break: silence, a dismissal or past answers never give an agent more rights.
 
+## Bobr's background waits
+
+Use `bash` with `background: true, restartable: true` only for a read or wait that changes nothing, such as `gh run watch`. Start the build separately and mark only the wait. If unsure, leave it off. `service: true` is for a server or endless watcher: it stops on quit and is not restarted, even with both marks. Keep this guidance in the static tool definition, not a changing per-turn prompt.
+
 ## CLI exit codes
 
 Public `dev3` exit codes are a documented contract.
