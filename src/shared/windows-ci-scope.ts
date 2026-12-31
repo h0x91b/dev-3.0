@@ -173,6 +173,10 @@ export const WINDOWS_SCOPE_PATHS = [
 	// the two dialects apart. `task-aux-panes.ts` is in for the marker that re-finds
 	// the pane — it used to carry a `.sh`, which matches nothing on Windows.
 	"src/bun/dev-server-script.ts",
+	"src/bun/dev3-task-runs.ts",
+	"src/bun/windows-dev-server.ts",
+	"src/bun/rpc-handlers/tmux-pty/dev-servers.ts",
+	"src/bun/__tests__/windows-bobr-dev-server.bun-e2e.ts",
 	"src/bun/task-aux-panes.ts",
 	"src/bun/__tests__/dev-server-script.test.ts",
 	"src/bun/__tests__/dev-server-pane.bun-e2e.ts",

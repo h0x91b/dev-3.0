@@ -185,9 +185,9 @@ function formatPortInfos(ports: DevServerStatus["ports"]): string {
 	return ports.map((port) => `${port.port} (${port.processName} pid ${port.pid})`).join(", ");
 }
 
-/** The script failed but its pane is still open waiting for a key. */
+/** A failed pane waits for a key; a failed headless server has already stopped. */
 function hasExited(entry: DevServerEntry): boolean {
-	return entry.running && entry.exitCode !== null;
+	return entry.exitCode !== null;
 }
 
 function formatState(entry: DevServerEntry): string {
@@ -356,15 +356,15 @@ async function waitForDevServerReady(
 			exitError(status.tmuxError);
 		}
 		const watched = status.servers.filter((entry) => watch.includes(entry.name));
-		if (!watched.some((entry) => entry.running)) {
-			exitError("Dev server exited before opening a port — check the dev server pane for errors");
-		}
 		const crashed = watched.find(hasExited);
 		if (crashed) {
 			exitError(
 				`Dev server "${crashed.name}" exited with code ${crashed.exitCode} before opening a port`
 				+ " — check the dev server pane or `dev3 dev-server logs`",
 			);
+		}
+		if (!watched.some((entry) => entry.running)) {
+			exitError("Dev server exited before opening a port — check the dev server pane for errors");
 		}
 		const ready = readyPorts(watched);
 		const assigned = waitedPorts(status, watched);

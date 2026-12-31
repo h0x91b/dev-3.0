@@ -52,9 +52,8 @@ const soakRoot = resolve(sourceRoot, "bun/native-terminal-soak");
 // `startSignature` live only in the session record, and they are what make a pinned pane
 // a strict process identity. It is its own file so the boundary is checkable rather than
 // promised — see the named-import case below.
-// dev3 Agent's background commands (seq 3314) are the eighth: on Windows each command goes into a
-// job object, and this module owns that FFI. One function only, pinned by a case below; it starts
-// no native session and reads no record.
+// Background commands and headless Windows dev servers share the Job Object FFI.
+// Both use one function only, pinned below; neither starts a native session nor reads its records.
 const SANCTIONED_PRODUCT_CALLERS = [
 	"bun/harness/command-process.ts",
 	"bun/native-host-runtime.ts",
@@ -65,6 +64,7 @@ const SANCTIONED_PRODUCT_CALLERS = [
 	"bun/task-aux-panes.ts",
 	"bun/task-terminal-backend.ts",
 	"bun/terminal-backend/native-backend.ts",
+	"bun/windows-dev-server.ts",
 	"cli/commands/doctor-processes.ts",
 	"shared/platform-launch.ts",
 ];
@@ -109,10 +109,13 @@ describe("native-session registry isolation", () => {
 		expect(importers).toEqual(SANCTIONED_PRODUCT_CALLERS);
 	});
 
-	it("lets background commands reach the job object helper and nothing else", () => {
-		const source = readFileSync(resolve(sourceRoot, "bun/harness/command-process.ts"), "utf8");
+	it.each([
+		["bun/harness/command-process.ts", 'const { createWindowsJobFor } = await import("../native-terminal-registry/windows-job");'],
+		["bun/windows-dev-server.ts", 'import { createWindowsJobFor } from "./native-terminal-registry/windows-job";'],
+	])("lets %s reach the job object helper and nothing else", (file, allowed) => {
+		const source = readFileSync(resolve(sourceRoot, file), "utf8");
 		const reaches = source.split("\n").filter((line) => line.includes("native-terminal-registry")).map((line) => line.trim());
-		expect(reaches).toEqual(['const { createWindowsJobFor } = await import("../native-terminal-registry/windows-job");']);
+		expect(reaches).toEqual([allowed]);
 	});
 
 	it("never imports or spawns tmux (static sentinel over the module source)", () => {
