@@ -150,6 +150,8 @@ export interface SubagentRoute {
 	modelLabel: string | null;
 	thinkingLevel: HarnessThinkingLevel | null;
 	payment: RoutePayment;
+	/** Its chat's key pays because the user said "always": taken back before it starts, it asks again. */
+	always?: true;
 	/** Auto chose the account. */
 	auto?: true;
 	/** Its model is a class below its chat's, so that the chat runs says nothing of it. */
@@ -199,12 +201,12 @@ export type RouteProblem =
 	| { code: "auto-none" | "auto-no-data" | "auto-excluded"; model: string }
 	| { code: "auto-limits"; model: string; resetsAt: number | null };
 
-/** Why the user is asked for an account: Auto has none it may take, only a key would pay, or the one they keep to cannot work. `session`: the chat itself pays with that key, whatever else could. */
-export type AccountAsk = RouteProblem | ({ code: "key"; session?: true } & ProblemAccount);
+/** Why the user is asked for an account: Auto has none it may take, only a key would pay, or the one they keep to cannot work. `session`: the chat itself pays with that key, whatever else could. `moved`: it did, and a subagent from then goes on. */
+export type AccountAsk = RouteProblem | ({ code: "key"; session?: true; moved?: true } & ProblemAccount);
 
 /** Subagents that wait for the user: for a model that reads images, for an account, or for who replaces a failed one. */
 export interface SubagentSetupItem {
-	/** `role:vision`, `account:<provider>`, `session:<provider>:<account id>:<why>`, or `attempt:<failed subagent id>`. A second open question on the same ends in `:<number>`. */
+	/** `role:vision`, `account:<provider>`, `session:<provider>:<account id>:<why>` (`left`: a key the chat runs on no more), or `attempt:<failed subagent id>`. A second open question on the same ends in `:<number>`. */
 	key: string;
 	role: HarnessSubagentRole;
 	/** A replacement for one of the user's own subagents. */

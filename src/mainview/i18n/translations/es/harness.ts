@@ -1396,6 +1396,7 @@ const harness = {
 	"subagentRoles.paidModel": "{model} (clave de API de pago)",
 	"subagentRoles.problemNoSession": "Un dev3 anterior inició este subagente y no registró con qué funciona el chat. El agente puede iniciarlo de nuevo.",
 	"subagentRoles.askSessionKey": "Este chat paga a {provider} con una clave de API. ¿Pagar igual por los subagentes?",
+	"subagentRoles.askLeftKey": "Este chat ya no usa esta clave de API de {provider}. ¿Pagar con ella de todos modos?",
 	"subagentRoles.effortDefault": "Esfuerzo por defecto",
 	"subagentRoles.imagesHeading": "¿Qué modelo debe mirar las imágenes?",
 	"subagentRoles.imagesWhy": "Visión usaría {model}, que no puede leer imágenes. dev3 guarda para Visión el modelo que elijas y te sigue preguntando antes de usar una clave de API de pago.",

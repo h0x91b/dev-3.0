@@ -323,14 +323,15 @@ describe("SubagentDesk routes", () => {
 
 	it("waits for its chat's account when a limit meets its very first request, and tries it once more", async () => {
 		const host = setup();
-		const route = { ...FIXED_ROUTE, payment: "subscription" as const, from: "inherit" as const };
-		const queued: (string | undefined)[] = [];
-		host.launch("a", {}, { routes: { failed: vi.fn(), prepare: async (spawn) => (queued.push(spawn.queued?.from), { ok: true, route, images: [] }) } });
+		const route = { ...FIXED_ROUTE, payment: "api" as const, from: "inherit" as const, always: true as const };
+		const queued: unknown[] = [];
+		host.launch("a", {}, { routes: { failed: vi.fn(), prepare: async (spawn) => (queued.push(spawn.queued), { ok: true, route, images: [] }) } });
 		await host.tick();
 		const refused: Partial<HarnessTurnResult> = { outcome: "error", error: "usage limit", failure: { kind: "usage-limit", provider: "anthropic", credential: "oauth", phase: "before-reply" } };
 		host.turns[0].finish(refused);
 		await vi.waitFor(() => expect(host.turns).toHaveLength(2));
-		expect(queued).toEqual([undefined, "inherit"]);
+		// Not as one whose "always" was taken back: a "no" to the limit covers it.
+		expect(queued).toEqual([undefined, { ...route, always: undefined }]);
 		host.turns[1].finish(refused);
 		await vi.waitFor(() => expect(host.ends()).toHaveLength(1));
 	});
@@ -667,6 +668,71 @@ describe("a parent writes to its subagent, or stops it", () => {
 		await host.tick();
 		expect(host.turns).toHaveLength(2);
 		expect(host.turns[1].request).toMatchObject({ sessionId: host.turns[0].request.sessionId, prompt: expect.stringMatching(/two[^]*three/), subagent: { continues: true } });
+	});
+
+	it("asks again for a child, a copy of its chat or one going on, whose Always was taken back while it was in line, and starts it once", async () => {
+		const host = setup({ running: 1 });
+		const always = { ...FIXED_ROUTE, from: "lower" as const, always: true as const };
+		let kept = true;
+		const queued: boolean[] = [];
+		const answers: (() => void)[] = [];
+		const routes: Partial<SubagentRoutes> = {
+			prepare: (spawn) => {
+				queued.push(!!spawn.queued);
+				if (!spawn.queued) return Promise.resolve({ ok: true, route: always, images: [] });
+				return new Promise((resolve) => answers.push(() => resolve({ ok: true, route: { ...always, always: undefined }, images: [] })));
+			},
+			open: async (route) => (route.always && !kept ? { ok: false, code: "unasked" } : { ok: true, worker: host.worker }),
+		};
+		host.launch("a", {}, { routes });
+		await host.tick();
+		host.turns[0].finish({ sessionFile: store(host.turns[0].request.sessionId) });
+		await vi.waitFor(() => expect(host.ends()).toHaveLength(1));
+		host.launch("b", {}, { routes });
+		await host.tick();
+		const copy = { session: { model: FIXED_ROUTE.model, thinkingLevel: null, payment: "api" as const }, accountId: FIXED_ROUTE.accountId, snapshot: "the copy" };
+		expect(host.desk.launch(host.chat(), parent(), { ...copy, toolCallId: "call_1", params: { task: "do c", label: "c", role: "worker", fork: true } }, fixedRoutes(async () => host.worker, routes))).toMatchObject({ ok: true });
+		write(host, "more", routes);
+		await host.tick();
+		kept = false;
+		host.turns[1].finish();
+		await vi.waitFor(() => expect(answers).toHaveLength(2));
+		expect(host.turns).toHaveLength(2);
+		expect(queued).toEqual([false, false, false, false, true, true]);
+		for (const answer of answers) answer();
+		await vi.waitFor(() => expect(host.turns).toHaveLength(3));
+		host.turns[2].finish();
+		await vi.waitFor(() => expect(host.turns).toHaveLength(4));
+		expect(host.turns.slice(2).map(({ request }) => request.prompt).join()).toMatch(/do c[^]*more/);
+		expect(host.turns[2].request.subagent?.snapshot).toBe("the copy");
+	});
+
+	it.each(["its dev3 died before it began", "its worker went before it took its prompt, and a restart came"])("asks again when %s, and loses no message", async (how) => {
+		const died = how.startsWith("its dev3");
+		const always = { ...FIXED_ROUTE, from: "lower" as const, always: true as const };
+		const first = setup();
+		let kept = true;
+		first.launch("a", {}, { from: parent({ cwd: dir }), routes: { prepare: async () => ({ ok: true, route: always, images: [] }), open: () => (died ? new Promise(() => {}) : Promise.resolve(kept ? { ok: true, worker: first.worker } : { ok: false, code: "unasked" })) } });
+		await first.tick();
+		if (!died) {
+			say(first, "IMPORTANT");
+			kept = false;
+			first.leases.sealed = true;
+			first.turns[0].finish({ outcome: "interrupted", stopCause: "worker-stopped", promptSent: false });
+			await first.tick();
+		}
+		const next = setup();
+		const asked: (() => void)[] = [];
+		const routes = fixedRoutes(async () => next.worker, {
+			prepare: () => new Promise((resolve) => asked.push(() => resolve({ ok: true, route: FIXED_ROUTE, images: [] }))),
+			open: async (route) => (route.always ? { ok: false, code: "unasked" } : { ok: true, worker: next.worker }),
+		});
+		next.desk.adopt(next.chat(), () => ({ routes, request: { cwd: dir, taskEnv: {} }, approvals: true }));
+		await vi.waitFor(() => expect(asked).toHaveLength(1));
+		expect(next.turns).toHaveLength(0);
+		asked[0]();
+		await vi.waitFor(() => expect(next.turns).toHaveLength(1));
+		expect(next.turns[0].request.prompt).toMatch(died ? /do a/ : /do a[^]*IMPORTANT/);
 	});
 
 	it("adds a message to a child that has not begun, through a restart too", async () => {

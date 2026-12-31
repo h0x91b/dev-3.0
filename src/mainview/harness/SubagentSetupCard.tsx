@@ -184,7 +184,7 @@ function AccountQuestion({ id, question, busy, count, jobs, move, onCancel, onPi
 	const cancel = <SetupChoice disabled={busy} onClick={onCancel} aria-describedby={id} label={t.plural("subagentRoles.cancelJobs", count)} effect={t("subagentRoles.cancelEffect")} data-testid="subagent-setup-cancel" />;
 	return (
 		<>
-			<h4 id={id} className="text-sm font-semibold text-fg text-balance" data-testid="subagent-account-why">{asks ? t.plural("subagentRoles.askWhich", count, { provider: providerName }) : why.code === "key" ? t(why.session ? "subagentRoles.askSessionKey" : "subagentRoles.askKey", { provider: providerName }) : <RouteProblemText problem={why} />}</h4>
+			<h4 id={id} className="text-sm font-semibold text-fg text-balance" data-testid="subagent-account-why">{asks ? t.plural("subagentRoles.askWhich", count, { provider: providerName }) : why.code === "key" ? t(why.moved ? "subagentRoles.askLeftKey" : why.session ? "subagentRoles.askSessionKey" : "subagentRoles.askKey", { provider: providerName }) : <RouteProblemText problem={why} />}</h4>
 			<p className="text-xs text-fg-2 text-pretty">{t.plural("subagentRoles.askIntro", count)} {asks && <RouteProblemText problem={why} />}{waits && t.plural(option ? "subagentRoles.askWaitsOrChoose" : "subagentRoles.askWaits", count)}</p>
 			{jobs}
 			{option && (

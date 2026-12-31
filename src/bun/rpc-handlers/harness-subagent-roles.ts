@@ -19,7 +19,7 @@ import {
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { harnessAccountOut, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../harness/auto-account";
 import { readChatImages } from "../harness/chat-images";
-import { harnessSessionId, readLedger } from "../harness/ledger";
+import { harnessSessionId, latestRun, readLedger } from "../harness/ledger";
 import { KIND_INSTRUCTIONS_MAX, normalizeInstructions } from "../../shared/harness-subagent-kinds";
 import { readRoleInstructions, saveRoleInstructions, readSharedRoles, readSubagentAccounts, saveSharedRoles, saveSubagentAccounts } from "../harness/subagent-role-store";
 import { RolePickError, type RoutedChat, SubagentRouting } from "../harness/subagent-routing";
@@ -73,6 +73,11 @@ export function routedChat(ids: ChatIds, asked: (asks: SetupAsk[]) => void = () 
 		id: ids.taskId,
 		projectId: ids.projectId,
 		account: async () => (await harnessTask(ids)).task.accountId ?? null,
+		runsOn: async () => {
+			const { project } = await harnessTask(ids);
+			const run = latestRun(readLedger(harnessTaskDataDir(DEV3_HOME, project, ids.taskId)))?.start;
+			return run?.route ? { accountId: run.route.accountId, provider: run.route.model?.provider, payment: run.payment } : null;
+		},
 		choices: async () => parseRoleChoices((await harnessTask(ids)).task.harnessSubagentRoles),
 		saveChoices: async (change) => {
 			await saveChatRoles(ids, (current) => ({ ...current, ...change }));

@@ -1501,6 +1501,7 @@ const harness = {
 	"subagentRoles.paidModel": "{model} (платный API-ключ)",
 	"subagentRoles.problemNoSession": "Этого сабагента запустил более старый dev3 и не записал, на чём работает чат. Агент может запустить его снова.",
 	"subagentRoles.askSessionKey": "Этот чат платит {provider} через API-ключ. Платить так же за сабагентов?",
+	"subagentRoles.askLeftKey": "Этот чат больше не использует этот API-ключ {provider}. Всё равно платить этим ключом?",
 	"subagentRoles.effortDefault": "Рассуждения по умолчанию",
 	"subagentRoles.imagesHeading": "Какая модель посмотрит картинки?",
 	"subagentRoles.imagesWhy": "«Зрение» работало бы на {model}, а она не умеет читать картинки. dev3 сохранит выбранную модель для «Зрения», но перед оплатой по API-ключу всё равно спросит.",
