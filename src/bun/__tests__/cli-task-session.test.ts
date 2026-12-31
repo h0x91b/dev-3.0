@@ -65,6 +65,16 @@ describe("dev3 task hibernate", () => {
 		expect(request.spawn).toBeUndefined();
 	});
 
+	it("asks to stop chats and hibernates a non-variant task without a live terminal", async () => {
+		const chatTask = { ...task, harnessChats: [{ id: "c1", configId: "dev3-never-ask", accountId: "qa", accountLabel: "Sample" }] };
+		vi.mocked(taskTerminalAlive).mockResolvedValue(false);
+		vi.mocked(getTask).mockResolvedValue(chatTask);
+		const pending = hibernateCliTask({ project, task: chatTask, requester });
+		await answer(true);
+		await expect(pending).resolves.toMatchObject({ outcome: "hibernated" });
+		expect(push.mock.calls[0][1].sessionAction).toMatchObject({ kind: "hibernate", dev3: true });
+	});
+
 	it("stops nothing when declined, or when the run ended before an answer", async () => {
 		const declined = hibernateCliTask({ project, task, requester });
 		await answer(false);
