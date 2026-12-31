@@ -202,13 +202,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await it.quiet(1);
 		const beside = { active: await it.active(), card: it.card(), working: it.gate.working() };
 		const [{ commandId }] = (await it.view()).commands!.active;
-		const soFar = await it.conversations.commandOutput(it.task, commandId);
+		const soFar = (await it.conversations.commandOutput(it.task, commandId)).output;
 		it.runner.end("serve", { exitCode: 3 });
 		await it.quiet(2);
 		const view = await it.view();
 		return {
 			beside, soFar, handed, told, runs: it.ends(), stored: it.stored(), active: await it.active(), results: await it.results(), working: it.gate.working(),
-			moves: it.moves(), gone: await it.conversations.commandOutput(it.task, commandId),
+			moves: it.moves(), gone: (await it.conversations.commandOutput(it.task, commandId)).output,
 			parts: view.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "command" ? [{ command: part.command, exitCode: part.exitCode, output: part.output }] : [])) : [])),
 			spec: (({ command, cwd, env, shell }) => ({ command, inWorktree: cwd === worktree, home: env.HOME === process.env.HOME, shell: shell.args }))(it.runner.specs[0]),
 		};

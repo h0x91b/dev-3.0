@@ -1190,7 +1190,7 @@ export const harnessConversationHandlers = {
 	},
 	async getHarnessCommandOutput(params: { projectId: string; taskId: string; commandId: string }) {
 		const { task } = await harnessTask(params);
-		return { output: await conversations.commandOutput(task, params.commandId) };
+		return conversations.commandOutput(task, params.commandId);
 	},
 	async restartHarnessSubagent(params: { projectId: string; taskId: string; subagentId: string }) {
 		const { project, task } = await harnessTask(params);

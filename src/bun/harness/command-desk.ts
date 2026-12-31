@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { commandName } from "../../shared/background-command";
 import { AwakeTime, SAMPLE_MS } from "./awake-time";
 import type { RestartChat, RestartCommand, RestartCommands } from "../../shared/restart-wait";
-import type { HarnessActiveCommand, HarnessRunningCommand } from "../../shared/harness-conversation";
+import type { HarnessActiveCommand, HarnessCommandOutput, HarnessRunningCommand } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { createLogger } from "../logger";
 import { COMMAND_UPDATE_WAIT_MS, type Lease, type RestartCommandMode } from "../restart-gate";
@@ -530,11 +530,11 @@ export class CommandDesk {
 		return { ok: true, text: commandNotice(command as EndedCommand, readCommandOutput(chat.dir, command.id), []) };
 	}
 
-	/** The end of its output so far, for a view that shows it. */
-	async output(key: string, id: string): Promise<string | null> {
-		if (!this.of(key).some((each) => each.id === id)) return null;
-		const output = await this.runner.read(id);
-		return output && outputTail(output.text);
+	/** The end of its output so far and how long it has been silent, for a view that shows it. */
+	async output(key: string, id: string): Promise<HarnessCommandOutput> {
+		if (!this.of(key).some((each) => each.id === id)) return { output: null };
+		const read = await this.runner.read(id);
+		return read ? { output: outputTail(read.text), ...(read.quietMs !== undefined ? { quietMs: read.quietMs } : {}) } : { output: null };
 	}
 
 	/**
@@ -622,8 +622,8 @@ export class CommandDesk {
 	active(key: string, dir: string, records = readLedger(dir)): HarnessActiveCommand[] {
 		const own = this.of(key);
 		const ids = new Set(own.map((each) => each.id));
-		const shown = ({ id, handle, toolCallId, command, title, startedAt, released }: LiveCommand | CommandRecord, state: HarnessActiveCommand["state"]): HarnessActiveCommand => ({
-			commandId: id, handle, toolCallId, command: visibleApprovalText(command), ...(title ? { title } : {}), state, elapsedMs: Math.max(0, this.deps.now() - Date.parse(startedAt)), ...(released ? { stuck: true as const } : {}),
+		const shown = ({ id, handle, toolCallId, command, title, startedAt, service, released }: LiveCommand | CommandRecord, state: HarnessActiveCommand["state"]): HarnessActiveCommand => ({
+			commandId: id, handle, toolCallId, command: visibleApprovalText(command), ...(title ? { title } : {}), state, elapsedMs: Math.max(0, this.deps.now() - Date.parse(startedAt)), ...(released ? { stuck: true as const } : {}), ...(service && !released ? { service: true as const } : {}),
 		});
 		const elsewhere = commandState(records).commands.filter((each) => !ids.has(each.id) && each.pid !== process.pid && commandAlive(each));
 		return [...own.map((each) => shown(each, each.stop ? "stopping" : "running")), ...elsewhere.map((each) => ({ ...shown(each, "running"), elsewhere: true as const }))];

@@ -68,7 +68,6 @@ import { MessageAttachments } from "../harness/MessageAttachments";
 import { IMAGE_GEN_TOOL } from "../../shared/image-gen";
 import { closeAttachmentPreviewOf } from "../harness/AttachmentPreview";
 import { closeExpandedChartOf } from "../harness/inline-charts/ExpandedChart";
-import { ChatStack } from "../harness/ChatStack";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
 import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
@@ -1957,7 +1956,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				<div className={`${HARNESS_COLUMN} pointer-events-none absolute inset-x-0 bottom-0 z-[5]`}>{completion}</div>
 			</div>
 			{replyComments.dock}
-			<ChatStack apart={!!readyConversation?.extensionFaults?.length}>{(row) => <>
+			<div className="contents" data-chat-stack="">
 			<DecisionDock
 				taskId={taskId}
 				decisions={decisions}
@@ -1968,13 +1967,12 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 					<UserJump viewRef={viewRef} clickedInside={clickedInside} {...userJump}
 						onLatest={(!stuck && !nearEnd && !markerInView) || hasNewer ? showLatest : undefined} />
 				)}
-				sharedRow={row}
 				onEmpty={focusComposer}
 			/>
 			{/* Between what waits for the user and what merely runs. */}
 			<ExtensionFaults projectId={projectId} taskId={taskId} faults={readyConversation?.extensionFaults ?? NO_FAULTS} onGone={focusComposer} />
-			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} failed={commands?.failed} projectId={projectId} taskId={taskId} tight={decisions.length > 0} sharedRow={row} onEmpty={focusComposer} />
-			</>}</ChatStack>
+			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} failed={commands?.failed} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
+			</div>
 			<HarnessComposer
 				handoffPending={handoff?.state === "preparing"}
 				handoffFailed={handoff?.state === "failed" || !!chat?.continuationError}

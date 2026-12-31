@@ -433,8 +433,13 @@ export class CommandEngine {
 		return command.log.read();
 	}
 
-	read(id: string): CommandOutput | null {
-		return this.running.get(id)?.log.read() ?? null;
+	read(id: string): (CommandOutput & CommandPulse) | null {
+		const command = this.running.get(id);
+		return command ? { ...command.log.read(), ...this.pulse(command) } : null;
+	}
+
+	private pulse({ log, wroteAt }: Running): CommandPulse {
+		return { quietMs: log.total ? Math.round(performance.now() - wroteAt) : null };
 	}
 
 	/** Null once it is over, also when its process is gone and its exit was missed: then its end comes now. */
@@ -447,7 +452,7 @@ export class CommandEngine {
 			command.missed();
 			return null;
 		}
-		return { quietMs: command.log.total ? Math.round(performance.now() - command.wroteAt) : null };
+		return this.pulse(command);
 	}
 
 	/** Finished logs past the folder's size, the oldest first. */
