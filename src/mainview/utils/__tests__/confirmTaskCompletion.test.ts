@@ -148,6 +148,18 @@ describe("confirmTaskCompletion", () => {
 			);
 		});
 
+		it("asks consent for deletion only when the task owns a worktree in a shared project", async () => {
+			const shared = { ...project, gitWorkflow: false };
+			mockedUnsavedWork.mockResolvedValue(cleanStatus);
+			for (const ownWorktree of [false, true]) {
+				const task = { ...baseTask, ownWorktree, worktreePath: ownWorktree ? "/wt" : shared.path };
+				await confirmTaskCompletion(task, shared, "completed", t, undefined, { alwaysConfirm: true });
+				expect(mockedConfirm).toHaveBeenLastCalledWith(expect.objectContaining({
+					message: ownWorktree ? "task.warnCompletionFooter" : "task.keepFolderFooter",
+				}));
+			}
+		});
+
 		it("opens the dialog without waiting on the branch check", async () => {
 			let releaseUnsavedWork: (status: typeof cleanStatus) => void = () => {};
 			mockedUnsavedWork.mockReturnValue(

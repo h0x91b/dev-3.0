@@ -758,6 +758,7 @@ const harness = {
 	"harness.activityThinking": "Pensando…",
 	"harness.activityTool": "Executando {tool}…",
 	"harness.toolRunning": "Em execução",
+	"harness.missingBash": "Sem Bash. Você pode editar arquivos.",
 	"harness.toolFailed": "Falhou",
 	"harness.toolNoResult": "Sem resultado",
 	"harness.toolNotRun": "Não executada",

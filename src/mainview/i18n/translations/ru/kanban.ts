@@ -425,6 +425,7 @@ const kanban = {
 	"task.warnUnmerged_few": "{count} коммита запушено, но не слито в {branch}",
 	"task.warnUnmerged_many": "{count} коммитов запушено, но не слито в {branch}",
 	"task.warnUnmerged_other": "{count} коммитов запушено, но не слито в {branch}",
+	"task.keepFolderFooter": "Папка и файлы останутся на месте. Открытые терминалы задачи закроются.",
 	"task.warnCompletionFooter": "Worktree и ветка будут удалены. Продолжить?",
 	"task.confirmCompleteTitle": "Завершить задачу?",
 	"task.confirmCompleteFooter": "Задача будет перенесена в Completed.",
