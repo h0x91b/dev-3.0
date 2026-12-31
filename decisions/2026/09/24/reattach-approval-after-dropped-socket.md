@@ -1,5 +1,7 @@
 # Re-attach a completion/cancellation approval after a dropped socket
 
+Partly superseded on 2026-12-30 by `decisions/2026/12/30/completion-requests-survive-a-restart.md`: an unanswered completion request now survives a restart and can be re-attached to; answers are still remembered in memory only.
+
 ## Context
 `dev3 task move --status completed|cancelled` blocks up to ten minutes on one socket. When that socket closed early ("Empty response from server"), the CLI exited 1 even though the request lives in the app's memory (`src/bun/agent-requests.ts`) and was usually still pending with its dialog on screen. The agent could not tell pending from answered from lost, and a blind retry risked asking the user twice. A vent from 2026-08-22 also blamed status hooks; they are unrelated — there is no "approval pending" task status, and `task show` reads the same state as the board.
 

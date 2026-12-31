@@ -1,5 +1,7 @@
 # 207 — The renderer ready budget is sized off a measured distribution, not a sample
 
+> Superseded in part on 2026-12-31 by `decisions/2026/12/31/windows-webview-launch-failure.md`: the 180 s budget stays, but a missing runtime need not wait and failures are no longer log-only on interactive Windows desktops.
+
 ## Context
 
 `windows-app-archive` (`.github/workflows/windows-conpty-package.yml`) went red on

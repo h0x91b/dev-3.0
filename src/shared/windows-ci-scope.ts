@@ -83,6 +83,10 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/shared/http-request-limit.ts",
 	"scripts/package-windows-launched-tree.ts",
 	"scripts/windows-installer/**",
+	"scripts/windows-git.ts",
+	"scripts/windows-git-licenses/**",
+	"src/bun/windows-git.ts",
+	"src/bun/git-binary.ts",
 	"scripts/verify-windows-installer.ts",
 	"src/shared/windows-names.ts",
 	"src/bun/windows-shortcuts/**",
@@ -95,6 +99,7 @@ export const WINDOWS_SCOPE_PATHS = [
 	"scripts/verify-windows-conpty-update-archive.ts",
 	"src/bun/app-ready-marker.ts",
 	"src/bun/renderer-readiness.ts",
+	"src/bun/windows-launch.ts",
 	"src/bun/index.ts",
 	// (1) the size the window opens with; an unusable one leaves the packaged app without a webview.
 	"src/bun/window-manager.ts",
@@ -172,6 +177,10 @@ export const WINDOWS_SCOPE_PATHS = [
 	// the two dialects apart. `task-aux-panes.ts` is in for the marker that re-finds
 	// the pane — it used to carry a `.sh`, which matches nothing on Windows.
 	"src/bun/dev-server-script.ts",
+	"src/bun/dev3-task-runs.ts",
+	"src/bun/windows-dev-server.ts",
+	"src/bun/rpc-handlers/tmux-pty/dev-servers.ts",
+	"src/bun/__tests__/windows-bobr-dev-server.bun-e2e.ts",
 	"src/bun/task-aux-panes.ts",
 	"src/bun/__tests__/dev-server-script.test.ts",
 	"src/bun/__tests__/dev-server-pane.bun-e2e.ts",

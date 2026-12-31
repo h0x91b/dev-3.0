@@ -72,7 +72,7 @@ export function watchPopups(onChange: () => void): () => void {
 		childList: true,
 		subtree: true,
 		attributes: true,
-		attributeFilter: ["role", "aria-modal", "open", "hidden", "data-holds-toasts", "style"],
+		attributeFilter: ["role", "aria-modal", "aria-expanded", "open", "hidden", "data-open", "data-holds-toasts", "style"],
 	});
 	claimListeners.add(schedule);
 	// `focus`/`blur` on the window is how focus moving into an iframe shows itself.

@@ -11,6 +11,7 @@
  * they already own a started pane and just need a live I/O binding to it.
  */
 
+import { panePathShell, type PathShell } from "../shared/terminal-paths";
 import { createLogger } from "./logger";
 import { HostRefusedError, NativeSessionClient, OwnershipTimeoutError } from "./native-terminal-registry/client";
 import type { WriterTakeoverRefusal } from "../shared/native-terminal-stream";
@@ -61,6 +62,7 @@ export interface NativeTaskTerminal {
 	readonly paneId: string;
 	readonly hostPid: number;
 	readonly shellPid: number;
+	readonly pathShell?: PathShell;
 	/** Registry-proved identity captured at bind time; see {@link NativeBoundIdentity}. */
 	readonly boundIdentity: NativeBoundIdentity | null;
 	write(data: string): void;
@@ -167,6 +169,7 @@ function bindClient(
 		paneId: paneId || record?.paneId || `${sessionId}:0`,
 		hostPid: record?.host.pid ?? -1,
 		shellPid: record?.shell.pid ?? -1,
+		pathShell: panePathShell(process.platform, record?.shell.command?.[0]),
 		boundIdentity: nativeBoundIdentityOf(record),
 		write(data) {
 			client.input(data);

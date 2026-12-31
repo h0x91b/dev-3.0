@@ -405,6 +405,7 @@ export function _setHarnessConversationDeps(overrides: Partial<ConversationDeps>
 /** Subagents and background commands of one conversation, by its key. */
 export const chatSubagents = (key: string) => conversations.subagentCount(key);
 export const restartCommands = () => conversations.restartCommands();
+export const parkCommandsForQuit = () => conversations.parkCommandsForQuit();
 
 export async function requireChatAccount(picked: string | null | undefined) {
 	const { accounts, activeId } = await deps.harnessAccounts();
@@ -1190,7 +1191,7 @@ export const harnessConversationHandlers = {
 	},
 	async getHarnessCommandOutput(params: { projectId: string; taskId: string; commandId: string }) {
 		const { task } = await harnessTask(params);
-		return { output: await conversations.commandOutput(task, params.commandId) };
+		return conversations.commandOutput(task, params.commandId);
 	},
 	async restartHarnessSubagent(params: { projectId: string; taskId: string; subagentId: string }) {
 		const { project, task } = await harnessTask(params);

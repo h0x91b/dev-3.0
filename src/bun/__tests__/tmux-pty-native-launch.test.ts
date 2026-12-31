@@ -7,6 +7,7 @@
  * `native` touches tmux nowhere and never silently degrades to it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { takeWorkEvents } from "../work-events";
 import { presetPromptForTaskType, withPresetPrompt } from "../../shared/types";
 import type { Project, Task } from "../../shared/types";
 
@@ -195,6 +196,7 @@ vi.mock("../resource-monitor", () => ({ getResourceUsage: vi.fn(() => undefined)
 vi.mock("../native-agent-attribution", () => ({ writeNativeAgentAttribution: vi.fn(async () => undefined) }));
 
 vi.mock("../settings", () => ({
+	loadSettingsSync: () => ({}),
 	loadSettings: vi.fn(async () => ({})),
 	recordFavoriteUsages: vi.fn(),
 }));
@@ -382,10 +384,17 @@ describe("OpenCode V2 launch", () => {
 	});
 
 	it("submits the initial prompt only after setup reports success, bound to the pane it created", async () => {
-		const { onSuccess } = await launchSetupForOpenCode();
-
-		expect(reviewOpenCode.startPrompt).not.toHaveBeenCalled();
-		await onSuccess?.("%22");
+		vi.stubEnv("DEV3_TELEMETRY", "on");
+		vi.stubEnv("DO_NOT_TRACK", "");
+		try {
+			const { onSuccess } = await launchSetupForOpenCode();
+			expect(takeWorkEvents()).toEqual([]);
+			expect(reviewOpenCode.startPrompt).not.toHaveBeenCalled();
+			await onSuccess?.("%22");
+			expect(takeWorkEvents().filter(event => event.name === "agent_launched")).toEqual([{ name: "agent_launched", params: { agent_name: "builtin-opencode", launch_source: "person", permission_mode: "default" } }]);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 		expect(reviewOpenCode.startPrompt).toHaveBeenCalledWith(TASK_ID, "ses_test", "brief");
 		expect(bindingWrites()).toContainEqual(boundTo("%22"));
 	});

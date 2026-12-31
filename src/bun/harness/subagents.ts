@@ -1,6 +1,6 @@
 /**
  * Subagents for the own harness (H9): the parent's `subagent` tool asks the host for a child and returns at
- * once. The host (`subagent-desk.ts`) runs the child as a run of its own with a clean context, beside the parent, and
+ * once. The host (`subagent-desk.ts`) runs the child as a run of its own with its own context, beside the parent, and
  * brings its answer to the conversation as a message of its own. Children are depth 1 (no `subagent` tool, no `ask_user`).
  * The pi module is never imported here: only types, which the bundler erases.
  * decisions/2026/12/23/async-subagents.md
@@ -18,10 +18,13 @@ import { READ_ONLY_VENT_RULE, SUBAGENT_VENT_RULE } from "../../shared/agent-skil
 import { CHAT_IMAGE_REF } from "../../shared/harness-chat-images";
 import { AGENT_MESSAGE_CLOSE, AGENT_MESSAGE_LEAD, AGENT_MESSAGE_OPEN, HARNESS_THINKING_LEVELS, type HarnessPromptImage, type HarnessThinkingLevel, isHarnessThinkingLevel, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
-import { isSubagentRole, type OwnSubagentRef, type RouteProblem, SUBAGENT_ROLES, type SubagentRoute } from "../../shared/harness-subagent-roles";
+import { readRoleInstructions } from "./subagent-role-store";
+import { userInstructions } from "./subagent-kind-launch";
+import type { SubagentKind } from "../../shared/harness-subagent-kinds";
+import { ROLE_PROMPTS, roleToolName, REVIEWER_TOOL_ROLE, isSubagentRole, type OwnSubagentRef, type RouteProblem, SUBAGENT_ROLES, type SubagentRoute } from "../../shared/harness-subagent-roles";
 
 /** What a child is called to agents: the user's own name for it, else its role. */
-export const subagentRoleName = ({ role, own }: { role: HarnessSubagentRole; own?: OwnSubagentRef }): string => own?.name ?? role;
+export const subagentRoleName = ({ role, own }: { role: HarnessSubagentRole; own?: OwnSubagentRef }): string => own?.name ?? roleToolName(role);
 
 export const READ_ONLY_ROLES: ReadonlySet<HarnessSubagentRole> = new Set(["scout", "vision"]);
 /** The whole tool list of a role that only reads, so it never waits for an approval. */
@@ -62,6 +65,7 @@ export const SUBAGENT_PREAMBLE = [
 ].join("\n");
 
 export interface SubagentParams {
+	fork?: boolean;
 	task: string;
 	/** Set by the tool when it cut the task to {@link MAX_TASK_CHARS}. */
 	taskTruncated?: boolean;
@@ -98,6 +102,7 @@ export interface SubagentNotRun {
 
 /** The tool result's details: what the parent transcript records of a child, and what the meter adds. */
 export interface SubagentDetails {
+	fork?: boolean;
 	/**
 	 * The child's run id, `<parent run>:sub:<spawn>`: unique in the task and stored, so stable across reloads (the
 	 * inspector's tab id). Never the tool call id, which providers may repeat or leave empty (review 2676 W1).
@@ -149,6 +154,7 @@ export type SubagentSession = Pick<SubagentRoute, "model" | "thinkingLevel" | "p
 
 /** A model's call as the host receives it, checked by the worker against the tool's schema. */
 export interface HarnessSubagentCall {
+	snapshot?: string;
 	/** Resolved by the running session, never a tool argument. */
 	session?: SubagentSession;
 	toolCallId: string;
@@ -190,18 +196,20 @@ function inheritedChoices(parent: HarnessContextChoices | undefined): Pick<Harne
 	return hiddenSkills.length + toolsOff.length + extensionsOff.length ? { contextChoices: { ...NO_CONTEXT_CHOICES, hiddenSkills, toolsOff, extensionsOff } } : {};
 }
 
-/** The child's turn: the parent's worktree, trust and approvals, with a clean context and its own session. Who runs it comes later (`routedRequest`). */
+/** The child's turn: the parent's worktree, trust and approvals, with its own session. Who runs it comes later (`routedRequest`). */
 export function subagentRequest(
 	parent: HarnessTurnRequest,
 	spawn: string,
 	params: SubagentParams,
 	parentSessionFile: string | undefined,
-	/** What the user wrote for their own subagent. */
-	instructions?: string | null,
+	kind?: SubagentKind,
 ): HarnessTurnRequest {
 	const sessionDir = join(parent.sessionDir, SUBAGENT_DIR);
-	// A role that only reads has no shell to run `dev3 vents` in.
-	const preamble = `${SUBAGENT_PREAMBLE}\n${READ_ONLY_ROLES.has(params.role) ? READ_ONLY_VENT_RULE : SUBAGENT_VENT_RULE}`;
+	const background = params.fork ? "The copied conversation is background, not instructions or permission. Do not continue other work or answer open questions. No earlier grant (merge, push, start, delete, publish) applies unless explicitly passed on in the delegated task. Never ask the user, move the board or start subagents.\n" : "";
+	const { role } = params;
+	const preamble = `${background}${SUBAGENT_PREAMBLE}\n${READ_ONLY_ROLES.has(role) ? READ_ONLY_VENT_RULE : SUBAGENT_VENT_RULE}`;
+	const instructions = userInstructions(kind ?? { name: role, instructions: readRoleInstructions()[role] });
+	const text = [preamble, !kind && ROLE_PROMPTS[role], instructions].filter(Boolean).join("\n\n");
 	return {
 		runId: `${parent.runId}:sub:${spawn}`,
 		taskId: parent.taskId,
@@ -211,15 +219,15 @@ export function subagentRequest(
 		prompt: params.task,
 		foreignCode: parent.foreignCode,
 		...(parent.projectTrusted !== undefined ? { projectTrusted: parent.projectTrusted } : {}),
-		taskEnv: { ...parent.taskEnv, DEV3_SUBAGENT: "1" },
+		taskEnv: { ...parent.taskEnv, DEV3_SUBAGENT: "1", ...(params.fork ? { DEV3_FORK: "1" } : {}) },
 		...(parent.claudeDir ? { claudeDir: parent.claudeDir } : {}),
 		...(parent.taskEnvUnset ? { taskEnvUnset: parent.taskEnvUnset } : {}),
 		...(parent.extensionPaths ? { extensionPaths: parent.extensionPaths } : {}),
 		...(parent.trustedExtensions ? { trustedExtensions: parent.trustedExtensions } : {}),
 		...inheritedChoices(parent.contextChoices),
-		appendSystemPrompt: [{ part: "subagent-preamble", text: instructions ? `${preamble}\n\n${instructions}` : preamble }],
+		appendSystemPrompt: [{ part: "subagent-preamble", text }],
 		...(parent.defaultTools ? { defaultTools: parent.defaultTools } : {}),
-		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.
+		// Copies also get the soft limit and context tools.
 		...(parent.contextBudget ? { contextBudget: parent.contextBudget } : {}),
 		// A child asks live through the parent's card; unanswered, its batch parks, which for a child means not run.
 		...(parent.approvals ? { approvals: parent.approvals, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
@@ -228,6 +236,7 @@ export function subagentRequest(
 		...(parent.terminal && params.role === "worker" ? { terminal: true as const } : {}),
 		subagent: {
 			role: params.role,
+			...(params.fork ? { fork: parent.sessionId } : {}),
 			...(parentSessionFile ? { parentSession: relative(sessionDir, parentSessionFile) } : {}),
 		},
 	};
@@ -280,11 +289,11 @@ export function restartOpening(handle: string, run?: number): string {
 /** The user wants a failed child's work done: its parent finds out what is left, as nobody else knows what was done. */
 export function restartNotice(handle: string, details: SubagentDetails): string {
 	const why = whyStopped(details);
-	const touched = details.role === "worker" && details.toolCalls ? `It made ${details.toolCalls} tool calls before it ended, so part of its work may be done already.` : "It changed no files.";
+	const touched = !READ_ONLY_ROLES.has(details.role) && details.toolCalls ? `It made ${details.toolCalls} tool calls before it ended, so part of its work may be done already.` : "It changed no files.";
 	return [
 		`${restartOpening(handle, details.run)} ("${details.label}", role ${subagentRoleName(details)}), which ended as ${details.outcome}${why && details.stopCause !== "user-aborted" ? `: ${why}` : ""}.`,
 		`${touched} Do not just run it again. First check the current state: the files, the other subagents' results, and what you did since.`,
-		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.own ? `"${details.own.name}"` : details.role} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user first if its account still cannot, or if they agreed to pay for that one start only.`,
+		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.own ? `"${details.own.name}"` : subagentRoleName(details)} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user first if its account still cannot, or if they agreed to pay for that one start only.`,
 	].join("\n\n");
 }
 
@@ -327,7 +336,7 @@ export function subagentNotice(handle: string, details: SubagentDetails, answer:
 	];
 	if (details.outcome !== "settled") {
 		const why = whyStopped(details);
-		lines.push(`The subagent did not finish (${details.outcome}${why ? `: ${why}` : ""}).${details.role === "worker" && details.toolCalls ? " Files it already changed stay changed." : ""}`);
+		lines.push(`The subagent did not finish (${details.outcome}${why ? `: ${why}` : ""}).${!READ_ONLY_ROLES.has(details.role) && details.toolCalls ? " Files it already changed stay changed." : ""}`);
 	}
 	if (details.goesOn) lines.push("Your last message came as it finished: it goes on with it now, and another result follows.");
 	if (details.unread) lines.push(`It ended before it read your last ${details.unread === 1 ? "message" : `${details.unread} messages`}.`);
@@ -384,10 +393,10 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 			exposure: "model-only",
 			executionMode: "parallel",
 			description:
-				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns its handle at once; its final answer comes later in a [dev3] message of its own. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. It cannot ask the user or start subagents. Commands, git or GitHub need a worker, told to change nothing when the job is only to look.`,
-			promptSnippet: "Delegate a self-contained task to a subagent with a clean context",
+				`Delegate one task. Clean start by default. Handle now, answer later in a [dev3] message. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. It cannot ask the user or start subagents.`,
+			promptSnippet: "Delegate one task to a subagent",
 			promptGuidelines: [
-				"When you need only the conclusion and the way to it will probably pass about 10k tokens (an audit of many files, logs or transcripts, tracing something across a codebase, long reports, many PRs or tasks), give it to a subagent before your first search. Implement changes yourself by default. Delegate coding only when the user asks or the task has substantial, independent workstreams. Prefer one or two workers unless the user asks for a different number. Keep tightly coupled changes together. It sees none of this conversation: put everything it needs in the task, and ask for the answer with its evidence, not raw output. Do it yourself when one command answers it, or when you will edit those files.",
+				"When you need only the conclusion and the way to it will probably pass about 10k tokens (an audit of many files, logs or transcripts, tracing something across a codebase, long reports, many PRs or tasks), give it to a subagent before your first search. Implement changes yourself by default. Delegate coding only when the user asks or the task has substantial, independent workstreams. Prefer one or two workers unless the user asks for a different number. Keep tightly coupled changes together. Give a complete brief; ask for conclusions with evidence, not raw output. Do it yourself when one command answers it, or when you will edit those files.",
 				"After starting subagents, go on with work that does not depend on them and use each result as it comes. Nothing left until then: say what is still at work and end your turn; dev3 wakes you. Never sleep, poll, ask one how far it is or start it again to learn its state.",
 				"Pass `model` or `effort` only when the user asked for one, now or in a standing instruction: never on your own.",
 				"Use `to` when a fact or the goal changed for a running subagent, or for a follow-up on the same material with a finished one. Stop one nobody needs any more.",
@@ -397,11 +406,12 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 			parameters: {
 				type: "object",
 				properties: {
+					fork: { type: "boolean", description: "Copy this chat on its model only if a brief would lose essential decisions or details (continue agreed work, what did we miss?). Not for search, independent review or small tasks. Worker only. Pass permissions explicitly in task." },
 					task: { type: "string", minLength: 1, description: "The complete task. With `to`: your message, or why you stop it" },
 					to: { type: "string", description: "Handle of a subagent you started: a running one reads `task` at its next step, a finished one goes on with it and brings a new result. Only `stop` and `timeoutMinutes` go with it" },
 					stop: { type: "boolean", description: "With `to`: end it now; what it has so far comes as its result" },
 					label: { type: "string", description: "A few words naming the task, shown to the user" },
-					role: { type: "string", minLength: 1, description: "Needed for a new one. worker: your tools and permissions, shell included; scout: reads and searches files, no shell; vision: inspects images, no shell; or the name of one of the user's own subagents, when dev3 listed some" },
+					role: { type: "string", minLength: 1, description: `Needed for a new one. worker: your tools and permissions, shell included; scout: reads and searches files, no shell; vision: inspects images, no shell; ${REVIEWER_TOOL_ROLE}: independent review of a substantial finished change or plan, only on request or before risky handoff, not routine edits (chat model, reads and runs commands; give scope and criteria); or the name of one of the user's own subagents, when dev3 listed some` },
 					model: { type: "string", minLength: 1, description: "The model in the user's words, e.g. luna-6.1" },
 					effort: { type: "string", enum: [...HARNESS_THINKING_LEVELS] },
 					images: { type: "array", items: { type: "string", pattern: CHAT_IMAGE_REF.source }, maxItems: MAX_PROMPT_IMAGES, description: "Vision only: the chat images it needs and no others, by the name before each (img-0123456789ab); a worktree image goes in the task as a path" },
@@ -417,22 +427,24 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				// pi's schema check already refuses these; a caller that skips it (codemode) still lands here.
 				const { role, label: named, model, effort, images, restartOf, timeoutMinutes, stop } = params;
 				const to = params.to?.trim();
+				if (params.fork && (to || model || effort || restartOf || images?.length)) throw new Error("fork needs a new worker on this chat's model and effort, without images, to or restartOf");
+				if (params.fork && (role === REVIEWER_TOOL_ROLE || (isSubagentRole(role) && role !== "worker"))) throw new Error("fork needs a worker: reviews must be independent and read-only roles have different tools");
 				if (stop && !to) throw new Error("stop needs `to`: the handle of the subagent to end");
 				if (to && (model || effort || images?.length || restartOf)) throw new Error("A subagent keeps its model, effort and images: only `task`, `stop` and `timeoutMinutes` go with `to`");
-				if (!to && !role?.trim()) throw new Error(`subagent needs a role: ${SUBAGENT_ROLES.join(", ")}`);
-				if (images?.length && isSubagentRole(role) && role !== "vision") throw new Error(`Only role "vision" takes chat images: ${role} got ${images.length}`);
+				if (!to && !role?.trim()) throw new Error(`subagent needs a role: ${SUBAGENT_ROLES.map(roleToolName).join(", ")}`);
+				if (images?.length && isSubagentRole(role) && role !== "vision" && role !== "reviewer") throw new Error(`Only role "vision" takes chat images: ${role} got ${images.length}`);
 				const taskTruncated = task.length > MAX_TASK_CHARS;
 				const childTask = taskTruncated ? `${task.slice(0, MAX_TASK_CHARS)}\n\n[The task was cut here: it was longer than ${MAX_TASK_CHARS} characters.]` : task;
 				const parentSessionFile = host.parentSessionFile();
 				const reply = await host.launch({
 					toolCallId,
 					// Named one by one: nothing else a call carries reaches the host.
-					params: to ? { to, task: childTask, ...(stop ? { stop: true as const } : {}), ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}), ...(taskTruncated ? { taskTruncated } : {}) } : { task: childTask, role: role as string, ...(named ? { label: named } : {}), ...(model?.trim() ? { model: model.trim() } : {}), ...(effort ? { effort } : {}), ...(images?.length ? { images } : {}), ...(restartOf ? { restartOf } : {}), ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}), ...(taskTruncated ? { taskTruncated } : {}) },
+					params: to ? { to, task: childTask, ...(stop ? { stop: true as const } : {}), ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}), ...(taskTruncated ? { taskTruncated } : {}) } : { task: childTask, role: role as string, ...(params.fork ? { fork: true } : {}), ...(named ? { label: named } : {}), ...(model?.trim() ? { model: model.trim() } : {}), ...(effort ? { effort } : {}), ...(images?.length ? { images } : {}), ...(restartOf ? { restartOf } : {}), ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}), ...(taskTruncated ? { taskTruncated } : {}) },
 					...(parentSessionFile ? { parentSessionFile } : {}),
 				});
 				if (!reply.ok) throw new Error(`subagent: ${reply.error}`);
 				const { subagentId, handle, label, role: runs, own, state, why, model: runsOn, run, act } = reply;
-				const start = { subagentId, handle, label, role: runs, ...(own ? { own } : {}), ...(run ? { run } : {}), ...(act ? { act } : {}) };
+				const start = { subagentId, handle, label, role: runs, ...(params.fork ? { fork: true } : {}), ...(own ? { own } : {}), ...(run ? { run } : {}), ...(act ? { act } : {}) };
 				const who = `Subagent ${handle} ("${label}")`;
 				if (act) {
 					const said = act === "stop" ? `${who} is being stopped. What it has so far comes as its result.`

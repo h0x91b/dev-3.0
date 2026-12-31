@@ -1,7 +1,7 @@
 import type { HarnessProviderFailure } from "../../../shared/harness-provider-failure";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
-import type { SubagentAccounts, SubagentRoleChoices, SubagentRoute, SubagentSetupItem } from "../../../shared/harness-subagent-roles";
+import type { HarnessSubagentRole, SubagentAccounts, SubagentRoleChoices, SubagentRoute, SubagentSetupItem } from "../../../shared/harness-subagent-roles";
 import type { HarnessAccountWorker } from "../account-worker";
 import { noteHarnessAccountRefused, _resetUsageReadings } from "../usage-readings";
 import type { HarnessUsageReading } from "../../../shared/harness-usage";
@@ -84,7 +84,7 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 	return { state, routing, subscriptions, ...chatOf("chat-a", options.chat) };
 }
 
-const spawn = (childId: string, role: "worker" | "scout" | "vision", rest = {}) => ({ childId, label: `job ${childId}`, role, ...rest });
+const spawn = (childId: string, role: HarnessSubagentRole, rest = {}) => ({ childId, label: `job ${childId}`, role, ...rest });
 const claude = { accountId: "claude", model: OPUS, thinkingLevel: null, payment: "subscription" as const };
 const gpt = { accountId: "gpt", model: TERRA, thinkingLevel: "high" as const, payment: "subscription" as const };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -95,6 +95,16 @@ describe("a role that follows its chat", () => {
 	const offer = (provider: string, ...ids: string[]): HarnessModelOption[] => ids.map((id) => ({ provider, id, name: id, thinkingLevels: ["low", "high"] }));
 	const SOL = "gpt-6.2-sol";
 	const ASTRA = offer("openai", "gpt-6.3-astra", "gpt-6.1-sol", SOL, "gpt-6.3-sol-healthcare");
+
+	it("keeps a fork on the calling account and model even with a lighter default and a second subscription", async () => {
+		const { routing, routed, state, subscriptions } = setup();
+		subscriptions("caller", "other");
+		state.models.caller = state.models.other = ASTRA;
+		const session = { ...gpt, accountId: "caller", model: { provider: "openai", id: ASTRA[0].id } };
+		expect(await routing.prepare(routed, spawn("1", "worker", { session, fork: true }))).toMatchObject({ ok: true, route: session });
+		state.accounts.shift();
+		expect(await routing.prepare(routed, spawn("2", "worker", { session, fork: true }))).toMatchObject({ ok: false });
+	});
 
 	it.each([
 		["Astra: the newest plain Sol", ASTRA, SOL],
@@ -116,6 +126,7 @@ describe("a role that follows its chat", () => {
 		const session = { accountId: "own", model: { provider, id }, thinkingLevel: "medium" as const, payment };
 		expect(await routing.prepare(routed, spawn("1", "scout", { session }))).toMatchObject({ ok: true, route: { accountId: "own", model: { provider, id: runs }, thinkingLevel: runs === id ? "medium" : "high", from: "lower" } });
 		expect(await routing.named(routed, { role: "scout", effort: "medium", session })).toMatchObject({ ok: runs === id });
+		expect(await routing.prepare(routed, spawn("review", "reviewer", { session }))).toMatchObject({ ok: true, route: { ...session, from: "inherit" } });
 		state.shared = { scout: "inherit" };
 		expect(await routing.prepare(routed, spawn("2", "scout", { session }))).toMatchObject({ ok: true, route: { model: { id }, thinkingLevel: "medium", from: "inherit" } });
 	});

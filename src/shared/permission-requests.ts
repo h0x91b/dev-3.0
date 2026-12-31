@@ -36,7 +36,7 @@ export type PermissionReply = { decision: PermissionDecision } | { released: tru
 export type PermissionAsk = "command" | "write" | "edit" | "read" | "fetch" | "tool";
 
 /** Why the request is back in the terminal: nobody answered in time, or the user went there. */
-export type PermissionMoveReason = "timeout" | "opened";
+export type PermissionMoveReason = "timeout" | "opened" | "other-hook";
 
 export type PermissionOutcome =
 	/** `ran`: the agent reported the call afterwards. */

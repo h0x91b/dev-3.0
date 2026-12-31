@@ -13,6 +13,7 @@ import {
 } from "../../shared/conversation-import-model";
 import { firstUserRequest, renderImportedDescription } from "../../shared/conversation-render";
 import { getPushMessage, log } from "./shared";
+import type { LaunchSource } from "../../shared/telemetry-agent";
 
 /**
  * Turning the Claude Code and Codex conversations that ran in a project's own
@@ -103,6 +104,7 @@ async function importOne(
 	conversation: ImportableConversation,
 	labelId: string,
 	problems: { title: string; error: string }[],
+	actor: LaunchSource | undefined,
 ): Promise<Task> {
 	const parsed = parseTranscriptFile(conversation.transcriptPath, conversation.source);
 	if (!parsed) throw new Error(`Could not parse ${conversation.transcriptPath}`);
@@ -115,6 +117,7 @@ async function importOne(
 		overview: overviewFor(conversation, firstUserRequest(parsed) ?? ""),
 		importedSessionId: conversation.sessionId,
 		origin: { kind: "import" },
+		...(actor ? { actor } : {}),
 		...(recent ? { baseBranch: await baseBranchFor(project, conversation) } : {}),
 	});
 
@@ -144,7 +147,7 @@ async function importOne(
  * simply not in the scan, so clicking twice adds nothing the second time.
  */
 async function importConversationsHandler(
-	params: { projectId: string; sessionIds: string[] },
+	params: { projectId: string; sessionIds: string[]; actor?: LaunchSource },
 ): Promise<ImportConversationsResult> {
 	log.info("→ importConversations", { projectId: params.projectId.slice(0, 8), requested: params.sessionIds.length });
 	const project = await data.getProject(params.projectId);
@@ -164,7 +167,7 @@ async function importConversationsHandler(
 	// Oldest first, so the board's seq order matches the order the work happened in.
 	for (const conversation of [...selected].reverse()) {
 		try {
-			const task = await importOne(project, conversation, label.id, problems);
+			const task = await importOne(project, conversation, label.id, problems, params.actor);
 			tasks.push(task);
 			push?.("taskUpdated", { projectId: project.id, task });
 		} catch (err) {

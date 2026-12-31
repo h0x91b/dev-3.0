@@ -6,7 +6,7 @@ import TerminalView from "../TerminalView";
 import type { TerminalHandle } from "../TerminalView";
 import ExtraKeyBar from "./ExtraKeyBar";
 import ScrollToLatestButton from "./ScrollToLatestButton";
-import TerminalComposer, { type TerminalComposerApi } from "./TerminalComposer";
+import TerminalComposer, { insertTerminalPaths, type TerminalComposerApi } from "./TerminalComposer";
 import { isTouchPrimary } from "../utils/platform";
 import { BackIcon } from "./HeaderIcons";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
@@ -55,14 +55,6 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 			else termHandle?.blur();
 			return next;
 		});
-	}
-
-	// ExtraKeyBar attach → compose mode drops paths into the composer draft;
-	// raw mode pastes them straight onto the prompt.
-	function handleAttachPaths(paths: string[]) {
-		const escaped = paths.map((p) => p.replace(/ /g, "\\ "));
-		if (!rawMode && composerApiRef.current) composerApiRef.current.appendPaths(escaped);
-		else termHandle?.paste(`${escaped.join(" ")} `);
 	}
 
 	// A session key, not a task id: no task record backs it.
@@ -285,7 +277,7 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 					rawMode={rawMode}
 					onToggleRaw={toggleRawMode}
 					attachProjectId={projectId}
-					onAttachPaths={handleAttachPaths}
+					onAttachPaths={(paths) => insertTerminalPaths(paths, termHandle, rawMode ? null : composerApiRef.current, t)}
 				/>
 			)}
 		</div>

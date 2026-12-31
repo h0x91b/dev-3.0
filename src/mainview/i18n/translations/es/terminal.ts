@@ -318,6 +318,8 @@ const terminal = {
 	// Quick Shell (consola Operations integrada en $HOME)
 	"quickShell.open": "Shell rápido",
 	"quickShell.tooltipWithShortcut": "Shell rápido — nuevo scratch en Operations (⌘⇧`)",
+	"fileDrop.shellChanged": "El borrador contiene rutas para otro intérprete. Vuelve al panel original o borra el borrador.",
+	"fileDrop.unsafePath": "No se insertaron las rutas. El intérprete podría leer mal los nombres de archivo. Prueba otro nombre o intérprete.",
 	"fileDrop.uploadFailed": "Error al subir el archivo: {error}",
 	"fileDrop.tooLargePathInserted": "{name} supera los 100 MB, así que no se subió. En su lugar se insertó su ruta original.",
 	"imagePaste.failed": "No se pudo pegar la imagen del portapapeles. Guárdala como archivo y arrástrala aquí.",

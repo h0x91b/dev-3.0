@@ -27,11 +27,11 @@ async function setupIcon(): Promise<string> {
 	return path;
 }
 
-export async function buildWindowsInstaller(bundleDir: string, channel: "stable" | "canary", outputDir: string): Promise<{ name: string; path: string; bytes: number }> {
+export async function buildWindowsInstaller(bundleDir: string, channel: "stable" | "canary", outputDir: string, webview2Test = false): Promise<{ name: string; path: string; bytes: number }> {
 	const source = resolve(bundleDir);
 	const bundle = JSON.parse(readFileSync(join(source, "Resources", "version.json"), "utf8")) as { version: string; channel: string; identifier: string };
 	if (bundle.channel !== channel) throw new Error(`${source} was built for channel ${bundle.channel}, not ${channel}`);
-	const name = windowsInstallerName(channel);
+	const name = webview2Test ? windowsInstallerName(channel).replace(/\.exe$/, "-webview2-test.exe") : windowsInstallerName(channel);
 	const defines = {
 		SourceDir: source,
 		Icon: await setupIcon(),
@@ -40,6 +40,7 @@ export async function buildWindowsInstaller(bundleDir: string, channel: "stable"
 		Version: bundle.version,
 		DisplayName: windowsDisplayName(channel),
 		FormerName: formerWindowsDisplayName(channel),
+		...(webview2Test ? { WebView2TestMissing: "1" } : {}),
 	};
 	const args = [...Object.entries(defines).map(([key, value]) => `/D${key}=${value}`), `/O${resolve(outputDir)}`, `/F${name.replace(/\.exe$/, "")}`, "/Qp", join(import.meta.dirname, "dev3.iss")];
 	const result = spawnSync(compiler(), args, { stdio: "inherit" });

@@ -1545,6 +1545,26 @@ describe("handlers.moveTask", () => {
 		expect(data.updateTask).toHaveBeenCalledTimes(1);
 	});
 
+	it("leaves the live task its ports and workspace when a completion is called off under the board's lock", async () => {
+		const task = makeTask({ status: "review-by-user", worktreePath: "/tmp/wt" });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		mockTaskWrites(task);
+		let wanted = true;
+		vi.mocked(data.updateTask).mockImplementationOnce(async (_project, _id, _updates, options) => {
+			wanted = false;
+			expect(options?.stillWanted?.(task)).toBe(false);
+			return { ...task };
+		});
+		const portPool = await import("../port-pool");
+		const releasePorts = vi.spyOn(portPool, "releasePorts");
+		const move = { taskId: "task-1", projectId: "proj-1", newStatus: "completed" } as const;
+		await expect(moveTaskIf(move, () => wanted)).resolves.toMatchObject({ status: "review-by-user" });
+		expect(data.updateTask).toHaveBeenCalledTimes(1);
+		expect(releasePorts).not.toHaveBeenCalled();
+		expect(pty.destroySession).not.toHaveBeenCalled();
+		expect(git.removeWorktree).not.toHaveBeenCalled();
+	});
+
 	it("todo → in-progress: creates worktree + PTY", async () => {
 		const project = makeProject();
 		const task = makeTask({ status: "todo", worktreePath: null });
@@ -1810,7 +1830,7 @@ describe("handlers.moveTask", () => {
 			branchName: null,
 			customColumnId: null,
 			runtimeState: expect.objectContaining({ runtime: "idle" }),
-		}));
+		}), { completedBy: "person" });
 	});
 });
 

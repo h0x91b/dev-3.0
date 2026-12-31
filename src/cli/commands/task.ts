@@ -1077,11 +1077,11 @@ const KEPT_BRANCH_REASON: Record<string, string> = {
 
 const STALE_APPROVAL = "The request was voided before anyone answered it";
 
-/** New work for the task withdrew the request: the agent does it first, then asks again. */
+/** New work or a changed description withdrew the request: the agent does it first, then asks again. */
 function reportWithdrawnApproval(spec: DestructiveApprovalSpec): never {
 	exitError(
-		"New work arrived for this task, so your completion request was withdrawn",
-		"Nobody answered it and nothing changed. Read the new message, do what it asks, and request completion again only when that is done.",
+		"This task got new work or a changed description, so your completion request was withdrawn",
+		"The task was not completed. Read any new message and the current description (`dev3 current`), do what they ask, and request completion again only when that is done.",
 		spec.declinedCode,
 	);
 }

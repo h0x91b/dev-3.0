@@ -1235,7 +1235,10 @@ function App() {
 	// (card click, notification, toast) — default "split" lands on the Operations
 	// board with the task's workspace beside it (matching what the user sees when
 	// they open the same task from the board), NOT a bare fullscreen terminal.
+	const openingQuickShell = useRef(false);
 	const openQuickShell = useCallback(async () => {
+		if (openingQuickShell.current) return;
+		openingQuickShell.current = true;
 		try {
 			const task = await api.request.openQuickShell({});
 			const openMode = getTaskOpenMode();
@@ -1246,6 +1249,8 @@ function App() {
 			}
 		} catch (err) {
 			toast.error(String(err), { source: "dashboard" });
+		} finally {
+			openingQuickShell.current = false;
 		}
 	}, [navigate]);
 
@@ -1774,7 +1779,7 @@ function App() {
 			} else if (matchesShortcut(e, "open-quick-shell")) {
 				e.preventDefault();
 				e.stopPropagation();
-				void openQuickShell();
+				if (!e.repeat) void openQuickShell();
 			} else if (matchesShortcut(e, "toggle-project-terminal")) {
 				const { route } = state;
 				if (route.screen === "project-terminal") {

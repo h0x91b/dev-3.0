@@ -26,6 +26,7 @@ beforeEach(() => {
 describe("resolveDiskImagePath", () => {
 	it("never escapes above the filesystem root", () => {
 		expect(resolveDiskImagePath("../../../../etc/passwd", "/wt")).toBe("/etc/passwd");
+		expect(resolveDiskImagePath("../shot.png", "C:\\repo\\docs")).toBe("C:/repo/shot.png");
 	});
 });
 

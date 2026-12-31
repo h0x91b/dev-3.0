@@ -158,6 +158,8 @@ export type SettingsEntry = {
 	readonly storage: "global" | "local" | "browser" | "surface" | "sidecar";
 	/** A beta that hides the row while off: search must not list a row its section does not render. */
 	readonly requiresFlag?: "experimentalOwnHarness";
+	/** Rendered only when dev3 itself runs on Windows. */
+	readonly windowsHostOnly?: true;
 };
 
 /**
@@ -692,6 +694,16 @@ export const SETTINGS_ENTRIES = [
 		storage: "global",
 	},
 	{
+		id: "codex-chat-with-permission-hooks",
+		category: "agents",
+		section: "agents-shared",
+		titleKey: "settings.codexChatWithPermissionHooks",
+		descriptionKey: "settings.codexChatWithPermissionHooksDesc",
+		anchor: "codex-chat-with-permission-hooks",
+		globalField: "codexChatWithPermissionHooks",
+		storage: "global",
+	},
+	{
 		id: "rate-limit-statusline-account",
 		category: "agents",
 		section: "claude-status-line",
@@ -785,6 +797,17 @@ export const SETTINGS_ENTRIES = [
 		anchor: "external-apps",
 		globalField: "externalApps",
 		storage: "global",
+	},
+	{
+		id: "windows-git",
+		category: "workspace",
+		section: "workspace",
+		titleKey: "settings.windowsGit",
+		descriptionKey: "settings.windowsGitDesc",
+		anchor: "windows-git",
+		globalField: "windowsGit",
+		storage: "global",
+		windowsHostOnly: true,
 	},
 	{
 		id: "update-channel",
@@ -914,6 +937,7 @@ export const SETTINGS_ENTRIES = [
 		section: "dev3-agent",
 		titleKey: "subagentRoles.title",
 		descriptionKey: "subagentRoles.settingsDesc",
+		searchKeys: ["subagentRoles.worker", "subagentRoles.scout", "subagentRoles.vision", "subagentRoles.reviewer", "subagentRoles.yourInstructions"],
 		anchor: "harness-subagent-roles",
 		storage: "sidecar",
 		requiresFlag: "experimentalOwnHarness",
@@ -1237,6 +1261,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"playSoundOnTaskQuestions",
 	"playSoundOnTaskReview",
 	"externalApps",
+	"windowsGit",
 	"tipsDisabled",
 	"telemetryDisabled",
 	"helpModeDiscovered",
@@ -1270,6 +1295,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"focusMode",
 	"agentMessageToasts",
 	"agentRateLimitTracking",
+	"codexChatWithPermissionHooks",
 	"statusLineShowAccount",
 	"statusLineHideUsage",
 	"autoAccountDefault",

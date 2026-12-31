@@ -904,13 +904,21 @@ function rebaseConflictAgentPrompt(rebaseTarget: string): string {
 	return `This branch cannot be rebased automatically onto ${rebaseTarget} because of merge conflicts. Please rebase it and resolve the conflicts: ${fetch}\`git rebase ${rebaseTarget}\`, resolve each conflict carefully preserving the intent of both sides, \`git add\` the resolved files, and \`git rebase --continue\` until the rebase finishes. If it becomes unsafe, abort with \`git rebase --abort\` and explain what happened.`;
 }
 
-/**
- * PR handoff: the agent pushes the branch and runs `gh pr create` itself, because the
- * title and description come from the conversation. Returns the delivery verdict so the
- * UI can confirm the handoff, warn that no terminal exists, or say it could not be
- * confirmed — the same three answers its rebase and commit siblings give.
- */
-async function createPullRequest(params: { taskId: string; projectId: string; autoMerge?: boolean }): Promise<{ delivery: AgentPromptDelivery }> {
+// The palette, menu and header all hand a prompt to the same agent. Never report
+// delivery for a second command that asked for different merge permissions.
+const pendingPrRequests = new Set<string>();
+async function createPullRequest(params: { taskId: string; projectId: string; autoMerge?: boolean }) {
+	const key = `${params.projectId}:${params.taskId}`;
+	if (pendingPrRequests.has(key)) throw new Error("A pull request prompt is already being sent");
+	pendingPrRequests.add(key);
+	try {
+		return await sendPullRequestPrompt(params);
+	} finally {
+		pendingPrRequests.delete(key);
+	}
+}
+
+async function sendPullRequestPrompt(params: { taskId: string; projectId: string; autoMerge?: boolean }): Promise<{ delivery: AgentPromptDelivery }> {
 	log.info("→ createPullRequest", params);
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
@@ -1253,6 +1261,14 @@ export const gitOperationHandlers = {
 	listBranches,
 	fetchBranches,
 	resolvePrUrl,
+	// Only a non-base branch needs the dirty-worktree warning. Don't wait for the
+	// pull indicator's full git status, fetch or ahead/behind counts on the base.
+	async getTaskStartBranch({ projectId }: { projectId: string }) {
+		const project = await data.getProject(projectId);
+		const branch = await git.getCurrentBranch(project.path);
+		const isBaseBranch = !branch || branch === (project.defaultBaseBranch || "main");
+		return { branch, isBaseBranch, isDirty: !isBaseBranch && await git.isWorktreeDirty(project.path) };
+	},
 	getProjectCurrentBranch,
 	getProjectPRs,
 	pullProjectMain,

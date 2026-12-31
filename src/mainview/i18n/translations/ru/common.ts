@@ -997,7 +997,7 @@ const common = {
 	"imageViewer.zoom": "Масштаб",
 	"imageViewer.zoomIn": "Увеличить",
 	"imageViewer.zoomOut": "Уменьшить",
-	"imageViewer.zoomReset": "Сбросить масштаб",
+	"imageViewer.fitHeight": "По высоте",
 	"imageViewer.compareToolbar": "Управление сравнением",
 	"imageViewer.compareLengths": "A длится {a}, B — {b}: воспроизведение идёт по A",
 	"imageViewer.compareCommentHint": "Отмечайте A и B там, где они расходятся: маркер принадлежит той версии, на которой вы его поставили, нумерация общая. Агент получит обе версии, у каждой свои маркеры.",

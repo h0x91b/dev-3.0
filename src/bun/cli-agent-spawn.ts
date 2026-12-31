@@ -154,7 +154,7 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 	await assertRunning(current);
 	if (current.worktreePath !== task.worktreePath || current.lifecycleStartedAt !== task.lifecycleStartedAt) throw new Error("The target task's run changed while waiting — no agent was started.");
 	const spawn = await tmuxPtyHandlers.spawnAgentInTask({
-		taskId: task.id, projectId: project.id, ...choice, prompt, handoff, ...(window ? { window } : {}),
+		taskId: task.id, projectId: project.id, ...choice, prompt, handoff, ...(requester ? { requestedByAgent: true } : {}), ...(window ? { window } : {}),
 		...(handoffFrom ? { handoffFromPaneId: handoffFrom.paneId } : {}), ...(asMain ? { asMain } : {}), ...(closeSource ? { closeSource } : {}),
 	});
 	if (limitPassed) noticeLaunchLimitPassed(project, task, "started");

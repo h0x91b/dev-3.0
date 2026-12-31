@@ -1,5 +1,5 @@
 import { handlers as rpc } from "../rpc-handlers";
-import { listPendingApprovalSummaries } from "../agent-requests";
+import { completionRequestsRestored, listPendingApprovalSummaries } from "../agent-requests";
 import { resolveTaskFromParams } from "./task-resolution";
 import type { Handler } from "./shared";
 
@@ -35,5 +35,8 @@ export const statsHandlers: Record<string, Handler> = {
 			models: models.map((model) => ({ model, rate: resolve(nativeModelIdForWireName(catalog, model) ?? model) })),
 		};
 	},
-	"approvals.list": async () => ({ requests: listPendingApprovalSummaries() }),
+	"approvals.list": async () => {
+		await completionRequestsRestored();
+		return { requests: listPendingApprovalSummaries() };
+	},
 };

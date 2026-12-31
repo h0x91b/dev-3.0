@@ -59,11 +59,11 @@ in macOS privacy settings. Full Disk Access is broad and not a blanket installat
 
 **Windows support is brand new and may still be rough.** x64 only. Every tagged release carries an installer:
 
-1. Download [**`dev3-setup.exe`**](https://github.com/h0x91b/dev-3.0/releases/latest/download/dev3-setup.exe)
-   and open it. The browser may first ask whether to keep a file it does not know.
-2. **Windows shows a blue SmartScreen warning.** This build is not code-signed at this time — there is
-   no certificate today, and that may change in the future. Two clicks get past it: **More info**, then
-   **Run anyway**. It means Windows does not recognise the publisher; it is not a virus report.
+**Stop if you see a malware warning or your organization blocks the file.** Only continue if you trust
+[**`dev3-setup.exe`**](https://github.com/h0x91b/dev-3.0/releases/latest/download/dev3-setup.exe) from `github.com/h0x91b/dev-3.0/releases`.
+
+1. **Download the installer.** If Edge Downloads (Ctrl+J) says “isn't commonly downloaded”, the file has little download history. Choose **Keep**, not Delete. If asked, choose **Show more → Keep anyway**.
+2. **Open the file.** If SmartScreen says “Windows protected your PC”, choose **More info**. Check that the app is `dev3-setup.exe`. This build is unsigned, so the publisher shows as “Unknown publisher”. If those details match and you trust the source, choose **Run anyway**.
 3. Press **Install**. It needs no administrator rights. dev3 opens by itself when it is done.
 
 Later you find **dev3** in Start and on the desktop. It replaces the older `dev-3.0 (stable)` shortcut.
@@ -78,7 +78,8 @@ Later you find **dev3** in Start and on the desktop. It replaces the older `dev-
   and run `bin\launcher.exe`. An update inside the app installs to
   `%LOCALAPPDATA%\dev3.electrobun.dev\stable\app`; the extracted folder keeps the old version.
 
-`git` has to be on `PATH` (dev3 creates a git worktree per task). Terminals run over PowerShell —
+Bobr can read and write files in a plain folder without Git. Branches and worktrees need `git` on `PATH`.
+In v1.70.0, Bobr needs Bash to run commands. Git for Windows includes Git Bash. Terminals run over PowerShell —
 no tmux and no WSL involved. The `dev3` CLI ships inside the bundle at
 `Resources\app\cli\dev3.exe`; there is no standalone Windows CLI tarball yet.
 

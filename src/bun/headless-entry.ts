@@ -30,8 +30,9 @@ import { codexTurnWatches } from "./codex-turn-watch";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { initWorkHistory } from "./work-history";
 import { handlers, setPushMessage, getPushMessage, setAppForeground, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, routePaneKilled, setFocusMode } from "./rpc-handlers";
-import { closeAwsSignIns } from "./rpc-handlers/harness-conversation";
+import { closeAwsSignIns, parkCommandsForQuit } from "./rpc-handlers/harness-conversation";
 import { createLogger, getLogPath, writeLogOffThread, writeLogOnTheSpot } from "./logger";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { DEV3_HOME } from "./paths";
@@ -41,6 +42,7 @@ import { applyFullShellEnvToProcess, getUserShell, resolveShellEnv } from "./she
 import { resetEnvFromDev3Pane } from "./pane-launch-env";
 import { takeHttpRequestLimit } from "../shared/http-request-limit";
 import { startSocketServer, stopSocketServer } from "./cli-socket-server";
+import { restoreCompletionRequests } from "./completion-request-restore";
 import { startRemoteAccessServer, pushToBrowserClients, getServerPort, getAccessUrl, getStaticCode } from "./remote-access-server";
 import { startTunnel, stopTunnel, isTunnelBinaryAvailable, cloudflaredInstallCommand, getTunnelUrl, retryMainTunnel } from "./cloudflare-tunnel";
 import { renderHeadlessBanner, startQrAutoRefresh, stopQrAutoRefresh, markQrConsumed, printExposedPortsLive } from "./remote-console";
@@ -49,7 +51,7 @@ import { BUILD_COMMIT, BUILD_TIME, BUILD_VERSION } from "../shared/build-info.ge
 import { describeViewsDir, headlessViewsCandidates, readBundleSidecarViewsDir, resolveHeadlessViews, type HeadlessViews } from "./headless-views";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
 import { startSelfUpdateWatch, stopSelfUpdateWatch } from "./self-update-watch";
-import { VIEWS_DIR_AUTO_ENV } from "./self-update";
+import { UPDATE_RESTART_EXIT_CODE, VIEWS_DIR_AUTO_ENV } from "./self-update";
 import { configureAgentUsageWorker } from "./agent-usage-scan-runner";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
@@ -277,7 +279,9 @@ if (shellEnv.ghConfigDir) {
 }
 
 const { loadSettings } = await import("./settings");
-applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== false);
+const shellSettings = await loadSettings();
+applyFullShellEnvToProcess(shellEnv, shellSettings.importShellEnv !== false);
+if (process.platform === "win32") await (await import("./windows-git")).configureWindowsGit(shellSettings);
 
 // ── dev3 skills + agent settings, same as the GUI entry ──
 // After PATH resolution, because the Codex half probes the `codex` binary.
@@ -308,6 +312,8 @@ applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== f
 // Unlike the GUI entry, headless mode has no other control surface: `dev3 remote
 // status/url/stop` reach this process only over this transport.
 const cliSocketPath = startSocketServer();
+// Same synchronous step: another dev3 sees this one alive, and no call is handled before the requests are back.
+restoreCompletionRequests();
 log.info("CLI socket server ready", { path: cliSocketPath });
 
 // Exclude the worktrees root from OS backups (Time Machine) once at startup.
@@ -335,6 +341,8 @@ const { startRateLimitMonitor, stopRateLimitMonitor } = await import("./rate-lim
 		log.warn("Startup tmux binary resolution failed (non-fatal)", { err: String(err) });
 	});
 }
+
+initWorkHistory();
 
 // ── Wire push messages (browser clients only — no Electrobun webview here) ──
 setPushMessage((name, payload) => {
@@ -586,7 +594,8 @@ startMemoryLog(harnessWorkerHeapsHereMb);
 // ── Model proxy: the catalog's providers are served as in the desktop app ──
 // On every exit, a self-update's included: an orphan would keep the user's provider keys in memory.
 process.on("exit", killModelSidecarNow);
-process.on("exit", () => {
+process.on("exit", (code) => {
+	if (code === 0 || code === UPDATE_RESTART_EXIT_CODE) parkCommandsForQuit();
 	flushUnsentTextNow();
 	flushUsageReadingsNow();
 });

@@ -20,11 +20,11 @@ export function takesHourCache(model: Model): boolean {
 }
 
 /**
- * Asks for the hour on each of the chat's own requests, never on a subagent's. It goes in before pi's cache warmer, which
+ * Asks for the hour on each of the chat's own requests, including copies, never on an empty start. It goes in before pi's cache warmer, which
  * then plans by the hour too; a summary's request names no session and stays uncached.
  */
 export function keepCacheAnHour(pi: Pick<PiModule, "markRuntimeStreamFunction">, session: Session, runtime: Parameters<PiModule["markRuntimeStreamFunction"]>[1], subagent: HarnessTurnRequest["subagent"]): void {
-	if (subagent) return;
+	if (subagent && !subagent.fork) return;
 	const { agent } = session;
 	const stream = agent.streamFunction;
 	agent.streamFunction = (model, context, options) =>

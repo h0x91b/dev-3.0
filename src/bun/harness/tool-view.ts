@@ -245,7 +245,7 @@ function subagentStart(value: unknown): HarnessSubagentStart | undefined {
 	const started = (value as { started?: Partial<Record<keyof HarnessSubagentStart, unknown>> } | undefined)?.started;
 	const { subagentId, handle, label } = started ?? {};
 	if (typeof subagentId !== "string" || !subagentId || subagentId.length > 200 || typeof handle !== "string" || !/^sub-[0-9a-f]{8}$/.test(handle)) return undefined;
-	return { subagentId, handle, label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200), role: subagentRole(started?.role), ...ownSubagent(started?.own), ...laterRun(started?.run), ...(started?.act === "message" || started?.act === "stop" ? { act: started.act } : {}), ...(started?.choosing === true ? { choosing: true as const } : {}) };
+	return { subagentId, handle, label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200), role: subagentRole(started?.role), ...ownSubagent(started?.own), ...(started?.fork === true ? { fork: true } : {}), ...laterRun(started?.run), ...(started?.act === "message" || started?.act === "stop" ? { act: started.act } : {}), ...(started?.choosing === true ? { choosing: true as const } : {}) };
 }
 
 /** A finished subagent's details as its card shows them, or nothing when they name no subagent. */
@@ -263,6 +263,7 @@ export function subagentSummary(value: unknown, entryId: string | undefined): Ha
 		label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200),
 		role: subagentRole(details.role),
 		...ownSubagent(details.own),
+		...(details.fork === true ? { fork: true } : {}),
 		model: typeof model === "string" && model ? clipMiddle(visibleSummary(clipMiddle(model, 200)), 200) : null,
 		modelLabel: typeof modelLabel === "string" && modelLabel ? clipMiddle(visibleSummary(clipMiddle(modelLabel, 80)), 80) : null,
 		...laterRun(details.run),

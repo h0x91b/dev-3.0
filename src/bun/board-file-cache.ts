@@ -1,5 +1,4 @@
-import { statfsSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat, statfs } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Task } from "../shared/types";
 import { atomicWriteFile } from "./atomic-write";
@@ -67,10 +66,10 @@ export function tasksInMemory(file: string): readonly Task[] | undefined {
 const PART_BYTES = 1024 * 1024;
 const letOthersRun = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-/** Synchronous: it takes microseconds, and an asynchronous one costs a turn of a busy main loop under the board's lock. */
-function identityOf(file: string): FileIdentity | null {
+async function identityOf(file: string): Promise<FileIdentity | null> {
 	try {
-		const { dev, ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true });
+		const { dev, ino, size, mtimeNs, ctimeNs } = await stat(file, { bigint: true });
+		if (process.platform === "darwin" && !uniqueStamps.has(dev)) await checkVolume(file, dev);
 		return { dev, ino, size, mtimeNs, ctimeNs };
 	} catch {
 		return null;
@@ -93,17 +92,17 @@ const NS_PER_SECOND = 1_000_000_000n;
  * APFS never hands out an inode number twice and stamps in nanoseconds, so there no two contents share an identity.
  * Its type number is not fixed, but every macOS dev3 runs on starts from an APFS volume.
  */
-function stampsAreUnique(file: string, { dev }: FileIdentity): boolean {
-	const known = uniqueStamps.get(dev);
-	if (known !== undefined) return known;
-	let unique = false;
+async function checkVolume(file: string, dev: bigint): Promise<void> {
 	try {
-		unique = process.platform === "darwin" && statfsSync(dirname(file)).type === statfsSync("/").type;
+		const [folder, root] = await Promise.all([statfs(dirname(file)), statfs("/")]);
+		uniqueStamps.set(dev, folder.type === root.type);
 	} catch {
-		return false;
+		// Fall back to comparing bytes until the volume can be identified.
 	}
-	uniqueStamps.set(dev, unique);
-	return unique;
+}
+
+function stampsAreUnique({ dev }: FileIdentity): boolean {
+	return uniqueStamps.get(dev) === true;
 }
 /** By volume: asking takes two system calls, and one change of a task would ask five times. */
 const uniqueStamps = new Map<bigint, boolean>();
@@ -113,9 +112,9 @@ const uniqueStamps = new Map<bigint, boolean>();
  * the inode at once), so an identity proves the content only when the file was already older than a tick at `statAtMs`.
  * Linux ticks every 1-10 ms; a whole-second stamp may come from FAT or HFS+, which tick every 1-2 s.
  */
-function isSettled(file: string, identity: FileIdentity, statAtMs: number): boolean {
+function isSettled(identity: FileIdentity, statAtMs: number): boolean {
 	const { mtimeNs, ctimeNs } = identity;
-	if (stampsAreUnique(file, identity)) return true;
+	if (stampsAreUnique(identity)) return true;
 	const newest = mtimeNs > ctimeNs ? mtimeNs : ctimeNs;
 	const tickMs = newest % NS_PER_SECOND === 0n ? 2_500n : 50n;
 	return BigInt(statAtMs) * NS_PER_MS - newest > tickMs * NS_PER_MS;
@@ -135,14 +134,14 @@ async function provenBoard(file: string, compareBytes: boolean): Promise<CachedB
 	const next = arriving.get(file);
 	if (!board && !next) return null;
 	const statAt = Date.now();
-	const identity = identityOf(file);
-	if (!identity) boards.delete(file);
-	if (identity && next && !compareBytes && isSameFile(next.identity, identity) && stampsAreUnique(file, identity)) return next;
+	const identity = await identityOf(file);
+	if (!identity && boards.get(file) === board) boards.delete(file);
+	if (identity && next && !compareBytes && isSameFile(next.identity, identity) && stampsAreUnique(identity)) return next;
 	if (!board || !identity || !sameIdentity(board.identity, identity)) return null;
 	if (board.settled && !compareBytes) return board;
 	const onDisk = await readFile(file).catch(() => null);
 	if (!onDisk || !holds(onDisk, board)) return null;
-	board.settled = isSettled(file, identity, statAt);
+	board.settled = isSettled(identity, statAt);
 	return board;
 }
 
@@ -291,9 +290,9 @@ export async function readBoard(file: string, normalize: NormalizeTasks, compare
 	if (cached) return { tasks: cached.tasks, pending: cached.pending };
 
 	const statAt = Date.now();
-	const before = identityOf(file);
+	const before = await identityOf(file);
 	const running = parsing.get(file);
-	if (before && running && !compareBytes && sameIdentity(running.identity, before) && stampsAreUnique(file, before)) return running.read;
+	if (before && running && !compareBytes && sameIdentity(running.identity, before) && stampsAreUnique(before)) return running.read;
 	const read = parseFile(file, normalize, before, statAt);
 	if (!before) return read;
 	const entry = { identity: before, read };
@@ -309,12 +308,12 @@ async function parseFile(file: string, normalize: NormalizeTasks, before: FileId
 	log.debug("Loading tasks", { file });
 	const replaced = boards.get(file);
 	const bytes = await readFile(file);
-	const after = identityOf(file);
+	const after = await identityOf(file);
 	const { tasks, pending, pieces, exact } = await parseBoard(bytes, replaced, normalize);
 	const wholeFile = before && after && sameIdentity(before, after) && Number(before.size) === bytes.length;
 	// A write that finished during this read has cached a newer board; keep that one.
 	if (wholeFile && boards.get(file) === replaced) {
-		boards.set(file, { identity: before, tasks, pending, pieces, exact, settled: isSettled(file, before, statAt) });
+		boards.set(file, { identity: before, tasks, pending, pieces, exact, settled: isSettled(before, statAt) });
 	}
 	return { tasks, pending };
 }
@@ -430,8 +429,8 @@ function tailOf(pieces: readonly Uint8Array[], size: number, first: number): Tai
 let spare: Buffer | null = null;
 
 /** Whether `file` is, right now, the very file whose bytes `board` holds. Only an identity that never repeats says so. */
-function stillHolds(file: string, board: CachedBoard): boolean {
-	const identity = board.settled && stampsAreUnique(file, board.identity) ? identityOf(file) : null;
+async function stillHolds(file: string, board: CachedBoard): Promise<boolean> {
+	const identity = board.settled && stampsAreUnique(board.identity) ? await identityOf(file) : null;
 	return identity !== null && sameIdentity(board.identity, identity);
 }
 
@@ -464,21 +463,21 @@ export async function writeBoard(file: string, tasks: readonly Task[], normalize
 				written = await draftFromClone(file, temp, Number(previous.identity.size), tailOf(pieces, size, first), () => stillHolds(file, previous));
 				return written !== null;
 			},
-			beforeRename: (temp) => {
-				written ??= identityOf(temp);
+			beforeRename: async (temp) => {
+				written ??= await identityOf(temp);
 				if (written) arriving.set(file, { ...board, identity: written, settled: false });
 			},
 		}));
 	} finally {
 		arriving.delete(file);
 	}
-	const identity = identityOf(file);
+	const identity = await identityOf(file);
 	if (!identity || Number(identity.size) !== size) {
 		boards.delete(file);
 		return { tasks: stored, changed, identity: null };
 	}
 	// Whoever replaced the file between our rename and this stat is caught by the inode, or else by its bytes.
-	const ours = written !== null && isSameFile(written, identity) && stampsAreUnique(file, identity);
+	const ours = written !== null && isSameFile(written, identity) && stampsAreUnique(identity);
 	boards.set(file, { ...board, identity, settled: ours });
 	return { tasks: stored, changed, identity };
 }

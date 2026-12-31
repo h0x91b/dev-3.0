@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Thank you for installing dev3!</title>
+  <link rel="icon" href="../icon-192.png">
+  <link rel="stylesheet" href="../site.css">
+  <script defer src="../site-analytics.js"></script>
+  <style>
+    body { position: relative; min-height: 100vh; }
+    body::before { position: absolute; }
+    main { max-width: 1190px; padding: 44px 36px 28px; }
+    header, footer { text-align: center; }
+    header img { display: block; margin: auto; }
+    h1 { font-size: clamp(40px, 5.1vw, 72px); font-weight: 800; letter-spacing: -.045em; line-height: 1.05; margin: 18px 0; }
+    h1 span { background: linear-gradient(135deg, var(--accent), var(--purple), #ec4899); background-clip: text; color: transparent; }
+    header p { margin: 0 auto; font-size: clamp(17px, 1.6vw, 21px); text-wrap: balance; }
+    section { display: grid; grid-template-columns: 1fr 1.45fr; gap: 5%; align-items: center; margin: 48px 0; }
+    section img { display: block; width: 100%; height: auto; box-shadow: 0 16px 48px var(--bg-card), 0 0 0 1px var(--border-hover); border-radius: 16px; }
+    h2 { font-size: 26px; line-height: 1.2; margin: 0 0 16px; letter-spacing: -.025em; }
+    strong { color: var(--text-1); }
+    main li { margin-block: 10px; line-height: 1.5; }
+    li::marker { color: var(--accent); }
+    .guide { display: inline-block; color: var(--text-1); background: #155ddd; font-weight: 600; padding: 11px 20px; border-radius: 12px; margin-top: 6px; box-shadow: 0 6px 22px var(--accent-soft); }
+    footer { border-top: 1px solid var(--border-hover); padding-top: 24px; font-size: 15px; }
+    footer p { display: flex; gap: 12px 38px; justify-content: center; flex-wrap: wrap; max-width: none; margin-bottom: 18px; }
+    small { font-size: 13px; display: block; text-wrap: balance; }
+    footer a { color: #77b6ff; text-decoration: underline; text-underline-offset: 3px; }
+    li, section p { text-wrap: pretty; }
+    @media (forced-colors: active) { h1 span { color: CanvasText; } }
+    @media (max-width: 820px) {
+      main { padding: 28px 22px; }
+      section { display: flex; flex-direction: column; gap: 24px; align-items: stretch; margin: 34px 0; }
+      h2 { font-size: 23px; margin-bottom: 10px; }
+      footer p { gap: 8px; flex-direction: column; }
+      header img { width: 52px; height: auto; }
+      h1 { margin: 12px 0; }
+      header p { line-height: 1.5; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="../icon-192.png" width="76" height="76" alt="">
+      <h1>Thank you for installing <span>dev3!</span></h1>
+      <p>I hope you’ll enjoy using dev3 as much as I’ve enjoyed building it.</p>
+    </header>
+    <section>
+      <div>
+        <h2>dev3 is open and waiting for you.</h2>
+        <p>Switch back to dev3, connect your AI and try this:</p>
+        <ul>
+          <li>Choose <strong>Use three sample files</strong> and press <strong>Start</strong> to compare three offers in a table.</li>
+          <li>Pick a folder of articles and ask for a one-page summary with sources.</li>
+          <li>Turn a transcript into chapters and quotes.</li>
+        </ul>
+        <a class="guide" href="../first-task.html#three-steps">See the three steps <span aria-hidden="true">→</span></a>
+      </div>
+      <img src="../first-task/img/finished-example.webp" width="1712" height="888" alt="dev3 compares three printing offers and points out that one leaves out delivery costs and reprint terms.">
+    </section>
+    <footer>
+      <p>
+        <a href="https://github.com/h0x91b/dev-3.0/issues">Ask a question or report a bug <span aria-hidden="true">↗</span></a>
+        <span>Enjoying dev3? <a href="https://github.com/h0x91b/dev-3.0">Star it on GitHub <span aria-hidden="true">☆</span></a></span>
+      </p>
+      <small>dev3 opened this page once after installation. We count visits here just as we do on the rest of the site.</small>
+    </footer>
+  </main>
+</body>
+</html>

@@ -37,6 +37,7 @@ function makeHandle(): TerminalHandle {
 		blur: vi.fn(),
 	claimWriter: vi.fn(),
 		scrollToBottom: vi.fn(),
+		pathShell: "posix",
 		dropFiles: vi.fn(),
 	};
 }
@@ -74,6 +75,23 @@ describe("TerminalComposer", () => {
 		await userEvent.click(screen.getByText("close-stub"));
 		expect(screen.queryByTestId("schedule-modal-stub")).toBeNull();
 		expect(screen.getByRole("button", { name: "Message agent" })).toBeDisabled();
+	});
+
+	it("keeps a PowerShell attachment draft out of a newly focused cmd pane", async () => {
+		const handle = { ...makeHandle(), pathShell: "powershell" as const };
+		const view = renderComposer(handle, "p1");
+		uploadDroppedFileMock.mockResolvedValueOnce("C:/O'Brien & me.txt");
+		const input = screen.getByTestId("terminal-composer-input");
+		const clipboard = new DataTransfer();
+		clipboard.items.add(new File(["text"], "report.txt"));
+		const user = userEvent.setup();
+		await user.click(input);
+		await user.paste(clipboard);
+		await waitFor(() => expect(input).toHaveValue("'C:/O''Brien & me.txt' "));
+		view.rerender(<I18nProvider><TerminalComposer handle={{ ...handle, pathShell: "cmd" }} projectId="p1" /></I18nProvider>);
+		await user.click(screen.getByRole("button", { name: /send/i }));
+		expect(handle.submit).not.toHaveBeenCalled();
+		expect(input).toHaveValue("'C:/O''Brien & me.txt' ");
 	});
 
 	it("uses the terminal submit transport and clears the input", async () => {

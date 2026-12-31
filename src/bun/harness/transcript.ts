@@ -332,7 +332,7 @@ export function collapseSkillCommand(text: string): string {
 
 export function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>, thinkingTimes: () => ThinkingTimes): HarnessTranscriptMessage | null {
 	const { message } = entry;
-	if (entry.type !== "message" || !message) return null;
+	if (entry.type !== "message" || !message || "dev3Fork" in message) return null;
 	const base = { id: entry.id as string, at: entry.timestamp ?? "" };
 	if (message.role === "user") {
 		const { text: sent, ...notes } = userTextOf(message.content);

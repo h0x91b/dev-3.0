@@ -190,6 +190,17 @@ export class AgentPromptLedger {
 		return false;
 	}
 
+	/** A terminal-only card must still have a matching prompt, not just a different agent waiting in this task. */
+	hasPermissionPrompt({ taskId, harness, sessionId, toolName, agentId }: ToolCall): boolean {
+		const task = this.tasks.get(taskId);
+		if (!task) return false;
+		const tool = harness === "codex" ? toolName?.replace(/^functions\./, "") : toolName;
+		for (const p of task.open.values()) {
+			if (p.harness === harness && p.sessionId === sessionId && p.agentId === (agentId ?? null) && p.toolName === tool) return true;
+		}
+		return false;
+	}
+
 	/** Metadata of every open prompt of a task, for read-only observers (`dev3 task watch`): no prompt text exists here. */
 	openPromptSummaries(taskId: string): OpenPromptSummary[] {
 		const task = this.tasks.get(taskId);

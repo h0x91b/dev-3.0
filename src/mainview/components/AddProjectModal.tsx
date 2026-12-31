@@ -110,6 +110,8 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 		}
 	}, [activeTab]);
 
+	// A double click or repeated Enter lands before the busy state renders.
+	const inFlightRef = useRef(new Set<string>());
 	const pendingConfirmRef = useRef<AbortController | null>(null);
 	// The confirm dialog does not take Escape itself; without this, Escape would
 	// close this modal underneath it and leave the question hanging.
@@ -386,6 +388,16 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 		return { added, errors, backedOut };
 	}
 
+	async function once(action: "browse" | "init" | "clone" | "ops", run: () => Promise<void>) {
+		if (inFlightRef.current.has(action)) return;
+		inFlightRef.current.add(action);
+		try {
+			await run();
+		} finally {
+			inFlightRef.current.delete(action);
+		}
+	}
+
 	async function handleBrowseLocal() {
 		if (browsing) return;
 		setError(null);
@@ -584,7 +596,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 								autoFocus
 								value={opsName}
 								onChange={(e) => setOpsName(e.target.value)}
-								onKeyDown={(e) => { if (e.key === "Enter" && !creatingOps) handleCreateOps(); }}
+								onKeyDown={(e) => { if (e.key === "Enter" && !creatingOps) void once("ops", handleCreateOps); }}
 								placeholder={t("ops.create.namePlaceholder")}
 								className="w-full px-3 py-2.5 bg-elevated border border-edge-active rounded-xl text-fg text-sm placeholder-fg-muted outline-none focus:border-accent/50 transition-colors"
 							/>
@@ -659,7 +671,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 						{storeInProjectSwitch}
 						{boardCopySwitch}
 						<button
-							onClick={handleBrowseLocal}
+							onClick={() => void once("browse", handleBrowseLocal)}
 							disabled={browsing}
 							className="w-full px-4 py-3 bg-accent-fill text-white text-sm font-semibold rounded-xl hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
 						>
@@ -674,7 +686,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 						{storeInProjectSwitch}
 						{boardCopySwitch}
 						<button
-							onClick={handleInitNew}
+							onClick={() => void once("init", handleInitNew)}
 							disabled={initializing}
 							className="w-full px-4 py-3 bg-accent-fill text-white text-sm font-semibold rounded-xl hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
 						>
@@ -696,7 +708,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 								onChange={(e) => setGitUrl(e.target.value)}
 								onKeyDown={(e) => {
 									if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canClone) {
-										handleClone();
+										void once("clone", handleClone);
 									}
 								}}
 								placeholder={t("addProject.gitUrlPlaceholder")}
@@ -792,7 +804,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 					</button>
 					{kind === "git" && gitWorkflow && activeTab === "clone" && (
 						<button
-							onClick={handleClone}
+							onClick={() => void once("clone", handleClone)}
 							disabled={!canClone}
 							className="px-4 py-1.5 bg-accent-fill text-white text-sm font-semibold rounded-lg hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
 						>
@@ -801,7 +813,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 					)}
 					{kind === "operations" && (
 						<button
-							onClick={handleCreateOps}
+							onClick={() => void once("ops", handleCreateOps)}
 							disabled={creatingOps}
 							className="px-4 py-1.5 bg-accent-fill text-white text-sm font-semibold rounded-lg hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
 						>

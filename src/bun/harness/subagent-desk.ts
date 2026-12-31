@@ -24,7 +24,7 @@ import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash"
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, EXTENSION_FAULT, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
-import { keepStartedKind, kindInstructions, readStartedKind } from "./subagent-kind-launch";
+import { keepStartedKind, readStartedKind } from "./subagent-kind-launch";
 import { dropHeldSubagent, type HeldSubagent, holdSubagent, isSubagentHeld, readHeldSubagent } from "./subagent-held";
 import { worktreeIdentity } from "./continuation";
 import { sessionDigest, syncFile } from "./planned-restart";
@@ -285,7 +285,9 @@ export class SubagentDesk {
 		if (live.length >= this.limits.outstanding) {
 			return { ok: false, error: `not started: ${live.length} subagents already run or wait. Start more once some have ended` };
 		}
-		const { restartOf } = call.params;
+		const { restartOf, fork } = call.params;
+		if (fork && (kind?.choice || call.params.role !== "worker" || asked || restartOf)) return { ok: false, error: "fork needs a worker without a fixed model: the copy must stay on this chat's model and account" };
+		if (fork && (!call.session || !call.accountId || !call.snapshot)) return { ok: false, error: "No cached conversation to copy. Start without fork." };
 		const replaced = restartOf === undefined ? null : this.restarted(chat, restartOf, call.params.role, kind);
 		if (replaced && "error" in replaced) return { ok: false, error: replaced.error };
 		const lease = chat.lease();
@@ -293,17 +295,18 @@ export class SubagentDesk {
 			const { params } = call;
 			const spawn = this.nextSpawn(chat.dir, parent.runId, (spawn) => !!findHarnessSessionFile(join(chat.dir, SUBAGENT_DIR), subagentSessionId(parent.sessionId, parent.runId, spawn)));
 			const approvals = approvalsOf(parent);
-			const request: HarnessTurnRequest = { ...subagentRequest(parent, spawn, params, call.parentSessionFile, kind && kindInstructions(kind)), approvals, liveConfirmMs: this.deps.liveConfirmMs() };
+			const request: HarnessTurnRequest = { ...subagentRequest(parent, spawn, params, call.parentSessionFile, kind), approvals, liveConfirmMs: this.deps.liveConfirmMs() };
+			if (fork && request.subagent) request.subagent.snapshot = call.snapshot;
 			const label = subagentLabel(params);
 			const own = kind && { id: kind.id, name: kind.name };
 			const child = this.child({
 				chat, id: request.runId, runId: parent.runId, toolCallId: call.toolCallId, handle: subagentHandle(request.runId), label, role: params.role, ...(own ? { own } : {}),
 				task: params.task, taskTruncated: params.taskTruncated === true, startedAt: new Date(this.deps.now()).toISOString(), request, wallMs: subagentWallMs(params.timeoutMinutes, this.limits), routes, lease, approvals,
-				spawn: { childId: request.runId, label, role: params.role, ...(call.session && call.accountId ? { session: { ...call.session, accountId: call.accountId } } : {}), ...(kind ? { own: { id: kind.id, name: kind.name, choice: kind.choice } } : {}), ...(params.images?.length ? { images: params.images } : {}), ...(asked ? { asked } : {}), ...(replaced ? { replaces: replaced } : {}) },
+				spawn: { childId: request.runId, ...(fork ? { fork } : {}), label, role: params.role, ...(call.session && call.accountId ? { session: { ...call.session, accountId: call.accountId } } : {}), ...(kind ? { own: { id: kind.id, name: kind.name, choice: kind.choice } } : {}), ...(params.images?.length ? { images: params.images } : {}), ...(asked ? { asked } : {}), ...(replaced ? { replaces: replaced } : {}) },
 			});
 			const { id, runId, toolCallId, handle, role } = child;
 			if (kind) keepStartedKind(chat.dir, request.sessionId, kind);
-			appendLedger(chat.dir, { type: "subagent-started", at: child.startedAt, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), ...(replaced ? { restartOf: replaced.id } : {}), sessionId: request.sessionId, pid: process.pid, instance: DEV3_INSTANCE });
+			appendLedger(chat.dir, { type: "subagent-started", ...(fork ? { fork: parent.sessionId } : {}), at: child.startedAt, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), ...(replaced ? { restartOf: replaced.id } : {}), sessionId: request.sessionId, pid: process.pid, instance: DEV3_INSTANCE });
 			child.unanswered = true;
 			this.chats.set(chat.key, [...live, child]);
 			this.schedule(chat.key);
@@ -439,8 +442,9 @@ export class SubagentDesk {
 		const live = this.of(chat.key).length;
 		if (live >= this.limits.outstanding) return { ok: false, error: `not sent: ${live} subagents already run or wait. Write to it once some have ended` };
 		const approvals = approvalsOf(parent);
-		const params: SubagentParams = { task: parentMessage(message.task), role: record.role };
-		const request = routedRequest(subagentRequest(parent, "", params, call.parentSessionFile, kind && kindInstructions(kind)), route, [], routes.contextLimits(route.accountId));
+		const params: SubagentParams = { task: parentMessage(message.task), role: record.role, ...(record.fork ? { fork: true } : {}) };
+		const request = routedRequest(subagentRequest(parent, "", params, call.parentSessionFile, kind), route, [], routes.contextLimits(route.accountId));
+		if (record.fork && request.subagent) request.subagent.fork = record.fork;
 		return this.nextRun(chat, record, {
 			runId: parent.runId, toolCallId: call.toolCallId, task: message.task, taskTruncated: message.taskTruncated === true, wallMs: subagentWallMs(message.timeoutMinutes, this.limits), routes, approvals,
 			request: { ...request, approvals, liveConfirmMs: this.deps.liveConfirmMs() }, route, unanswered: true,
@@ -464,10 +468,10 @@ export class SubagentDesk {
 			const at = new Date(this.deps.now()).toISOString();
 			const child = this.child({
 				...rest, ...(paid ? {} : { route }), chat, id, handle, label, role, ...(own ? { own } : {}), run, startedAt: at, request, lease,
-				spawn: { childId: id, label, role, ...(paid ? { goesOn: route, ...(own ? { own: { ...own, choice: null } } : {}) } : {}) },
+				spawn: { childId: id, ...(request.subagent?.fork ? { fork: true } : {}), label, role, ...(paid ? { goesOn: route, ...(own ? { own: { ...own, choice: null } } : {}) } : {}) },
 			});
 			child.unanswered = unanswered;
-			appendLedger(chat.dir, { type: "subagent-started", at, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), run, sessionId, pid: process.pid, instance: DEV3_INSTANCE });
+			appendLedger(chat.dir, { type: "subagent-started", ...(request.subagent?.fork ? { fork: request.subagent.fork } : {}), at, id, runId, toolCallId, handle, label, role, ...(own ? { own } : {}), run, sessionId, pid: process.pid, instance: DEV3_INSTANCE });
 			if (!paid) appendLedger(chat.dir, { type: "subagent-routed", at, id, route });
 			this.chats.set(chat.key, [...this.of(chat.key), child]);
 			this.schedule(chat.key);
@@ -832,7 +836,7 @@ export class SubagentDesk {
 				const opened = await routes.open(route, role, own);
 				if (child.stop) return this.whole(child, unstarted(child.id, "aborted"));
 				// One that goes on keeps its account, so there is nothing to choose.
-				if (!opened.ok && opened.routeAgain && attempt === 1 && !child.run && !child.resumed) {
+				if (!opened.ok && !child.spawn.fork && opened.routeAgain && attempt === 1 && !child.run && !child.resumed) {
 					this.routeAgain(child, route);
 					return null;
 				}
@@ -871,7 +875,7 @@ export class SubagentDesk {
 			} catch (error) {
 				return this.whole(child, unstarted(child.id, child.stop ? "aborted" : "error", String((error as Error)?.message ?? error)));
 			}
-			if (this.refusedAtStart(child, route, result)) {
+			if (!child.spawn.fork && this.refusedAtStart(child, route, result)) {
 				routes.failed(route, { ...result, startedAt: child.turnStartedAt });
 				child.refusedBy.push(route.accountId);
 				// It holds only the request nobody answered; the next account writes it anew.
@@ -962,6 +966,8 @@ export class SubagentDesk {
 
 	/** The child's own tool calls, each field checked before it reaches a view. */
 	private onEvent(child: LiveChild, event: HarnessEvent): void {
+		// The first tool proves the session holds its seed. Do not rewrite the whole copy at every checkpoint.
+		if (event.type === "tool_execution_start" && child.request.subagent?.snapshot) delete child.request.subagent.snapshot;
 		if (event.type === USAGE_LIMITS_EVENT) return child.noteUsage?.(event);
 		if (event.type === EXTENSION_FAULT) return child.chat.extensionFault?.(event.fault as ExtensionFault);
 		if (event.type === SUBAGENT_CONFIRM_WAIT) {
@@ -1103,7 +1109,7 @@ export class SubagentDesk {
 		const goesOn = settled && !child.stop && unread.length > 0 && !!child.route;
 		if (child.route && result.outcome === "error" && !child.problem) child.routes.failed(child.route, { ...result, startedAt: child.turnStartedAt });
 		const details: SubagentDetails = {
-			subagentId: child.id, toolCallId: child.toolCallId, label: child.label, role: child.role, ...(child.own ? { own: child.own } : {}), ...(child.run ? { run: child.run } : {}),
+			subagentId: child.id, ...(child.spawn.fork ? { fork: true } : {}), toolCallId: child.toolCallId, label: child.label, role: child.role, ...(child.own ? { own: child.own } : {}), ...(child.run ? { run: child.run } : {}),
 			...(goesOn ? { goesOn: true as const } : unread.length ? { unread: unread.length } : {}),
 			...(child.route ? { ...routeNames(child.route), route: child.route } : {}), ...(child.problem ? { problem: child.problem } : {}),
 			...(child.taskTruncated ? { taskTruncated: true as const } : {}),
@@ -1174,7 +1180,7 @@ export class SubagentDesk {
 		const own = this.of(key);
 		const ids = new Set(own.map((child) => child.id));
 		const shown = (child: LiveChild | SubagentRecord, state: HarnessSubagentState, task: string): HarnessActiveSubagent => ({
-			subagentId: child.id, handle: child.handle, label: visibleSummary(child.label), role: child.role, ...(child.own ? { own: child.own } : {}), ...(child.run ? { run: child.run } : {}), toolCallId: child.toolCallId, state,
+			subagentId: child.id, ...(("routes" in child ? child.spawn.fork : child.fork) ? { fork: true } : {}), handle: child.handle, label: visibleSummary(child.label), role: child.role, ...(child.own ? { own: child.own } : {}), ...(child.run ? { run: child.run } : {}), toolCallId: child.toolCallId, state,
 			...shownModel("routes" in child ? (child.route ? routeNames(child.route) : {}) : child), ...(child.route ? { route: child.route } : {}), task, startedAt: child.startedAt, ...(messages.get(child.id) ? { messages: messages.get(child.id) } : {}),
 		});
 		const elsewhere = children.filter((child) => !ids.has(child.id) && child.pid !== process.pid && subagentAlive(child));
@@ -1267,7 +1273,7 @@ function approvalsOf({ approvals }: HarnessTurnRequest): Int32Array {
 }
 
 const startOf = ({ id, handle, label, role, own, run }: LiveChild) => ({ subagentId: id, handle, label, role, ...(own ? { own } : {}), ...(run ? { run } : {}) });
-const recordFacts = ({ id, toolCallId, label, role, own, run, model, modelLabel, route }: SubagentRecord) => ({ subagentId: id, toolCallId, label, role, ...(own ? { own } : {}), ...(run ? { run } : {}), ...(model ? { model } : {}), ...(modelLabel ? { modelLabel } : {}), ...(route ? { route } : {}) });
+const recordFacts = ({ id, fork, toolCallId, label, role, own, run, model, modelLabel, route }: SubagentRecord) => ({ subagentId: id, ...(fork ? { fork: true } : {}), toolCallId, label, role, ...(own ? { own } : {}), ...(run ? { run } : {}), ...(model ? { model } : {}), ...(modelLabel ? { modelLabel } : {}), ...(route ? { route } : {}) });
 const routeNames = ({ model, modelLabel }: SubagentRoute) => ({ model: `${model.provider}/${model.id}`, ...(modelLabel ? { modelLabel } : {}) });
 const shownModel = ({ model, modelLabel }: { model?: string; modelLabel?: string }) => ({ model: model ? visibleSummary(model) : null, modelLabel: modelLabel ? visibleSummary(modelLabel) : null });
 

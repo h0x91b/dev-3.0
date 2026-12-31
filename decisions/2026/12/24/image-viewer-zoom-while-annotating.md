@@ -1,5 +1,7 @@
 # Image viewer zoom stays on while annotating
 
+Superseded in part on 2026-12-31 by `decisions/2026/12/31/image-fit-and-fill.md`: the minimum now includes fit and native size; matched long comparisons can zoom to six times fill.
+
 ## Context
 Zoom switched off whenever markers could be drawn or comments were open, and annotating is on by
 default, so most people never got it. In the macOS app a pinch did nothing: WKWebView reports it as

@@ -27,7 +27,7 @@ import { dev3CliExecutable } from "../../task-pane-runs";
 import { resolveOperationalProjectConfig } from "../settings-config";
 import { rootProjectFor } from "../../ops-worktree";
 import { isDev3Variant } from "../../../shared/dev3-agent";
-import { dev3RunPid, dev3RunRunning, dev3RunsKeepColour, listDev3Runs, startDev3Run, stopDev3Run } from "../../dev3-task-runs";
+import { dev3RunPid, dev3RunRunning, dev3RunsKeepColour, dev3ServerFailure, listDev3Runs, startDev3Run, stopDev3Run } from "../../dev3-task-runs";
 
 export const devViewerPaneIds = new Map<string, string>();
 
@@ -469,7 +469,8 @@ export async function killDevServerSession(
 		}
 		clearDevServerStart(taskId, name);
 	}
-	const leftovers = await reapDevServerTree([...treePids, ...orphanPids], targets.join(","));
+	// A Windows headless stop owns exactly its job. Never signal a stale PID from the earlier snapshot.
+	const leftovers = headless && process.platform === "win32" ? [] : await reapDevServerTree([...treePids, ...orphanPids], targets.join(","));
 
 	// "Stop returned" must mean "the next start can bind": wait for the stopped
 	// servers' ports to actually be released. Ports squatted by foreign processes
@@ -665,6 +666,9 @@ async function buildDevServerEntry(
 		// An assigned port already taken while the server is down is the bind
 		// crash-loop waiting to happen, so it is still classified here.
 		const holders = lsofOutput ? await findPortHolders(assignedPortsOf(ctx, server), lsofOutput) : [];
+		if (headless && process.platform === "win32") {
+			base.exitCode = dev3ServerFailure(git.taskDir(ctx.project, task), server.name);
+		}
 		return { ...base, portConflicts: classifyAgainstStartSnapshot(task.id, server.name, holders, false).conflicts };
 	}
 
@@ -933,7 +937,7 @@ async function startOneDevServer(
 		tmuxDetachCommand,
 		exitCodePath,
 		headless: ctx.headless,
-		forceColour: ctx.headless && dev3RunsKeepColour(),
+		forceColour: ctx.headless && process.platform !== "win32" && dev3RunsKeepColour(),
 	});
 	// A restart must never see the previous run's code.
 	rmSync(exitCodePath, { force: true });
@@ -948,7 +952,7 @@ async function startOneDevServer(
 			taskRoot: git.taskDir(project, task),
 			kind: "dev-server",
 			name: server.name,
-			command: `bash ${shellQuote(devScriptPath)}`,
+			command: process.platform === "win32" ? devScriptPath : `bash ${shellQuote(devScriptPath)}`,
 			cwd,
 			env: paneEnv,
 			logPath: logPath ?? devServerLogPath(git.taskDir(project, task), server.name),

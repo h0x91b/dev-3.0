@@ -31,7 +31,7 @@
 import { ENV_UNSET } from "../shared/agent-accounts";
 import { isQaScope, qaAgentsFirst, qaScopedCommand } from "../shared/qa-scope";
 import { registerCurrentPreparationSpawn } from "./preparation-runtime";
-import { GitMissingError, gitInstalled, isApplePlaceholder } from "./git-binary";
+import { GitMissingError, gitCommand, gitInstalled, isApplePlaceholder } from "./git-binary";
 import { DEV3_HOME } from "./paths";
 import { programCrumb, traceBlocking } from "./stall-breadcrumbs";
 import { forgetStartedProcess, noteStartedProcess } from "./started-processes";
@@ -62,13 +62,13 @@ function refuseMissingTool(cmd: string[]): void {
 export function spawnOrder(cmd: string[], opts?: { cwd?: string; env?: Record<string, string | undefined> }): { cmd: string[]; cwd: string; env: Record<string, string | undefined> } {
 	refuseMissingTool(cmd);
 	const { cwd, env } = withDefaults(opts);
-	return { cmd: qaScopedCommand(cmd), cwd, env };
+	return { cmd: qaScopedCommand(gitCommand(cmd)), cwd, env };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spawn(cmd: string[], opts?: any) {
 	refuseMissingTool(cmd);
-	const proc = traceBlocking(`start ${programCrumb(cmd)}`, () => Bun.spawn(qaScopedCommand(cmd), withDefaults(opts)));
+	const proc = traceBlocking(`start ${programCrumb(cmd)}`, () => Bun.spawn(qaScopedCommand(gitCommand(cmd)), withDefaults(opts)));
 	const taskId = opts?.env?.DEV3_TASK_ID;
 	noteStartedProcess(proc.pid, taskId === process.env.DEV3_TASK_ID ? null : taskId);
 	void proc.exited?.finally(() => forgetStartedProcess(proc.pid)).catch(() => {});
@@ -95,7 +95,7 @@ const SLOW_SPAWN_SYNC_MS = 250;
 export function spawnSync(cmd: string[], opts?: any) {
 	refuseMissingTool(cmd);
 	const startedAt = Date.now();
-	const result = traceBlocking(`sync ${programCrumb(cmd)}`, () => Bun.spawnSync(qaScopedCommand(cmd), withDefaults(opts)));
+	const result = traceBlocking(`sync ${programCrumb(cmd)}`, () => Bun.spawnSync(qaScopedCommand(gitCommand(cmd)), withDefaults(opts)));
 	const elapsedMs = Date.now() - startedAt;
 	if (elapsedMs >= SLOW_SPAWN_SYNC_MS) {
 		import("./logger")

@@ -34,10 +34,15 @@ vi.mock("../rpc-handlers/tmux-pty", () => ({
 
 vi.mock("../rpc-handlers", () => {
 	const ACTIVE = ["in-progress", "user-questions", "review-by-user", "review-by-ai"];
+	const moveTask = vi.fn();
 	return {
 		isActive: vi.fn((status: string) => ACTIVE.includes(status)),
 		activateTask: vi.fn(),
-		moveTask: vi.fn(),
+		moveTask,
+		moveTaskIf: vi.fn(async (move: { taskId: string }, guard: (task: Task) => boolean) => {
+			const current = (await data.loadTasks({} as Project)).find((task) => task.id === move.taskId)!;
+			return guard(current) ? moveTask(move) : current;
+		}),
 		runCleanupScript: vi.fn(),
 		emitTaskSound: vi.fn(),
 		pushAgentClosedTask: vi.fn(),
@@ -77,11 +82,13 @@ vi.mock("node:fs", () => ({
 	readdirSync: vi.fn(() => []),
 	unlinkSync: vi.fn(),
 	mkdirSync: vi.fn(),
+	renameSync: vi.fn(),
+	rmSync: vi.fn(),
 	// Consumed by the tmux module (config writes + shim sanitation) pulled in
 	// through rpc-handlers/tmux-pty.
 	writeFileSync: vi.fn(),
 	lstatSync: vi.fn(() => { throw new Error("ENOENT"); }),
-	statSync: vi.fn(() => ({ isFile: () => true })),
+	statSync: vi.fn(() => ({ isFile: () => true, size: 1 })),
 	readlinkSync: vi.fn(() => { throw new Error("EINVAL"); }),
 	realpathSync: vi.fn((p: string) => p),
 	symlinkSync: vi.fn(),
@@ -101,7 +108,7 @@ vi.mock("../lifecycle/activities", () => ({
 import * as data from "../data";
 import { moveTask, getPushMessage, pushAgentClosedTask } from "../rpc-handlers";
 import { listPendingAgentRequests, resolveAgentRequest, withdrawCompletionRequest, _resetAgentRequestsForTests } from "../agent-requests";
-import { announceLostApprovals } from "../cli-socket/approval-answers";
+import { resumeAwaitedApprovals } from "../cli-socket/approval-answers";
 import { dev3AgentProofEnv } from "../harness-sender";
 import { sendMessageImmediately } from "../scheduled-message-scheduler";
 
@@ -209,12 +216,13 @@ describe("task.requestCompletion", () => {
 
 		const first = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
 		await vi.waitFor(() => expect(pushFn).toHaveBeenCalledTimes(1));
-		const second = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1" }));
+		const second = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", reason: "Another reason" }));
 		await vi.waitFor(() => expect(pushFn).toHaveBeenCalledTimes(2));
 
 		const payload = pushFn.mock.calls[0][1] as { requestId: string };
 		const retryPayload = pushFn.mock.calls[1][1] as { requestId: string };
-		expect(retryPayload.requestId).toBe(payload.requestId);
+		// The text the answer is bound to, not the retry's own.
+		expect(retryPayload).toEqual(payload);
 		resolveAgentRequest(payload.requestId, { approved: false });
 
 		const [respA, respB] = await Promise.all([first, second]);
@@ -278,9 +286,11 @@ describe("task.requestCompletion from a dev3 Agent chat", () => {
 
 	it("says after a restart that the request is gone, and says it once", async () => {
 		await ask();
+		// Nothing came back from disk: the new process holds no request.
+		_resetAgentRequestsForTests();
 		current = { ...current, awaitedApprovals: current.awaitedApprovals!.map((each) => ({ ...each, pid: 999_999_999 })) };
-		await announceLostApprovals(makeProject(), current);
-		await announceLostApprovals(makeProject(), current);
+		await resumeAwaitedApprovals(makeProject(), current);
+		await resumeAwaitedApprovals(makeProject(), current);
 		expect(told()).toEqual([expect.stringContaining("the request is gone")]);
 	});
 });

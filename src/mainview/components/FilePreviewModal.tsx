@@ -355,9 +355,9 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 
 	const isRenderable = isRenderableDocPath(path);
 	const textContent = preview?.kind === "text" ? preview.content : null;
-	const slash = path.lastIndexOf("/");
+	const slash = /^[a-z]:[\\/]/i.test(path) ? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) : path.lastIndexOf("/");
 	const fileName = slash >= 0 ? path.slice(slash + 1) : path;
-	const dirName = slash > 0 ? path.slice(0, slash) : "";
+	const dirName = slash === 2 && path[1] === ":" ? path.slice(0, 3) : slash > 0 ? path.slice(0, slash) : "";
 	const showsCode = textContent !== null && (!isRenderable || showRaw);
 
 	const onImageLoad = useCallback((w: number, h: number) => {

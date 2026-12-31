@@ -1,3 +1,4 @@
+import { quotePosix, quoteTerminalPaths, type PathShell } from "../../shared/terminal-paths";
 import { MAX_UPLOAD_BYTES } from "../../shared/uploads";
 import type { TFunction } from "../i18n";
 import { api } from "../rpc";
@@ -5,9 +6,11 @@ import { toast } from "../toast";
 import { uploadDroppedFile } from "./uploadDroppedFile";
 import { isRemote } from "./platform";
 
-/** POSIX single quotes: nothing expands inside (not even interactive `!`); `'` is spelled `'\''`. */
-export function quotePosix(path: string): string {
-	return `'${path.replace(/'/g, "'\\''")}'`;
+export function terminalPaths(paths: string[], shell: PathShell, t: TFunction, taskId?: string): string[] {
+	if (!paths.length) return [];
+	const quoted = quoteTerminalPaths(paths, shell);
+	if (!quoted) toast.error(t("fileDrop.unsafePath"), { taskId });
+	return quoted ?? [];
 }
 
 /**

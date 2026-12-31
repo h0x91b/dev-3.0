@@ -1,3 +1,5 @@
+Superseded on 2026-12-31 by `decisions/2026/12/31/message-jumps-share-the-chat-edge.md`: jump placement and the order in which row labels fold.
+
 # Jumping between the user's own messages in a dev3 Agent chat
 
 ## Context
