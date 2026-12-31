@@ -482,3 +482,44 @@ describe("KanbanBoard filter memory", () => {
 		expect(searchInput().value).toBe("is:attention");
 	});
 });
+
+describe("mobile carousel fallback", () => {
+	const originalMatchMedia = window.matchMedia;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		localStorage.clear();
+		window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+			matches: query.includes("max-width"),
+			media: query,
+			onchange: null,
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			addListener: vi.fn(),
+			removeListener: vi.fn(),
+			dispatchEvent: vi.fn(),
+		}));
+	});
+
+	afterEach(() => {
+		window.matchMedia = originalMatchMedia;
+	});
+
+	it("keeps the board reachable when switching to Active hides the only checked column", async () => {
+		// Only Completed is left unchecked-collapsed; all active columns are user-collapsed.
+		localStorage.setItem(
+			`dev3-kanban-user-collapsed-${project.id}`,
+			JSON.stringify(["todo", "in-progress", "user-questions", "review-by-ai", "review-by-user", "review-by-colleague", "cancelled"]),
+		);
+
+		await renderBoardWith({ project, tasks: [] });
+		expect(screen.getByText("1 / 1")).toBeTruthy();
+		expect(screen.getByText("Completed")).toBeTruthy();
+
+		// Switching to Active hides the empty Completed lane, leaving zero eligible checked lanes;
+		// the carousel falls back to eligible lanes instead of disappearing.
+		await userEvent.click(screen.getByRole("radio", { name: "Active" }));
+		await waitFor(() => expect(screen.getByText("1 / 6")).toBeTruthy());
+		expect(screen.getByText("To Do")).toBeTruthy();
+	});
+});

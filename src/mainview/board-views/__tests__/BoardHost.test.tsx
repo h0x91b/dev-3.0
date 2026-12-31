@@ -331,12 +331,21 @@ describe("BoardHost", () => {
 		expect(moving.mock.calls).toEqual([[true], [false]]);
 	});
 
-	it("reorders a project board's columns and refuses column edits on a space board", async () => {
+	it("reorders a project board's columns without rewriting customColumns, and refuses column edits on a space board", async () => {
 		const dispatch = vi.fn();
-		const { unmount } = renderHost({ dispatch });
-		await act(() => getAppRoot().board.reorderColumns(["completed", "todo"]));
-		expect(api.request.reorderColumns).toHaveBeenCalledWith({ projectId: "p1", columnOrder: ["completed", "todo"] });
-		expect(dispatch).toHaveBeenCalledWith({ type: "updateProject", project: { ...project, customColumns: [], columnOrder: ["completed", "todo"] } });
+		const design = { id: "col-design", name: "Design", color: "#f00", llmInstruction: "" };
+		const research = { id: "col-research", name: "Research", color: "#0f0", llmInstruction: "" };
+		const withCustom: Project = { ...project, customColumns: [design, research] };
+		const { unmount } = renderHost({ dispatch, project: withCustom });
+		await act(() => getAppRoot().board.reorderColumns(["todo", "col-research", "col-design", "completed"]));
+		expect(api.request.reorderColumns).toHaveBeenCalledWith({
+			projectId: "p1",
+			columnOrder: ["todo", "col-research", "col-design", "completed"],
+		});
+		expect(dispatch).toHaveBeenCalledWith({
+			type: "updateProject",
+			project: { ...withCustom, customColumns: [design, research], columnOrder: ["todo", "col-research", "col-design", "completed"] },
+		});
 		unmount();
 
 		const space = { id: "s1", name: "Space", projectIds: ["p1"] } as unknown as Space;

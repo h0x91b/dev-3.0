@@ -5,6 +5,7 @@ import { statusKey, useT } from "../../i18n";
 import { useColumnCollapse } from "../../hooks/useColumnCollapse";
 import { useStatusColors } from "../../hooks/useStatusColors";
 import { useBoard } from "../react";
+import { eligibleCarouselLaneIds } from "./carousel-lanes";
 import {
 	COLUMN_WIDTH_PRESETS,
 	baseColumnWidth,
@@ -38,6 +39,7 @@ export function KanbanOptions(_props: { ctx: Context }) {
 
 	const lanes = board.columns({ includeOccupied: true });
 	const scopeTasks = board.scopeTasks();
+	const displayTasks = board.tasks();
 	const project = isSpaceBoard ? undefined : board.projects()[0];
 	const customStatusLabels = project?.customStatusLabels ?? {};
 
@@ -121,8 +123,11 @@ export function KanbanOptions(_props: { ctx: Context }) {
 				</div>
 				<div className="flex flex-col max-h-64 overflow-y-auto">
 					{(() => {
-						const expandedCount = narrow
-							? lanes.filter((slot) => !collapseState.isUserCollapsed(laneKey(slot))).length
+						const eligibleIds = narrow
+							? eligibleCarouselLaneIds(lanes, displayTasks, board.visibility())
+							: null;
+						const expandedCount = eligibleIds
+							? lanes.filter((slot) => eligibleIds.has(laneKey(slot)) && !collapseState.isUserCollapsed(laneKey(slot))).length
 							: lanes.length;
 						return lanes.map((slot) => {
 						const colId = laneKey(slot);
@@ -134,7 +139,7 @@ export function KanbanOptions(_props: { ctx: Context }) {
 							: slot.col.color ?? statusColors.todo;
 						const collapsed = narrow ? collapseState.isUserCollapsed(colId) : collapseState.isCollapsed(colId);
 						const overrideWidth = !narrow ? layout.columnWidths?.[colId] : undefined;
-						const lastVisibleOnNarrow = narrow && !collapsed && expandedCount <= 1;
+						const lastVisibleOnNarrow = narrow && !!eligibleIds?.has(colId) && !collapsed && expandedCount <= 1;
 						return (
 							<div key={colId} className="flex items-center gap-1 rounded-md hover:bg-overlay-hover">
 								<label className={`flex min-h-8 min-w-0 flex-1 items-center gap-2 px-1.5 text-sm text-fg-2 ${lastVisibleOnNarrow ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>

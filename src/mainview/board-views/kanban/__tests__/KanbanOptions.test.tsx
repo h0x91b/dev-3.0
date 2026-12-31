@@ -47,22 +47,32 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 	} as Task;
 }
 
-async function renderOptions(opts: { project?: Project; tasks?: Task[]; layout?: unknown } = {}) {
+async function renderOptions(opts: {
+	project?: Project;
+	tasks?: Task[];
+	displayTasks?: Task[];
+	layout?: unknown;
+	formFactor?: "wide" | "narrow";
+	visibility?: "active" | "all";
+	reorderColumns?: ReturnType<typeof vi.fn>;
+} = {}) {
 	const project = opts.project ?? baseProject;
 	const tasks = opts.tasks ?? [];
+	const displayTasks = opts.displayTasks ?? tasks;
 	let currentLayout = opts.layout;
 	const setLayout = vi.fn((_id: string, next: unknown) => {
 		currentLayout = next;
 	});
+	const reorderColumns = opts.reorderColumns ?? vi.fn();
 	const columns = getBoardColumns([project]);
 	const model: BoardModel = {
 		scope: { kind: "project", id: project.id, projectIds: [project.id] },
-		formFactor: "wide",
+		formFactor: opts.formFactor ?? "wide",
 		query: "",
 		setQuery: vi.fn(),
 		scopeTasks: tasks,
-		visibility: "all",
-		tasks,
+		visibility: opts.visibility ?? "all",
+		tasks: displayTasks,
 		matches: () => false,
 		lineageNode: () => null,
 		columns,
@@ -74,19 +84,19 @@ async function renderOptions(opts: { project?: Project; tasks?: Task[]; layout?:
 		layout: () => currentLayout,
 		setLayout,
 		preferences: { taskSortOrder: "oldest-first", tipsDisabled: true },
-		actions: { reorderColumns: vi.fn() } as unknown as BoardAllActions,
+		actions: { reorderColumns } as unknown as BoardAllActions,
 	};
 	const root = new Context();
 	new BoardViewRegistry(root);
 	root.provide("board", new BoardService({ current: model }, () => null));
 	installKanbanView(root);
 	const view = await vi.waitFor(() => root.boardViews.get(KANBAN_VIEW_ID) ?? Promise.reject(new Error("not registered")));
-	render(
+	const rendered = render(
 		<I18nProvider>
 			<SlotComponent ctx={view.ctx} component={KanbanOptions} />
 		</I18nProvider>,
 	);
-	return { setLayout };
+	return { setLayout, reorderColumns, unmount: rendered.unmount };
 }
 
 beforeEach(() => {
@@ -110,5 +120,50 @@ describe("KanbanOptions", () => {
 		const reset = await renderOptions({ layout: { defaultWidth: 384 } });
 		await userEvent.click(screen.getByTestId("board-kanban-reset-widths"));
 		expect(reset.setLayout).toHaveBeenCalledWith(KANBAN_VIEW_ID, undefined);
+	});
+
+	it("keeps the last eligible mobile column locked under Active visibility when empty terminal lanes are checked", async () => {
+		// Collapse every non-terminal lane except To Do, leaving To Do, Completed, and Cancelled checked.
+		localStorage.setItem(
+			`dev3-kanban-user-collapsed-${baseProject.id}`,
+			JSON.stringify(["in-progress", "user-questions", "review-by-ai", "review-by-user", "review-by-colleague", customCol.id]),
+		);
+		await renderOptions({ formFactor: "narrow", visibility: "active", tasks: [] });
+
+		// Completed and Cancelled are hidden in the Active carousel because they are empty,
+		// so To Do is the sole eligible visible page and cannot be unchecked.
+		expect(screen.getByTestId("board-kanban-col-toggle-todo")).toBeDisabled();
+		expect(screen.getByTestId("board-kanban-col-toggle-completed")).not.toBeDisabled();
+		expect(screen.getByTestId("board-kanban-col-toggle-cancelled")).not.toBeDisabled();
+	});
+
+	it("offers Reset order after swapping only two custom columns and restores their original order", async () => {
+		const design: CustomColumn = { id: "col-design", name: "Design", color: "#ff0000", llmInstruction: "" };
+		const research: CustomColumn = { id: "col-research", name: "Research", color: "#00ff00", llmInstruction: "" };
+		const swappedOrder = [
+			"todo",
+			"in-progress",
+			"user-questions",
+			"review-by-ai",
+			"review-by-user",
+			research.id,
+			design.id,
+			"review-by-colleague",
+			"completed",
+			"cancelled",
+		];
+		// Simulate reload: customColumns keeps creation order [Design, Research], columnOrder stores the swap.
+		const swappedProject: Project = {
+			...baseProject,
+			customColumns: [design, research],
+			columnOrder: swappedOrder,
+		};
+		const { reorderColumns } = await renderOptions({ project: swappedProject });
+
+		const resetBtn = screen.getByTestId("board-kanban-reset-order");
+		await userEvent.click(resetBtn);
+		expect(reorderColumns).toHaveBeenCalledTimes(1);
+		const restoredOrder = reorderColumns.mock.calls[0][0] as string[];
+		expect(restoredOrder.indexOf(design.id)).toBeLessThan(restoredOrder.indexOf(research.id));
 	});
 });
