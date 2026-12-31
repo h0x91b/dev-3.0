@@ -53,12 +53,12 @@ let refusalLogged = false;
  * `source` is the very file the caller holds, `sourceSize` long; it is asked after the clone, and as an identity never
  * comes back, that covers the time before it. Null means `draft` must not be used: write it whole.
  */
-export async function draftFromClone(source: string, draft: string, sourceSize: number, tail: Tail, unchanged: () => boolean): Promise<BigIntStats | null> {
+export async function draftFromClone(source: string, draft: string, sourceSize: number, tail: Tail, unchanged: () => Promise<boolean>): Promise<BigIntStats | null> {
 	if (tail.at < WORTH_CLONING || tail.at > sourceSize) return null;
 	try {
 		// Forced: a plain copy here would write more than the whole file.
 		await copyFile(source, draft, constants.COPYFILE_FICLONE_FORCE);
-		return unchanged() ? await writeTail(draft, "r+", tail, sourceSize) : null;
+		return (await unchanged()) ? await writeTail(draft, "r+", tail, sourceSize) : null;
 	} catch (error) {
 		if (!refusalLogged) log.warn("A file could not be cloned: it is written whole", { error: String(error) });
 		refusalLogged = true;
