@@ -16,7 +16,7 @@ import Dev3AccountField from "./Dev3AccountField";
 import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, type Dev3Start, onDefaultDev3Account, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { useAutoPreviews } from "../harness/auto-previews";
-import { effortLabelKey } from "../harness/effort-labels";
+import { EffortSelect } from "../harness/EffortSelect";
 import { autoModel, autoOffered, launchPick, listsKnown, subscriptionRoutes, subscriptionUnread } from "../harness/launch-routes";
 import { modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, onlyOnApiKey, regionEntries, rowAcrossRegions, sameScope, usableRoutes } from "../harness/model-routes";
 import { launchModelOf, useDev3Launch } from "../harness/use-dev3-launch";
@@ -51,9 +51,6 @@ import { resolveModelRate } from "../../shared/agent-pricing";
 import { randomUUID } from "../uuid";
 import { api } from "../rpc";
 import { agentAwsProvider, agentBedrockProfiles, awsRegionFitsGeo, BEDROCK_GEOS, bedrockModelServedInGeo, normalizeBedrockGeo, preselectBedrockProfile } from "../../shared/llm-provider";
-
-/** Select value for dev3's Default effort: stored as null, the account's own level. */
-const DEFAULT_EFFORT = "__default_effort__";
 
 import ConnectProviderModal from "./ConnectProviderModal";
 import RecommendedUpdateModal from "./RecommendedUpdateModal";
@@ -454,6 +451,10 @@ function AgentConfigPicker({
 		? (launch.models?.find((m) => m.selector === livePick.selector)?.thinkingLevels ?? []).filter(isHarnessThinkingLevel)
 		: [];
 	const wantsEffort = effortLevels.length > 1;
+	const effortRoutes = launch.route ? [launch.route]
+		: isAutoAccountId(accountId) && launch.entry && listsKnown(launch.lists)
+			? subscriptionRoutes(launch.entry).filter(({ option }) => option.provider === launch.model?.provider)
+			: [];
 	// What the row shows is what the launch sends (review 2680 S1). A shown row stores its value: a level the model
 	// lacks becomes the one pi would run, and "keep the task's" becomes the task's level, clamped the same way.
 	// A pick for another agent or a listed model without levels is dropped, so the launch keeps the task's own.
@@ -1018,11 +1019,12 @@ function AgentConfigPicker({
 							{t("harness.effort")}
 						</label>
 						<div className="min-w-0 flex-1">
-							<Select
+							<EffortSelect
 								id={`${idPrefix}-effort`}
-								value={thinkingLevel && effortLevels.includes(thinkingLevel) ? thinkingLevel : DEFAULT_EFFORT}
-								options={[null, ...effortLevels].map((level) => ({ value: level ?? DEFAULT_EFFORT, label: t(effortLabelKey(level)) }))}
-								onChange={(val) => onThinkingLevelChange?.(isHarnessThinkingLevel(val) ? val : null)}
+								value={thinkingLevel}
+								levels={effortLevels}
+								routes={effortRoutes}
+								onChange={(level) => onThinkingLevelChange?.(level)}
 							/>
 						</div>
 					</div>

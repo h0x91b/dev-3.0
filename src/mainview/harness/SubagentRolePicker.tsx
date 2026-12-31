@@ -1,16 +1,16 @@
 import { providerFamily } from "../../shared/harness-accounts";
-import { type HarnessThinkingLevel, isHarnessThinkingLevel } from "../../shared/harness-conversation";
+import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { type FollowsChat, followsChat, type HarnessSubagentRole, type SubagentProvider, type SubagentRolePick, type UsableModel } from "../../shared/harness-subagent-roles";
 import Select from "../components/Select";
 import { useT } from "../i18n";
-import { effortLabelKey } from "./effort-labels";
+import { EffortSelect } from "./EffortSelect";
+import { listsKnown, subscriptionRoutes } from "./launch-routes";
 import { type ModelEntry, modelKey } from "./model-routes";
 import { TOUCH_TARGET } from "./touch-target";
 import { FOLLOWS_NAME } from "./subagent-roles";
 import type { Dev3Launch } from "./use-dev3-launch";
 
 const NOBODY = "";
-const DEFAULT_EFFORT = "default";
 
 export const canDo = (role: HarnessSubagentRole, entry: ModelEntry) => role !== "vision" || entry.routes.some((route) => route.option.images);
 
@@ -34,21 +34,24 @@ interface SubagentRolePickerProps {
 	idPrefix: string;
 	/** The row that takes the choice back; without it the field starts empty and cannot be emptied again. */
 	none?: string;
+	/** The inherited role also takes its effort from the chat. */
+	noneFollowsChat?: boolean;
 	/** Offers these alone, and says which a key would pay for. */
 	usable?: readonly UsableModel[];
 	/** Names the accounts whose lists say what a model can do. */
-	providers: readonly SubagentProvider[];
+	providers?: readonly SubagentProvider[];
 }
 
 /** One role's model and effort. The account is the provider's, chosen elsewhere. */
-export function SubagentRolePicker({ launch, role, value: selection, onChange, onFollow, idPrefix, none, usable, providers }: SubagentRolePickerProps) {
+export function SubagentRolePicker({ launch, role, value: selection, onChange, onFollow, idPrefix, none, noneFollowsChat, usable, providers }: SubagentRolePickerProps) {
 	const t = useT();
 	const offered = (entry: ModelEntry) => usable?.find((each) => modelKey(each.model) === entry.key);
 	const able = launch.entries.filter((entry) => (usable ? offered(entry) : canDo(role, entry)));
 	const nameOf = (entry: ModelEntry) => (entry.hint && entry.hint !== entry.section ? `${entry.label} · ${entry.hint}` : entry.label);
+	const accountOf = (entry: ModelEntry) => providers?.find((each) => each.provider === providerFamily(entry.option.provider))?.chosen;
 	/** The model as the provider's own account runs it, else on a subscription. */
 	const optionOf = (entry: ModelEntry) => {
-		const chosen = providers.find((each) => each.provider === providerFamily(entry.option.provider))?.chosen;
+		const chosen = accountOf(entry);
 		return (entry.routes.find((route) => route.account.id === chosen) ?? entry.routes.find((route) => route.billing === "subscription"))?.option ?? entry.option;
 	};
 	const value = followsChat(selection) ? null : selection;
@@ -56,7 +59,11 @@ export function SubagentRolePicker({ launch, role, value: selection, onChange, o
 	const picked = able.find((entry) => entry.key === key);
 	const levels = picked ? (optionOf(picked).thinkingLevels ?? []).filter(isHarnessThinkingLevel) : [];
 	const { thinkingLevel = null } = value ?? {};
-	const shownLevels: (HarnessThinkingLevel | null)[] = [null, ...levels, ...(thinkingLevel && !levels.includes(thinkingLevel) ? [thinkingLevel] : [])];
+	if (thinkingLevel && !levels.includes(thinkingLevel)) levels.push(thinkingLevel);
+	const chosen = picked && accountOf(picked);
+	const routes = !picked || !providers ? []
+		: chosen != null ? picked.routes.filter(({ account, option }) => account.id === chosen && !option.unlisted)
+		: listsKnown(launch.lists) ? subscriptionRoutes(picked) : [];
 	const pickModel = (next: string) => {
 		if (followsChat(next)) return onFollow?.(next);
 		const entry = able.find((each) => each.key === next);
@@ -86,16 +93,17 @@ export function SubagentRolePicker({ launch, role, value: selection, onChange, o
 					emptyLabel={t("launch.modelNoMatch")}
 					triggerClassName={`min-h-9 ${TOUCH_TARGET}`}
 				/>
+				{(followsChat(selection) || (!selection && noneFollowsChat)) && <p className="mt-1 text-xs text-fg-2">{t("subagentRoles.sessionEffort")}</p>}
 				{followsChat(selection) && role === "vision" && <p className="mt-1 text-xs text-fg-2 text-pretty">{t("subagentRoles.sessionVision")}</p>}
 			</div>
-			{value && shownLevels.length > 1 && (
-				<div className="min-w-0 flex-1 basis-32">
-					<Select
+			{value && levels.length > 0 && (
+				<div className="min-w-0 flex-1 basis-52">
+					<EffortSelect
 						id={`${idPrefix}-effort`}
-						ariaLabel={t("harness.effort")}
-						value={thinkingLevel ?? DEFAULT_EFFORT}
-						options={shownLevels.map((level) => ({ value: level ?? DEFAULT_EFFORT, label: level ? t(effortLabelKey(level)) : t("subagentRoles.effortDefault") }))}
-						onChange={(next) => onChange({ model: value.model, thinkingLevel: isHarnessThinkingLevel(next) ? next : null })}
+						value={thinkingLevel}
+						levels={levels}
+						routes={routes}
+						onChange={(next) => onChange({ model: value.model, thinkingLevel: next })}
 						triggerClassName={`min-h-9 ${TOUCH_TARGET}`}
 					/>
 				</div>

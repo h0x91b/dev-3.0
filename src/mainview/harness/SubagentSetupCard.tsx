@@ -1,6 +1,6 @@
 import { type ButtonHTMLAttributes, type ReactNode, useId, useRef, useState } from "react";
 import { harnessProviderName } from "../../shared/harness-accounts";
-import type { RouteProblem, SubagentAccountQuestion, SubagentProvider, SubagentRolePick, SubagentSetupAnswer, SubagentSetupItem, UsableModel } from "../../shared/harness-subagent-roles";
+import type { RouteProblem, SubagentAccountQuestion, SubagentRolePick, SubagentSetupAnswer, SubagentSetupItem, UsableModel } from "../../shared/harness-subagent-roles";
 import { TaskRefText } from "../components/TaskRefText";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useT } from "../i18n";
@@ -17,7 +17,6 @@ import { useDev3Launch } from "./use-dev3-launch";
 const CONTROL = `min-h-9 text-sm ${TOUCH_TARGET}`;
 const ITEM = "flex min-w-0 flex-col gap-2 border-t border-edge pt-3 first:border-t-0 first:pt-0";
 
-const NO_PROVIDERS: SubagentProvider[] = [];
 
 /**
  * Subagents that cannot start until the user decides: which model looks at images when the chat's cannot, one choice
@@ -29,7 +28,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 	const id = useId();
 	const { settings } = useSubagentRoles({ projectId, taskId });
 	const launch = useDev3Launch(true, { configId: null });
-	const providers = settings && settings !== "failed" ? settings.providers : NO_PROVIDERS;
+	const providers = settings && settings !== "failed" ? settings.providers : undefined;
 	const [picks, setPicks] = useState<Record<string, SubagentRolePick | null>>({});
 	const [problems, setProblems] = useState<Record<string, RouteProblem>>({});
 	const [onlyChat, setOnlyChat] = useState(false);

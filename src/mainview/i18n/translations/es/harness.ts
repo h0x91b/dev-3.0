@@ -1355,6 +1355,7 @@ const harness = {
 	"subagentRoles.auto": "Automático",
 	"subagentRoles.lower": "Modelo más ligero que el del chat",
 	"subagentRoles.session": "Igual que el chat",
+	"subagentRoles.sessionEffort": "Esfuerzo: igual que en el chat",
 	"subagentRoles.sessionHint": "«Modelo más ligero que el del chat» es el Sonnet más nuevo para un chat con Opus o Fable y el Sol más nuevo para uno con Astra, con el esfuerzo del chat; si no hay ninguno, el modelo del chat. «Igual que el chat» usa siempre el modelo del chat: si es caro, sus subagentes también lo serán. Ambos usan la cuenta del chat, aunque esté excluida de Automático.",
 	"subagentRoles.sessionVision": "Si ese modelo no puede leer imágenes, dev3 pregunta una vez qué modelo usar.",
 	"subagentRoles.sessionBlind": "{model} no puede leer imágenes. dev3 preguntará qué modelo usar la primera vez, o elige uno aquí.",

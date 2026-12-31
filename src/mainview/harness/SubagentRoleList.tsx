@@ -3,7 +3,7 @@ import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { harnessProviderName } from "../../shared/harness-accounts";
 import type { HarnessModelOption } from "../../shared/harness-conversation";
 import { lowerClassModel } from "../../shared/lower-class-model";
-import { type RouteProblem, type SubagentRoleSelection, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
+import { followsChat, type RouteProblem, type SubagentRoleSelection, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { HarnessAccountsContext, StoredAccountName } from "./HarnessAccountName";
@@ -88,6 +88,7 @@ export function SubagentRoleList({ ids, chatModel, chatModels = [] }: { ids: Cha
 									idPrefix={`${id}-${role}`}
 									value={value}
 									none={forAll && t("subagentRoles.inherit", { model: roleModelName(t, forAll) })}
+									noneFollowsChat={followsChat(forAll)}
 									providers={settings.providers}
 									onChange={choose}
 									onFollow={choose}
