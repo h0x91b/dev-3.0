@@ -71,6 +71,8 @@ const kanban = {
 	"createTask.generatedTitle": "Título:",
 	"createTask.statusLabel": "Estado",
 	"createTask.create": "Guardar",
+	"createTask.noAnswer": "Aún no hay respuesta. Tu texto sigue aquí. Puedes volver a intentarlo en esta ventana sin duplicar la tarea.",
+	"createTask.alreadySaved": "Se guardó la tarea anterior. Tus cambios siguen aquí. Edita la tarea en el tablero.",
 	"createTask.creating": "Guardando...",
 	"createTask.submitHint": "\u2318Enter para guardar",
 	"createTask.createAndRun": "Guardar e iniciar",

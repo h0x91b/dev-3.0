@@ -6,6 +6,8 @@ import { useEscapeKey } from "../hooks/useEscapeKey";
 import { DEFAULT_PRIORITY, hasGitWorkflow, orderProjectsForDisplay, projectDisplayName, presetPromptForTaskType, titleFromDescription, withPresetPrompt, withoutPresetPrompt, type GlobalSettings, type Project, type Task, type TaskPriority, type TaskType } from "../../shared/types";
 import type { AppAction } from "../state";
 import { api, isElectrobun } from "../rpc";
+import { AnswerLostError } from "../rpc-answer-lost";
+import { randomUUID } from "../uuid";
 import { useT } from "../i18n";
 import { createProjectLabel } from "../utils/createProjectLabel";
 import { useProjectPrivacy } from "../sensitive-projects";
@@ -34,6 +36,19 @@ import { forgetUnsentEdit, openUnsentEdit, useUnsentEdit } from "../unsent-edits
 
 /** "draft" parks the task as an unfinished draft; the rest are the launch exits. */
 type SubmitMode = "save" | "run" | "scratch" | "draft";
+
+// The transport can wait six minutes. Stop waiting here, not the host write.
+async function waitForSave<T>(request: Promise<T>): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			request,
+			new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new AnswerLostError()), 15_000); }),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
 
 /**
  * Task types that carry a built-in prompt preamble. Nothing is persisted: the
@@ -109,7 +124,20 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 		createAndRun(task, inProject);
 	});
 	const [description, setDescription] = useState(draftEdit?.left?.text ?? draftTask?.description ?? (initialText || unsent?.form?.text || ""));
-	const [creating, setCreating] = useState(false);
+	const [intentId] = useState(randomUUID);
+	const submitting = useRef(false);
+	const [busyMode, setBusyMode] = useState<SubmitMode | null>(null);
+	const creating = busyMode !== null;
+	function beginSubmit(mode: SubmitMode) {
+		if (submitting.current) return false;
+		submitting.current = true;
+		setBusyMode(mode);
+		return true;
+	}
+	function releaseSubmit() {
+		submitting.current = false;
+		setBusyMode(null);
+	}
 	const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>(draftTask?.labelIds ?? []);
 	const [epicId, setEpicId] = useState<string | null>(draftTask?.epicId ?? null);
 	const [priority, setPriority] = useState<TaskPriority>(draftTask?.priority ?? DEFAULT_PRIORITY);
@@ -122,7 +150,6 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	// the project's current branch must not count as "the form has content".
 	const [branchTouched, setBranchTouched] = useState(false);
 	const [projectCurrentBranch, setProjectCurrentBranch] = useState<ProjectCurrentBranchInfo | null>(null);
-	const [checkedProjectCurrentBranch, setCheckedProjectCurrentBranch] = useState(false);
 	const [pendingBranchChoice, setPendingBranchChoice] = useState<string | null>(null);
 	const [pendingSubmitMode, setPendingSubmitMode] = useState<SubmitMode | null>(null);
 	const [taskType, setTaskType] = useState<TaskTypeChoice>(draftTask?.taskType ?? "standard");
@@ -152,7 +179,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	const [opsWorktree, setOpsWorktree] = useState(initialOpsWorktree);
 	const opsInspectRef = useRef(0);
 	const [opsInspecting, setOpsInspecting] = useState(false);
-	const projectBranchRequestRef = useRef(0);
+	const branchRequest = useRef<Promise<ProjectCurrentBranchInfo> | null>(null);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const prLinkInputRef = useRef<HTMLInputElement>(null);
 	const titleInputRef = useRef<HTMLInputElement>(null);
@@ -163,10 +190,11 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	const baseBranch = project.defaultBaseBranch || "main";
 
 	const loadProjectCurrentBranch = useCallback(async (): Promise<ProjectCurrentBranchInfo | null> => {
-		const requestId = ++projectBranchRequestRef.current;
+		const request = api.request.getTaskStartBranch({ projectId: project.id });
+		branchRequest.current = request;
 		try {
-			const result = await api.request.getProjectCurrentBranch({ projectId: project.id });
-			if (requestId !== projectBranchRequestRef.current) return null;
+			const result = await request;
+			if (request !== branchRequest.current) return null;
 			// An existing draft already carries the branch the user chose (including a
 			// deliberate "base branch" = null), so never auto-fill over it.
 			if (!isDraftEdit && !result.isBaseBranch && result.branch) {
@@ -174,27 +202,20 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 			}
 			setProjectCurrentBranch(result);
 			return result;
-		} catch {
-			if (requestId !== projectBranchRequestRef.current) return null;
-			setProjectCurrentBranch(null);
-			return null;
 		} finally {
-			if (requestId === projectBranchRequestRef.current) {
-				setCheckedProjectCurrentBranch(true);
-			}
+			if (request === branchRequest.current) branchRequest.current = null;
 		}
 	}, [project.id, isDraftEdit]);
 
 	function handleProjectChange(projectId: string) {
-		if (creating || projectId === selectedProjectId) return;
-		projectBranchRequestRef.current += 1;
+		if (submitting.current || projectId === selectedProjectId) return;
+		branchRequest.current = null;
 		setSelectedProjectId(projectId);
 		onProjectChange?.(projectId);
 		setSelectedLabelIds([]);
 		setLabelPickerOpen(false);
 		setSelectedBranch(null);
 		setProjectCurrentBranch(null);
-		setCheckedProjectCurrentBranch(false);
 		setPendingBranchChoice(null);
 		setPendingSubmitMode(null);
 		setDismissedPrUrl(null);
@@ -362,7 +383,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	useEffect(() => {
 		textareaRef.current?.focus();
 		// Without the git workflow there is no branch to look up.
-		if (!gitless) void loadProjectCurrentBranch();
+		if (!gitless) void loadProjectCurrentBranch().catch(() => { /* Retry on submit. */ });
 	}, [loadProjectCurrentBranch, gitless]);
 
 	// Every shared-folder task of a gitless project runs in its folder: say so when one is live.
@@ -455,6 +476,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	);
 
 	function handleRequestClose() {
+		if (submitting.current) return closeForm();
 		if (pendingBranchChoice) {
 			setPendingBranchChoice(null);
 			setPendingSubmitMode(null);
@@ -495,8 +517,6 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 		const trimmed = description.trim();
 		const keepDraft = mode === "draft";
 		if (!keepDraft && !trimmed) return;
-		if (creating) return;
-		setCreating(true);
 		try {
 			let updated = await api.request.editTask({
 				taskId: draftTask.id,
@@ -519,6 +539,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 			dispatch({ type: "updateTask", task: updated });
 			trackEvent("task_edited", { source: keepDraft ? "draft_save" : "draft_promote" });
 			posthog.capture("task_edited", { source: keepDraft ? "draft_save" : "draft_promote" });
+			if (!trapRef.current) return forgetWords();
 			if (mode === "run" && onCreateAndRun) {
 				onCreateAndRun(updated, project);
 			} else {
@@ -526,18 +547,15 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 			}
 		} catch (err) {
 			toast.error(t("createTask.draftSaveFailed", { error: String(err) }), { projectId: project.id });
-			setCreating(false);
+			releaseSubmit();
 		}
 	}
 
 	async function createTaskWithBranch(branch: string | null, mode: SubmitMode) {
 		const trimmed = description.trim();
-		if (mode !== "scratch" && mode !== "draft" && !trimmed) return;
-		if (mode === "draft" && !hasAnyInput) return;
-		if (creating) return;
-		setCreating(true);
 		try {
-			const created = await api.request.createTask({
+			const created = await waitForSave(api.request.createTask({
+				intentId,
 				projectId: project.id,
 				// For scratch tasks the backend generates its own placeholder description —
 				// we still send an empty string here to match the RPC shape.
@@ -556,15 +574,15 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				// Persist the role alongside its standing brief.
 				...(mode !== "scratch" && taskType !== "standard" ? { taskType } : {}),
 				...(epicId ? { epicId } : {}),
-			});
-			// The task is now persisted on disk. Make it visible on the board
-			// IMMEDIATELY — a task created into "todo" pushes no taskUpdated, so
-			// if a follow-up (renameTask/setTaskLabels) fails, deferring the
-			// dispatch would leave an invisible orphan and tempt a duplicate on
-			// retry. Title/labels are non-fatal follow-ups on the created task.
-			// A task created into another project is dropped by the reducer, which
-			// owns "does this board hold it" — it loads when that project is opened.
+			}));
+			// Publish before non-fatal follow-ups. The reducer also accepts the independent host push.
 			dispatch({ type: "addTask", task: created });
+			if (created.createIntentId === intentId && (Boolean(created.scratch) !== (mode === "scratch")
+				|| Boolean(created.draft) !== (mode === "draft") || (!created.scratch && created.description !== trimmed))) {
+				toast.error(t("createTask.alreadySaved"), { taskId: created.id });
+				releaseSubmit();
+				return;
+			}
 			let task = created;
 			let followUpError: unknown = null;
 			try {
@@ -601,15 +619,22 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				...(mode === "scratch" ? { source: "scratch" } : {}),
 				...(mode === "draft" ? { source: "draft" } : {}),
 			});
+			// A late reply must not close a newer form or resurrect the launch dialog.
+			if (!trapRef.current) return forgetWords();
 			if ((mode === "run" || mode === "scratch") && onCreateAndRun) {
 				onCreateAndRun(task, project);
 			} else {
 				onClose();
 			}
 		} catch (err) {
-			toast.error(t("kanban.failedCreate", { error: gitErrorText(t, err) }), { projectId: project.id });
-			setCreating(false);
+			failSubmit(err);
 		}
+	}
+
+	function failSubmit(err: unknown) {
+		releaseSubmit();
+		toast.error(err instanceof AnswerLostError ? t("createTask.noAnswer")
+			: t("kanban.failedCreate", { error: gitErrorText(t, err) }), { projectId: project.id });
 	}
 
 	async function commit(branch: string | null, mode: SubmitMode) {
@@ -623,7 +648,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	async function handleSubmit(mode: SubmitMode) {
 		const trimmed = description.trim();
 		// The worktree checkbox is decided by the folder check; submitting before it answers would silently drop it.
-		if (creating || opsInspecting) return;
+		if (pendingBranchChoice || opsInspecting) return;
 		if (mode !== "scratch" && mode !== "draft" && !trimmed) return;
 		if (mode === "draft" && !(isDraftEdit ? true : hasAnyInput)) return;
 		if (mode === "run" && !onCreateAndRun) return;
@@ -633,6 +658,8 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 			prLinkInputRef.current?.focus();
 			return;
 		}
+
+		if (!beginSubmit(mode)) return;
 
 		// No git workflow, no branch: commit directly with no branch choice. An own
 		// worktree starts from the picked branch; the shared folder's own checkout
@@ -649,15 +676,18 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 			return;
 		}
 
-		// Race guard: if the initial getProjectCurrentBranch() lookup is still
-		// in-flight when the user clicks Save, the user has not yet had a
-		// chance to see the auto-fill or to clear/change the picker. In that
-		// case, treat the just-loaded non-base branch as the effective
-		// selection — otherwise the stale null `selectedBranch` from the
-		// pre-auto-fill render would cause the branch-choice confirmation to
-		// be silently skipped on a fast first Save click.
-		const wasAlreadyChecked = checkedProjectCurrentBranch;
-		const branchInfo = wasAlreadyChecked ? projectCurrentBranch : await loadProjectCurrentBranch();
+		// Join the lookup started on open. A fast submit hasn't seen its auto-fill yet.
+		const wasAlreadyChecked = projectCurrentBranch !== null;
+		let branchInfo = projectCurrentBranch;
+		if (!wasAlreadyChecked) {
+			try {
+				branchInfo = await waitForSave(branchRequest.current ?? loadProjectCurrentBranch());
+			} catch (err) {
+				branchRequest.current = null;
+				failSubmit(err);
+				return;
+			}
+		}
 		const effectiveBranch =
 			!wasAlreadyChecked && branchInfo && !branchInfo.isBaseBranch && branchInfo.branch
 				? branchInfo.branch
@@ -669,6 +699,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 			&& !branchInfo.isBaseBranch
 			&& effectiveBranch === branchInfo.branch
 		) {
+			releaseSubmit();
 			setPendingBranchChoice(branchInfo.branch);
 			setPendingSubmitMode(mode);
 			return;
@@ -701,7 +732,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	function handleBranchChoice(branch: string | null) {
 		const mode = pendingSubmitMode;
 		dismissBranchChoice();
-		if (!mode) return;
+		if (!mode || !beginSubmit(mode)) return;
 		void commit(branch, mode);
 	}
 
@@ -792,6 +823,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 						)}
 							<textarea
 							id="create-task-description"
+							readOnly={creating}
 							data-tour-anchor="create-task.prompt"
 							ref={textareaRef}
 							value={description}
@@ -803,6 +835,8 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 							onKeyDown={(e) => {
 								if (skillAutocomplete.handleKeyDown(e)) return;
 								if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+									e.preventDefault();
+									if (e.repeat) return;
 									if (e.shiftKey && onCreateAndRun) {
 										handleCreateAndRun();
 									} else {
@@ -1146,11 +1180,12 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 								    likely intent here, so it leads over the destructive exit. */}
 								<button
 									onClick={handleSaveAsDraft}
+									aria-busy={busyMode === "draft"}
 									disabled={creating || opsInspecting || !(isDraftEdit || hasAnyInput)}
 									data-testid="discard-save-draft"
-									className="max-w-full [overflow-wrap:anywhere] px-3 py-1.5 bg-accent-fill text-white text-sm font-medium rounded-lg hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+									className="max-w-full [overflow-wrap:anywhere] px-3 py-1.5 bg-accent-fill text-white text-sm font-medium rounded-lg hover:bg-accent-fill-hover transition-colors disabled:opacity-40 aria-busy:disabled:opacity-100 disabled:cursor-not-allowed"
 								>
-									{t("createTask.saveAsDraft")}
+									{busyMode === "draft" ? t("createTask.creating") : t("createTask.saveAsDraft")}
 								</button>
 								<button
 									onClick={onClose}
@@ -1169,9 +1204,10 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 									<div className="mr-auto flex flex-col items-start gap-0.5">
 										<button
 											onClick={handleCreateScratch}
+											aria-busy={busyMode === "scratch"}
 											disabled={creating || opsInspecting}
 											title={t("createTask.scratchHint")}
-											className="px-3 py-1.5 bg-elevated border border-edge-active text-fg-2 text-xs font-medium rounded-lg hover:bg-elevated-hover hover:text-fg transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+											className="px-3 py-1.5 bg-elevated border border-edge-active text-fg-2 text-xs font-medium rounded-lg hover:bg-elevated-hover hover:text-fg transition-colors disabled:opacity-40 aria-busy:disabled:opacity-100 disabled:cursor-not-allowed flex items-center gap-1.5"
 										>
 											<span
 												className="text-sm leading-none"
@@ -1179,7 +1215,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 											>
 												{"\u{F018D}"}
 											</span>
-											{t("createTask.scratch")}
+											{busyMode === "scratch" ? t("createTask.creating") : t("createTask.scratch")}
 										</button>
 										<span className="text-fg-3 text-micro leading-tight">
 											{t("createTask.scratchSubtitle")}
@@ -1191,30 +1227,33 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 								    branch, priority or label set is not lost. */}
 								<button
 									onClick={handleSaveAsDraft}
+									aria-busy={busyMode === "draft"}
 									disabled={creating || opsInspecting || !(isDraftEdit || hasAnyInput)}
 									title={t("createTask.saveAsDraftHint")}
 									data-testid="create-task-save-draft"
-									className={`px-3 py-1.5 text-fg-3 text-xs font-medium rounded-lg border border-dashed border-edge-active hover:text-fg hover:bg-fg/5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${isDraftEdit ? "mr-auto" : ""}`}
+									className={`px-3 py-1.5 text-fg-3 text-xs font-medium rounded-lg border border-dashed border-edge-active hover:text-fg hover:bg-fg/5 transition-colors disabled:opacity-40 aria-busy:disabled:opacity-100 disabled:cursor-not-allowed ${isDraftEdit ? "mr-auto" : ""}`}
 								>
-									{t("createTask.saveAsDraft")}
+									{busyMode === "draft" ? t("createTask.creating") : t("createTask.saveAsDraft")}
 								</button>
 								{onCreateAndRun && (
 									<button
 										data-tour-anchor="create-task.run"
 										onClick={handleCreateAndRun}
+										aria-busy={busyMode === "run"}
 										disabled={!description.trim() || creating || opsInspecting}
-										className="task-anim px-3.5 py-1.5 bg-green-600/90 text-white text-xs font-medium rounded-lg hover:bg-green-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+										className="task-anim px-3.5 py-1.5 bg-green-600/90 text-white text-xs font-medium rounded-lg hover:bg-green-500 transition-colors disabled:opacity-40 aria-busy:disabled:opacity-100 disabled:cursor-not-allowed flex items-center gap-1.5"
 									>
 										<PlayIcon className="w-3 h-3" />
-										{t("createTask.createAndRun")}
+										{busyMode === "run" ? t("createTask.creating") : t("createTask.createAndRun")}
 									</button>
 								)}
 								<button
 									onClick={handleCreate}
+									aria-busy={busyMode === "save"}
 									disabled={!description.trim() || creating || opsInspecting}
-									className="px-4 py-1.5 bg-accent-fill text-white text-sm font-semibold rounded-lg hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+									className="px-4 py-1.5 bg-accent-fill text-white text-sm font-semibold rounded-lg hover:bg-accent-fill-hover transition-colors disabled:opacity-40 aria-busy:disabled:opacity-100 disabled:cursor-not-allowed"
 								>
-									{creating ? t("createTask.creating") : t("createTask.create")}
+									{busyMode === "save" ? t("createTask.creating") : t("createTask.create")}
 								</button>
 							</div>
 							<div className="flex flex-wrap items-center justify-between gap-2 text-micro">

@@ -259,7 +259,7 @@ async function resolveOwnWorktree(project: Project, requested: boolean | undefin
 	return true;
 }
 
-export async function createTask(params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; coordinatorJob?: boolean; quietStart?: boolean }): Promise<Task> {
+export async function createTask(params: { projectId: string; intentId?: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; coordinatorJob?: boolean; quietStart?: boolean }): Promise<Task> {
 	log.info("→ createTask", {
 		projectId: params.projectId,
 		requestedStatus: params.status ?? "todo",
@@ -312,6 +312,7 @@ export async function createTask(params: { projectId: string; description: strin
 	const extras: Parameters<typeof data.addTask>[3] = {
 		...(params.existingBranch ? { existingBranch: params.existingBranch } : {}),
 		...(foreignCode ? { foreignCode: true } : {}),
+		...(params.intentId ? { createIntentId: params.intentId } : {}),
 		...(isScratch ? { scratch: true } : {}),
 		...(isDraft ? { draft: true } : {}),
 		...(isDraft && !params.description.trim() ? { title: draftPlaceholderTitle() } : {}),
@@ -1673,10 +1674,13 @@ export const taskLifecycleHandlers = {
 	openQuickShell,
 	// A GUI create is the user's by definition; only the CLI socket records a parent.
 	// A picked epic is re-checked here: the picker may be stale, and an archived epic takes no new work.
-	// The push lets every window's epic counts see the new member; a plain To Do create sends none.
+	// Publish independently of the reply: the dialog may be gone or its request timed out.
 	createTask: async ({ origin: _origin, epicId, ...params }: Parameters<typeof createTask>[0]) => {
+		if (params.intentId !== undefined && (typeof params.intentId !== "string" || !/^[a-f0-9-]{36}$/i.test(params.intentId) || (params.status && params.status !== "todo"))) {
+			throw new Error("Invalid New Task intent");
+		}
 		const task = await createTask({ ...params, epicId: await epicForNewTask({ epic: epicId, creator: null }) });
-		if (task.epicId) getPushMessage()?.("taskUpdated", { projectId: task.projectId, task });
+		if (params.intentId || task.epicId) getPushMessage()?.("taskUpdated", { projectId: task.projectId, task });
 		return task;
 	},
 	moveTask,

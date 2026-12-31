@@ -1258,6 +1258,7 @@ export async function addTask(
 		relations?: Task["relations"];
 		/** Overrides the derived base branch — the imported conversation's own branch. */
 		baseBranch?: string;
+		createIntentId?: string;
 		/** See Task.importedSessionId. */
 		importedSessionId?: string;
 		/** Who created the task; a user origin is stored as the absent field. See Task.origin. */
@@ -1271,6 +1272,11 @@ export async function addTask(
 		const title = extras?.title?.trim() || titleFromDescription(description);
 		log.info("Creating task", { projectId: project.id, title, status });
 		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true });
+		// Check under the same file lock as insertion, including retries from another process.
+		if (extras?.createIntentId) {
+			const existing = tasks.find(task => task.createIntentId === extras.createIntentId);
+			if (existing) return { ...existing };
+		}
 		const now = new Date().toISOString();
 		// Race-safe variant index allocation — see `autoVariantIndex` above. The
 		// scan runs against the under-lock snapshot, so it reflects any variants a
@@ -1324,6 +1330,7 @@ export async function addTask(
 			...(extras?.preparingStartedAt ? { preparingStartedAt: extras.preparingStartedAt } : {}),
 			...(extras?.runtimeState ? { runtimeState: extras.runtimeState } : {}),
 			...(extras?.watched ? { watched: true } : {}),
+			...(extras?.createIntentId ? { createIntentId: extras.createIntentId } : {}),
 			...(extras?.scratch ? { scratch: true } : {}),
 			...(extras?.draft ? { draft: true } : {}),
 			...(extras?.foreignCode ? { foreignCode: true } : {}),
