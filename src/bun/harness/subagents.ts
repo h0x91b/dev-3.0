@@ -16,7 +16,7 @@ import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
 import { type HarnessContextChoices, NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
 import { READ_ONLY_VENT_RULE, SUBAGENT_VENT_RULE } from "../../shared/agent-skill-content";
 import { CHAT_IMAGE_REF } from "../../shared/harness-chat-images";
-import { AGENT_MESSAGE_CLOSE, AGENT_MESSAGE_LEAD, AGENT_MESSAGE_OPEN, HARNESS_THINKING_LEVELS, type HarnessPromptImage, type HarnessThinkingLevel, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
+import { AGENT_MESSAGE_CLOSE, AGENT_MESSAGE_LEAD, AGENT_MESSAGE_OPEN, HARNESS_THINKING_LEVELS, type HarnessPromptImage, type HarnessThinkingLevel, isHarnessThinkingLevel, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { isSubagentRole, type OwnSubagentRef, type RouteProblem, SUBAGENT_ROLES, type SubagentRoute } from "../../shared/harness-subagent-roles";
 
@@ -145,8 +145,12 @@ export interface SubagentDetails {
 
 export const NO_USAGE: HarnessTurnUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" };
 
+export type SubagentSession = Pick<SubagentRoute, "model" | "thinkingLevel" | "payment">;
+
 /** A model's call as the host receives it, checked by the worker against the tool's schema. */
 export interface HarnessSubagentCall {
+	/** Resolved by the running session, never a tool argument. */
+	session?: SubagentSession;
 	toolCallId: string;
 	/** `role` as the agent named it: a built-in one, or one of the user's own. */
 	params: (Omit<SubagentParams, "role"> & { role: string; to?: undefined }) | SubagentMessage;
@@ -284,9 +288,14 @@ export function restartNotice(handle: string, details: SubagentDetails): string 
 	].join("\n\n");
 }
 
+/** What the parent runs on, for a role that follows its chat. A model with one level has none to choose, and runs at it anyway. */
+export function subagentSessionOf({ provider, id }: { provider: string; id: string }, effort: string | undefined, levels: readonly string[], subscription: boolean): SubagentSession {
+	return { model: { provider, id }, thinkingLevel: levels.length > 1 && isHarnessThinkingLevel(effort) ? effort : null, payment: subscription ? "subscription" : "api" };
+}
+
 /** Where a child stands that no account may run by itself, wherever its parent reads of it. */
 const CHOOSING = "waiting for an account, not started";
-const WAITING_RULES = "It is not at work, and dev3 never uses an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If nobody is chosen for its role, it cannot start until the user chooses: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. For any other wait: it may end by itself once a subscription can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
+const WAITING_RULES = "It is not at work, and dev3 never uses an API key or paid extra usage unasked: the user sees that question in this chat. Tell the user what it waits for, and never call it running. If the user must choose a model for it, it cannot start before: wait for that choice while the work is needed, and go on with independent work. Stop it only if the work becomes unnecessary or the user asks. For any other wait: it may end by itself once an account it may use can do it; if the work cannot wait, stop it before you do it yourself. Stopping (`to` with `stop`) closes its question.";
 
 /** What tells a parent that its child waits for the user. `minutes`: how long it has, the second time. */
 export function subagentWaitsNotice(handle: string, label: string, { why, minutes }: { why?: string; minutes?: number }): string {
