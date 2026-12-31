@@ -1,5 +1,6 @@
+import { recordAgentLaunch } from "../../agent-launch-events";
 import { isSetupPending } from "../../setup-failure-watch";
-import type { AgentFamily, CodingAgent, PaneSessionEntry, Project, Task } from "../../../shared/types";
+import type { AgentFamily, CodingAgent, PaneSessionEntry, PermissionMode, Project, Task } from "../../../shared/types";
 import { ACTIVE_STATUSES, getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";
 import * as data from "../../data";
 import * as pty from "../../pty-server";
@@ -474,6 +475,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			const livePaneIds = (await pty.listPaneIds(task.id, socket)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
 			const mainPaneId = anchorPaneId && livePaneIds.includes(anchorPaneId) ? anchorPaneId : livePaneIds[0] ?? null;
 			const restoreWindowSizing = await giveWindowRoom(task.id, socket);
+			const freshPanes = new Map<number, PermissionMode | undefined>();
 			const paneIdUpdates: Array<{ index: number; paneId: string; accountId: string | null | undefined; sessionId: string | null; projectLogin: boolean; openCodeSessionId: string | null; reservationKey: string }> = [];
 			// A surviving session may not have been reattached since the app restarted: refresh once, before any tab opens.
 			if (panes.some((pane, i) => i > 0 && !skip?.has(i) && pane.window)) {
@@ -530,6 +532,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					if (pane.agentId) {
 						const resolved = await agents.resolveCommandForAgent(pane.agentId, pane.configId, ctx, cmdOpts);
 						resumeCmd = resolved.command;
+						if (freshSessionId || targets[i].mode === "fresh") freshPanes.set(i, resolved.config?.permissionMode);
 						extraEnv = resolved.extraEnv;
 						openCodeLaunch = resolved.openCodeLaunch;
 						resumeBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || pane.agentCmd;
@@ -621,6 +624,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			 */
 			const discard = async (updates: typeof paneIdUpdates, detail: string, recut: boolean) => {
 				for (const update of updates) {
+					freshPanes.delete(update.index);
 					releaseAutoReservation(update.reservationKey);
 					const kill = () => tmux.killPane(update.paneId, { socket }).catch((closeError) => {
 						log.warn("Could not close an unregistered resumed pane", { paneId: update.paneId, error: String(closeError) });
@@ -659,6 +663,9 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			}
 			// Nothing of a replaced session is recorded, so none of its panes may outlive it.
 			if (sessionReplaced) await discard(paneIdUpdates, "The session was replaced before this agent was restored.", false);
+			for (const { index } of paneIdUpdates) {
+				if (freshPanes.has(index)) recordAgentLaunch(panes[index].agentId ?? null, "person", freshPanes.get(index));
+			}
 		}
 	}
 	return restored;
@@ -1078,7 +1085,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 		main.configId,
 		false,
 		true,
-		{ sessionId: mainResume ?? undefined, accountId: mainAccountRequest, bedrockProfile: main.bedrockProfile, projectLogin: main.projectLogin, codexHome: codexHomes.get(0), freshSessionId: mainFreshSessionId, freshWithTaskPrompt: mainNeverStarted || undefined, parkExtras: true },
+		{ ...(targets[0].mode === "fresh" ? { launchSource: "person" as const } : {}), sessionId: mainResume ?? undefined, accountId: mainAccountRequest, bedrockProfile: main.bedrockProfile, projectLogin: main.projectLogin, codexHome: codexHomes.get(0), freshSessionId: mainFreshSessionId, freshWithTaskPrompt: mainNeverStarted || undefined, parkExtras: true },
 	);
 	if (mainAccountId !== undefined) reports[0].accountId = mainAccountId;
 	// Start Fresh and reconnect read the task's account, so a switch must not revert there.

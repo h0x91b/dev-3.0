@@ -51,6 +51,15 @@ beforeEach(() => {
 });
 
 describe("collectTelemetryProfile", () => {
+	it("reports Bobr instead of its terminal fallback only while the harness is enabled", async () => {
+		const settings = { defaultLaunchAgentId: "builtin-dev3", defaultAgentId: "builtin-claude" };
+		mocks.getAllAgents.mockResolvedValue([{ id: "builtin-claude" }]);
+		mocks.loadSettings.mockResolvedValue(settings);
+		expect((await collectTelemetryProfile(NOW)).defaultAgent).toBe("builtin-dev3");
+		mocks.loadSettings.mockResolvedValue({ ...settings, experimentalOwnHarness: false });
+		expect((await collectTelemetryProfile(NOW)).defaultAgent).toBe("builtin-claude");
+	});
+
 	it("reports counts as buckets, never as numbers", async () => {
 		mocks.loadTasks.mockResolvedValue(tasks(60));
 		const profile = await collectTelemetryProfile(NOW);

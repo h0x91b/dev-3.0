@@ -1,3 +1,4 @@
+import { recordAgentLaunch } from "../../agent-launch-events";
 import { isSetupPending } from "../../setup-failure-watch";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import { ACTIVE_STATUSES, getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";
@@ -24,7 +25,7 @@ import { type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery"
 import { handoffPrompt, prepareTaskHandoff, previewTaskHandoff } from "../../conversation-handoff";
 import type { HandoffSourceOption, SpawnAgentResult, TaskHandoffOptions } from "../../../shared/conversation-handoff-model";
 import { mainPaneEntry, withMainPane, withSoleAgentAsMain } from "../../../shared/main-pane-entry";
-import type { AgentFamily, Task } from "../../../shared/types";
+import type { AgentFamily, PermissionMode, Task } from "../../../shared/types";
 import { canBeMainAgent, liveTmuxPaneIds } from "../../main-agent";
 import { clearedPromotions } from "../../../shared/harness-chats";
 import { agentLabelFrom } from "../../extra-agent-exit";
@@ -56,6 +57,7 @@ export async function spawnAgentInTask(params: SpawnAgentParams): Promise<SpawnA
 }
 
 async function spawnAgentInTaskOnce(params: {
+	requestedByAgent?: boolean;
 	prompt?: string;
 	taskId: string;
 	projectId: string;
@@ -156,6 +158,7 @@ async function spawnAgentInTaskOnce(params: {
 	let resolvedLaunchModel: string | undefined;
 	let openCodeLaunch: agents.ResolvedAgentCommand["openCodeLaunch"];
 	let openCodeSessionId: string | null = null;
+	let permissionMode: PermissionMode | undefined;
 	let launchedAgentId = params.agentId;
 	let launchedConfigId = params.configId;
 
@@ -184,6 +187,7 @@ async function spawnAgentInTaskOnce(params: {
 	if (params.agentId) {
 		const resolved = await agents.resolveCommandForAgent(params.agentId, params.configId, ctx, cmdOptions);
 		tmuxCmd = resolved.command;
+		permissionMode = resolved.config?.permissionMode;
 		extraEnv = resolved.extraEnv;
 		resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
 		resolvedAgentFamily = resolved.agentFamily;
@@ -208,6 +212,7 @@ async function spawnAgentInTaskOnce(params: {
 			cmdOptions,
 		);
 		tmuxCmd = resolved.command;
+		permissionMode = resolved.config?.permissionMode;
 		extraEnv = resolved.extraEnv;
 		resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
 		resolvedAgentFamily = resolved.agentFamily;
@@ -405,6 +410,7 @@ async function spawnAgentInTaskOnce(params: {
 		log.error("Failed to append pane to sessionState (non-fatal)", { error: String(err) });
 	}
 
+	recordAgentLaunch(launchedAgentId, params.requestedByAgent ? "agent" : "person", permissionMode);
 	// Bump the favorite usage counter if this launched combo is starred (best-effort).
 	void recordFavoriteUsages([{ agentId: launchedAgentId, configId: launchedConfigId, bedrockProfile: cmdOptions.bedrockProfile }]);
 

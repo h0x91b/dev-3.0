@@ -3,14 +3,15 @@
 // script loading from the views:// custom protocol.
 
 import { isBenignError } from "./benign-errors";
-import type { CodingAgent, TelemetryProfile } from "../shared/types";
-import { findAgentConfig } from "../shared/agent-live-models";
+import { launchDefault } from "../shared/dev3-agent";
+import { ownHarnessOn } from "../shared/own-harness";
+import { agentTelemetryId } from "../shared/telemetry-agent";
+import type { GlobalSettings, TelemetryProfile } from "../shared/types";
 import { BUILD_COMMIT } from "../shared/build-info.generated";
 import { countryForTimezone, currentTimezone } from "../shared/timezone-country";
 import type { Route } from "./state";
 import { api, isElectrobun } from "./rpc";
 import { redactPaths } from "../shared/redact-paths";
-import { agentTelemetryId } from "../shared/telemetry-agent";
 import { telemetryEnabled } from "./telemetry";
 
 const GA_MEASUREMENT_ID = "G-8LSEY3YZ76";
@@ -319,6 +320,9 @@ export function initAnalytics(
 		initEvents.push({ name: "dev3_session", params: { visit_type: firstRun ? "new" : "returning" } });
 	}
 	if (initEvents.length) sendToGA(initEvents);
+	window.addEventListener("rpc:globalSettingsUpdated", refreshDefaultAgent);
+	window.addEventListener("rpc:agentLaunchAvailable", drainAgentLaunches);
+	drainAgentLaunches();
 
 	// Start heartbeat — ping every 10 minutes to keep user alive in Realtime
 	if (heartbeatInterval) clearInterval(heartbeatInterval);
@@ -338,6 +342,8 @@ export function initAnalytics(
 /** Tear down analytics (clears heartbeat interval). */
 export function destroyAnalytics(): void {
 	clientId = "";
+	window.removeEventListener("rpc:globalSettingsUpdated", refreshDefaultAgent);
+	window.removeEventListener("rpc:agentLaunchAvailable", drainAgentLaunches);
 	if (heartbeatInterval) {
 		clearInterval(heartbeatInterval);
 		heartbeatInterval = null;
@@ -445,38 +451,21 @@ export function trackDiffView(): void {
 	trackEvent("page_view", { page_title: currentLocation.title });
 }
 
-/**
- * Track a single agent launch ("which agents are people using right now").
- *
- * Fires one `agent_launched` event per agent instance started, carrying just
- * the agent's telemetry id and the permission mode so GA4 can break usage down by those.
- *
- * `agentId`/`configId` may be null — the caller's default-resolution mirrors
- * the launch path, so we resolve the same fallbacks here (default agent →
- * first agent; default config → first config).
- */
-export function trackAgentLaunched(
-	agents: CodingAgent[],
-	agentId: string | null,
-	configId: string | null,
-): void {
-	const agent =
-		(agentId ? agents.find((a) => a.id === agentId) : null) ??
-		agents.find((a) => a.isDefault) ??
-		agents[0] ??
-		null;
+/** Settings changes reach every window; none should overwrite the new choice with its boot snapshot. */
+function refreshDefaultAgent(event: Event): void {
+	const settings = (event as CustomEvent<GlobalSettings>).detail;
+	const { agentId } = launchDefault(settings, ownHarnessOn(settings));
+	userProperties.default_agent = { value: agentTelemetryId(agentId) };
+}
 
-	const config = agent
-		? (configId ? findAgentConfig(agent, configId) : null) ??
-			agent.configurations.find((c) => c.id === agent.defaultConfigId) ??
-			agent.configurations[0] ??
-			null
-		: null;
-
-	trackEvent("agent_launched", {
-		agent_name: agentTelemetryId(agent?.id),
-		permission_mode: config?.permissionMode ?? "default",
-	});
+/** Only a window ready to send may claim the host's backlog. GA accepts 25 events per request. */
+function drainAgentLaunches(): void {
+	if (!clientId || !telemetryEnabled()) return;
+	void api.request.takeAgentLaunchEvents().then((events) => {
+		for (let i = 0; i < events.length; i += 25) {
+			sendToGA(events.slice(i, i + 25).map((params) => ({ name: "agent_launched", params })));
+		}
+	}).catch(() => {});
 }
 
 /** Track a custom event. */

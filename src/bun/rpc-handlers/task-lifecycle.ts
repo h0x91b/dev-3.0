@@ -1,3 +1,4 @@
+import type { LaunchSource } from "../../shared/telemetry-agent";
 import type { StartAsker } from "../../shared/pending-start";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { soundBatchField } from "../../shared/approval-batch";
@@ -417,6 +418,7 @@ interface MoveTaskParams {
 	enforceAllowedTransition?: boolean;
 	/** A deliberate start from outside the task — see `explicitLaunch` on the event. */
 	explicitLaunch?: boolean;
+	launchSource?: LaunchSource;
 }
 
 function moveRequest(params: MoveTaskParams): Extract<LifecycleEvent, { type: "moveRequested" }> {
@@ -446,6 +448,7 @@ function moveRequest(params: MoveTaskParams): Extract<LifecycleEvent, { type: "m
 		usageLimit: params.usageLimit,
 		enforceAllowedTransition: params.enforceAllowedTransition,
 		explicitLaunch: params.explicitLaunch,
+		launchSource: params.launchSource,
 	};
 }
 
@@ -502,6 +505,7 @@ export async function launchTaskWithAgentChoice(params: {
 	projectId: string;
 	targetStatus: TaskStatus;
 	choice: AgentLaunchChoice;
+	launchSource?: LaunchSource;
 	/** The agent that asked, kept with the start so a restart does not lose it. */
 	asker?: StartAsker;
 }): Promise<Task[]> {
@@ -551,6 +555,7 @@ async function launchOnAccounts(
 			projectId: project.id,
 			targetStatus: params.targetStatus,
 			variants,
+			launchSource: params.launchSource,
 			asker: params.asker,
 		});
 		log.info("← launchTaskWithAgentChoice spawned variants", { taskId: task.id.slice(0, 8), count: spawned.length });
@@ -563,6 +568,7 @@ async function launchOnAccounts(
 
 	const launched = await dispatchLifecycleEvent(project.id, task.id, {
 		type: "moveRequested",
+		launchSource: params.launchSource,
 		runId: crypto.randomUUID(),
 		target: { status: params.targetStatus, customColumnId: null },
 		enforceAllowedTransition: true,
@@ -713,6 +719,7 @@ async function spawnVariants(params: {
 	projectId: string;
 	targetStatus: TaskStatus;
 	variants: LaunchVariant[];
+	launchSource?: LaunchSource;
 	asker?: StartAsker;
 }): Promise<Task[]> {
 	log.info("→ spawnVariants", { taskId: params.taskId, count: params.variants.length });
@@ -740,7 +747,7 @@ async function spawnVariants(params: {
 
 /** Starts the group on variants whose dev3 accounts are settled. */
 async function startVariantGroup(
-	params: { targetStatus: TaskStatus; variants: RoutedVariant[]; asker?: StartAsker },
+	params: { targetStatus: TaskStatus; variants: RoutedVariant[]; launchSource?: LaunchSource; asker?: StartAsker },
 	project: Project,
 	sourceTask: Task,
 ): Promise<Task[]> {
@@ -766,6 +773,7 @@ async function startVariantGroup(
 	const launchedSource = await dispatchLifecycleEvent(project.id, sourceTask.id, {
 		type: "moveRequested",
 		runId: sourceRunId,
+		launchSource: params.launchSource,
 		target: { status: targetStatus, customColumnId: null },
 		taskPatch: {
 			groupId,
@@ -875,6 +883,7 @@ async function startVariantGroup(
 			: undefined;
 		resultTasks.push(await dispatchLifecycleEvent(project.id, pendingTask.id, {
 			type: "moveRequested",
+			launchSource: params.launchSource,
 			target: { status: targetStatus, customColumnId: null },
 			taskPatch: {
 				groupId,
@@ -1482,6 +1491,7 @@ export async function createAutomationTask(
 	return dispatchLifecycleEvent(project.id, task.id, {
 		type: "moveRequested",
 		target: { status: "in-progress", customColumnId: null },
+		launchSource: "automation",
 		preparation: {
 			launch: {
 				label: "automation",
@@ -1557,7 +1567,7 @@ async function cancelScheduledLaunch(params: { taskId: string; projectId: string
  * its id). The lifecycle actor broadcasts the server-initiated changes through
  * its declared `taskUpdated` effects.
  */
-export async function fireScheduledLaunch(project: Project, task: Task): Promise<Task[]> {
+export async function fireScheduledLaunch(project: Project, task: Task, launchSource: "automation" | "person" = "automation"): Promise<Task[]> {
 	const sched = task.scheduledLaunch;
 	if (!sched) throw new Error("Task has no scheduled launch");
 	const spawned = await spawnVariants({
@@ -1565,6 +1575,7 @@ export async function fireScheduledLaunch(project: Project, task: Task): Promise
 		projectId: project.id,
 		targetStatus: sched.targetStatus,
 		variants: sched.variants.map(pickedEarlier),
+		launchSource,
 	});
 	log.info("Scheduled launch fired", {
 		taskId: task.id.slice(0, 8),
@@ -1578,7 +1589,7 @@ async function startScheduledLaunchNow(params: { taskId: string; projectId: stri
 	log.info("→ startScheduledLaunchNow", { taskId: params.taskId });
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
-	return fireScheduledLaunch(project, task);
+	return fireScheduledLaunch(project, task, "person");
 }
 
 /** Arm a "start after" condition from the board's launch modal. A person at the board: no requester is recorded. */

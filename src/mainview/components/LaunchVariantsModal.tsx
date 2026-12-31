@@ -17,7 +17,7 @@ import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import type { AppAction } from "../state";
 import { api } from "../rpc";
 import { useT } from "../i18n";
-import { trackAgentLaunched, trackEvent } from "../analytics";
+import { trackEvent } from "../analytics";
 import posthog from "../posthog";
 import { useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { startErrorMessage } from "../utils/preparationFailureMessage";
@@ -337,9 +337,6 @@ function LaunchVariantsModal({
 				dispatch({ type: "addAttempts", sourceTaskId: task.id, newAttempts, updatedSource });
 				trackEvent("task_add_attempts", { attempt_count: newAttempts.length });
 				posthog.capture("task_add_attempts", { attempt_count: newAttempts.length });
-				for (const variant of variants) {
-					trackAgentLaunched(agents, variant.agentId, variant.configId);
-				}
 			} else {
 				const resultTasks = await api.request.spawnVariants({
 					taskId: task.id,
@@ -350,9 +347,6 @@ function LaunchVariantsModal({
 				dispatch({ type: "spawnVariants", sourceTaskId: task.id, variants: resultTasks });
 				trackEvent("task_spawned", { variant_count: resultTasks.length });
 				posthog.capture("task_spawned", { variant_count: resultTasks.length, target_status: targetStatus });
-				for (const variant of variants) {
-					trackAgentLaunched(agents, variant.agentId, variant.configId);
-				}
 			}
 			onClose();
 		} catch (err) {

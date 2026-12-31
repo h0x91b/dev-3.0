@@ -4,6 +4,7 @@ vi.mock("../rpc", () => ({
 	isElectrobun: true,
 	api: {
 		request: {
+			takeAgentLaunchEvents: vi.fn().mockResolvedValue([]),
 			logRendererError: vi.fn().mockResolvedValue(undefined),
 		},
 	},
@@ -35,7 +36,8 @@ Object.defineProperty(globalThis, "screen", {
 // Stub fetch
 globalThis.fetch = vi.fn().mockResolvedValue(undefined) as unknown as typeof fetch;
 
-import { initAnalytics, destroyAnalytics, trackAgentLaunched, trackEvent, trackPageView, trackDiffView, analyticsLocationForRoute } from "../analytics";
+import { api } from "../rpc";
+import { initAnalytics, destroyAnalytics, trackEvent, trackPageView, trackDiffView, analyticsLocationForRoute } from "../analytics";
 import { setRuntimeTelemetryOptOut, _resetTelemetryRuntimeStateForTests } from "../telemetry";
 
 const identity = { clientId: "desktop-id", firstRun: false };
@@ -99,15 +101,23 @@ describe("what never leaves the machine", () => {
 		expect(hosts.every((url) => url.startsWith("https://www.google-analytics.com/"))).toBe(true);
 	});
 
-	it("sends an agent as its built-in id or `custom`, never by a name the user typed", () => {
+	it("sends queued starts but drops a claim in flight when consent changes", async () => {
+		const launch = { agent_name: "builtin-dev3", permission_mode: "default", launch_source: "agent" } as const;
+		const take = vi.mocked(api.request.takeAgentLaunchEvents).mockResolvedValueOnce([launch]);
 		initAnalytics("1.0.0", identity);
-		fetchMock.mockClear();
-		const agent = (id: string) => ({ id, name: "SECRET project bot", baseCommand: "x", configurations: [] });
-		const agents = [agent("SECRET-id"), agent("builtin-claude")];
-		for (const { id } of agents) trackAgentLaunched(agents, id, null);
-		const bodies = gaHits(fetchMock);
-		expect(bodies.map((body) => body.events[0].params.agent_name)).toEqual(["custom", "builtin-claude"]);
-		expect(JSON.stringify(bodies)).not.toContain("SECRET");
+		window.dispatchEvent(new CustomEvent("rpc:globalSettingsUpdated", { detail: { defaultLaunchAgentId: "builtin-dev3", defaultAgentId: "SECRET" } }));
+		await flushMicrotasks();
+		expect(gaHits(fetchMock).pop().user_properties.default_agent.value).toBe("builtin-dev3");
+		take.mockResolvedValueOnce([launch]);
+		window.dispatchEvent(new Event("rpc:agentLaunchAvailable"));
+		setRuntimeTelemetryOptOut(true);
+		try {
+			await flushMicrotasks();
+			const events = gaHits(fetchMock).flatMap(hit => hit.events).filter(event => event.name === "agent_launched");
+			expect(events).toEqual([{ name: "agent_launched", params: expect.objectContaining(launch) }]);
+		} finally {
+			_resetTelemetryRuntimeStateForTests();
+		}
 	});
 
 	it("sends no ip_override field to GA", async () => {
@@ -215,7 +225,7 @@ describe("VITE_TELEMETRY=off", () => {
 		trackEvent("ping");
 		trackPageView({ screen: "dashboard" });
 		trackDiffView();
-		trackAgentLaunched([], null, null);
+		window.dispatchEvent(new Event("rpc:agentLaunchAvailable"));
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 

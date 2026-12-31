@@ -110,6 +110,7 @@ export type LifecycleEvent =
 		 * with this or with `preparation`; hooks never set either.
 		 */
 		explicitLaunch?: boolean;
+		launchSource?: PendingStart["launchSource"];
 		runId?: string;
 		taskPatch?: LifecycleTaskPatch;
 		preparation?: {

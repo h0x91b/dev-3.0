@@ -373,7 +373,11 @@ function moveTransition(
 					column: target,
 					expectedColumn: state.column,
 					taskPatch: event.taskPatch,
-					start: { launch: event.preparation?.launch ?? null, origin: state.column, ...(event.preparation?.asker ? { asker: event.preparation.asker } : {}) },
+					start: {
+						launch: event.preparation?.launch ?? null, origin: state.column,
+						...(event.preparation?.asker ? { asker: event.preparation.asker } : {}),
+						launchSource: event.preparation?.asker ? "agent" : event.launchSource,
+					},
 				}, "abort", failed),
 				effect({ type: "clearMergeThrottle" }),
 				...(columnReserved ? [
