@@ -2172,6 +2172,7 @@ describe("a coordinator's topics", () => {
 		const topicEvents = createTopicEvents({
 			watched: async () => [{ ref: "seq:4", projectId: "p1", taskId: "t4", conditions: events.map((event) => ({ ...event, actionable: true })) }],
 			current: async () => events,
+			board: async () => [],
 			onChange: (listener) => {
 				changed = listener;
 				return () => {};
@@ -2206,6 +2207,102 @@ describe("a coordinator's topics", () => {
 		expect((await thread(conversations, id))?.action).toEqual({ ...action, over: true });
 		release();
 		await ended(1);
+	});
+
+	/** The coordinator's board with a task per number; `close` completes those and reports the change, as a board save does. */
+	const boardOf = (...seqs: number[]) => {
+		const tasks = seqs.map((seq): { seq: number; status: "in-progress" | "completed"; statusEnteredAt?: string } => ({ seq, status: "in-progress" }));
+		let changed: (change: TopicEventChange) => void = () => {};
+		const topicEvents = createTopicEvents({
+			watched: async () => [],
+			current: async () => [],
+			board: async () => tasks,
+			onChange: (listener) => {
+				changed = listener;
+				return () => {};
+			},
+		});
+		const close = (...done: number[]) => {
+			for (const each of tasks) if (done.includes(each.seq)) Object.assign(each, { status: "completed", statusEnteredAt: new Date().toISOString() });
+			changed({ projectId: project.id });
+		};
+		return { topicEvents, close };
+	};
+	const claimTopic = async (title: string, more: { task?: number; next?: "agent" | "user" } = {}) => topicIdOf(await topicTo({ action: "manage", toolCallId: title, title, task: 1, text: "In canary.", next: "agent", ...more }));
+	const dev3Closes = () => ledger().filter((record) => record.type === "discussion-resolved" && record.by === "dev3").length;
+
+	it("archives topics only the agent's word keeps open once their task is closed", async () => {
+		const { topicEvents, close } = boardOf(1, 2, 3, 4);
+		const { conversations } = coordinator(undefined, true, { topicEvents });
+		await conversations.send(project, task, "work");
+		const ids: string[] = [];
+		for (const [at, seq] of [1, 2, 3, 3, 4].entries()) ids.push(await claimTopic(`Matter ${at}`, { task: seq }));
+		release();
+		await ended(1);
+		close(3, 4);
+		await vi.waitFor(() => expect(dev3Closes()).toBe(3));
+		const shown = (await conversations.conversation(project, task)).discussions ?? [];
+		expect(shown.map((each) => [each.id, each.turn, each.resolvedBy, each.messages.length])).toEqual(ids.map((id, at) => (at < 2 ? [id, "agent", undefined, 1] : [id, "none", "dev3", 1])));
+		expect([requests.length, steered.length]).toEqual([1, 0]);
+		vi.setSystemTime(Date.now() + 1_000);
+		await conversations.send(project, task, "more");
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		const post = (toolCallId: string, topicId: string, next: "agent" | "user") => topicTo({ action: "manage", toolCallId, topicId, text: "Still on it.", next });
+		expect(await post("again", ids[2], "agent")).toMatchObject({ ok: true });
+		// A run that is still on may file a reply: nothing is closed under it, whatever the board says.
+		close(1);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(dev3Closes()).toBe(3);
+		expect(await post("yours", ids[0], "user")).toMatchObject({ ok: true });
+		release();
+		await ended(2);
+		await vi.waitFor(() => expect(dev3Closes()).toBe(4));
+		expect(await thread(conversations, ids[2])).toMatchObject({ resolvedBy: "dev3", turn: "none" });
+		expect(await thread(conversations, ids[0])).toMatchObject({ turn: "user" });
+		// The same change again writes nothing: only the task closed with it adds a record.
+		close(1, 2, 3, 4);
+		await vi.waitFor(async () => expect(await thread(conversations, ids[1])).toMatchObject({ resolvedBy: "dev3" }));
+		expect(dev3Closes()).toBe(5);
+	});
+
+	it("archives an old chat's finished topics when it is first opened", async () => {
+		const { topicEvents, close } = boardOf(1);
+		close(1);
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "topic-opened", at: "2026-12-31T10:00:00.000Z", id: "d-0a1b2c3d", title: "Shipped", taskSeq: 1, text: "In canary.", next: "agent", runId: "r0", toolCallId: "c0" });
+		const { conversations } = coordinator(undefined, true, { topicEvents });
+		await conversations.conversation(project, task);
+		await vi.waitFor(() => expect(dev3Closes()).toBe(1));
+		expect(requests).toEqual([]);
+	});
+
+	it("keeps a topic that still holds work after its task closed", async () => {
+		const { topicEvents, close } = boardOf(1);
+		const { conversations } = coordinator(undefined, true, { topicEvents });
+		await conversations.send(project, task, "work");
+		const question = await claimTopic("Question");
+		expect(await askTo({ action: "ask", toolCallId: "ask", question: "Ship it?", options: ["Yes", "No"], wait: false, context: "Built.", task: 1, topicId: question })).toMatchObject({ ok: true });
+		const theirs = await claimTopic("Theirs", { next: "user" });
+		const unanswered = await claimTopic("Unanswered");
+		const again = await claimTopic("Again");
+		const unlinked = await claimTopic("Unlinked", { task: undefined });
+		const write = async (id: string, count: number) => {
+			await conversations.discussionMessage(project, task, { discussionId: id, text: "And the docs?", messageId: randomUUID() });
+			await vi.waitFor(() => expect(steered).toHaveLength(count));
+			takeSteer(steered[count - 1].id);
+		};
+		await write(unanswered, 1);
+		vi.setSystemTime(Date.now() + 1_000);
+		close(1);
+		vi.setSystemTime(Date.now() + 1_000);
+		await write(again, 2);
+		expect(await discussTo({ toolCallId: "r1", discussionId: again, text: "On it.", next: "agent" })).toMatchObject({ ok: true });
+		// Looked at last: once it is closed, the others have been looked at too.
+		const control = await claimTopic("Control");
+		release();
+		await ended(1);
+		await vi.waitFor(async () => expect(await thread(conversations, control)).toMatchObject({ resolvedBy: "dev3" }));
+		for (const id of [question, theirs, unanswered, again, unlinked]) expect((await thread(conversations, id))?.resolvedAt).toBeUndefined();
 	});
 
 	it("lets only a close with words written after a linked action end it while it is pending", async () => {

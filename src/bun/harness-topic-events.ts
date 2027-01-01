@@ -1,6 +1,6 @@
 /**
- * The real seams of a topic's linked event (`harness/topic-actions.ts`): Task Watch for what is present, and the
- * feeds dev3 already has for when a request may be over.
+ * The real seams of dev3's close of a topic (`harness/topic-actions.ts`): Task Watch for what is present, the board,
+ * and the feeds dev3 already has for when a request or a task may be over.
  */
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import * as data from "./data";
@@ -19,6 +19,7 @@ export const harnessTopicEvents = createTopicEvents({
 		const { closed, events } = await watchEventsFor(found.project, found.task);
 		return closed ? null : events;
 	},
+	board: async (projectId) => data.loadTasksUnfiltered(await data.getProject(projectId)),
 	onChange: (listener) => {
 		const offs = [
 			agentPromptLedger.onPromptClosed((taskId) => listener({ taskIds: [taskId] })),

@@ -266,7 +266,7 @@ export type LedgerRecord =
 	| { type: "discussion-notice"; at: string; id: string; messageId: string; notice: string }
 	/** The agent answered the messages `answers`, all of which it had read by then. */
 	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[]; next?: TopicTurn; /** A bare status: it does not count as unread. */ quiet?: true }
-	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; /** Of a close; absent: the user's own. */ by?: "agent" | "dev3"; /** A reopen by the user's Undo. */ undo?: true; /** A reopen only so that question can stand there: ending unanswered, it leaves the close as it was. */ forQuestion?: string; /** Of dev3's close: the request it saw end. */ event?: LedgerTopicEvent; /** Of the reopen or close a filed reply wrote: an edit takes it out with the reply. */ toolCallId?: string }
+	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; /** Of a close; absent: the user's own. */ by?: "agent" | "dev3"; /** A reopen by the user's Undo. */ undo?: true; /** A reopen only so that question can stand there: ending unanswered, it leaves the close as it was. */ forQuestion?: string; /** Of dev3's close: the request it saw end. */ event?: LedgerTopicEvent; /** Of dev3's close of a topic only the agent's word kept open: `moved` as it was. */ seen?: string; /** Of the reopen or close a filed reply wrote: an edit takes it out with the reply. */ toolCallId?: string }
 	/** The user has seen the thread up to the message sent at `to`. */
 	| { type: "discussion-read"; at: string; id: string; to: string }
 	/** The user removed a discussion for good (`discussion-erase.ts`): it shows nowhere from here on. */

@@ -6,6 +6,7 @@ import type { HarnessDiscussion, TopicTurn } from "../../shared/harness-discussi
 import { plainRefs } from "../../shared/task-refs";
 import { comparePriority, DEFAULT_PRIORITY, isCoordinatorTask, type Task, type TaskPriority } from "../../shared/types";
 import { userTextWithoutMarks } from "../../shared/user-quotes";
+import type { TranslationKey } from "../i18n";
 import { discussionUnread } from "./discussion-store";
 import { coordinatorQuestionsNow } from "./topic-store";
 
@@ -54,6 +55,17 @@ export function deriveTopics(discussions: readonly HarnessDiscussion[] | undefin
 export function topicPlace({ discussion, open }: Topic): TopicPlace {
 	if (!discussion) return open.length > 0 ? "user" : "none";
 	return discussion.turn ?? "none";
+}
+
+/** Why a topic is on the agent, as its card says it; `number`: the open PR it waits for. */
+export function topicWorkReason({ discussion }: Pick<Topic, "discussion">, tasks: readonly Task[], projectId: string): { key: TranslationKey; number?: number } {
+	// An older host says no reason, and the user's own act has none until the host answers.
+	if (discussion?.turn !== "agent" || !discussion.work) return { key: "topics.waitsAgent" };
+	if (discussion.work !== "said") return { key: discussion.work === "message" ? "topics.workMessage" : "topics.workAnswer" };
+	const open = tasks.filter((task) => task.projectId === projectId && task.seq === discussion.taskSeq && task.status !== "completed" && task.status !== "cancelled");
+	const [pr] = open.flatMap(({ prNumber, prStatusCache: cache }) => (cache?.mergeState?.state === "OPEN" && (prNumber ?? cache.number) === cache.number ? [cache.number] : []));
+	if (pr !== undefined) return { key: "topics.workPr", number: pr };
+	return { key: open.length ? "topics.workTask" : "topics.workOwed" };
 }
 
 /** A finished topic with an answer not seen yet; one the user closed himself owes him no news. */

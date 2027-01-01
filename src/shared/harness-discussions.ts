@@ -67,6 +67,9 @@ export const discussionAnswerId = (runId: string, toolCallId: string): string =>
  */
 export type TopicTurn = "user" | "agent" | "none";
 
+/** Why a topic is on the agent: a message or an answer of the user's is in its hands, or only its own word says so. */
+export type TopicWork = "message" | "answer" | "said";
+
 export const MAX_TOPIC_TITLE_CHARS = 120;
 export const MAX_TOPIC_ACTION_CHARS = 300;
 /** Finished topics a page of the history holds, and the newest ones the live list carries. */
@@ -105,6 +108,8 @@ export interface HarnessDiscussion {
 	turn?: TopicTurn;
 	/** Since when the topic is on `turn`'s side, set with it. With `none` it dates its place in the Archive. */
 	turnAt?: string;
+	/** Only with turn `agent`. */
+	work?: TopicWork;
 	/** The ids of the topics merged into this one: what a view kept under them is now this one's. */
 	absorbed?: string[];
 	/** The `at` of the newest message the user has seen: an agent message after it is unread. */

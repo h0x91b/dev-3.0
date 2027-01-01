@@ -19,6 +19,7 @@ import {
 	FINISHED_TOPICS_PAGE,
 	type FinishedTopicsCursor,
 	type TopicTurn,
+	type TopicWork,
 } from "../../shared/harness-discussions";
 import { NEW_TOPIC, WITHDRAW_QUESTION_TOOL } from "./ask-user";
 import { aboutAnother, handOverCall, sourceOfQuestion } from "./coordinated-questions";
@@ -26,6 +27,7 @@ import type { HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { currentConversation, type LedgerRecord, type LedgerTopicEvent, type LedgerWords, openRetryWait, sameEvent, pendingApproval, returnedSteers, runStartOf, steerReturned } from "./ledger";
 import { ledgerCursor, requireFullFold } from "./ledger-cursor";
 import type { HarnessQuestionNote, NotedTopic } from "./question-note";
+import type { ClaimedTopic } from "./topic-actions";
 import { handOverOwed, questionState, quotedQuestion } from "./questions";
 import { MIN_SETTLE_QUOTE_CHARS, SETTLE_QUESTION_TOOL } from "./topic-tool";
 
@@ -77,6 +79,8 @@ export interface DiscussionThread extends Omit<HarnessDiscussion, "messages" | "
 	origin?: { at: string; chat: string } | { at: string; toolCallId: string };
 	/** Its newest message in the ledger, which a quote's time may not show: whose turn it says it is, and when recorded. */
 	latest?: { order: number; at: string; next?: TopicTurn; byUser?: true };
+	/** The id of the last thing that changed the topic. */
+	moved?: string;
 	/** What only the user can do, while it is open. `since`: when the topic began to wait on it. */
 	action?: { order: number; since: string; reason: string; where: string; todo: string; event?: LedgerTopicEvent };
 	/** The last action that ended: nothing but the finished card reads it. */
@@ -249,6 +253,7 @@ function markAnswered(message: UserMessage): void {
 
 /** Question `id` of `thread` ended. An answer moves the topic on; the last one ended unanswered gives the close back. */
 function questionEnded(thread: DiscussionThread, id: string, end: "question-answered" | "question-closed"): void {
+	thread.moved = `${id} ${end}`;
 	for (const message of thread.messages) if (own(message) && message.answeredUnder?.includes(id)) replyEnded(message, id, end);
 	const { questions, closed } = thread.asked as NonNullable<DiscussionThread["asked"]>;
 	const open = questions.filter((each) => each !== id);
@@ -270,6 +275,10 @@ function closeOf({ resolvedAt: at, resolvedBy: by, undoable }: DiscussionThread)
 function forgetClose(thread: DiscussionThread): void {
 	if (thread.asked?.closed) thread.asked = { questions: thread.asked.questions };
 }
+
+/** Whether dev3 may still end the agent's word: the topic is as it saw it, and nothing there waits. */
+const endsClaim = (seen: string | undefined, thread: Readonly<DiscussionThread>): boolean =>
+	seen !== undefined && seen === thread.moved && thread.latest?.next === "agent" && !thread.asked?.questions.length && !unansweredMessage(thread);
 
 /** `records` after `base`, which stays as it is: a thread or a chat message of it is copied before it changes. */
 function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[]): ThreadState {
@@ -326,6 +335,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 		// A quote is as old as the message it is from: it goes before what was said since.
 		const later = fromChat(message) && message.source ? thread.messages.findIndex((each) => each.at > message.at || (each.at === message.at && each.from === "agent")) : -1;
 		thread.messages.splice(later < 0 ? thread.messages.length : later, 0, message);
+		thread.moved = message.id;
 		if ((message as AgentMessage).late) return;
 		turnTo(thread, message);
 		// "none" settles the matter. The host refuses it while a linked request is still there.
@@ -391,7 +401,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			if (dropped.has(record.id) || threads.has(resolve(record.id))) continue;
 			opening.add(`${record.id} ${record.runId} ${record.toolCallId}`);
 			const first = record.text ? [{ id: discussionAnswerId(record.runId, record.toolCallId), at: record.at, from: "agent" as const, text: record.text, ...(record.next ? { next: record.next } : {}) }] : [];
-			threads.set(record.id, { id: record.id, startedBy: "agent", at: record.at, ...(record.title ? { title: record.title } : {}), ...(record.taskSeq ? { taskSeq: record.taskSeq } : {}), origin: { at: record.at, toolCallId: record.toolCallId }, messages: first, ...(first.length ? { latest: latestOf(first[0]) } : {}) });
+			threads.set(record.id, { id: record.id, ...(first.length ? { moved: first[0].id } : {}), startedBy: "agent", at: record.at, ...(record.title ? { title: record.title } : {}), ...(record.taskSeq ? { taskSeq: record.taskSeq } : {}), origin: { at: record.at, toolCallId: record.toolCallId }, messages: first, ...(first.length ? { latest: latestOf(first[0]) } : {}) });
 		} else if (record.type === "topic-next") {
 			pending.set(resolve(record.id), record.next);
 		} else if (record.type === "topic-said") {
@@ -416,6 +426,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			const since = event && thread.action && sameEvent(event, thread.action.event) ? thread.action.since : record.at;
 			thread.action = { order: order++, since, reason, where, todo, ...(event ? { event } : {}) };
 			thread.latest = { ...stamp(), next: "user" };
+			thread.moved = record.toolCallId;
 			forgetClose(thread);
 		} else if (record.type === "topic-named") {
 			const id = resolve(record.id);
@@ -423,6 +434,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			const thread = writable(id);
 			if (record.title) thread.title = record.title;
 			if (record.taskSeq) thread.taskSeq = record.taskSeq;
+			thread.moved = record.at;
 		} else if (record.type === "topic-merged") {
 			const [from, into] = [resolve(record.id), resolve(record.into)];
 			if (from === into || !threads.has(into) || !threads.has(from) || threads.get(from)?.anchor) continue;
@@ -455,6 +467,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			target.title ??= source.title;
 			target.taskSeq ??= source.taskSeq;
 			target.absorbed = [...(target.absorbed ?? []), ...(source.absorbed ?? []), from];
+			target.moved = from;
 			if (source.origin && target.origin && source.origin.at < target.origin.at) target.origin = source.origin;
 			if (source.at < target.at) target.at = source.at;
 			threads.delete(from);
@@ -469,6 +482,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			if (!id || !threads.has(id)) continue;
 			const thread = writable(id);
 			thread.asked = { ...thread.asked, questions: [...(thread.asked?.questions ?? []), record.id] };
+			thread.moved = `${record.id} ${record.type}`;
 		} else if (record.type === "question-answered" || record.type === "question-closed") {
 			// The first record that settles a question wins.
 			if (decided.has(record.id)) continue;
@@ -504,6 +518,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				const thread = writable(found.id);
 				const reply = { id, at: record.at, from: "agent", text: record.text, ...(record.next ? { next: record.next } : {}), ...(record.quiet ? { quiet: true } : {}) } as AgentMessage;
 				thread.messages.push(reply);
+				thread.moved = id;
 				turnTo(thread, reply);
 				answer(thread, reply.under, record.answers);
 				if (record.next === "none") {
@@ -514,11 +529,12 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			} else if (record.type === "discussion-read") {
 				if (record.to > (found.readTo ?? "")) writable(found.id).readTo = record.to;
 			} else if (record.type === "discussion-resolved") {
-				// dev3's close ends only the request it saw end: a newer one, or a second process saying it again, changes nothing.
-				if (record.by === "dev3" && !(record.event && sameEvent(record.event, found.action?.event))) continue;
+				// dev3's close ends only what it saw: anything newer, or a second process saying it again, changes nothing.
+				if (record.by === "dev3" && !(record.event ? sameEvent(record.event, found.action?.event) : endsClaim(record.seen, found))) continue;
 				// An edit took the question away: the reopening for it goes with it.
 				if (record.forQuestion && dropped.has(record.forQuestion)) continue;
 				const thread = writable(found.id);
+				thread.moved = record.at;
 				// A reopening only for a question keeps the close; any other one or a new close forgets it.
 				const close = record.forQuestion ? closeOf(thread) : undefined;
 				if (close) thread.asked = { questions: thread.asked?.questions ?? [], closed: close };
@@ -735,14 +751,19 @@ interface Side {
 	turn: TopicTurn;
 	at?: string;
 	ended?: string;
+	/** Set whenever `turn` is `agent`. */
+	work?: TopicWork;
 }
 
 /** Whose turn `thread` is, the Topics panel's rule. An answer not yet with its task, or a lost reply, keeps it on the agent. */
 function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadContext>): Side {
 	const side = ruledTurn(thread, context);
-	if (side.turn !== "none" || !(context.settled.get(thread.id)?.some(handOverOwed) || thread.messages.some((message) => own(message) && message.lostAnswer))) return side;
+	if (side.turn !== "none" && side.work !== "said") return side;
+	const work: TopicWork | undefined = context.settled.get(thread.id)?.some(handOverOwed) ? "answer" : thread.messages.some((message) => own(message) && message.lostAnswer) ? "message" : undefined;
+	if (!work) return side;
+	if (side.turn !== "none") return { ...side, work };
 	// The user's own close, with nothing since, stays.
-	return thread.resolvedAt && !thread.resolvedBy && side.at === thread.resolvedAt ? side : { turn: "agent" };
+	return thread.resolvedAt && !thread.resolvedBy && side.at === thread.resolvedAt ? side : { turn: "agent", work };
 }
 
 /** The agent wrote it about questions that all ended unanswered: it went with them. */
@@ -784,7 +805,7 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 			const taken = own(said) ? (context.runs.get(said.notice) ?? starts[starts.length - 1]?.runId) : (said as ChatMessage).run;
 			const run = taken && lastRun(taken);
 			const agents = state === "sending" || state === "approval" || state === "answering";
-			return { turn: agents ? "agent" : "user", ...(run && state !== "sending" ? { ended: ends.get(run)?.at } : {}) };
+			return { turn: agents ? "agent" : "user", ...(agents ? { work: "message" as const } : {}), ...(run && state !== "sending" ? { ended: ends.get(run)?.at } : {}) };
 		}
 	}
 	if (open.length) return { turn: "user" };
@@ -803,7 +824,7 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 		const { state } = runState(run, context);
 		return state === "answering" || state === "approval";
 	});
-	if (working) return { turn: "agent" };
+	if (working) return { turn: "agent", work: "answer" };
 	const decision = latest(answered);
 	if (decision) {
 		const run = runOf(decision) as string;
@@ -816,7 +837,7 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 		return { turn: "none", at: over && over > settled.at ? over : settled.at };
 	}
 	const next = thread.latest?.next;
-	if (next && next !== "none") return { turn: next };
+	if (next && next !== "none") return next === "agent" ? { turn: next, work: "said" } : { turn: next };
 	return { turn: "none", at: last?.at ?? latest(ended)?.at ?? thread.at };
 }
 
@@ -857,7 +878,7 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
 	const turns = new Map(
 		(topics ? threads : []).map((thread) => {
 			const side = turnOf(thread, context);
-			return [thread.id, { turn: side.turn, at: side.at ?? heldSince(thread, context, side) }] as const;
+			return [thread.id, { turn: side.turn, at: side.at ?? heldSince(thread, context, side), work: side.work }] as const;
 		}),
 	);
 	// A chat message waits only while the run that took it, or its retry, runs.
@@ -868,7 +889,7 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
 	const finished = [...turns].flatMap(([id, turn]) => (turn.turn === "none" ? [{ at: turn.at, id }] : [])).sort(newestFirst);
 	const turnFields = (id: string) => {
 		const turn = turns.get(id);
-		return turn ? { turn: turn.turn, turnAt: turn.at } : {};
+		return turn ? { turn: turn.turn, turnAt: turn.at, ...(turn.work ? { work: turn.work } : {}) } : {};
 	};
 	// A finished topic still shows what was asked of the user, as over.
 	const actionFields = (id: string, action: DiscussionThread["action"], ended: DiscussionThread["action"]): Pick<HarnessDiscussion, "action"> => {
@@ -878,7 +899,7 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
 		const { reason, where, todo } = shown;
 		return { action: { reason, where, todo, ...(action?.event ? { linked: true as const } : {}), ...(over ? { over: true as const } : {}) } };
 	};
-	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, action, ended, undoable: _undoable, asked: _asked, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
+	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, moved: _moved, action, ended, undoable: _undoable, asked: _asked, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
 		...thread,
 		...actionFields(thread.id, action, ended),
 		...turnFields(thread.id),
@@ -1152,6 +1173,21 @@ export function linkedTopics(records: readonly LedgerRecord[]): { topicId: strin
 	// Most conversations have none: they cost no fold.
 	if (!records.some((record) => record.type === "topic-action" && record.event)) return [];
 	return discussionThreads(records).flatMap((thread) => (thread.action?.event ? [{ topicId: thread.id, event: thread.action.event }] : []));
+}
+
+/** The topics about a task that only the agent's word keeps open, for dev3 to close once that task is. */
+export function claimedTopics(records: readonly LedgerRecord[], live: DiscussionLive): ClaimedTopic[] {
+	// Most conversations have none: they cost no fold.
+	if (!records.some((record) => "next" in record && record.next === "agent")) return [];
+	const context = threadContext(records, live);
+	const newest = (list: readonly { at: string }[]) => list.reduce((last, { at }) => (at > last ? at : last), "");
+	return discussionThreads(records).flatMap((thread) => {
+		const { id: topicId, anchor, taskSeq, moved: seen } = thread;
+		if (anchor || !taskSeq || !seen || turnOf(thread, context).work !== "said") return [];
+		const settled = context.settled.get(topicId) ?? [];
+		const userAt = newest([...thread.messages.filter((message) => message.from === "user"), ...settled.filter((question) => question.outcome === "answered")]);
+		return [{ topicId, taskSeq, seen, at: newest([...thread.messages, ...settled]), ...(userAt ? { userAt } : {}) }];
+	});
 }
 
 /** One topic, one task: why `task` cannot go with `thread`, or null. */

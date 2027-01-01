@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { turnQuestions } from "../conversation";
 import { replyRecords } from "../reply-filing";
-import { type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, quotedMessage, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "../discussions";
+import { claimedTopics, type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, quotedMessage, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "../discussions";
 import { appendLedger, type LedgerRecord, type LedgerWords, readLedger } from "../ledger";
 import { hostEvent } from "../host-event";
 import { QUESTION_NOTE_TYPE, questionNoteExtension, questionNoteText } from "../question-note";
 import { questionState } from "../questions";
-import { createTopicEvents } from "../topic-actions";
+import { createTopicEvents, type TopicEventReaders } from "../topic-actions";
 import { type HarnessTopicCall, type HarnessTopicReply, topicExtension } from "../topic-tool";
 import { noteRequeued } from "../unsent-prompt";
 
@@ -337,7 +337,7 @@ describe("whose turn a topic is", () => {
 describe("a request a topic waits on", () => {
 	it("is not over for a prompt never seen here, as after a restart, nor while another prompt is open", async () => {
 		let open: { id: string; version: string }[] = [];
-		const events = createTopicEvents({ watched: async () => [], current: async () => open, onChange: () => () => {} });
+		const events = createTopicEvents({ watched: async () => [], current: async () => open, board: async () => [], onChange: () => () => {} });
 		const prompt = { projectId: "p1", taskId: "t4", id: "prompt", version: "r-1" };
 		expect(await events.state(prompt)).toBe("absent");
 		expect(await events.state({ ...prompt, id: "launch-failed" })).toBe("gone");
@@ -347,6 +347,29 @@ describe("a request a topic waits on", () => {
 		expect(await events.state(prompt)).toBe("absent");
 		open = [];
 		expect(await events.state(prompt)).toBe("gone");
+	});
+});
+
+describe("dev3's close of a topic whose task is closed", () => {
+	it("is ignored when it was written before dev3 saw a newer message or answer", () => {
+		const records = [openedByAgent("d-1", 1, { taskSeq: 7, text: "In canary.", next: "agent" })];
+		const close = resolved("d-1", 9, { by: "dev3", seen: claimedTopics(records, idle)[0].seen });
+		const closedAt = (list: LedgerRecord[]) => discussionThreads([...list, close])[0].resolvedAt;
+		expect(closedAt(records)).toBe(at(9));
+		expect(closedAt([...records, post("d-1", 3)])).toBeUndefined();
+		const answered = { type: "question-answered", at: at(3), id: "q-1", text: "Yes", notice: "n" } as LedgerRecord;
+		expect(closedAt([...records, asked("q-1", 2, "d-1"), answered])).toBeUndefined();
+	});
+
+	const done = (statusEnteredAt: string, status: "completed" | "cancelled" = "completed", seq = 7) => ({ seq, status, statusEnteredAt });
+	it.each<[string, TopicEventReaders["board"], string | null]>([
+		["every variant closed: the latest close", async () => [done(at(3)), done(at(5), "cancelled"), { seq: 7, status: "completed", movedAt: at(4) }, { seq: 8, status: "in-progress" }], at(5)],
+		["one variant open", async () => [done(at(3)), { seq: 7, status: "review-by-user" }], null],
+		["no task of that number", async () => [done(at(3), "completed", 8)], null],
+		["a board that cannot be read", async () => Promise.reject(new Error("EACCES")), null],
+	])("takes the task as closed only when it can tell: %s", async (_row, board, expected) => {
+		const events = createTopicEvents({ watched: async () => [], current: async () => [], board, onChange: () => () => {} });
+		expect(await events.closedAt("p1", 7)).toBe(expected);
 	});
 });
 
