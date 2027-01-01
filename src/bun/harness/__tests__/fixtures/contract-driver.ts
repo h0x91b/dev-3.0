@@ -12,7 +12,7 @@
  */
 import "./exit-with-parent";
 import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { execFileSync, spawn as spawnChild } from "node:child_process";
 import { dirname, join, resolve, sep } from "node:path";
@@ -2328,13 +2328,34 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(stranger, "config"), `[core]\n\texcludesFile = ${join(stranger, "info", "exclude")}\n`);
 		for (const dir of [linked, led, join(led, "inner"), join(led, "other")]) for (const name of ["ok.ts", "everywhere.ts", "for-fd.ts", "here.ts", "set-here.ts"]) writeFileSync(join(dir, name), "needle\n");
 		execFileSync("git", ["-C", kept, "config", "core.excludesFile", join(kept, "own-list")]);
+		// Three repositories in one: each tries to undo what its user hides, and `gone` is one git cannot open. The computer's settings hide more in `own` alone.
+		const [outer, computer] = [join(workDir, "outer"), join(workDir, "computer")];
+		const [own, perTree, gone] = ["own", "per-tree", "gone"].map((name) => join(outer, name));
+		for (const repo of [outer, own, perTree, gone]) {
+			execFileSync("git", ["init", "-q", repo]);
+			for (const name of ["ok.ts", "everywhere.ts", "conditional.ts", "for-fd.ts", "here.ts", "set-here.ts", "per-tree.ts"]) writeFileSync(join(repo, name), "needle\n");
+			for (const name of [".gitignore", ".ignore", ".rgignore", ".fdignore", "undo"]) writeFileSync(join(repo, name), "!*.ts\n");
+			writeFileSync(join(repo, "set-list"), "!*.ts\nset-here.ts\n");
+			writeFileSync(join(repo, "per-tree-list"), "!*.ts\nper-tree.ts\n");
+			writeFileSync(join(repo, ".git", "info", "exclude"), "here.ts\n");
+			writeFileSync(join(repo, ".git", "config.worktree"), "[core]\n\texcludesFile = per-tree-list\n");
+			execFileSync("git", ["-C", repo, "config", "core.excludesFile", "set-list"]);
+		}
+		execFileSync("git", ["-C", perTree, "config", "extensions.worktreeConfig", "true"]);
+		rmSync(join(gone, ".git", "HEAD"));
+		rmSync(join(own, ".git", "config.worktree"));
+		symlinkSync(join(own, "per-tree-list"), join(own, ".git", "config.worktree"));
+		mkdirSync(computer);
+		writeFileSync(join(computer, "config"), `[core]\n\texcludesFile = ${join(settings, "mine")}\n[includeIf "gitdir:${realpathSync(own)}/"]\n\tpath = more\n`);
+		writeFileSync(join(computer, "more"), `[core]\n\texcludesFile = ${join(computer, "list")}\n`);
+		writeFileSync(join(computer, "list"), "everywhere.ts\nconditional.ts\n");
 		mkdirSync(bin);
 		writeFileSync(join(bin, "git"), `#!/bin/sh\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
 		// Run in memory, pi looks for `rg` and `fd` on this process's own PATH, not on the worker's.
-		const { PATH: hostPath, XDG_CONFIG_HOME: hostSettings } = process.env;
-		process.env.PATH = bin;
-		process.env.XDG_CONFIG_HOME = settings;
-		const worker = spawnWorker({ PATH: bin, XDG_CONFIG_HOME: settings });
+		const env = { PATH: bin, XDG_CONFIG_HOME: settings, GIT_CONFIG_SYSTEM: join(computer, "config") };
+		const host = Object.keys(env).map((name) => [name, process.env[name]] as const);
+		Object.assign(process.env, env);
+		const worker = spawnWorker(env);
 		const search = async (tool: "grep" | "find", args: object, role = "scout") => {
 			const { outcome, lastText } = await worker.runTurn(request({ cwd: folder, prompt: `${tool} ${JSON.stringify(args)}`, model: { provider: "fake", id: "fake-search" }, approvals: true, subagent: { role } as never }), () => {});
 			return outcome === "settled" ? lastText : outcome;
@@ -2368,11 +2389,18 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const userRulesUnreadByGit = await both(linked);
 			rmSync(join(kept, ".git", "info", "exclude"));
 			symlinkSync(join(settings, "mine"), join(kept, ".git", "info", "exclude"));
-			return { ...answers, userRulesUnreadByGit, linkedRules: await both(linked) };
+			const linkedRules = await both(linked);
+			// The user's own file names nothing now, so the computer's counts: first with both in order, then with the user's broken.
+			const nested = async () => ({ outer: await both(outer), own: await both(own), perTree: await both(perTree), gone: await both(gone) });
+			writeFileSync(join(settings, "git", "config"), "");
+			const inOrder = await nested();
+			writeFileSync(join(settings, "git", "config"), "[broken\n");
+			return { ...answers, userRulesUnreadByGit, linkedRules, nested: [inOrder, await nested()] };
 		} finally {
-			process.env.PATH = hostPath;
-			if (hostSettings === undefined) delete process.env.XDG_CONFIG_HOME;
-			else process.env.XDG_CONFIG_HOME = hostSettings;
+			for (const [name, value] of host) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
 		}
 	},
 

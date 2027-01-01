@@ -60,12 +60,12 @@ function startGit(args: string[], cwd: string, signal: AbortSignal | undefined, 
 
 const NEEDS_GIT = "Git is needed to read which ignore file its settings name";
 
-/** Fields of a `git config` answer, none for "not set". `missing`: there is no git that runs; otherwise `said` tells why it could not answer. */
-async function askSettings(args: string[], signal?: AbortSignal, env: Record<string, string> = {}): Promise<{ fields?: string[]; said: string; missing?: true }> {
+/** What git answers, none for "not set". `missing`: there is no git that runs; otherwise `said` tells why it could not answer. */
+async function askGit(args: string[], signal?: AbortSignal, env: Record<string, string> = {}): Promise<{ fields?: string[]; said: string; missing?: true }> {
 	let child: ReturnType<typeof startGit>;
 	try {
 		// Away from the searched folder: git is told which repository it is, and never looks for one itself.
-		child = startGit(["config", "-z", "--type=path", ...args], parse(process.cwd()).root, signal, { ...GIT_ENV, ...env }, GIT_SETTINGS_TIMEOUT_MS);
+		child = startGit(args, parse(process.cwd()).root, signal, { ...GIT_ENV, ...env }, GIT_SETTINGS_TIMEOUT_MS);
 	} catch (error) {
 		signal?.throwIfAborted();
 		log.warn("git did not start: a file search reads git's settings itself", { error: String(error) });
@@ -221,6 +221,17 @@ async function* gitLines(dir: string, args: string[], groups: AsyncIterable<stri
 	}
 }
 
+/** What a search had to leave out, for the subagent to read. */
+function problemList() {
+	const problems: string[] = [];
+	const report = (error: unknown) => {
+		if (problems.length < MAX_PROBLEMS) problems.push(error instanceof Error ? error.message : String(error));
+	};
+	return { problems, report };
+}
+
+const shown = (problems: string[]) => problems.join("; ").slice(0, MAX_ERROR_CHARS);
+
 function gitGrep(pi: PiModule, cwd: string): GrepTool {
 	return {
 		...pi.createGrepToolDefinition(cwd),
@@ -244,10 +255,7 @@ function gitGrep(pi: PiModule, cwd: string): GrepTool {
 			let last = { path: "", until: 0 };
 			let at = { path: "", binary: false };
 			let read = 0;
-			const problems: string[] = [];
-			const report = (error: unknown) => {
-				if (problems.length < MAX_PROBLEMS) problems.push(error instanceof Error ? error.message : String(error));
-			};
+			const { problems, report } = problemList();
 			const isFull = () => more || bytes - 1 > pi.DEFAULT_MAX_BYTES;
 			const args = [
 				// `--column` prints a third field for a match and none for a context line: with `-z` nothing else tells them apart.
@@ -284,7 +292,7 @@ function gitGrep(pi: PiModule, cwd: string): GrepTool {
 				// The context of the last match is still shown after the match that proves there are more.
 				if (bytes - 1 > pi.DEFAULT_MAX_BYTES || (more && Number(number) >= last.until)) break;
 			}
-			const problem = isFull() ? "" : problems.join("; ").slice(0, MAX_ERROR_CHARS);
+			const problem = shown(problems);
 			if (matches === 0) return { content: [{ type: "text", text: problem ? `No matches found in what could be searched\n\n[${problem}]` : "No matches found" }], details: undefined };
 
 			const truncation = pi.truncateHead(lines.join("\n"), { maxLines: Number.MAX_SAFE_INTEGER });
@@ -312,6 +320,8 @@ interface Rules {
 
 /** The rules in force in a folder, outermost first. `rg` and `fd` ask their own file, then `.ignore`, and only then git's. */
 interface Scope {
+	/** What the user hides, outside the tree. Each file hides by itself: nothing in the tree, and no other of them, undoes it. */
+	users: Rules[];
 	own: Rules[];
 	search: Rules[];
 	git: Rules[];
@@ -320,8 +330,8 @@ interface Scope {
 	gitDirs: string[];
 }
 
-/** The user's own rules, for every repository, read from its folder. */
-type Everywhere = (repository: string) => Rules[];
+/** The user's own rules for what is in `top`, the folder of `repository` if it is one. */
+type UserRules = (top: string, repository?: Repository) => Promise<Rules[]>;
 
 type OwnRuleFile = ".rgignore" | ".fdignore";
 
@@ -366,34 +376,33 @@ async function readRules(file: string, look: typeof stat = lstat): Promise<strin
 const isInside = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
 const realOrNull = (path: string) => realpath(path).catch(orNull);
 
-/** `own` is a worktree's own folder, `common` the one all worktrees share; the same for any other repository. */
-interface GitDir {
+/** The git folders of the repository in `dir`: `own` is a worktree's own, `common` the one all worktrees share; the same for any other. */
+interface Repository {
+	dir: string;
 	own: string;
 	common: string;
 }
 
 /**
- * The git folder of the repository in `dir`, null when there is none. A `.git` file or link in the tree may name any folder, so
- * one that is not provably this repository's is an error: its rules are not read, and what they may hide is not shown.
+ * The repository whose `.git` is in `dir`. A `.git` file or link in the tree may name any folder, or none, so one that is not
+ * provably this repository's is an error: its rules are not read, and what they may hide is not shown.
  * A worktree's folder names the worktree back, and a submodule's lies in the git folder of a repository around it.
  */
-async function ownGitDir(dir: string, around: string[]): Promise<GitDir | null> {
+async function repositoryIn(dir: string, around: string[]): Promise<Repository> {
 	const entry = join(dir, SKIPPED_DIR);
 	const link = /^gitdir: (.+?)[\r\n]*$/.exec((await readRules(entry)) ?? "")?.[1];
 	const own = await realOrNull(link ? resolve(dir, link) : entry);
-	// A `.git` file that names nothing, or a folder that is gone.
-	if (!own || own === entry && !(await lstat(own)).isDirectory()) return null;
 	const unproven = new Error(`The git folder of ${dir} cannot be shown to be its own, so it is not searched (after moving a worktree, run git worktree repair)`);
-	if (!(await lstat(own)).isDirectory()) throw unproven;
+	if (!own || !(await lstat(own)).isDirectory()) throw unproven;
 	// Git takes a repository's settings and rules from where this file leads: only a worktree has one, and it leads two folders up.
 	const shared = join(own, "commondir");
 	if (await lstat(shared).catch(orNull)) {
 		const main = dirname(dirname(own));
 		const [common, back] = [(await readRules(shared))?.trim(), (await readRules(join(own, "gitdir")))?.trim()];
-		if (common && back && basename(dirname(own)) === "worktrees" && (await realOrNull(resolve(own, common))) === main && (await realOrNull(resolve(own, back))) === entry) return { own, common: main };
+		if (common && back && basename(dirname(own)) === "worktrees" && (await realOrNull(resolve(own, common))) === main && (await realOrNull(resolve(own, back))) === entry) return { dir, own, common: main };
 		throw unproven;
 	}
-	if ([dir, ...around].some((folder) => isInside(own, folder))) return { own, common: own };
+	if ([dir, ...around].some((folder) => isInside(own, folder))) return { dir, own, common: own };
 	throw unproven;
 }
 
@@ -426,59 +435,76 @@ async function readExcludesFile(files: string[], said: string): Promise<string |
 	return named?.replace(/^~(?=\/)/, homedir());
 }
 
-/** `core.excludesFile` in the settings of the user and the computer. */
-async function userExcludesFile(repository: string | undefined, gitDir: GitDir | null, signal?: AbortSignal): Promise<string | undefined> {
+/**
+ * `core.excludesFile` as the user's settings name it, and as the repository's own do. Git reads both, so that settings per worktree
+ * and conditions (`includeIf`) count exactly where they do for git. What it cannot tell for sure is an error.
+ */
+async function excludesFiles(repository?: Repository, signal?: AbortSignal): Promise<{ users?: string; here?: string }> {
 	const { GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS } = process.env;
 	const own = GIT_CONFIG_GLOBAL ? [GIT_CONFIG_GLOBAL] : [join(settingsDir(), "git", "config"), join(homedir(), ".gitconfig")];
 	const files = [GIT_CONFIG_SYSTEM || "/etc/gitconfig", ...own];
 	// Git passes over one it may not open without a word; here that is an error.
 	for (const file of files) await readRules(file, stat);
-	const ask = (env: Record<string, string>) => askSettings(["--show-scope", "--get-all", "core.excludesFile"], signal, env);
-	// Settings may depend on the repository (`includeIf`).
-	const answer = await ask(gitDir ? { GIT_DIR: gitDir.own, GIT_WORK_TREE: repository ?? "" } : {});
-	const last = (fields: string[]) => fields.filter((_, at) => at % 2 === 1 && fields[at - 1] !== "local" && fields[at - 1] !== "worktree").pop();
-	if (answer.fields) return last(answer.fields);
+	const context: Record<string, string> = repository ? { GIT_DIR: repository.own, GIT_WORK_TREE: repository.dir } : {};
+	const theirs = repository ? await settingsOf(repository) : [];
+	const ask = (env: Record<string, string>) => askGit(["config", "-z", "--type=path", "--show-scope", "--get-all", "core.excludesFile"], signal, { ...context, ...env });
+	const split = (fields: string[]) => {
+		const last = (isHere: boolean) => fields.filter((_, at) => at % 2 === 1 && /^(local|worktree)$/.test(fields[at - 1]) === isHere).pop();
+		return { users: last(false), here: last(true) };
+	};
+	// `git config` answers "not set" for a repository it does not take for one, so another command has to open it.
+	const [opened, answer] = await Promise.all([repository && askGit(["rev-parse", "--git-dir"], signal, { ...PLAIN_GIT, ...context }), ask({})]);
+	if (opened && !opened.fields && !opened.missing) throw new Error(`The repository in ${repository?.dir} is not searched: ${opened.said}`);
+	if (answer.fields) return split(answer.fields);
 	if (GIT_CONFIG_COUNT || GIT_CONFIG_PARAMETERS) throw new Error(answer.said);
-	if (answer.missing) return readExcludesFile(files, answer.said);
-	// It is the user's own file then, which git can leave out: it knows best where the computer's is.
-	const system = await ask({ GIT_CONFIG_GLOBAL: "/dev/null" });
-	if (!system.fields) throw new Error(answer.said);
-	return (await readExcludesFile(own, answer.said)) ?? last(system.fields);
-}
-
-/** The same in a repository's own settings, read by themselves, so that broken ones elsewhere do not hide them. */
-async function repositoryExcludesFile(gitDir: GitDir, signal?: AbortSignal): Promise<string | undefined> {
-	let named: string | undefined;
-	for (const file of new Set([join(gitDir.common, "config"), join(gitDir.own, "config.worktree")])) {
-		const found = await lstat(file).catch(orNull);
-		if (!found) continue;
-		if (!found.isFile()) throw new Error(`${file} is not a regular file, and is not read`);
-		const answer = await askSettings(["--file", file, "--includes", "--get-all", "core.excludesFile"], signal, { ...PLAIN_GIT, GIT_DIR: gitDir.own });
-		if (!answer.fields && !answer.missing) throw new Error(answer.said);
-		named = (answer.fields ? answer.fields[answer.fields.length - 1] : await readExcludesFile([file], answer.said)) ?? named;
+	if (answer.missing) {
+		// Only git can tell whether settings per worktree are on.
+		if (theirs.length > 1) throw new Error(answer.said);
+		return { users: await readExcludesFile(files, answer.said), here: await readExcludesFile(theirs, answer.said) };
 	}
-	return named;
+	// It is the user's own file then, which git can leave out: it knows best where the computer's is.
+	const without = await ask({ GIT_CONFIG_GLOBAL: "/dev/null" });
+	if (!without.fields) throw new Error(answer.said);
+	const { users, here } = split(without.fields);
+	return { users: (await readExcludesFile(own, answer.said)) ?? users, here };
 }
 
-/** The ignore files the user keeps outside the tree: git's, and for `find` the one of `fd`. Pi runs `rg` without its settings, so that has none. */
-async function userRules(pi: PiModule, root: string, repository: string | undefined, gitDir: GitDir | null, ownFile: OwnRuleFile, signal?: AbortSignal): Promise<Everywhere> {
-	const theirs = gitDir ? await repositoryExcludesFile(gitDir, signal) : undefined;
-	const users = await userExcludesFile(repository, gitDir, signal);
-	const top = repository ?? root;
+/** The settings files of a repository, with the one of its worktree where settings per worktree may be on. */
+async function settingsOf({ common, own }: Repository): Promise<string[]> {
+	const files: string[] = [];
+	const add = async (file: string) => {
+		const found = await lstat(file).catch(orNull);
+		if (found && !found.isFile()) throw new Error(`${file} is not a regular file, and is not read`);
+		if (found) files.push(file);
+	};
+	const shared = join(common, "config");
+	await add(shared);
+	if (/worktreeconfig/i.test((await readRules(shared)) ?? "")) await add(join(own, "config.worktree"));
+	return files;
+}
+
+/** The ignore files the user keeps outside the tree: git's, those of this repository, and for `find` the one of `fd`. Pi runs `rg` without its settings, so that has none. */
+async function userRules(pi: PiModule, ownFile: OwnRuleFile, signal: AbortSignal | undefined, top: string, repository?: Repository): Promise<Rules[]> {
+	const { users, here } = await excludesFiles(repository, signal);
 	// These may be links: no repository put them there.
 	const usersFile = users === undefined ? join(settingsDir(), "git", "ignore") : resolve(top, users);
-	const git = (await readRules(usersFile, stat)) ?? "";
-	const fd = ownFile === ".fdignore" ? withBraces(pi, (await readRules(join(process.platform === "win32" ? (process.env.APPDATA ?? settingsDir()) : settingsDir(), "fd", "ignore"), stat)) ?? "") : "";
-	// What the repository's own settings name comes with the repository, so it has to be a file of its own, in this worktree or the main one.
-	const file = theirs && (await realOrNull(resolve(top, theirs)));
-	const own = [top, ...(gitDir ? [gitDir.common, ...(basename(gitDir.common) === SKIPPED_DIR ? [dirname(gitDir.common)] : [])] : [])];
-	if (file && file !== (await realOrNull(usersFile)) && !own.some((folder) => isInside(file, folder))) throw new Error("core.excludesFile in this repository's settings leads outside it. Set it with git config --global instead");
-	const here = file ? ((await readRules(file)) ?? "") : "";
-	return (dir) => [...rulesOf(dir, fd), ...rulesOf(dir, git), ...(dir === top ? rulesOf(dir, here) : [])];
+	const fdFile = join(process.platform === "win32" ? (process.env.APPDATA ?? settingsDir()) : settingsDir(), "fd", "ignore");
+	const texts = [(await readRules(usersFile, stat)) ?? "", ownFile === ".fdignore" ? withBraces(pi, (await readRules(fdFile, stat)) ?? "") : ""];
+	if (repository) {
+		const { common } = repository;
+		texts.push(await excludeRules(common));
+		// What the repository's own settings name comes with the repository, so it has to be a file of its own, in this worktree or the main one.
+		const file = here && (await realOrNull(resolve(top, here)));
+		const own = [top, common, ...(basename(common) === SKIPPED_DIR ? [dirname(common)] : [])];
+		if (file && file !== (await realOrNull(usersFile)) && !own.some((folder) => isInside(file, folder))) throw new Error("core.excludesFile in this repository's settings leads outside it. Set it with git config --global instead");
+		if (file) texts.push((await readRules(file)) ?? "");
+	}
+	return texts.flatMap((text) => rulesOf(top, text));
 }
 
-/** The first say wins, from the innermost file out, as in `rg` and `fd`. */
-function isIgnored(name: string, isDir: boolean, { own, search, git }: Scope): boolean {
+/** What the user hides stays hidden. In the tree the first say wins, from the innermost file out, as in `rg` and `fd`. */
+function isIgnored(name: string, isDir: boolean, { users, own, search, git }: Scope): boolean {
+	if (users.some((rules) => verdict(rules, name, isDir).ignored)) return true;
 	for (const level of [own, search, git]) {
 		for (let at = level.length - 1; at >= 0; at--) {
 			const { ignored, unignored } = verdict(level[at], name, isDir);
@@ -489,7 +515,7 @@ function isIgnored(name: string, isDir: boolean, { own, search, git }: Scope): b
 }
 
 /** The scope inside `dir`. `names` are the rule files the folder holds; a folder above the search goes without. */
-async function enter(pi: PiModule, dir: string, above: Scope, ownFile: OwnRuleFile, everywhere: Everywhere, isRepository: boolean, names?: ReadonlySet<string>): Promise<Scope> {
+async function enter(pi: PiModule, dir: string, above: Scope, ownFile: OwnRuleFile, usersIn: UserRules, isRepository: boolean, names?: ReadonlySet<string>): Promise<Scope> {
 	// We are inside, so a rule that hides the folder itself has been overruled. What it says of single files still counts.
 	const readmit = (from: Rules): Rules => {
 		const path = posix(relative(from.dir, dir));
@@ -500,31 +526,29 @@ async function enter(pi: PiModule, dir: string, above: Scope, ownFile: OwnRuleFi
 	};
 	const read = async (name: string) => (!names || names.has(name) ? ((await readRules(join(dir, name))) ?? "") : "");
 	const inRepository = above.inRepository || isRepository;
-	const gitDir = isRepository ? await ownGitDir(dir, above.gitDirs) : null;
+	const repository = isRepository ? await repositoryIn(dir, above.gitDirs) : undefined;
 	return {
+		// A repository starts afresh, with none of the outer one's rules: git's settings may name other files for it.
+		users: repository ? await usersIn(dir, repository) : above.users.map(readmit),
 		own: [...above.own.map(readmit), ...rulesOf(dir, withBraces(pi, await read(ownFile)))],
 		search: [...above.search.map(readmit), ...rulesOf(dir, withBraces(pi, await read(".ignore")))],
-		// A repository starts afresh, with none of the outer one's rules.
-		git: [
-			...(isRepository ? [...everywhere(dir), ...rulesOf(dir, gitDir ? await excludeRules(gitDir.common) : "")] : above.git.map(readmit)),
-			...(inRepository || names ? rulesOf(dir, await read(".gitignore")) : []),
-		],
+		git: [...(repository ? [] : above.git.map(readmit)), ...(inRepository || names ? rulesOf(dir, await read(".gitignore")) : [])],
 		inRepository,
-		gitDirs: gitDir ? [...above.gitDirs, gitDir.common] : above.gitDirs,
+		gitDirs: repository ? [...above.gitDirs, repository.common] : above.gitDirs,
 	};
 }
 
-/** The repository `dir` lies in, itself included, and the git folders of those around that one. A fault in these has no say here. */
-async function repositoryAround(dir: string): Promise<{ repository?: string; gitDir: GitDir | null; around: string[] }> {
+/** The folder of the repository `dir` lies in, itself included, and the git folders of those around that one. A fault in these has no say here. */
+async function repositoryAround(dir: string): Promise<{ repository?: string; around: string[] }> {
 	const repositories: string[] = [];
 	for (const at of [...foldersAbove(dir), dir]) if (await lstat(join(at, SKIPPED_DIR)).catch(orNull)) repositories.push(at);
 	const repository = repositories.pop();
 	const around: string[] = [];
 	for (const at of repositories) {
-		const outer = await ownGitDir(at, around).catch(() => null);
+		const outer = await repositoryIn(at, around).catch(() => null);
 		if (outer) around.push(outer.common);
 	}
-	return { repository, gitDir: repository ? await ownGitDir(repository, around) : null, around };
+	return { repository, around };
 }
 
 function foldersAbove(dir: string): string[] {
@@ -540,11 +564,11 @@ async function listFolder(dir: string): Promise<Dirent[]> {
 
 /** Everything below `root` that no rule hides, folder by folder. `report` hears of a folder that had to be left out. */
 async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (error: unknown) => void, signal?: AbortSignal, keeps: (path: string, isDir: boolean) => boolean = () => true): AsyncGenerator<{ path: string; isDir: boolean; isFile: boolean }> {
-	const { repository, gitDir, around } = await repositoryAround(root);
-	const everywhere = await userRules(pi, root, repository, gitDir, ownFile, signal);
-	let scope: Scope = { own: [], search: [], git: [], inRepository: false, gitDirs: around };
-	for (const dir of foldersAbove(root)) scope = await enter(pi, dir, scope, ownFile, everywhere, dir === repository);
-	if (!scope.inRepository) scope.git = everywhere(root);
+	const { repository, around } = await repositoryAround(root);
+	const usersIn: UserRules = (top, its) => userRules(pi, ownFile, signal, top, its);
+	let scope: Scope = { users: [], own: [], search: [], git: [], inRepository: false, gitDirs: around };
+	for (const dir of foldersAbove(root)) scope = await enter(pi, dir, scope, ownFile, usersIn, dir === repository);
+	if (!repository) scope.users = await usersIn(root);
 
 	const ruleFiles = new Set([SKIPPED_DIR, ownFile, ".ignore", ".gitignore"]);
 	let checked = 0;
@@ -566,7 +590,7 @@ async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (
 		try {
 			entries = await listFolder(dir);
 			const names = new Set(entries.filter((entry) => ruleFiles.has(entry.name)).map((entry) => entry.name));
-			rules = await enter(pi, dir, at.above, ownFile, everywhere, names.has(SKIPPED_DIR), names);
+			rules = await enter(pi, dir, at.above, ownFile, usersIn, names.has(SKIPPED_DIR), names);
 		} catch (error) {
 			signal?.throwIfAborted();
 			// One closed folder inside does not end the search.
@@ -601,35 +625,36 @@ function globMatcher(pi: Pick<PiModule, "Minimatch">, glob: string): (path: stri
 	return isAbsolute(pattern) ? (path, searched) => matches(posix(join(searched, path))) : (path) => matches(posix(path));
 }
 
-async function findNames(pi: PiModule, glob: string, searched: string, limit: number, signal?: AbortSignal): Promise<string[]> {
+async function findNames(pi: PiModule, glob: string, searched: string, limit: number, report: (error: unknown) => void, signal?: AbortSignal): Promise<string[]> {
 	const root = await realpath(searched);
 	if (!(await stat(root)).isDirectory()) throw new Error(`Not a directory: ${searched}`);
 	const matches = globMatcher(pi, glob);
 	const found: string[] = [];
 	let bytes = 0;
-	let closed: unknown;
-	for await (const { path, isDir } of walk(pi, root, ".fdignore", (error) => (closed ??= error), signal)) {
+	for await (const { path, isDir } of walk(pi, root, ".fdignore", report, signal)) {
 		if (!matches(path, searched)) continue;
 		// As pi with `fd`: past what a result can show, names are only counted.
 		found.push(bytes > pi.DEFAULT_MAX_BYTES ? "" : `${path}${isDir ? "/" : ""}`);
 		bytes += Buffer.byteLength(path) + 1;
 		if (found.length >= limit) break;
 	}
-	if (closed && found.length === 0) throw closed;
-	if (closed) log.warn("a file search left out a folder it could not read", { error: String(closed) });
 	return found;
 }
 
 function walkingFind(pi: PiModule, cwd: string): FindTool {
 	return {
 		...pi.createFindToolDefinition(cwd),
-		execute: (id, params, signal, onUpdate, ctx) =>
-			pi.createFindToolDefinition(cwd, {
+		async execute(id, params, signal, onUpdate, ctx) {
+			const { problems, report } = problemList();
+			const result = await pi.createFindToolDefinition(cwd, {
 				operations: {
 					exists: (path) => stat(path).then(() => true, () => false),
-					glob: (pattern, path, { limit }) => findNames(pi, pattern, path, limit, signal),
+					glob: (pattern, path, { limit }) => findNames(pi, pattern, path, limit, report, signal),
 				},
-			}).execute(id, params, signal, onUpdate, ctx),
+			}).execute(id, params, signal, onUpdate, ctx);
+			if (problems.length) result.content.push({ type: "text", text: `\n\n[Not everything could be searched: ${shown(problems)}]` });
+			return result;
+		},
 	};
 }
 

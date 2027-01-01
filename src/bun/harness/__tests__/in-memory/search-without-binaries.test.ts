@@ -47,3 +47,22 @@ it("takes no rules from where a .git in the searched folder leads, and says whic
 	expect(text).toMatch(/led\/(inner|other) cannot be shown to be its own/);
 	expect(names.split("\n")).toContain("ok.ts");
 });
+
+it("lets no repository undo what its user hides, and finds the same in a nested one as from around it", () => {
+	const lines = (text: string) => text.split("\n\n[")[0].split("\n").map((line) => line.replace(/:1: needle$/, "")).filter((line) => line.endsWith(".ts")).sort();
+	// Hidden everywhere, or by the repository's own lists. `conditional.ts` only in `own`, and `per-tree.ts` only where settings per worktree are on.
+	const own = ["ok.ts", "per-tree.ts"];
+	const perTree = ["conditional.ts", "ok.ts", "set-here.ts"];
+	const outer = ["conditional.ts", "ok.ts", "per-tree.ts", ...own.map((name) => `own/${name}`), ...perTree.map((name) => `per-tree/${name}`)];
+	for (const seen of output<{ nested: Record<string, string[]>[] }>("search-without-rg-and-fd").nested) {
+		for (const [at, alsoByText] of [["for-fd.ts"], []].entries()) {
+			const and = (names: string[], folders = [""]) => [...names, ...folders.flatMap((folder) => alsoByText.map((name) => folder + name))].sort();
+			expect(lines(seen.own[at])).toEqual(and(own));
+			expect(lines(seen.perTree[at])).toEqual(and(perTree));
+			expect(lines(seen.outer[at])).toEqual(and(outer, ["", "own/", "per-tree/"]));
+			expect(seen.outer[at]).toMatch(/Not everything could be searched: .*gone/);
+			expect(seen.gone[at]).toMatch(/gone/);
+			expect(lines(seen.gone[at])).toEqual([]);
+		}
+	}
+});
