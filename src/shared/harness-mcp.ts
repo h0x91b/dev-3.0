@@ -71,8 +71,10 @@ export interface HarnessMcpServerView {
 	/** The consent it stands under now, for every chat or for the chats that loaded it; absent: none. */
 	approval?: string;
 	source: HarnessMcpSource;
-	/** Every app that has this very server; empty for one added here. */
+	/** Every app that has this very server; empty for one added here or gone from the app it came from. */
 	apps: HarnessMcpImportApp[];
+	/** The `source` app's settings file as read now, when it has exactly this definition; `source.path` may be long gone. */
+	sourcePath?: string;
 	/** Not in dev3's list yet: names the entry of the other app's file. Loading it or turning it on adds it. */
 	found?: string;
 	/** It is what the user's own app settings say now, so one click is enough; anything else is reviewed first. */
@@ -85,6 +87,8 @@ export interface HarnessMcpServerView {
 
 export interface HarnessMcpOverview {
 	servers: HarnessMcpServerView[];
+	/** The other apps' settings files that hold servers now, home shortened to `~`. */
+	files?: { app: HarnessMcpImportApp; path: string }[];
 	/** OS variables every stdio server gets besides its own, so the consent dialog can name them. */
 	baseEnv: string[];
 	/** Apps whose settings file is there but does not read. */

@@ -1304,6 +1304,7 @@ const common = {
 	"contextPanel.mcp.foreign": "É código de outra pessoa, então nenhum servidor MCP inicia aqui, nem os aprovados.",
 	"contextPanel.mcp.help": "Carregar roda o servidor como você, só para este chat. O agente encontra sozinho as ferramentas que você deixar ativas, e cada chamada segue suas configurações de aprovação.",
 	"contextPanel.mcp.none": "Ainda não há servidores MCP.",
+	"contextPanel.mcp.noneAnywhere": "Ainda não há servidores MCP. Os que você configurar no Claude Code, Claude Desktop, Cursor, Codex ou pi também aparecem aqui.",
 	"contextPanel.mcp.loadFailed": "Não foi possível ler seus servidores MCP.",
 	"contextPanel.mcp.settings": "Configurações de servidores MCP",
 	"contextPanel.inherit.skills_one": "{count} skill oculta",
