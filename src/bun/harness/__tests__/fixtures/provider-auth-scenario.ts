@@ -5,6 +5,7 @@ import type { HarnessConversationEvent } from "../../../../shared/harness-conver
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { chunkPiVersion, type HarnessAccountWorker } from "../../account-worker";
 import { HarnessConversations } from "../../conversation";
+import { borrowedOf, noteBorrow } from "../../borrowed-codex";
 import { readLedger } from "../../ledger";
 import { openaiProfile, readProfiles } from "../../profile-store";
 import { RENEWALS_FILE } from "../../renewal-lineage";
@@ -121,10 +122,10 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 			const texts = [["pushes", JSON.stringify(pushed)], ["attention", JSON.stringify(attention)], ...files.map((entry) => [entry.name, readFileSync(join(entry.parentPath, entry.name), "utf8")])];
 			for (const [where, text] of texts) {
 				scanned++;
-				for (const secret of [STALE, FRESH, "refresh-1", "refresh-2", "refresh-9", "refresh_token", "invalid_grant"]) if (text.includes(secret)) leaks.push(`${name}: ${where} holds ${secret.slice(0, 13)}`);
+				for (const secret of [STALE, FRESH, "refresh-1", "refresh-2", "refresh-9", "codex-refresh", "refresh_token", "invalid_grant"]) if (text.includes(secret)) leaks.push(`${name}: ${where} holds ${secret.slice(0, 13)}`);
 			}
 		};
-		return { scan, fake, workers, agentDir, cwd, store, oauth, host, spawn, calls, names, attention, stored: () => JSON.parse(readFileSync(authFile, "utf8"))[provider], effects: () => (existsSync(join(cwd, "effects.txt")) ? readFileSync(join(cwd, "effects.txt"), "utf8").trim().split("\n").length : 0), stop: async () => { for (const worker of workers) await worker.terminate(); fake.stop(); } };
+		return { scan, dir, fake, workers, agentDir, cwd, store, oauth, host, spawn, calls, names, attention, stored: () => JSON.parse(readFileSync(authFile, "utf8"))[provider], effects: () => (existsSync(join(cwd, "effects.txt")) ? readFileSync(join(cwd, "effects.txt"), "utf8").trim().split("\n").length : 0), stop: async () => { for (const worker of workers) await worker.terminate(); fake.stop(); } };
 	};
 	const scenes: Promise<void>[] = [];
 	/** Every case is an account, a fake and workers of its own, so they run side by side. */
@@ -140,6 +141,21 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 			await w.stop();
 			w.scan();
 		}
+	};
+	/** The account borrows the sign-in of a Codex in a folder of its own; dev3's own store is empty. */
+	const borrows = (w: ReturnType<typeof world>) => {
+		const home = join(w.dir, "codex");
+		mkdirSync(home, { recursive: true });
+		const file = join(home, "auth.json");
+		const codexHas = (name: string, endsAt = Date.now() + 9 * DAY) => {
+			const access = chatgptToken(name, "acc-1", "user-1", endsAt);
+			w.names.set(access, name);
+			writeFileSync(file, JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: { access_token: access, refresh_token: "codex-refresh", account_id: "acc-1" } }));
+			return access;
+		};
+		w.fake.exchanges.set("codex-refresh", { access: FRESH, refresh: "refresh-2" });
+		writeFileSync(join(w.agentDir, "auth.json"), "{}");
+		return { codexHas, start: () => noteBorrow(w.agentDir, home), bytes: () => readFileSync(file, "utf8"), stored: () => readdirSync(w.agentDir).map((name) => readFileSync(join(w.agentDir, name), "utf8")).join("\n") };
 	};
 	const refuseAlways = (fake: FakeCodexAuth) => fake.exchanges.clear();
 
@@ -281,6 +297,28 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 		const real = w.fake.accepted.add.bind(w.fake.accepted);
 		w.fake.accepted.add = (token) => (token === chatgptToken("dud") ? w.fake.accepted : real(token));
 		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
+	});
+	scene("borrowed", async (w) => {
+		const codex = borrows(w);
+		const host = w.host();
+		w.fake.accepted.add(codex.codexHas("codex-1"));
+		codex.start();
+		const before = codex.bytes();
+		const first = await host.send("t", "hello");
+		const calls = w.calls();
+		w.fake.accepted.clear();
+		const refused = await host.send("t", "again");
+		const refusedCalls = w.calls();
+		const ended = borrowedOf(w.agentDir)?.state.endsAt ?? null;
+		const untouched = codex.bytes() === before;
+		// Codex renews its own sign-in: the kept message goes out on that.
+		w.fake.accepted.add(codex.codexHas("codex-2"));
+		const retried = await host.retry("t");
+		const retriedCalls = w.calls();
+		codex.codexHas("codex-3", Date.now() + 60_000);
+		const expired = await host.send("t", "too late");
+		const keptSecrets = [...w.names.keys(), "codex-refresh"].filter((secret) => codex.stored().includes(secret));
+		return { first, calls, refused, refusedCalls, ended, untouched, retried, retriedCalls, expired, expiredCalls: w.calls(), view: await host.view("t"), keptSecrets };
 	});
 	scene("denied", async (w) => {
 		w.fake.accepted.add(STALE);

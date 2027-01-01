@@ -33,8 +33,8 @@ export const DESTRUCTIVE_APPROVAL_TARGET: Record<DestructiveApprovalKind, TaskSt
 /**
  * The app's own answer to "what happened to that approval request?" — asked by
  * `approval.status`, and returned by an attach-only request that found nothing
- * to join. `none` means the app holds no record: it restarted, the record aged
- * out, or the request never arrived. It is NOT evidence of a decline, and
+ * to join. `none` means the app holds no record: it restarted (only an unanswered
+ * completion request survives that), the record aged out, or the request never arrived. It is NOT evidence of a decline, and
  * `taskStatus` is the only thing that says whether the move happened anyway.
  */
 export interface AgentApprovalStatus {
@@ -51,7 +51,7 @@ export interface AgentApprovalStatus {
 	resetNeeded?: boolean;
 }
 
-/** A request a dev3 conversation asked for without waiting: on disk, so a restart can tell it the request is gone. */
+/** A request a dev3 conversation asked for without waiting: on disk, so the next start can wait again or say it is gone. */
 export interface AwaitedApproval {
 	requestId: string;
 	kind: DestructiveApprovalKind;

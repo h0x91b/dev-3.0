@@ -400,6 +400,7 @@ async function importCmd(args: ParsedArgs, context: CliContext | null, socketPat
 	const resp = await sendRequest(socketPath, "conversations.import", {
 		projectId,
 		sessionIds: selected.map((c) => c.sessionId),
+		...(context?.taskId ? { requestedByAgent: true } : {}),
 	});
 	if (!resp.ok) exitError(resp.error || "Failed to import conversations");
 	const result = resp.data as ImportConversationsResult;
@@ -504,6 +505,7 @@ export async function handleImportCurrentSession(
 	const resp = await sendRequest(socketPath, "conversations.import", {
 		projectId: project.id,
 		sessionIds: [match.sessionId],
+		requestedByAgent: true,
 	});
 	if (!resp.ok) exitError(resp.error || "Failed to import the conversation");
 	const result = resp.data as ImportConversationsResult;

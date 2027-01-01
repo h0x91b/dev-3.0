@@ -12,6 +12,8 @@ in full only while no record exists, and never compact one by deleting its reaso
 The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
 evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
+2026-12-31 — Windows launch failure before a renderer exists: system message only on an interactive desktop, bible §5.5. Record `windows-webview-launch-failure`.
+
 2026-12-30 — "While you were away" and "Decided for you" are two lasting buttons at the end of the question row: names while they fit, else icons; pale once read. Rejected: one list, a row of their own, decisions in the message box, hiding routine decisions. Record `decided-for-you-apart`.
 
 2026-12-29 — "While you were away": one tab of the question bar for news, late topic answers and a coordinator's own decisions. Rejected: a line of its own, three open lines, a number on the card. Record `while-you-were-away`.
@@ -44,7 +46,7 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-26 — Subagent accounts: Auto by default, one kept account per provider in settings. The dock asks only when no subscription can work or a key would pay; each button says under its label what it does and for how long. Record `subagents-take-auto-by-default`.
 
-2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, a missing one asked in the dock. Record `route-subagents-by-role`.
+2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, "Lighter model than the chat" is the default and "Same as the chat" a choice; the dock asks once for a model that reads images, and before a chat's API key pays. `route-subagents-by-role`, `subagent-roles-inherit-the-session`.
 
 2026-12-22 — Asleep, a dev3 chat shows a card and Send reads Wake and send. Record `user-send-wakes-a-hibernated-chat`.
 
@@ -712,7 +714,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, no "Runs in" on New Task. `dev3-harness-is-a-launch-variant`.
-2026-12-18 — dev3 composer: one settings chip; popover = every account's models, accounts serving the pick (`chat-model-first-picker`), effort slider, Context limits row, text size. Rejected: four limit rows. `harness-composer-settings-chip`, `context-limits-in-tokens-for-every-chat`.
+2026-12-18 - dev3 composer: one settings chip; popover = account, its models, effort slider, Context limits row, text size. Rejected: four limit rows. `harness-composer-settings-chip`, `context-limits-in-tokens-for-every-chat`.
 2026-12-26 - One Bedrock account: an Accounts block below the logins, offered in every Bedrock agent and dev3 Agent; a refusal card offers at most two other regions and never moves by itself. `one-bedrock-account`.
 2026-12-21 — dev3 chat text size: A−/100%/A+ in the settings chip + ⇧⌘P; 15px prose, 13px tools. Rejected: toolbar, Settings.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
@@ -736,7 +738,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-23 — Chats + tmux windows: one tab row. Rejected: two rows. `one-tab-row-for-chats-and-terminals`.
 2026-12-23 — Subagents at work: one strip above the composer; an ended one becomes a card in the stream. Rejected: cards that scroll away. `async-subagents`.
 2026-12-23 — `<media>` in a dev3 reply: web files are cards until Load, neighbours a gallery. Rejected: raw `<img>`, a proxy. `inline-media-element`.
-2026-12-23 — dev3 Agent launch: Model lists every account's models; Account below picks who runs it (Auto, subscriptions, API keys). `dev3-auto-account-by-usage`.
+2026-12-29 - Bobr, launch and chat: Account first (one row per sign-in, Auto at launch, All accounts), then only its models. `account-first-then-its-models`.
 2026-12-24 — Permission card: another task's Claude or Codex permission prompt answered in a dev3 chat; Allow once, Deny and stop (Codex goes on: Deny), Open terminal, none primary, no "always". Rejected: typed keys, a dialog. `answer-permission-prompts-through-the-hook`.
 2026-12-24 - Image gen: default on, payer shown. `image-gen-on-chatgpt-subscription`.
 2026-12-24 — dev3 account pickers draw the usage list's card. `dev3-account-cards-share-the-usage-list`.
@@ -745,7 +747,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-24 — `Resolve and remove`: destructive ghost beside Resolve, anchored confirm; off while the agent works on it. Rejected: undo toast, modal. `discussion-resolve-and-remove`.
 2026-12-24 — A dev3 answer's turn line names its profile topics and level; a click opens the scale card. The user chose it over his own "no controls under answers". Rejected: one-click Too simple / Too complex, an always-visible row. `profile-level-label-under-answers`.
 2026-12-24 — Agents rate the user first; the last answer shows the guess open. Rejected: a first-run card, an empty question. `agents-rate-the-user-first`.
-2026-12-24 — dev3 chat: previous/next own message beside `Jump to latest`, in a thin row under the transcript that is always there. Rejected: floating over text, a gutter (discussions live there). `jump-between-own-messages`.
+2026-12-24 — Own-message navigation: `jump-between-own-messages`. Placement superseded 2026-12-31.
 2026-12-25 — Permission cards and unsent task messages stay inline; while one is out of view, the question dock names it on one line (request above the question, message under it). A click goes there, never answers; only a message can be put away. The Session panel lists the same. Rejected: a second bar, the cards themselves in the dock. `waiting-cards-in-the-question-bar`.
 2026-12-26 — dev3 chat: a run of work is a story, one line per step in the thought's first sentence, instead of a row per thought and a tool group. Rejected: one summary block, a flat log, a time strip. `agent-runs-as-a-story`.
 2026-12-26 — Any picture a dev3 chat holds (replies, questions, sent, generated) opens in the task's media viewer and is filed in Media unannounced; comments go to the chat that showed it. Rejected: marker tools in a second, chat-only viewer. `inline-media-in-the-media-viewer`.
@@ -764,7 +766,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-27 — A task's permission question also shows in its coordinator's question bar, in full, with the task named above it and the height of a decision sheet; an answer in either place closes both. Rejected: a line that leads to the task, a message from the coordinator. `a-jobs-permission-question-in-its-coordinators-chat`.
 2026-12-28 — First start: three steps instead of the dashboard; a finished job's steps open in its card. Replaces "first run explains, it does not rescue". `first-start-in-three-steps`.
 2026-12-27 — An inline discussion card takes the width the reply leaves, its field is always there, and a long thread opens on its newest message with all earlier ones a scroll away. Rejected: a press for earlier messages, a text Reply button, a Reply step before the field, narrowing the main text for the card. `margin-discussions`.
-2026-12-28 — A dev3 Agent chat runs down to the frame under it (a strip without a frame gets a line), and the jump buttons lie under the message box; a completion offer floats over the chat's end (was: beside the jump buttons). Rejected: a row for them above it (text looked clipped in empty space), floating over the text, the box's control row, fading the last lines. Replaces the jump row of 2026-12-24 and the offer's place of 2026-12-26. `jump-between-own-messages`.
+2026-12-28 — A frame or line bounds the transcript; completion offers float over its end. `completion-buttons-float-at-the-bottom`.
 2026-12-28 — From its second job on, a first-screen coordinator shows the ordinary launch dialog for 10 s; "Not now" replaces Decline, Launch has the focus, a checkbox skips it for good. No completion dialog in the user's own folder. Rejected: a dialog on the first job, asking when a queued job's turn comes. `launch-dialog-from-the-second-job`.
 2026-12-28 — Usage window that reset since its last reading: "unknown · reset 3h ago" over a dashed track, a dash in the header pill, same line. Rejected: 0%, "was 81%".
 2026-12-28 — Settings → Agents: every agent opens from one list on an inner page; the menu stays at twelve. MCP servers moved to dev3 Agent's page, a link stays in Extensions. Rejected: menu items per kind, tabs by owner. `agents-open-from-one-list`.
@@ -779,4 +781,8 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-29 — One conversation has no tab row; a chat that took over from a terminal agent gets the header's New terminal, like a task born on Bobr. Rejected: a lone tab kept for resuming the old terminal. `no-tab-row-for-one-chat`.
 2026-12-30 — What stands between a dev3 chat and its message box is one height budget: 6px between its rows, and any number of background commands is one closed line that names a failed or stuck one, else the newest. The list is remembered per chat. Rejected: a badge alone, a line per command. `one-line-for-background-commands`.
 2026-12-30 — A restart or quit by hand that would cut off background commands asks in one dialog, named commands with their times: When Done (primary), Now, Cancel; services get one quiet line and never ask. The wait lives in the update chip. Rejected: a warning only in the Update popover, a checkbox per command, "don't ask again". `a-restart-names-the-commands-it-cuts`.
-2026-12-30 — With no question open, the closed command line and the buttons "While you were away" and "Decided for you" share one row above the message box. Short of room, the news text goes first, then the row splits in two; the buttons' names never fold for it. Rejected: moving the elements (loses focus). `commands-share-the-buttons-row`.
+2026-12-31 — Commands get their own line again: with jumps above the composer the shared row cut off both news and titles. `command-line-above-the-composer`.
+
+2026-12-31 — A subagent started with a copy of the conversation carries a "Chat copy" mark on its strip row, card and tab; the card's line ends with what it cost, never truncated. On a subscription only a copy's line names a cost, beside the plan, labelled as an approximate list price. Rejected: the cost only in the open card.
+
+2026-12-31 — My messages and Latest end the decision row: below the composer the arrows went unnoticed. `message-jumps-share-the-chat-edge`.

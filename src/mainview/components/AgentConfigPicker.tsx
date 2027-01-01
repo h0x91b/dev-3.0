@@ -1,5 +1,5 @@
 import { AUTO_ACCOUNT_ID, isAutoAccountId, isRoutableAccountKind, UNPICKED_ACCOUNT_ID, type AgentAccountKind } from "../../shared/agent-accounts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AgentCheckResult, type AgentConfiguration, type BedrockGeo, type BedrockProfile, type CodingAgent, type FavoriteAgentConfig, remapRetiredConfigId } from "../../shared/types";
 import { isFavorite, NO_AWS_PROFILE_ACCOUNT, type FavoriteAccount, type FavoriteEffort } from "../../shared/favorites";
 import { useT } from "../i18n";
@@ -16,9 +16,9 @@ import Dev3AccountField from "./Dev3AccountField";
 import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, type Dev3Start, onDefaultDev3Account, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { useAutoPreviews } from "../harness/auto-previews";
-import { effortLabelKey } from "../harness/effort-labels";
-import { launchPick } from "../harness/launch-routes";
-import { modelKey, regionEntries } from "../harness/model-routes";
+import { EffortSelect } from "../harness/EffortSelect";
+import { autoModel, autoOffered, launchPick, listsKnown, subscriptionRoutes, subscriptionUnread } from "../harness/launch-routes";
+import { modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, onlyOnApiKey, regionEntries, rowAcrossRegions, sameScope, usableRoutes } from "../harness/model-routes";
 import { launchModelOf, useDev3Launch } from "../harness/use-dev3-launch";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
@@ -39,7 +39,7 @@ import {
 } from "../utils/agentPicker";
 import { useModelCatalog } from "../hooks/useModelCatalog";
 import { useLiveModels, useLiveModelsByAgent } from "../hooks/useLiveModels";
-import { findAgentConfig, geoConfigId, liveModelConfigId, liveSelectorRef, parseGeoConfigId, parseLiveModelConfigId, withLiveModelConfigs, withSelectedLiveConfig } from "../../shared/agent-live-models";
+import { findAgentConfig, geoConfigId, liveModelConfigId, liveSelectorRef, parseGeoConfigId, parseLiveModelConfigId, withLiveModelConfigs, withSelectedLiveConfig, sameBedrockModel } from "../../shared/agent-live-models";
 import { useUnavailableModels, type UnavailableModelReason } from "../hooks/useUnavailableModels";
 import {
 	CLAUDE_ROLE_BUILTIN_MODEL,
@@ -51,9 +51,6 @@ import { resolveModelRate } from "../../shared/agent-pricing";
 import { randomUUID } from "../uuid";
 import { api } from "../rpc";
 import { agentAwsProvider, agentBedrockProfiles, awsRegionFitsGeo, BEDROCK_GEOS, bedrockModelServedInGeo, normalizeBedrockGeo, preselectBedrockProfile } from "../../shared/llm-provider";
-
-/** Select value for dev3's Default effort: stored as null, the account's own level. */
-const DEFAULT_EFFORT = "__default_effort__";
 
 import ConnectProviderModal from "./ConnectProviderModal";
 import RecommendedUpdateModal from "./RecommendedUpdateModal";
@@ -79,6 +76,11 @@ const FIELD_COLS_WITH_FAVORITES =
 	"[@container_(min-width:34rem)]:grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)]";
 const FIELD_COLS = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)]";
 const FIELD_COLS_WITHOUT_HARNESS = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]";
+
+// A dev3 launch: Account ends the first row, Model leads the second with Mode at its end.
+const ACCOUNT_CELL = "min-w-0 [@container_(min-width:34rem)]:col-span-2";
+const MODEL_CELL_WITH_FAVORITES = "min-w-0 [@container_(min-width:34rem)]:col-span-3";
+const MODEL_CELL = "min-w-0 [@container_(min-width:34rem)]:col-span-2";
 
 /** The picker's own field rails. */
 export function pickerFieldsGridClass(withFavorites: boolean, withHarness = true): string {
@@ -211,7 +213,7 @@ interface AgentConfigPickerProps {
 	 *  here (spawn dialogs). When omitted the pill stays the global default
 	 *  switcher (Settings surfaces). */
 	onAccountChange?: (accountId: string | null | undefined) => void;
-	/** Settings surfaces: `accountId` is the saved dev3 default, and a pick saves a new one. A model change never moves it. */
+	/** Settings surfaces: `accountId` is the saved dev3 default, and a pick saves a new one. A model picked under All accounts saves the account that runs it. */
 	onDefaultAccountChange?: (accountId: string) => void;
 	/** What the "add another account" link in the account popover must do before
 	 *  Settings opens — a launch dialog closes itself. Omitted → no link. */
@@ -344,7 +346,19 @@ function AgentConfigPicker({
 	const ownList = launch.lists.find((list) => list.account.id === launch.current.account?.id);
 	const ownRead = ownList?.account.signedIn ? ownList.status !== "loading" : launch.settled;
 	const harnessSignIn = useHarnessSignIn();
-	const modelRegions = isDev3 ? regionEntries(launch.entries, launch.entry) : [];
+	/** The Model field lists every account's models, from "All accounts" until it closes. */
+	const [browsingAll, setBrowsingAll] = useState(false);
+	const [modelListOpens, setModelListOpens] = useState(0);
+	const closeAsk = useCallback(() => setAsking(null), []);
+	/** Picked there, and more than one account can run it. */
+	const [asking, setAsking] = useState<{ entry: ModelEntry; presetId: string } | null>(null);
+	/** As the accounts stand now: one that answers late joins the question, one that is gone leaves it. */
+	const askedEntry = useMemo((): ModelEntry | null => {
+		if (!asking) return null;
+		// With nobody left, or all being read again, it stays the same question without an answer.
+		return rowAcrossRegions(launch.entries, asking.entry) ?? { ...asking.entry, routes: [] };
+	}, [asking, launch.entries]);
+	const modelRegions = isDev3 ? regionEntries(picksAccount ? launch.ownEntries : launch.entries, launch.entry) : [];
 	// dev3 favorites are listed under any agent, and name an account by its id.
 	const favoriteAccounts = useHarnessAccounts(favMenuOpen && favorites.some((favorite) => favorite.agentId === DEV3_AGENT_ID && !!favorite.account));
 	// Same guard as the launcher: a preset's baseCommandOverride decides the CLI.
@@ -409,7 +423,7 @@ function AgentConfigPicker({
 	// Models the CLI reports for this account (omp, pi), or every dev3 account's together, offered as Model groups over
 	// its model-free presets; a pick is a plain configId (see agent-live-models).
 	const cliModels = useLiveModels(isDev3 ? null : storedAgent, catalogAccountId);
-	const liveModels = isDev3 ? launch.models : cliModels;
+	const liveModels = isDev3 ? (picksAccount && !browsingAll ? launch.ownModels : launch.models) : cliModels;
 	// A dev3 model picked before its accounts were read keeps its account until they are; the user's next pick ends the wait.
 	const [pendingModel, setPendingModel] = useState<HarnessModelRef | null>(null);
 	// Favorites on other harnesses' live models need those harnesses' lists too: for their names, and to check on apply.
@@ -434,9 +448,13 @@ function AgentConfigPicker({
 			: null;
 	// dev3's Effort row: the levels of the picked model, as its account's worker lists them.
 	const effortLevels = isDev3 && onThinkingLevelChange && livePick
-		? (liveModels?.find((m) => m.selector === livePick.selector)?.thinkingLevels ?? []).filter(isHarnessThinkingLevel)
+		? (launch.models?.find((m) => m.selector === livePick.selector)?.thinkingLevels ?? []).filter(isHarnessThinkingLevel)
 		: [];
 	const wantsEffort = effortLevels.length > 1;
+	const effortRoutes = launch.route ? [launch.route]
+		: isAutoAccountId(accountId) && launch.entry && listsKnown(launch.lists)
+			? subscriptionRoutes(launch.entry).filter(({ option }) => option.provider === launch.model?.provider)
+			: [];
 	// What the row shows is what the launch sends (review 2680 S1). A shown row stores its value: a level the model
 	// lacks becomes the one pi would run, and "keep the task's" becomes the task's level, clamped the same way.
 	// A pick for another agent or a listed model without levels is dropped, so the launch keeps the task's own.
@@ -444,7 +462,7 @@ function AgentConfigPicker({
 	const effortTarget = ((): HarnessThinkingLevel | null | undefined => {
 		if (!onThinkingLevelChange) return thinkingLevel;
 		if (!isDev3) return undefined;
-		if (!livePick || liveModels === null) return thinkingLevel;
+		if (!livePick || liveModels === null || launch.models === null) return thinkingLevel;
 		// Another account's levels say nothing certain about the one this launch ends up on.
 		if (picksAccount && (!launch.entry || (!launch.route && !launch.settled))) return thinkingLevel;
 		// The effect below is about to resolve the favorite: its effort must survive until then.
@@ -503,6 +521,16 @@ function AgentConfigPicker({
 		if (isDev3 && routedModel && livePick) onChange({ agentId, configId: liveModelConfigId(livePick.presetId, `${routedModel.provider}/${routedModel.id}`) });
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per account and model
 	}, [routedModel, configId]);
+	// Auto picked before the lists answered keeps the model as it was stored: once no subscription can have that key, it takes theirs.
+	const keptByAuto = useRef<string | null>(null);
+	useEffect(() => {
+		const { entry, lists, model } = launch;
+		if (!isDev3 || launching || !isAutoAccountId(accountId) || !entry || !model || !livePick || keptByAuto.current !== modelKey(model)) return;
+		if (subscriptionUnread(lists, model.provider) || subscriptionRoutes(entry).some(({ option }) => option.provider === model.provider)) return;
+		const key = autoModel(entry);
+		if (key) onChange({ agentId, configId: liveModelConfigId(livePick.presetId, `${key.provider}/${key.id}`) });
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- runs as the lists answer
+	}, [launch, accountId, launching]);
 	// The model the wait was for, once it can be told who serves it. Never while the launch is being sent.
 	useEffect(() => {
 		if (!pendingModel || launching) return;
@@ -542,11 +570,16 @@ function AgentConfigPicker({
 	// capability they have never heard of.
 	const lockedGroups = lockedModelGroups(selectedAgent, catalog);
 	const lockedByLabel = new Map(lockedGroups.map((group) => [group.label, group.locked as RecommendedModel]));
-	// dev3 lists every account's models, so each row says whose model it is.
-	const dev3Sections = new Map(isDev3 ? groups.flatMap((group) => {
+	// Across all accounts each row says whose model it is; under one account they would all say the same.
+	const dev3Sections = new Map(isDev3 && (!picksAccount || browsingAll || !launch.scope) ? groups.flatMap((group) => {
 		const model = launchModelOf(group.configs[0]?.id);
 		const entry = model && launch.entries.find((candidate) => candidate.key === modelKey(model));
 		return entry ? [[group.label, entry.section] as const] : [];
+	}) : []);
+	const apiKeyLabels = new Set(isDev3 && (browsingAll || !launch.scope) ? groups.flatMap((group) => {
+		const model = launchModelOf(group.configs[0]?.id);
+		const entry = model && launch.entries.find((candidate) => candidate.key === modelKey(model));
+		return entry && onlyOnApiKey(entry) ? [group.label] : [];
 	}) : []);
 	// What a Model row shows beside its name: a price or availability note wins over the provider.
 	const modelCaption = (label: string): string | null | undefined => {
@@ -631,6 +664,43 @@ function AgentConfigPicker({
 		setPendingModel(waits ? model : null);
 	}
 
+	/** Puts the launch on one account and one of its models; without a model, on the account's default. */
+	function runOn(accountId: string, presetId: string, model: HarnessModelRef | null) {
+		setPendingModel(null);
+		appliedFavorite.current = null;
+		modelPickedByHand.current = !!model;
+		const nextConfigId = model ? liveModelConfigId(presetId, `${model.provider}/${model.id}`) : presetId;
+		if (nextConfigId !== configId) emitSelection(agentId, nextConfigId);
+		(onAccountChange ?? onDefaultAccountChange)?.(accountId);
+	}
+	const dev3Preset = livePick?.presetId ?? configId ?? "";
+	const answerWith = ({ account, option }: ModelRoute, presetId = asking?.presetId ?? dev3Preset) => runOn(account.id, presetId, option);
+	const openModels = () => setModelListOpens((count) => count + 1);
+	/** The account's models open at once, on the one the launch would now run: a changed model is never a surprise. */
+	function pickAccount(scope: ModelScope) {
+		// A favorite still waiting for the lists must not move the launch off the account picked here.
+		setPendingModel(null);
+		// Its own account again changes nothing, unless the model does not run there as it stands.
+		const stands = sameScope(scope, launch.scope) && (!!launch.route || !launch.ownModels);
+		const model = stands ? null : modelUnder(launch.lists, scope, launch.model);
+		// Without a model, an account of several sign-ins would start on another of them: the launch stays as it is and says so.
+		const several = (launch.accounts?.find(({ id }) => id === scope.accountId)?.signIns?.length ?? 0) > 1;
+		if (!stands && (model || !several)) runOn(scope.accountId, dev3Preset, model);
+		// Shown only as the fallback until now: picked, it stays when that changes.
+		else if (accountId !== scope.accountId) (onAccountChange ?? onDefaultAccountChange)?.(scope.accountId);
+		openModels();
+	}
+	function pickAuto() {
+		const unread = !!launch.model && subscriptionUnread(launch.lists, launch.model.provider);
+		const own = unread ? launch.model : launch.entry && autoModel(launch.entry);
+		const start = launch.entries.find(autoOffered);
+		// An account whose list is not known may be the one that runs this model, so nothing replaces it yet.
+		const instead = start && (listsKnown(launch.lists) || !launch.model) ? autoModel(start) : launch.model;
+		keptByAuto.current = launch.model && modelKey(launch.model);
+		runOn(AUTO_ACCOUNT_ID, dev3Preset, own ?? instead);
+		openModels();
+	}
+
 	function handleProviderChange(nextAgentId: string | null) {
 		setPendingModel(null);
 		// Reset config to the new harness's default (which also picks its default
@@ -664,7 +734,15 @@ function AgentConfigPicker({
 		const next = pickConfigForModelChange(group, prev);
 		const nextId = next?.id ?? group.configs[0]?.id ?? null;
 		const model = isDev3 ? launchModelOf(nextId) : null;
-		if (model && nextId) applyDev3Model(parseLiveModelConfigId(nextId)?.presetId ?? nextId, model, agentId);
+		const entry = model && launch.entries.find((candidate) => candidate.key === modelKey(model));
+		if (picksAccount && entry && nextId && (browsingAll || (!launch.scope && !isAutoAccountId(accountId)))) {
+			const presetId = parseLiveModelConfigId(nextId)?.presetId ?? nextId;
+			const routes = usableRoutes(rowAcrossRegions(launch.entries, entry) ?? entry);
+			// The launch's own account may still run its model when its list could not be read: no other takes over unasked.
+			const ownUnread = ownList?.status === "failed" && !!launch.model && (entry.key === modelKey(launch.model) || sameBedrockModel(entry.option, launch.model));
+			if (routes.length === 1 && launch.settled && !ownUnread) answerWith(routes[0], presetId);
+			else setAsking({ entry, presetId });
+		} else if (model && nextId && !picksAccount) applyDev3Model(parseLiveModelConfigId(nextId)?.presetId ?? nextId, model, agentId);
 		else emitSelection(agentId, nextId);
 	}
 
@@ -737,7 +815,7 @@ function AgentConfigPicker({
 	// of pickers: they are the controls' accessible names (Select renders a
 	// <button>, which `htmlFor` labels), and they become visible again where the
 	// fields stack and no header is shown.
-	const labelClass = showLabels
+	const labelClass = showLabels || picksAccount
 		? "text-xs text-fg-3 block mb-1"
 		: "text-xs text-fg-3 block mb-1 [@container_(min-width:34rem)]:sr-only";
 
@@ -804,8 +882,31 @@ function AgentConfigPicker({
 					</div>
 				)}
 
+				{/* A dev3 launch picks its account first: the Model field then lists that account's models only. */}
+				{picksAccount && (
+					<Dev3AccountField
+						id={`${idPrefix}-account`}
+						className={showHarness ? ACCOUNT_CELL : undefined}
+						launch={launch}
+						preview={autoPreview}
+						forDefault={!onAccountChange}
+						labelClass={labelClass}
+						onSignIn={harnessSignIn.open}
+						onPick={pickAccount}
+						onAuto={pickAuto}
+						browsingAll={browsingAll}
+						onBrowseAll={() => {
+							setBrowsingAll(true);
+							openModels();
+						}}
+						asking={askedEntry}
+						onAnswer={answerWith}
+						onAskClosed={closeAsk}
+					/>
+				)}
+
 				{/* Model */}
-				<div className="min-w-0">
+				<div className={picksAccount && showHarness ? (showFavorites ? MODEL_CELL_WITH_FAVORITES : MODEL_CELL) : "min-w-0"}>
 					<label htmlFor={`${idPrefix}-model`} className={labelClass}>
 						{t("launch.model")}
 					</label>
@@ -834,9 +935,12 @@ function AgentConfigPicker({
 							// `custom` so it renders as its own plain row: it is an action,
 							// and captioning it with a provider or a price would be a lie.
 							// `alwaysShow`: a model the filter cannot find is what it connects.
-							{ value: CONNECT_PROVIDER_VALUE, label: t("launch.connectProvider"), custom: true, alwaysShow: true, section: openSourceSection },
+							// Not under All accounts: it adds to one account.
+							...(browsingAll ? [] : [{ value: CONNECT_PROVIDER_VALUE, label: t("launch.connectProvider"), custom: true, alwaysShow: true, section: openSourceSection }]),
 						]}
 						onChange={handleModelChange}
+						openSignal={modelListOpens}
+						onClose={() => setBrowsingAll(false)}
 						onOptionDisabledClick={handleGatedConfigClick}
 						growList
 						searchable
@@ -849,6 +953,7 @@ function AgentConfigPicker({
 								<span className="flex items-baseline gap-1.5 min-w-0">
 									<span className="truncate">{option.label}</span>
 									{caption ? <span className="text-fg-3 text-micro shrink-0">{caption}</span> : null}
+									{apiKeyLabels.has(option.value) && <span className="text-fg-3 text-micro px-1 py-px bg-raised rounded shrink-0">API</span>}
 								</span>
 							);
 						}}
@@ -908,36 +1013,18 @@ function AgentConfigPicker({
 					/>
 				</div>
 
-				{picksAccount && (
-					<Dev3AccountField
-						id={`${idPrefix}-account`}
-						launch={launch}
-						preview={autoPreview}
-						forDefault={!onAccountChange}
-						labelClass="text-xs text-fg-3 block mb-1"
-						onSignIn={harnessSignIn.open}
-						onPick={(nextAccountId, model) => {
-							setPendingModel(null);
-							if (model && livePick) {
-								const nextConfigId = liveModelConfigId(livePick.presetId, `${model.provider}/${model.id}`);
-								if (nextConfigId !== configId) onChange({ agentId, configId: nextConfigId });
-							}
-							(onAccountChange ?? onDefaultAccountChange)?.(nextAccountId);
-						}}
-					/>
-				)}
-
 				{wantsEffort && (
 					<div className="col-span-full min-w-0 flex items-center gap-2">
 						<label htmlFor={`${idPrefix}-effort`} className="text-xs text-fg-3 shrink-0">
 							{t("harness.effort")}
 						</label>
 						<div className="min-w-0 flex-1">
-							<Select
+							<EffortSelect
 								id={`${idPrefix}-effort`}
-								value={thinkingLevel && effortLevels.includes(thinkingLevel) ? thinkingLevel : DEFAULT_EFFORT}
-								options={[null, ...effortLevels].map((level) => ({ value: level ?? DEFAULT_EFFORT, label: t(effortLabelKey(level)) }))}
-								onChange={(val) => onThinkingLevelChange?.(isHarnessThinkingLevel(val) ? val : null)}
+								value={thinkingLevel}
+								levels={effortLevels}
+								routes={effortRoutes}
+								onChange={(level) => onThinkingLevelChange?.(level)}
 							/>
 						</div>
 					</div>

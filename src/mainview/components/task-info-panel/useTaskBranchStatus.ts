@@ -69,6 +69,10 @@ export function useTaskBranchStatus({
 	const [merging, setMerging] = useState(false);
 	const [pushing, setPushing] = useState(false);
 	const [creatingPR, setCreatingPR] = useState(false);
+	// A double click lands before the busy state renders, so the guards are refs.
+	const mergingRef = useRef(false);
+	const pushingRef = useRef(false);
+	const creatingPRRef = useRef(false);
 	const [refreshingStatus, setRefreshingStatus] = useState(false);
 	const [prStatusEntry, setPrStatusEntry] = useState<{ taskId: string; status: TaskPRBadgeInfo } | null>(null);
 	const prStatus = prStatusEntry?.taskId === task.id ? prStatusEntry.status : null;
@@ -278,10 +282,11 @@ export function useTaskBranchStatus({
 	]);
 
 	const handleCreatePR = useCallback(async (autoMerge = false) => {
-		if (creatingPR) {
+		if (creatingPRRef.current) {
 			return;
 		}
 
+		creatingPRRef.current = true;
 		setCreatingPR(true);
 		try {
 			const { delivery } = await api.request.createPullRequest({
@@ -306,8 +311,9 @@ export function useTaskBranchStatus({
 		} catch (err) {
 			toast.error(t("infoPanel.createPRFailed", { error: String(err) }), { taskId: task.id });
 		}
+		creatingPRRef.current = false;
 		setCreatingPR(false);
-	}, [creatingPR, project.id, task.id, t]);
+	}, [project.id, task.id, t]);
 
 	useEffect(() => {
 		if (!enabled) return;
@@ -542,9 +548,10 @@ export function useTaskBranchStatus({
 	 * of that, and keeps the danger styling.
 	 */
 	const handleMerge = useCallback(async () => {
-		if (merging) {
+		if (mergingRef.current) {
 			return;
 		}
+		mergingRef.current = true;
 
 		const baseBranch = resolveTaskCompareBaseBranch(task, project);
 		if (mergeRoute === "pull-request") {
@@ -554,7 +561,10 @@ export function useTaskBranchStatus({
 				message: t("infoPanel.mergePrConfirmMessage", { pr, branch: baseBranch }),
 				confirmLabel: t("infoPanel.mergePr"),
 			});
-			if (!ok) return;
+			if (!ok) {
+				mergingRef.current = false;
+				return;
+			}
 		} else if (branchStatus?.hasRemote) {
 			const ok = await confirm({
 				title: t("infoPanel.mergePushConfirm", { branch: baseBranch }),
@@ -562,7 +572,10 @@ export function useTaskBranchStatus({
 				confirmLabel: t("infoPanel.merge"),
 				danger: true,
 			});
-			if (!ok) return;
+			if (!ok) {
+				mergingRef.current = false;
+				return;
+			}
 		}
 
 		setMerging(true);
@@ -579,17 +592,19 @@ export function useTaskBranchStatus({
 		} catch (err) {
 			toast.error(t("infoPanel.mergeFailed", { error: String(err) }), { taskId: task.id });
 		}
+		mergingRef.current = false;
 		setMerging(false);
-	}, [branchStatus, compareRef, mergeRoute, merging, project, task, t]);
+	}, [branchStatus, compareRef, mergeRoute, project, task, t]);
 
 	// `remoteAhead > 0` means origin/<branch> holds commits HEAD does not, so a
 	// plain push is refused as non-fast-forward — almost always a rebase after a
 	// push. The backend escalates to `--force-with-lease` on its own; the click is
 	// confirmed here because it rewrites a published branch.
 	const handlePush = useCallback(async () => {
-		if (pushing) {
+		if (pushingRef.current) {
 			return;
 		}
+		pushingRef.current = true;
 
 		const diverged = branchStatus && branchStatus.hasRemote ? branchStatus.remoteAhead : 0;
 		if (diverged > 0) {
@@ -600,7 +615,10 @@ export function useTaskBranchStatus({
 				confirmLabel: t("infoPanel.forcePush"),
 				danger: true,
 			});
-			if (!ok) return;
+			if (!ok) {
+				pushingRef.current = false;
+				return;
+			}
 		}
 
 		setPushing(true);
@@ -613,8 +631,9 @@ export function useTaskBranchStatus({
 		} catch (err) {
 			toast.error(t("infoPanel.pushFailed", { error: String(err) }), { taskId: task.id });
 		}
+		pushingRef.current = false;
 		setPushing(false);
-	}, [branchStatus, project.id, pushing, task.branchName, task.id, t]);
+	}, [branchStatus, project.id, task.branchName, task.id, t]);
 
 	const handleOpenPR = useCallback(() => {
 		if (branchStatus?.prUrl) {

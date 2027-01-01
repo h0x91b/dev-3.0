@@ -1,12 +1,14 @@
 /** Who does the work of a dev3 chat's subagents: the user's choices, and the sheet that asks for a missing one. */
 import {
+	defaultRoleChoice,
+	followsChat,
 	type HarnessSubagentRole,
 	isSubagentRole,
 	parseRoleChoices,
 	parseRolePick,
 	roleChoice,
 	type RouteProblem,
-	type SubagentRolePick,
+	type SubagentRoleSelection,
 	type SubagentRoleScope,
 	type SubagentRoleView,
 	type SubagentSetupAnswer,
@@ -17,7 +19,8 @@ import { harnessTaskDataDir } from "../../shared/project-storage";
 import { harnessAccountOut, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../harness/auto-account";
 import { readChatImages } from "../harness/chat-images";
 import { harnessSessionId, readLedger } from "../harness/ledger";
-import { readSharedRoles, readSubagentAccounts, saveSharedRoles, saveSubagentAccounts } from "../harness/subagent-role-store";
+import { KIND_INSTRUCTIONS_MAX, normalizeInstructions } from "../../shared/harness-subagent-kinds";
+import { readRoleInstructions, saveRoleInstructions, readSharedRoles, readSubagentAccounts, saveSharedRoles, saveSubagentAccounts } from "../harness/subagent-role-store";
 import { RolePickError, type RoutedChat, SubagentRouting } from "../harness/subagent-routing";
 import type { SubagentRoutes } from "../harness/subagent-desk";
 import { setupReason } from "../harness/board";
@@ -97,7 +100,8 @@ function chatIds(params: Partial<ChatIds>): ChatIds | null {
 const isScope = (value: unknown): value is SubagentRoleScope => value === "shared" || value === "chat";
 
 async function settingsOf(ids: ChatIds | null): Promise<SubagentRoleView> {
-	return subagentRouting.settings(ids ? routedChat(ids) : { choices: async () => ({}) });
+	const settings = await subagentRouting.settings(ids ? routedChat(ids) : { choices: async () => ({}) });
+	return ids ? settings : { ...settings, instructions: readRoleInstructions() };
 }
 
 export const harnessSubagentRoleHandlers = {
@@ -105,15 +109,26 @@ export const harnessSubagentRoleHandlers = {
 		assertEnabled();
 		return settingsOf(chatIds(params));
 	},
-	async setHarnessSubagentRole(params: Partial<ChatIds> & { scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRolePick | null }): Promise<{ settings: SubagentRoleView } | { problem: RouteProblem }> {
+	async setHarnessSubagentInstructions({ role, text }: { role: HarnessSubagentRole; text: string }): Promise<void> {
+		assertEnabled();
+		if (!isSubagentRole(role) || typeof text !== "string") throw new Error("Expected a built-in role and instructions");
+		const instructions = normalizeInstructions(text);
+		if (instructions.length > KIND_INSTRUCTIONS_MAX) throw new Error("Instructions too long");
+		await saveRoleInstructions({ [role]: instructions || null });
+		getPushMessage()?.("harnessSubagentRolesChanged", { taskId: null });
+	},
+	async setHarnessSubagentRole(params: Partial<ChatIds> & { scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRoleSelection | null }): Promise<{ settings: SubagentRoleView } | { problem: RouteProblem }> {
 		assertEnabled();
 		const ids = chatIds(params);
 		const { scope, role } = params;
-		const pick = params.pick === null ? null : parseRolePick(params.pick);
+		const pick = params.pick === null || followsChat(params.pick) ? params.pick : parseRolePick(params.pick);
 		if (!isScope(scope) || !isSubagentRole(role) || (params.pick !== null && !pick) || (scope === "chat" && !ids)) throw new Error("Name the role, where to keep it, and a model");
 		try {
-			const before = roleChoice(await settingsOf(ids), role)?.choice;
-			const choice = pick && await subagentRouting.choiceFrom(pick, role, before);
+			const settings = await settingsOf(ids);
+			const before = roleChoice(settings, role).choice;
+			// It is the default: only a chat under a choice saved for every chat needs the word on disk.
+			const omit = pick === defaultRoleChoice(role) && !(scope === "chat" && settings.shared[role]);
+			const choice = omit ? null : followsChat(pick) ? pick : pick && await subagentRouting.choiceFrom(pick, role, followsChat(before) ? undefined : before);
 			if (scope === "shared") {
 				await subagentRouting.setSharedRole(role, choice);
 				return { settings: await settingsOf(ids) };
@@ -133,6 +148,13 @@ export const harnessSubagentRoleHandlers = {
 		const { provider, accountId } = params;
 		if (typeof provider !== "string" || !provider || typeof accountId !== "string" || !accountId) throw new Error("Name a provider and an account");
 		return (await subagentRouting.setAccount(provider, accountId)) ?? { settings: await settingsOf(chatIds(params)) };
+	},
+	async forgetHarnessChatKey(params: { provider: string; accountId: string }): Promise<{ settings: SubagentRoleView }> {
+		assertEnabled();
+		const { provider, accountId } = params;
+		if (typeof provider !== "string" || !provider || typeof accountId !== "string" || !accountId) throw new Error("Name a provider and an account");
+		await subagentRouting.forgetChatKey(provider, accountId);
+		return { settings: await settingsOf(null) };
 	},
 	async getHarnessSubagentSetup(params: ChatIds): Promise<SubagentSetupItem[]> {
 		assertEnabled();

@@ -13,7 +13,9 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import { signOutWithoutRuntime } from "../harness/account-dir";
 import { fillProfiles } from "../harness/account-profile";
 import {
+	borrowCodexSignIn,
 	defaultHarnessAccountsRoot,
+	endBorrowOnOwnSignIn,
 	harnessAccountDir,
 	isRegisteredHarnessAccount,
 	listHarnessAccounts,
@@ -24,6 +26,7 @@ import {
 	setDefaultHarnessAccount,
 	writeHarnessContextLimits,
 } from "../harness/accounts";
+import { borrowedOf, forgetBorrow } from "../harness/borrowed-codex";
 import { forgetProfiles } from "../harness/profile-store";
 import { forgetUsageReadings } from "../harness/usage-readings";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
@@ -39,6 +42,7 @@ function defaultDeps(): SignInDeps {
 		worker: harnessSignInWorker,
 		push: (state) => getPushMessage()?.("harnessSignInChanged", state),
 		accountsChanged: (accountId) => {
+			endBorrowOnOwnSignIn(accountId, deps.root);
 			retireHarnessAccountWorker(accountId, "a sign-in was added to its dev3 harness account");
 			void forgetUsageReadings(accountId, deps.root);
 			// Before the push: the old owner's terminal figures must not show on the new sign-in.
@@ -150,6 +154,13 @@ export const harnessAccountsHandlers = {
 		setDefaultHarnessAccount(params.accountId, deps.root);
 		return changed();
 	},
+	/** False: Codex's sign-in can no longer be offered, so nothing was added. */
+	async borrowCodexSignIn(): Promise<{ borrowed: boolean }> {
+		requireOn();
+		const accountId = borrowCodexSignIn(deps.root);
+		if (accountId) deps.accountsChanged(accountId);
+		return { borrowed: accountId !== null };
+	},
 	async removeHarnessAccount(params: { accountId: string }): Promise<HarnessAccountsState> {
 		requireOn();
 		await dropAccount(params.accountId);
@@ -162,7 +173,16 @@ export const harnessAccountsHandlers = {
 	async signOutHarnessProvider(params: { accountId: string; providerId: string }): Promise<HarnessAccountsState> {
 		requireOn();
 		requireAccount(params.accountId);
-		const worker = harnessSignInWorker({ id: params.accountId, agentDir: harnessAccountDir(deps.root, params.accountId) });
+		const agentDir = harnessAccountDir(deps.root, params.accountId);
+		// Codex's own sign-in: dev3 only stops using it, and no runtime is asked to delete anything.
+		if (params.providerId === "openai-codex" && borrowedOf(agentDir)) {
+			forgetBorrow(agentDir);
+			retireHarnessAccountWorker(params.accountId, "it no longer borrows Codex's sign-in");
+			void forgetUsageReadings(params.accountId, deps.root);
+			pushDev3AgentLimits();
+			return changed();
+		}
+		const worker = harnessSignInWorker({ id: params.accountId, agentDir });
 		try {
 			await worker.signOut(params.providerId);
 		} finally {

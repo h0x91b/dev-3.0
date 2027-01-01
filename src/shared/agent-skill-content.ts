@@ -176,7 +176,7 @@ const SKILL_CUSTOM_COLUMNS = `
 // Codex read a bare "allowed" as "wait for the user", then "run it yourself" as "in the turn that answers". `dev3 current` prints the
 // Manual completion line only when the user owns completion (self-completion wins).
 const SKILL_COMPLETION_OWNER =
-	"**An answer or report for the user is not done until they react:** deliver it and end the turn, never ask in it. Their next message closes it → add `--user-asked \"<their words>\"`. Otherwise gate met → run it yourself; never tell the user to close it by hand. Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. `dev3 current` shows `Manual completion: on` → the user closes it. `cancelled` asks the same way, only if the user wants it dropped.";
+	"**Reporting to the user?** Deliver and end the turn. Wait for their reaction. They close it → add `--user-asked \"<their words>\"`. Reporting to your launcher? Follow dev3's handoff for granted self-completion. Otherwise gate met → ask via CLI yourself. Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. `dev3 current` shows `Manual completion: on` → the user closes it. `cancelled` asks the same way, only if the user wants it dropped.";
 
 // What approval destroys, what must be preserved first, and whether a PR is the
 // expected route all depend on where the task runs.
@@ -258,7 +258,7 @@ const harnessDelivery = (mode: ProtocolMode): string => `
 
 dev3 gives you the full rules with your first PR command, and instead of running your first merge or completion request. Until then:
 
-- **Finish** with \`dev3 task move --status completed\`, which asks the user to approve. ${HARNESS_DELIVERY[mode].gate}. **An answer or report is not done until the user reacts**: deliver it and end the turn. Once it is done, request it yourself; never tell the user to close it by hand.
+- **Finish** with \`dev3 task move --status completed\`, which asks the user to approve. ${HARNESS_DELIVERY[mode].gate}. **A direct answer or report is not done until the user reacts**: deliver it and end the turn. For a report to your launcher, follow dev3's handoff for granted self-completion instead. Otherwise, once done, request it yourself; never tell the user to close it by hand.
 - ${HARNESS_DELIVERY[mode].open}
 - **Merging and auto-merge need the user's or a coordinator's explicit word to ship or merge this work**; "open a PR" or "push" is not it, and a hold wins. Given it, never re-ask. No bypass of red or missing checks unless the user explicitly says so, or a coordinator quotes them.
 `;
@@ -679,8 +679,11 @@ const HARNESS_WORK = `
 
 - **Before you change something, find what else uses it**: code, files, formulas, people's links. Check those places against your change.
 - For an invariant ("X must not change while Y"), trace every writer of X, not just references to Y. Open the callers and check what they actually pass. Test through a real entry point that forbidden changes are blocked and allowed ones still work.
-- **Do all of what was asked, and only that.** Mention what else you noticed.
-- **Try the result the way its user will**: open the page, run the command, read the file as they get it. Tests show that code runs, not that this works.
+- Do all and only what was asked, within your role. A read-only review reports failures, never fixes them. Push or open a PR only when authorized by the user or coordinator.
+- **Carry the work to a result that works.** A plan, a first draft or green tests are not the end. While the next step is clear and allowed, take it; do not ask whether to continue.
+- **Check it yourself before you say it is done.** A check failed? Fix it and check again.
+  Try the result as its user will: open the page, run the command, read the file as they get it.
+- **Noticed something worth doing nearby?** Say so and recommend, do not do it unasked.
 - **Say plainly what failed, what you skipped and what you did not check.**
 - **Unsafe code you wrote** (a leaked secret, unchecked input, lost data) is fixed now, not listed for later.
 - **A subagent's summary is a claim**: look at the files or output it produced before you rely on it.

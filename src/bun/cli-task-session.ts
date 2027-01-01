@@ -28,15 +28,18 @@ function refused(task: Task, reason: HibernateRefusalReason, message: string): C
 	return { outcome: "nothing-to-free", taskId: task.id, seq: task.seq, reason, message };
 }
 
-/** Everything that refuses without asking anybody: a dialog the user approves only to watch nothing happen. */
-async function hibernatePreflight(task: Task): Promise<CliHibernateOutcome | null> {
+/** Describe what will stop, or refuse before asking for approval. */
+async function hibernatePreflight(task: Task): Promise<CliHibernateOutcome | Extract<AgentSessionAction, { kind: "hibernate" }>> {
 	if (task.hibernated) return refused(task, "already-hibernated", "The task is already hibernated.");
 	if (task.draft) return refused(task, "draft", "The task is a draft; it has never run.");
 	if (!ACTIVE_STATUSES.includes(task.status)) return refused(task, "not-active", `The task is ${task.status}; only an active task has a session to free.`);
 	if (!task.worktreePath) return refused(task, "no-worktree", "The task has no worktree.");
-	// A dev3 task runs no terminal: hibernating it parks it (its turn stops, messages wait for Wake).
-	if (!isDev3Variant(task) && !await taskTerminalAlive(task)) return refused(task, "not-running", "The task has no live terminal, so there is nothing running to free.");
-	return null;
+	// Saved panes can outlive their terminal. Keep the terminal warning only while it is live.
+	if (!isDev3Variant(task) && await taskTerminalAlive(task)) {
+		return { kind: "hibernate", paneCount: task.sessionState?.panes?.length ?? 1 };
+	}
+	if (isDev3Variant(task) || task.harnessChats?.length) return { kind: "hibernate", paneCount: 0, dev3: true };
+	return refused(task, "not-running", "The task has no live terminal, so there is nothing running to free.");
 }
 
 /** Same dialog, queue and countdown as an agent asking to launch or resume another task. */
@@ -52,15 +55,16 @@ const RUN_CHANGED = "The target task's run changed while waiting — nothing was
 
 async function performHibernate(opts: SessionActionOptions): Promise<CliHibernateOutcome> {
 	const { project, task, requester } = opts;
-	const early = await hibernatePreflight(task);
-	if (early) return early;
+	const action = await hibernatePreflight(task);
+	if ("outcome" in action) return action;
 	let current = task;
 	if (requester) {
-		const answer = await askUser(project, task, requester, { kind: "hibernate", paneCount: task.sessionState?.panes?.length ?? 1, ...(isDev3Variant(task) ? { dev3: true as const } : {}) }, opts);
+		const answer = await askUser(project, task, requester, action, opts);
 		if (!answer.approved) return { outcome: "declined", taskId: task.id, seq: task.seq, ...(answer.stale ? { stale: true } : {}) };
 		current = await sameRunAfterApproval(project, task, RUN_CHANGED);
 		const again = await hibernatePreflight(current);
-		if (again) return again;
+		if ("outcome" in again) return again;
+		if (again.dev3 !== action.dev3) throw new Error(RUN_CHANGED);
 	}
 	const { task: updated, freedRssBytes } = await hibernateTask({ taskId: current.id, projectId: project.id });
 	return { outcome: "hibernated", taskId: updated.id, seq: updated.seq, freedRssBytes };

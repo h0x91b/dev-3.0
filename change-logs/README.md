@@ -14,7 +14,7 @@ The `YYYY/MM/DD` is the **day you write the entry**. Never move it afterwards �
 
 **Content:** Plain text, 1-3 sentences describing what was done. No frontmatter, no headers.
 
-**Optional `Short:` line (required for `feature-` entries):** the full first sentence is what the Changelog screen shows, but the **update-ready popover** (header "Update" plaque) has room only for a tiny "what's new" preview. Add a `Short:` line — **≤6 words**, no trailing period — that captures the change as a headline. Put it as the **first line**, followed by a blank line, then the normal content. It is stripped before the full title is extracted, so it never affects the Changelog page.
+**Optional `Short:` line (required for `feature-` entries):** the full first sentence is what the Changelog screen shows, but the **update-ready popover** (header "Update" plaque) has room only for a tiny "what's new" preview. Add a `Short:` line — **≤6 words**, no trailing period — that captures the change as a headline. Put it as the **first line**, followed by a blank line, then the normal content. It is stripped before the full title is extracted, so it never affects the Changelog page. On a `feature-` entry it is also the bold headline of its line in the GitHub Release notes.
 
 - **Every `feature-` entry MUST have a `Short:` line** (features lead the popover).
 - `fix-` entries: add one when the fix is user-visible enough to headline; otherwise a crude auto-derived short (first few words of the sentence) is used as a fallback.

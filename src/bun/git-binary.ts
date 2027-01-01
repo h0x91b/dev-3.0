@@ -44,9 +44,19 @@ export function isApplePlaceholder(tool: string, developerDirs = APPLE_DEVELOPER
 }
 
 let foundOn: string | null = null;
+let windowsPath: string | null | undefined;
+
+export function setWindowsGitPath(path: string | null): void {
+	windowsPath = path;
+}
+
+export function gitCommand(cmd: string[]): string[] {
+	return cmd[0] === "git" && windowsPath ? [windowsPath, ...cmd.slice(1)] : cmd;
+}
 
 /** Asked before every git start, so only a "yes" is remembered: git installed later is seen without a restart. */
 export function gitInstalled(path = process.env.PATH ?? ""): boolean {
+	if (windowsPath !== undefined) return !!windowsPath && isExecutable(windowsPath);
 	if (foundOn === path) return true;
 	const git = gitOnPath(path);
 	if (!git || isApplePlaceholder(git)) return false;

@@ -58,6 +58,7 @@ export {
 	launchTaskWithAgentChoice,
 	moveTask,
 	moveTaskIf,
+	noticeRefusedApproval,
 	resetTaskToTodo,
 	setTaskStartBranch,
 } from "./rpc-handlers/task-lifecycle";

@@ -16,11 +16,13 @@ export default function SharedAgentSettingsSection({
 	t,
 	globalSettings,
 	onRateLimitTrackingToggle,
+	onCodexChatWithPermissionHooksToggle,
 	onChange,
 }: {
 	t: TFunction;
 	globalSettings: GlobalSettings;
 	onRateLimitTrackingToggle: (enabled: boolean) => void;
+	onCodexChatWithPermissionHooksToggle: (enabled: boolean) => void;
 	onChange: (env: Record<string, string> | undefined) => void;
 }) {
 	// Saved on blur, like the other free-text settings: one write per edit, not per keystroke.
@@ -69,6 +71,7 @@ export default function SharedAgentSettingsSection({
 	}
 
 	const tracking = globalSettings.agentRateLimitTracking !== false;
+	const codexChatWithHooks = globalSettings.codexChatWithPermissionHooks === true;
 	return (
 		<SettingsSection prominent title={t("settings.sharedByAgents")} description={t("settings.sharedByAgentsDesc")}>
 			<SettingsEntry anchor="rate-limit-tracking">
@@ -83,6 +86,17 @@ export default function SharedAgentSettingsSection({
 					onLabel={t("settings.on")}
 					offLabel={t("settings.off")}
 					onToggle={() => onRateLimitTrackingToggle(!tracking)}
+				/>
+			</SettingsEntry>
+			<SettingsEntry anchor="codex-chat-with-permission-hooks">
+				<p className="text-fg text-sm font-semibold mb-2">{t("settings.codexChatWithPermissionHooks")}</p>
+				<p className="text-fg-3 text-sm mb-3">{t("settings.codexChatWithPermissionHooksDesc")}</p>
+				<SettingsToggle
+					checked={codexChatWithHooks}
+					ariaLabel={t("settings.codexChatWithPermissionHooks")}
+					onLabel={t("settings.on")}
+					offLabel={t("settings.off")}
+					onToggle={() => onCodexChatWithPermissionHooksToggle(!codexChatWithHooks)}
 				/>
 			</SettingsEntry>
 			<SettingsEntry anchor="project-claude-folder">

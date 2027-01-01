@@ -1,8 +1,29 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { containedPictureBox, type StageBox } from "../components/ReviewMarkerLayer";
-import { clampTransform, CONTROLS_CLEARANCE, IDENTITY, MAX_SCALE, MIN_SCALE, useSharedZoom, type SharedZoom, type ZoomTransform } from "./usePinchZoom";
+import { clampTransform, CONTROLS_CLEARANCE, IDENTITY, MAX_SCALE, MIN_SCALE, useSharedZoom, type PictureScales, type SharedZoom, type ZoomTransform } from "./usePinchZoom";
 
-interface StageFrame { picture: StageBox; /** The picture's width at scale 1. */ fittedWidth: number; width: number; height: number }
+type Natural = { w: number; h: number };
+
+export function fillAxis(natural: Natural | null): PictureScales["axis"] {
+	if (!natural) return null;
+	if (natural.h / natural.w >= 2.2) return "width";
+	if (natural.w / natural.h >= 2.2) return "height";
+	return null;
+}
+
+/** Relative to the CSS size at 1: the filled side for scroll, contain for transforms. */
+export function pictureScales(natural: Natural, width: number, height: number, scrolls: boolean): PictureScales {
+	const axis = fillAxis(natural);
+	const across = width / natural.w;
+	const down = height / natural.h;
+	const fit = Math.min(across, down);
+	const fill = axis === "width" ? across : axis === "height" ? down : fit;
+	const base = scrolls ? fill : fit;
+	// Natural dimensions and the stage are in CSS pixels, including on Retina.
+	return { axis, opening: Math.min(2, fill) / base, min: Math.min(1, fit) / base, fit: fit / base, fill: fill / base };
+}
+
+interface StageFrame { picture: StageBox; scales?: PictureScales; /** The picture's width at scale 1. */ fittedWidth: number; width: number; height: number }
 
 /** A long screenshot fits at a small fraction of its size: always allow its real pixels. */
 const maxScaleOf = (frame: StageFrame | null, naturalWidth: number | null) =>
@@ -32,7 +53,8 @@ export interface StageZoom {
  * The zoom of the viewer's single picture. A fitted picture is moved by a CSS transform; a fit-width one
  * (`scrolls`) grows inside its scrolling stage, so scrollbars, wheel and touch keep panning it natively.
  */
-export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: RefObject<HTMLImageElement | null>, scrolls: boolean, naturalWidth: number | null): StageZoom {
+export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: RefObject<HTMLImageElement | null>, scrolls: boolean, loaded: Natural | null): StageZoom {
+	const naturalWidth = loaded?.w ?? null;
 	const base = useSharedZoom();
 	const { t, setT: setBase } = base;
 	const tRef = useRef(t);
@@ -49,19 +71,34 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 		const stage = stageRef.current;
 		if (!img || !stage) { frameRef.current = null; setFrame(null); return; }
 		const host = stage.getBoundingClientRect();
+		const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(stage);
+		const [left, right, top, bottom] = [paddingLeft, paddingRight, paddingTop, paddingBottom].map((value) => parseFloat(value) || 0);
+		const width = host.width - left - right;
+		const height = host.height - top - bottom;
+		const natural = { w: img.naturalWidth, h: img.naturalHeight };
+		const scales = natural.w && natural.h && width > 0 && height > 0 ? pictureScales(natural, width, height, scrolls) : undefined;
 		let picture: StageBox;
 		if (scrolls) {
 			const rect = img.getBoundingClientRect();
 			picture = { left: rect.left - host.left + stage.scrollLeft, top: rect.top - host.top + stage.scrollTop, width: rect.width, height: rect.height };
 		} else {
 			// A fitted picture fills the stage's content box. Its own rect would be mid-animation during a zoom.
-			const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(stage);
-			const [left, right, top, bottom] = [paddingLeft, paddingRight, paddingTop, paddingBottom].map((value) => parseFloat(value) || 0);
-			picture = containedPictureBox({ left, top, width: host.width - left - right, height: host.height - top - bottom }, { w: img.naturalWidth, h: img.naturalHeight });
+			picture = containedPictureBox({ left, top, width, height }, natural);
 		}
-		frameRef.current = { picture, fittedWidth: scrolls ? picture.width / tRef.current.scale : picture.width, width: host.width, height: host.height };
+		frameRef.current = { picture, scales, fittedWidth: scrolls ? picture.width / tRef.current.scale : picture.width, width: host.width, height: host.height };
 		setFrame(frameRef.current);
 	}, [scrolls, stageRef, imgRef]);
+
+	// Wait for the loaded image's layout mode before applying its opening scale.
+	useLayoutEffect(() => {
+		if (!loaded) return;
+		measure();
+		const opening = frameRef.current?.scales?.opening ?? 1;
+		if (opening !== 1) {
+			base.setAnimated(false);
+			setBase({ ...IDENTITY, scale: opening });
+		}
+	}, [loaded, measure, setBase, base.setAnimated]);
 
 	/** Centre-top of the picture relative to the stage's centre: the origin a scrolling view scales around. */
 	const scrollOrigin = useCallback(() => {
@@ -81,8 +118,9 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 	const clamp = useCallback((next: ZoomTransform, width: number, height: number) => {
 		const picture = frameRef.current?.picture;
 		const max = maxScaleOf(frameRef.current, naturalWidth);
-		if (scrolls) return { ...next, scale: Math.min(max, Math.max(MIN_SCALE, next.scale)) };
-		return clampTransform(next, width, height, max, { width: picture?.width ?? width, height: picture?.height ?? height, below: CONTROLS_CLEARANCE });
+		const min = frameRef.current?.scales?.min ?? 1;
+		if (scrolls) return { ...next, scale: Math.min(max, Math.max(min, next.scale)) };
+		return clampTransform(next, width, height, max, { width: picture?.width ?? width, height: picture?.height ?? height, below: CONTROLS_CLEARANCE }, min);
 	}, [scrolls, naturalWidth]);
 
 	useLayoutEffect(() => {
@@ -100,11 +138,20 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 	useLayoutEffect(() => {
 		const before = shownFrameRef.current;
 		shownFrameRef.current = frame;
-		if (scrolls || !frame || tRef.current.scale <= MIN_SCALE) return;
+		if (!frame) return;
+		const prev = before?.scales;
+		const now = frame.scales;
+		const scale = tRef.current.scale;
+		if (before && prev && now && (before.width !== frame.width || before.height !== frame.height)) {
+			const resized = scale === prev.opening && prev.opening < prev.fill ? now.opening
+				: scale === prev.fit ? now.fit : scale === prev.min ? now.min : Math.max(scale, now.min);
+			if (scale !== resized) { setT({ ...tRef.current, scale: resized }); return; }
+		}
+		if (scrolls || scale <= MIN_SCALE) return;
 		const grown = before && before.picture.width > 0 ? frame.picture.width / before.picture.width : 1;
 		const next = clamp({ scale: tRef.current.scale, x: tRef.current.x * grown, y: tRef.current.y * grown }, frame.width, frame.height);
 		if (next.scale !== tRef.current.scale || next.x !== tRef.current.x || next.y !== tRef.current.y) setBase(next);
-	}, [frame, scrolls, clamp, setBase]);
+	}, [frame, scrolls, clamp, setBase, setT]);
 
 	const holdPoint = useCallback((point: { x: number; y: number }, at: { left: number; top: number }) => {
 		measure();
@@ -117,7 +164,7 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 	}, [measure, scrolls, clamp, setBase]);
 
 	const maxScale = maxScaleOf(frame, naturalWidth);
-	const zoom = useMemo<SharedZoom>(() => ({ ...base, setT, clamp, maxScale, ...(scrolls ? { read } : {}) }), [base, setT, clamp, maxScale, read, scrolls]);
+	const zoom = useMemo<SharedZoom>(() => ({ ...base, setT, clamp, scales: frame?.scales, maxScale, ...(scrolls ? { read } : {}) }), [base, setT, clamp, frame, maxScale, read, scrolls]);
 	const pictureBox = useMemo(() => frame && (scrolls ? frame.picture : zoomedBox(frame.picture, t, frame.width, frame.height)), [frame, scrolls, t]);
 	return { zoom, pictureBox, measure, holdPoint };
 }

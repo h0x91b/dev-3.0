@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const request = vi.hoisted(() => ({ resolveDroppedFilePath: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request } }));
 
-import { oversizedDropPath, quotePosix } from "../droppedFiles";
+import { oversizedDropPath } from "../droppedFiles";
+import { quotePosix } from "../../../shared/terminal-paths";
 import { MAX_UPLOAD_BYTES } from "../../../shared/uploads";
 
 type WithWebview = { __electrobunWebviewId?: number };

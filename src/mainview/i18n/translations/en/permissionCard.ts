@@ -42,6 +42,9 @@ const permissionCard = {
 	"permissionCard.answeredElsewhere": "Already answered in the terminal. Nothing was sent from here.",
 	"permissionCard.movedTimeout": "No answer for {minutes} minutes, so this request moved to the terminal. The agent still waits there.",
 	"permissionCard.movedOpened": "This request moved to the terminal. The agent waits for you there.",
+	"permissionCard.otherHookCodex": "No approval buttons: another permission hook may answer this request. Answer in the terminal.",
+	"permissionCard.otherHookClaude": "No approval buttons: another permission hook may answer. Claude Code can accept the first answer even if a hook denies later, so answer in the terminal.",
+	"permissionCard.otherHookSetting": "To answer later Codex requests here, turn on:",
 	"permissionCard.gone": "This request is closed: it was declined in the terminal, or the agent stopped. Nothing was sent from here.",
 } as const;
 

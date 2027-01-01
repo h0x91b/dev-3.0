@@ -11,7 +11,7 @@
 
 import { join } from "path";
 import type { ChangelogEntry } from "../src/shared/types";
-import { changelogKeyFromPath, selectReleaseWindow } from "../src/shared/update-changelog";
+import { changelogKeyFromPath, pullRequestsFromLog, selectReleaseWindow } from "../src/shared/update-changelog";
 
 const root = join(import.meta.dir, "..");
 
@@ -42,4 +42,13 @@ export function selectReleaseWindowFromGit(entries: ChangelogEntry[]): Changelog
 		}
 	}
 	return selectReleaseWindow(entries, changedKeys);
+}
+
+/** Entry key -> number of the PR that added the entry's file. Empty when git cannot say. */
+export function pullRequestsByEntry(): Map<string, string> {
+	// In a shallow clone the oldest fetched commit seems to add every file, so its number would be wrong.
+	if (git(["rev-parse", "--is-shallow-repository"]) !== "false") return new Map();
+	return pullRequestsFromLog(
+		git(["log", "--diff-filter=A", "--no-renames", "--format=@%s", "--name-only", "HEAD", "--", "change-logs"]) ?? "",
+	);
 }

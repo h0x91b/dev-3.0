@@ -12,14 +12,11 @@ const { home, disk } = vi.hoisted(() => ({
 		diesBeforeRename: null as (() => void) | null,
 	},
 }));
-vi.mock("node:fs", async (original) => {
-	const actual = await original<typeof import("node:fs")>();
-	return { ...actual, statfsSync: () => ({ type: 26 }) };
-});
 vi.mock("node:fs/promises", async (original) => {
 	const actual = await original<typeof import("node:fs/promises")>();
 	return {
 		...actual,
+		statfs: async () => ({ type: 26 }),
 		copyFile: async (from: string, to: string, mode?: number) => {
 			if (mode !== constants.COPYFILE_FICLONE_FORCE) throw new Error("A copy that may write the whole file");
 			if (disk.cloneRefused || from.endsWith("/whole.json")) throw Object.assign(new Error("not supported"), { code: "ENOTSUP" });

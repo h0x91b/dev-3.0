@@ -52,8 +52,8 @@ import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessContextChange, HarnessContextChoicesState } from "../harness-context-choices";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
-import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
-import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessBackgroundWork,
+import type { HarnessSubagentRole, RouteProblem, SubagentRoleSelection, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
+import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessBackgroundWork, HarnessCommandOutput,
 	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSettledQuestion, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { FinishedTopicsCursor, HarnessDiscussion, HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
@@ -108,6 +108,7 @@ export type CliToastMessageKey =
 	| "kanban.launchAccountRemoved"
 	| "kanban.launchLimitStarted"
 	| "kanban.launchLimitCarriedOut"
+	| "kanban.completionApprovalOutdated"
 	| "kanban.claudeFolderLoginExposed"
 	| "kanban.claudeFolderGitError"
 	| "kanban.launchAwsProfileMissing"
@@ -556,6 +557,10 @@ export type AppRPCSchema = {
 				params: void;
 				response: GlobalSettings;
 			};
+			getWindowsGit: {
+				params: Record<string, never>;
+				response: { source: "system" | "builtin" | null; path: string | null } | null;
+			};
 			getGitHubCliStatus: {
 				params: void;
 				response: GitHubCliStatus;
@@ -947,7 +952,7 @@ export type AppRPCSchema = {
 				 * `renameTask`'s customTitle: this does NOT mark the title user-edited,
 				 * so an agent may still rename it.
 				 */
-				params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean };
+				params: { projectId: string; intentId?: string; createAndRun?: boolean; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean };
 				response: Task;
 			};
 			/** Stored PR a review task reviews; looks it up once for tasks created before it was stored. */
@@ -1155,6 +1160,11 @@ export type AppRPCSchema = {
 				params: { accountId: string; setting: HarnessContextLimitsSetting };
 				response: HarnessContextLimitsState;
 			};
+			/** Starts using the ChatGPT sign-in Codex has on this computer. False: it can no longer be offered. */
+			borrowCodexSignIn: {
+				params: void;
+				response: { borrowed: boolean };
+			};
 			removeHarnessAccount: {
 				params: { accountId: string };
 				response: HarnessAccountsState;
@@ -1265,15 +1275,24 @@ export type AppRPCSchema = {
 				params: { projectId?: string; taskId?: string };
 				response: SubagentRoleView;
 			};
+			setHarnessSubagentInstructions: {
+				params: { role: HarnessSubagentRole; text: string };
+				response: void;
+			};
 			/** One role's choice for every chat or one chat; `pick: null` clears it. Subagents already started keep theirs. */
 			setHarnessSubagentRole: {
-				params: { projectId?: string; taskId?: string; scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRolePick | null };
+				params: { projectId?: string; taskId?: string; scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRoleSelection | null };
 				response: { settings: SubagentRoleView } | { problem: RouteProblem };
 			};
 			/** The one account every subagent on one provider's models keeps to (`providerFamily`), in every chat; "auto" for the roomiest subscription. */
 			setHarnessSubagentAccount: {
 				params: { projectId?: string; taskId?: string; provider: string; accountId: string };
 				response: { settings: SubagentRoleView } | { problem: RouteProblem };
+			};
+			/** Subagents that follow a chat on this key ask again before it pays for them. */
+			forgetHarnessChatKey: {
+				params: { provider: string; accountId: string };
+				response: { settings: SubagentRoleView };
 			};
 			/** The choices the chat's subagents wait for. */
 			getHarnessSubagentSetup: {
@@ -1630,10 +1649,10 @@ export type AppRPCSchema = {
 				params: Record<string, never>;
 				response: Record<string, HarnessBackgroundWork>;
 			};
-			/** The end of a running background command's output so far; null once it has ended. */
+			/** The end of a running background command's output so far, and how long it has been silent. */
 			getHarnessCommandOutput: {
 				params: { taskId: string; projectId: string; commandId: string };
-				response: { output: string | null };
+				response: HarnessCommandOutput;
 			};
 			/** Asks the chat's agent to finish what a failed subagent left; false when it was asked already. */
 			restartHarnessSubagent: {
@@ -2054,8 +2073,12 @@ export type AppRPCSchema = {
 			};
 			/** Coarse, bucketed install facts for analytics — never names, paths or titles. */
 			getTelemetryProfile: {
+				params: { desktopClientId?: string };
+				response: { profile: TelemetryProfile; identity: { clientId: string; firstRun: boolean } } | null;
+			};
+			takeWorkEvents: {
 				params: void;
-				response: TelemetryProfile;
+				response: import("../telemetry-agent").WorkEvent[];
 			};
 			/** The finished days of the attention counters, bucketed; each is handed out once. */
 			takeAttentionEvents: {
@@ -2920,6 +2943,10 @@ export type AppRPCSchema = {
 					projectRepo?: string | null;
 				};
 			};
+			getTaskStartBranch: {
+				params: { projectId: string };
+				response: { branch: string | null; isBaseBranch: boolean; isDirty: boolean };
+			};
 			getProjectCurrentBranch: {
 				params: { projectId: string };
 				response: { branch: string | null; isBaseBranch: boolean; isDirty: boolean; behindOrigin: number };
@@ -3299,6 +3326,7 @@ export type AppRPCSchema = {
 			harnessSubagentKindsChanged: Record<string, never>;
 			harnessSubagentKindProposalsChanged: { projectId: string; taskId: string; proposals: SubagentKindProposal[] };
 			harnessSubagentSetupChanged: { taskId: string; items: SubagentSetupItem[] };
+			workEventsAvailable: Record<string, never>;
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };

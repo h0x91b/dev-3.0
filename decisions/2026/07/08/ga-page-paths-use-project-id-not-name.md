@@ -1,5 +1,7 @@
 # 114 — GA4 page paths use project id, never the project name
 
+> Superseded on 2026-12-31 by `decisions/2026/12/31/app-analytics-stream.md`: the app has its own stream in the same property.
+
 > **Superseded on 2026-08-27 by `decisions/2026/08/27/ga4-payload-device-buckets-and-country.md`:**
 > `page_location` now carries NO identifier at all — not the project id, not the task seq
 > label. The path names the screen (`/app/project/kanban`, `/app/project/task`), because an

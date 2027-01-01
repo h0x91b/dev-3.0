@@ -79,16 +79,16 @@ beforeEach(() => {
 });
 
 describe("what was read", () => {
-	it("keeps an unread finished answer out of For you, list and count, and marks the Archive", async () => {
+	it("keeps an unread finished answer out of For you, list and count", async () => {
 		const news = thread({ turn: "none", turnAt: at(2) });
 		expect(waitingTopicCount(conversation([news]))).toBe(0);
 		await show([news]);
 		expect(shownCards()).toEqual([]);
 		expect(screen.getByTestId("topic-filter-user")).toHaveTextContent("For you0");
-		expect(screen.getByTestId("topic-unread-dot")).toBeInTheDocument();
+		expect(unreadAnswerTopics("t1")).toEqual(["d-1"]);
 		// Read in another window.
 		push([{ ...news, readTo: at(2) }]);
-		expect(screen.queryByTestId("topic-unread-dot")).toBeNull();
+		expect(unreadAnswerTopics("t1")).toEqual([]);
 	});
 
 	it("tells the host once how far a thread was read", () => {
@@ -524,15 +524,13 @@ describe("the list", () => {
 		const first = await show([closed]);
 		await user.click(screen.getByTestId("topic-filter-finished"));
 		await user.click(await screen.findByTestId("topic-row"));
-		expect(screen.getByTestId("topic-unread-dot")).toBeInTheDocument();
 		expect(unreadAnswerTopics("t1")).toEqual(["d-1"]);
 		first.unmount();
 		// The tab comes back to the same opened card.
 		seen((target) => target.getAttribute("data-testid") === "topic-message");
 		await show([closed]);
-		await waitFor(() => expect(screen.queryByTestId("topic-unread-dot")).toBeNull());
 		// The Topics tab's dot follows the read, without a push from the host.
-		expect(unreadAnswerTopics("t1")).toEqual([]);
+		await waitFor(() => expect(unreadAnswerTopics("t1")).toEqual([]));
 		vi.unstubAllGlobals();
 	});
 

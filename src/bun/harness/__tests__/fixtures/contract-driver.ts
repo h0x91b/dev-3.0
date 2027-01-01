@@ -1281,6 +1281,52 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	async sleep() {
+		const world = askWorld("sleep");
+		const { conversations, project, script, cwd } = world;
+		// Vitest's fake clock: fire overdue timers together, with no ticks during the gap.
+		const wake = () => (setTimeout as unknown as { clock: { jump(ms: number): void } }).clock.jump(673_238);
+		try {
+			const task = world.task("working");
+			script.next = (n) => {
+				if (n === 1) return `echo ran >> count; ${holdFor("receipt")}`;
+				if (n === 2) wake();
+				return { text: "finished" };
+			};
+			await conversations.send(project, task, "work");
+			await waitFor(() => existsSync(join(cwd, "count")), "command running");
+			wake();
+			writeFileSync(join(cwd, "receipt"), "");
+			await waitFor(() => world.ends(task.id) > 0, "working turn", 800_000);
+			const summary = (chat: typeof task) => {
+				return {
+					starts: world.starts(chat.id), requests: world.requests(),
+					board: world.changes.filter((event) => event.taskId === chat.id).map(({ change }) => change.kind),
+					ends: world.ledger(chat.id).flatMap((r) => r.type === "run-end" ? [{ outcome: r.outcome, stoppedBy: r.stoppedBy }] : []),
+				};
+			};
+			const view = await conversations.conversation(project, task);
+			const working = {
+				...summary(task), ran: readFileSync(join(cwd, "count"), "utf8"),
+				users: view.messages.filter((m) => m.role === "user").length,
+				result: world.request(world.requests())[0]?.text,
+				answers: view.messages.flatMap((m) => m.role === "assistant" ? m.blocks.flatMap((b) => b.kind === "text" ? [b.text] : []) : []),
+			};
+			const stopped = world.task("stopped");
+			script.next = () => {
+				conversations.abort(stopped.id);
+				wake();
+				return { text: "too late" };
+			};
+			await conversations.send(project, stopped, "stop me");
+			await waitFor(() => world.ends(stopped.id) > 0, "stopped turn", 800_000);
+			const resumed = await new HarnessConversations(world.deps).recoverAtBoot(project, stopped);
+			return { working, stopped: { ...summary(stopped), resumed } };
+		} finally {
+			await world.stop();
+		}
+	},
+
 	async deadlines() {
 		const worker = spawnWorker();
 		await observe(worker, request({ model: { provider: "fake", id: "fake-text" } }));
@@ -2250,7 +2296,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const reopened = await turn('terminal {"tab":"9"}', true);
 		const gated = await turn('terminal {"lines":5}', true, { approvals: true, sessionId: "terminal-gated" });
 		const child = async (role: "worker" | "scout") => (await turn("child", true, { sessionId: `terminal-${role}`, subagent: { role } as never })).tools.includes("read_terminal");
-		return { none, read, closed, reopened, gated, worker: await child("worker"), scout: await child("scout"), calls };
+		const reviewer = await turn("child", true, { sessionId: "terminal-reviewer", subagent: { role: "reviewer" } });
+		return { none, read, closed, reopened, gated, reviewer: reviewer.tools, worker: await child("worker"), scout: await child("scout"), calls };
 	},
 
 	/**

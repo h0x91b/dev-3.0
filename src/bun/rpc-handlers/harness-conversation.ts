@@ -17,6 +17,7 @@ import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../..
 import { backgroundWorkNow, noteBackgroundWork } from "../harness-background-work";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
+import { defaultEffortOf } from "../../shared/harness-conversation";
 import type { HarnessApproval, HarnessConversation, HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPictureRead, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
@@ -404,6 +405,7 @@ export function _setHarnessConversationDeps(overrides: Partial<ConversationDeps>
 /** Subagents and background commands of one conversation, by its key. */
 export const chatSubagents = (key: string) => conversations.subagentCount(key);
 export const restartCommands = () => conversations.restartCommands();
+export const parkCommandsForQuit = () => conversations.parkCommandsForQuit();
 
 export async function requireChatAccount(picked: string | null | undefined) {
 	const { accounts, activeId } = await deps.harnessAccounts();
@@ -738,7 +740,12 @@ export const harnessConversationHandlers = {
 		return conversations.replyMarkdown(project, task, params.sessionId, params.entryId);
 	},
 	async listHarnessModels(params: { accountId: string }) {
-		return withContextLimits(await conversations.models(params.accountId), params.accountId);
+		const models = withContextLimits(await conversations.models(params.accountId), params.accountId);
+		const defaults = harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), params.accountId));
+		return models.map((model) => {
+			const defaultEffort = defaultEffortOf(model, defaults);
+			return defaultEffort ? { ...model, defaultEffort } : model;
+		});
 	},
 	async getCoordinatorDev3Block(params: { configId: string; accountId?: string }): Promise<CoordinatorDev3Block | null> {
 		if (!isOwnHarnessEnabled() || !parseDev3ConfigId(params.configId)) return null;
@@ -1184,7 +1191,7 @@ export const harnessConversationHandlers = {
 	},
 	async getHarnessCommandOutput(params: { projectId: string; taskId: string; commandId: string }) {
 		const { task } = await harnessTask(params);
-		return { output: await conversations.commandOutput(task, params.commandId) };
+		return conversations.commandOutput(task, params.commandId);
 	},
 	async restartHarnessSubagent(params: { projectId: string; taskId: string; subagentId: string }) {
 		const { project, task } = await harnessTask(params);

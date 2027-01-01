@@ -60,6 +60,28 @@ export function countMergedPrs(subjects: string[]): number {
 	return subjects.filter((s) => /\(#\d+\)/.test(s)).length;
 }
 
+/**
+ * Entry key -> number of the squash-merged PR that added the entry's file, from
+ * `git log --diff-filter=A --format=@%s --name-only` output (newest first). A file
+ * added again after a revert keeps its newest add; one added without a PR has no number.
+ */
+export function pullRequestsFromLog(log: string): Map<string, string> {
+	const prs = new Map<string, string>();
+	const seen = new Set<string>();
+	let pr: string | undefined;
+	for (const line of log.split("\n")) {
+		if (line.startsWith("@")) {
+			pr = line.match(/\(#(\d+)\)$/)?.[1];
+			continue;
+		}
+		const key = changelogKeyFromPath(line);
+		if (!key || seen.has(key)) continue;
+		seen.add(key);
+		if (pr) prs.set(key, pr);
+	}
+	return prs;
+}
+
 /** Map raw git path lines (diff / ls-files output) to the set of entry keys. */
 export function changedKeysFromPaths(paths: string[]): Set<string> {
 	const keys = new Set<string>();

@@ -1,5 +1,7 @@
 # dev3 Agent chats do not wait for destructive approvals
 
+Partly superseded on 2026-12-30 by `decisions/2026/12/30/completion-requests-survive-a-restart.md`: a restart no longer loses a completion request, and the chat that asked is waited for again instead of told it is gone.
+
 ## Context
 
 `dev3 task move --status completed` blocked for ten minutes, printed a line a minute and exited 25 while the request was still open. A dev3 Agent chat was then woken for nothing: 13 such exits in 48 chats over two days.

@@ -34,6 +34,14 @@ describe("ask_user", () => {
 		for (const unknown of [null, undefined, Number.NaN, -1]) expect(idleText(unknown)).toBe("");
 	});
 
+	it("names the joined topic beside the answer, never inside it", async () => {
+		const ended = (more: object) => load(() => ({ ok: true, status: "answered", questionId: "q-1", notice: "n", answer: "Yes", ...more })).ask.execute("c", { question: "Which?", async: false });
+		const plain = await ended({});
+		const joined = await ended({ joined: "d-1234abcd" });
+		expect(joined.content[0]).toEqual(plain.content[0]);
+		expect(joined.content.slice(1).some(({ text }) => text.includes("d-1234abcd"))).toBe(true);
+	});
+
 	it("gives a session that had dropped ask_user it back as a run starts, and leaves withdraw_question to its event", async () => {
 		let active = ["bash"];
 		let start = async () => {};

@@ -70,6 +70,11 @@ export function commandState(records: readonly LedgerRecord[]): CommandState {
 			if (commands.has(record.id)) continue;
 			const { type: _type, at, ...command } = record;
 			commands.set(record.id, { ...command, startedAt: at });
+		} else if (record.type === "command-resumed") {
+			const command = commands.get(record.id);
+			if (!command || command.end) continue;
+			command.pid = record.pid;
+			command.instance = record.instance;
 		} else if (record.type === "command-ended") {
 			const command = commands.get(record.id);
 			if (!command || command.end) continue;

@@ -1,5 +1,7 @@
 # The agent opens topics by meaning, and a list shows what its counter counts
 
+Superseded in part on 2026-12-31 by `decisions/2026/12/31/one-open-topic-takes-the-question.md`: a dismissed or withdrawn question decides no turn. While a question is open, an agent message that asks or only tells the user sets none, and a topic reopened only for the question is closed again unless it moved on meanwhile.
+
 Supersedes in part `decisions/2026/12/24/coordinator-topics.md`: who opens a topic, the copied reply, which cards stay on screen, and how a topic's questions are sent.
 
 ## Context
@@ -14,6 +16,7 @@ The user saw finished cards under For you while its counter said 0. A topic they
 ## Decision
 
 - **For you and In progress hold exactly what they count.** A finished topic goes to the Archive at once; an unread answer is marked there. When the user is typing in a card that leaves, the panel follows it, with the words and the caret.
+- **The Archive tab inside the panel has no dot since 2026-12-31**: the user found it noise. Unread topics stay marked in the list, and the dot on the Topics tab stays.
 - **A chat message opens nothing by itself.** A topic is one matter that needs the user's attention, not a message, a turn or a task: a decision or an action of theirs, a problem, an answer owed later, a result they waited for. It closes when the matter is settled, even if the work goes on. A new one may be born finished, with text, when it is a complete answer they asked for.
 - **A run's final reply says where it belongs, and dev3 files it.** The user may read only Topics, and a result that arrived in a run woken by a subagent went to the chat alone. The reply ends with a hidden `dev3-matter:` line, on a line of its own (only one that ends the reply counts, and none in a fence the length limit cut open): a topic, a new one, or a note that stays in the chat. It is written once, and `reply-filing.ts` files it as soon as pi has stored it, before a steer is taken in, so nothing newer lands ahead of it. A reply with no usable line gets a topic of dev3's own, for the user. A needless topic is better than a lost reply, and there is no catch-all topic.
 - **Before that, dev3 asks for the line beside the conversation** (`side-question.ts`): one request with what the chat's last request sent, the reply and the question, on the same model and account. Nothing of it enters the session and only its cost is stored; 60 seconds at most, and no retry beyond renewing a rejected sign-in. It starts or continues no provider thread, goes over SSE so the live WebSocket stays, takes no output limit of its own (a thinking budget must fit), and no meter or extension hook sees it. A message of the user ends it at once, and the reply then gets that topic of dev3's own. A hidden step in the session, tried first, leaked into the stream, the history, search, later context and erasure, and raced a steer.

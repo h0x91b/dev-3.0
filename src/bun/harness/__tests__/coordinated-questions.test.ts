@@ -8,6 +8,7 @@ import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import type { HarnessTurnChange } from "../board";
 import { type ConversationDeps, HarnessConversations, turnQuestions } from "../conversation";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
+import { receivedQuestion } from "../coordinated-questions";
 import { appendLedger, readLedger } from "../ledger";
 import { markDev3HostThread } from "../lock";
 import type { HarnessTurnRequest } from "../protocol";
@@ -200,15 +201,56 @@ describe("a child's question goes to its coordinator", () => {
 		expect(records(child, "question-answered")).toHaveLength(2);
 	});
 
-	it.each(["clear", "another task's question waits there", "the coordinator replied to them", "the coordinator is lost", "the task is deleted"])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer while they are unclear: %s", async (how) => {
+	it("joins a passed-on question to its task's one open topic, never under another task's number or board", async () => {
+		const conversations = await working();
+		const id = await held(conversations);
+		const opened = await now(turns.boss).topic({ action: "manage", toolCallId: "m1", title: "Banner", task: 24, text: "Started.", next: "agent" });
+		const banner = /d-[0-9a-f]{8}/.exec(opened.ok ? opened.text : "")?.[0] as string;
+		const put = (toolCallId: string, question: string, over: { taskQuestionId?: string; task?: number } = {}) => now(turns.boss).ask({ action: "ask", toolCallId, question, options: ["One", "Two"], wait: false, context: "The banner task asks.", task: 24, ...over });
+		const topicOf = async (reply: HarnessAskReply) => (await open(conversations, boss)).find((question) => reply.ok && question.id === reply.questionId)?.topicId;
+		expect(await put("b1", "Banner: one file or two?", { taskQuestionId: id })).toMatchObject({ joined: banner });
+		const [{ id: copy }] = await open(conversations, boss);
+		expect(await put("b2", "Which day?")).toMatchObject({ joined: banner });
+		// Passed on under another task's number: not into that task's one open topic.
+		const second = await now(turns.boss).topic({ action: "manage", toolCallId: "m2", title: "Prices", task: 25, text: "Looking.", next: "agent" });
+		const prices = /d-[0-9a-f]{8}/.exec(second.ok ? second.text : "")?.[0];
+		expect(prices).toBeDefined();
+		const font = await childAsks({ question: "Which font?" });
+		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(2));
+		const misnumbered = await put("b6", "Which font?", { taskQuestionId: font, task: 25 });
+		expect(misnumbered).toMatchObject({ status: "pending" });
+		expect([undefined, prices, banner]).not.toContain(await topicOf(misnumbered));
+		// The same task number on another board: the question as if it came from there.
+		const other = await childAsks({ question: "Keep the old one?" });
+		await vi.waitFor(() => expect(records(boss, "question-received")).toHaveLength(3));
+		const bossDir = harnessTaskDataDir(dev3Home, project, boss.id);
+		const received = receivedQuestion(readLedger(bossDir), other)!;
+		appendLedger(bossDir, { ...received, type: "question-received", at: new Date().toISOString(), from: { ...received.from, projectId: "p2" } });
+		// The words of b1, still open, but another task's question: asked, not repeated.
+		const passed = await put("b3", "Banner: one file or two?", { taskQuestionId: other });
+		expect(passed).toMatchObject({ status: "pending" });
+		expect(passed).not.toHaveProperty("repeated");
+		expect([undefined, banner]).not.toContain(await topicOf(passed));
+		expect(await put("b4", "Which color?")).toMatchObject({ joined: banner });
+		await conversations.answer(project, boss, copy, { option: 1 });
+		await vi.waitFor(() => expect(now(told.child)).toContain("The user answered this in the chat of your coordinator"));
+		// Only the other board's question still waits with these words: asked, not repeated.
+		expect(await put("b5", "Banner: one file or two?")).toMatchObject({ status: "pending", joined: banner });
+	});
+
+	it.each(["clear", "another task's question waits there", "the coordinator replied to them", "the coordinator is lost", "the task is deleted", "the topic had older talk"])("carries what the user typed beside the answer in the coordinator's topic to the task, or holds the answer while they are unclear: %s", async (how) => {
 		const conversations = await working({ questionClock: { ...clock.clock, now: Date.now } });
 		const id = await held(conversations);
 		const items = [{ question: "Merge?", options: ["Yes", "No"] }, { question: "Tag?", options: ["Yes", "No"] }];
 		const blocking = how === "another task's question waits there";
+		// An action counts as older talk too.
+		if (how === "the topic had older talk") await now(turns.boss).topic({ action: "manage", toolCallId: "m1", title: "Banner", task: 24, next: "user", userAction: { reason: "Stuck", where: "seq:24", todo: "Answer it" } });
 		const asking = now(turns.boss).ask({ action: "ask", toolCallId: "b1", question: "Banner?", options: [], items, wait: blocking, context: "The banner task asks.", task: 24, taskQuestionId: id });
 		await vi.waitFor(async () => expect(await open(conversations, boss)).toHaveLength(1));
 		const [{ topicId, id: copy }] = await open(conversations, boss);
-		if (how !== "clear" && how !== "the coordinator replied to them") appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "question-asked", at: new Date().toISOString(), id: "q-other", toolCallId: "b2", question: "Tag it?", options: ["Yes"], topicId, from: { projectId: project.id, taskId: "another-task", questionId: "q-theirs", seq: 25, title: "Prices" } });
+		if (!["clear", "the coordinator replied to them", "the topic had older talk"].includes(how)) appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "question-asked", at: new Date().toISOString(), id: "q-other", toolCallId: "b2", question: "Tag it?", options: ["Yes"], topicId, from: { projectId: project.id, taskId: "another-task", questionId: "q-theirs", seq: 25, title: "Prices" } });
+		// Typed in the very millisecond of the asking, it would count as older talk.
+		await new Promise((resolve) => setTimeout(resolve, 5));
 		await conversations.discussionMessage(project, boss, { discussionId: topicId!, text: "Only on staging", messageId: crypto.randomUUID() });
 		if (how === "the coordinator replied to them") appendLedger(harnessTaskDataDir(dev3Home, project, boss.id), { type: "topic-post", at: new Date().toISOString(), id: topicId!, runId: "r", toolCallId: "b3", text: "Staging is ready" });
 		await conversations.answer(project, boss, copy, { picks: [{ options: [0] }, { options: [1] }] });

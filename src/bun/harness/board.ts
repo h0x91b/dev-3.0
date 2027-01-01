@@ -94,11 +94,14 @@ const ACCOUNT_REASONS: Record<AccountAsk["code"], (name: string) => string> = {
 	"auto-excluded": (name) => `the ${name} accounts are kept out of Auto`,
 	"auto-no-data": (name) => `the usage of the ${name} accounts is unknown`,
 	"auto-limits": (name) => `every ${name} subscription is at its limit`,
+	"no-session": () => "the chat's settings are unknown",
 	failed: (name) => `the ${name} account they use could not be checked`,
 };
 
 /** Why a card of the subagent sheet needs the user. */
-export function setupReason({ role, account, replaces }: SubagentSetupItem): string {
+export function setupReason({ role, account, replaces, images }: SubagentSetupItem): string {
+	if (images) return "Subagents have not started: their model cannot read images. Choose a model for Vision";
+	if (account?.why.code === "key" && account.why.session) return `Subagents have not started: this chat pays ${harnessProviderName(account.provider)} with an API key. Say whether they may too`;
 	if (account) return `Subagents have not started${account.options.length ? ". Choose their account" : ", they start by themselves once a limit resets"}: ${ACCOUNT_REASONS[account.why.code](harnessProviderName(account.provider))}`;
 	return `Subagents have not started. Choose who runs ${replaces ? "the restarted" : "the"} ${role} subagents`;
 }
@@ -124,6 +127,7 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 	const takenOver = change.error?.startsWith(HARNESS_LOCK_TAKEN_OVER) === true;
 	if (change.outcome === "error" || (change.error && (change.outcome !== "aborted" || takenOver))) {
 		if (change.failure?.session === "aws-sso") return "Your AWS session has expired: sign in to AWS from the chat";
+		if (change.failure?.borrowed) return "The ChatGPT sign-in from Codex has ended. Sign in to ChatGPT in the chat and the work goes on";
 		if (change.failure) return FAILURE_REASONS[change.failure.kind](failedProviderName(change.failure));
 		const clipped = clipReason(change.error ?? "");
 		return clipped ? `The harness turn failed: ${clipped}` : "The harness turn failed";

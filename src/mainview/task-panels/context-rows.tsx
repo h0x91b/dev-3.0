@@ -37,7 +37,7 @@ const PART_LABEL: Record<NonNullable<HarnessContextItem["part"]>, TranslationKey
 	handoff: "contextPanel.part.handoff",
 };
 
-const ROLE_LABEL: Record<string, TranslationKey> = { worker: "contextPanel.role.worker", scout: "contextPanel.role.scout" };
+const ROLE_LABEL: Record<string, TranslationKey> = { worker: "contextPanel.role.worker", scout: "contextPanel.role.scout", vision: "subagentRoles.vision", reviewer: "subagentRoles.builtInReviewer" };
 
 const SCOPE_TITLE: Record<HarnessContextScope, TranslationKey> = { user: "contextPanel.scope.user", parent: "contextPanel.scope.parent", project: "contextPanel.scope.project" };
 

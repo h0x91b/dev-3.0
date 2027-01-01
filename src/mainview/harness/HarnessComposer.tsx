@@ -36,7 +36,7 @@ import type { StrayDropPlace } from "./stray-drop";
 import type { OpenChatSearch } from "./ChatSearch";
 import { subscribeTerminalPaste } from "../terminal-paste-request";
 import { toast } from "../toast";
-import { selectingElsewhere } from "./composer-entry-focus";
+import { selectingElsewhere } from "../utils/popup-focus";
 import { uploadOrHostPath } from "../utils/droppedFiles";
 import { quoteForShell } from "../utils/quoteForShell";
 import { trapCovers } from "../utils/useFocusTrap";
@@ -55,6 +55,7 @@ import { _resetSkillList, reloadHarnessSkills, type SkillReload, useHarnessSkill
 import { countAttachingTo, isAttachingTo, noteDraftProject } from "./unsent-drafts";
 import { parseUnsentKey, type StoredAttachments, type UnsentSend, unsentKey } from "../../shared/unsent-text";
 import { adoptionsOf, flushUnsent, forgetUnsent, outgoing, registerUnsentKind, saveUnsent, settleOutgoing } from "../unsent-text";
+import { BorrowedSignInNotice } from "./BorrowedSignIn";
 import { type Attachments, loadAttachments, NO_STORED, storeAttachments } from "./stored-attachments";
 
 const NO_ACCOUNTS: readonly HarnessComposerAccount[] = [];
@@ -536,6 +537,8 @@ const pendingPicks = new Map<string, Promise<void>>();
 interface HarnessComposerProps {
 	/** Leave the draft editable while the handoff is being summarized. */
 	handoffPending?: boolean;
+	/** The stopped reply above already asks for the sign-in that takes the borrowed one's place. */
+	recovering?: boolean;
 	handoffFailed?: boolean;
 	projectId: string;
 	taskId: string;
@@ -595,7 +598,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, givesJobs = false, decisionOpen = false, lastEnd = null, hibernated = false, onWake, terminalAgents = false, onMode, onModel, onAccount, onThinkingLevel, onContextBudget, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onEditResume, onSending, onBehind, dropRef, escapeRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, recovering = false, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, givesJobs = false, decisionOpen = false, lastEnd = null, hibernated = false, onWake, terminalAgents = false, onMode, onModel, onAccount, onThinkingLevel, onContextBudget, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onEditResume, onSending, onBehind, dropRef, escapeRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -628,7 +631,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [chipOpen, setChipOpen] = useState<SettingsChipOpen | null>(null);
 	/** Bumped by `/usage`: the meter opens its panel. */
 	const [usageOpen, setUsageOpen] = useState(0);
-	const openChip = (view: SettingsChipOpen["view"], more: Pick<SettingsChipOpen, "focus" | "entry"> = {}) => setChipOpen((current) => ({ view, ...more, n: (current?.n ?? 0) + 1 }));
+	const openChip = (view: SettingsChipOpen["view"], more: Pick<SettingsChipOpen, "focus" | "entry" | "everyAccount"> = {}) => setChipOpen((current) => ({ view, ...more, n: (current?.n ?? 0) + 1 }));
 	useComposerMenuRequest(taskId, (view) => (view === "account" ? openChip("main", { focus: "account" }) : openChip(view)));
 	const listId = useId();
 	const sleepNoteId = useId();
@@ -652,6 +655,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		return [...listed, { id: account.id, label: account.label ?? "", named: account.named, signedIn: true, signIns: account.signIns }];
 	}, [composer]);
 	latest.current = { choice, accounts };
+	const borrowed = accounts.find((entry) => entry.id === account?.id && entry.borrowed);
 	const models = useHarnessModels(choice?.accountId ?? null);
 	/** The other accounts' models are read from the chip's first open on. */
 	const [listsWanted, setListsWanted] = useState(false);
@@ -1324,7 +1328,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (found.match === "none") found = await search(latest.current.accounts.filter((entry) => entry.signedIn).map((entry) => entry.id));
 		if (found.match === "many") {
 			setError(t("harness.modelManyMatch", { query }));
-			openChip("model");
+			openChip("model", { everyAccount: true });
 			return;
 		}
 		if (!found.entry) return setError(t("harness.modelNoMatch", { query }));
@@ -1333,7 +1337,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (!route && shownTask.current !== from) return;
 		clearDraft();
 		if (route) chooseRoute(route).catch(() => {});
-		else openChip("route", { entry: found.entry });
+		else openChip("route", { entry: found.entry, everyAccount: true });
 	};
 
 	const runCommand = async (name: ComposerCommandName, args: string) => {
@@ -1888,7 +1892,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const startsWithNote = newerVersion || (!hibernated && (!choice || (pickModel && !running) || !!editing));
 	return (
 		<div
-			className="dev3-ui harness-composer bg-base pb-5 pt-1.5 max-sm:pb-3 [@media(pointer:coarse)]:pb-3"
+			className="dev3-ui harness-composer bg-base py-1.5"
 			data-testid="harness-composer"
 			data-chat-edge={startsWithNote ? "line" : "frame"}
 			onDragOver={onDragOver}
@@ -1902,7 +1906,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					</p>
 				)}
 				{hibernated && <HarnessSleepCard id={sleepNoteId} terminalAgents={terminalAgents} waking={waking || sending} onWake={onWake && (() => void wake())} />}
-				{!choice && (
+				{borrowed && !recovering && <BorrowedSignInNotice account={{ id: borrowed.id, label: borrowed.label, named: borrowed.named }} borrowed={borrowed.borrowed!} />}
+				{!choice && !(borrowed && !borrowed.borrowed?.endsAt) && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-no-account">
 						<span>{t(NO_ACCOUNT_MESSAGE[account?.status ?? "none"])}</span>
 						{/* Settings can sign an account in; another signed-in account is one pick away in the settings chip. */}

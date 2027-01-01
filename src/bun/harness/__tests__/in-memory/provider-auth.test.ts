@@ -57,6 +57,19 @@ describe("a sign-in the provider rejects, on the real host and worker", () => {
 		expect(named("after-tool")).toMatchObject({ first: { outcome: "settled" }, effects: 1 });
 	});
 
+	it("sends on Codex's borrowed token only while it is good, never renews it, and goes on with a newer one of Codex's", () => {
+		const borrowed = named("borrowed");
+		expect(borrowed).toMatchObject({ first: { outcome: "settled" }, calls: ["websocket 200 codex-1"], ended: null, untouched: true, keptSecrets: [] });
+		expect(borrowed.refused).toMatchObject({ outcome: "error", failure: { kind: "sign-in", borrowed: "codex", phase: "before-reply" } });
+		expect(borrowed.refusedCalls).toEqual(["websocket 401 codex-1", "sse 401 codex-1"]);
+		expect(borrowed.retried).toBe("settled");
+		expect(borrowed.retriedCalls).toEqual(["sse 200 codex-2"]);
+		// Minutes from its end nothing is sent: the message waits for a sign-in.
+		expect(borrowed.expired).toMatchObject({ outcome: "error", failure: { kind: "sign-in", borrowed: "codex" } });
+		expect(borrowed.expiredCalls).toEqual([]);
+		expect(borrowed.view.recovery).toMatchObject({ action: "retry" });
+	});
+
 	it("lets no token reach a push, the ledger or the history", () => {
 		const { found, scanned } = (observed as { leaks: { found: string[]; scanned: number } }).leaks;
 		expect(found).toEqual([]);

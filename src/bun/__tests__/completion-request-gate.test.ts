@@ -40,10 +40,15 @@ vi.mock("../rpc-handlers/shared", () => ({ log: { info: vi.fn(), warn: vi.fn(), 
 
 vi.mock("../rpc-handlers", () => {
 	const ACTIVE = ["in-progress", "user-questions", "review-by-user", "review-by-ai"];
+	const moveTask = vi.fn();
 	return {
 		isActive: vi.fn((status: string) => ACTIVE.includes(status)),
 		activateTask: vi.fn(),
-		moveTask: vi.fn(),
+		moveTask,
+		moveTaskIf: vi.fn(async (move: { taskId: string }, guard: (task: Task) => boolean) => {
+			const current = (await data.loadTasks({} as Project)).find((task) => task.id === move.taskId)!;
+			return guard(current) ? moveTask(move) : current;
+		}),
 		runCleanupScript: vi.fn(),
 		emitTaskSound: vi.fn(),
 		pushAgentClosedTask: vi.fn(),
@@ -86,11 +91,13 @@ vi.mock("node:fs", () => ({
 	readdirSync: vi.fn(() => []),
 	unlinkSync: vi.fn(),
 	mkdirSync: vi.fn(),
+	renameSync: vi.fn(),
+	rmSync: vi.fn(),
 	// Consumed by the tmux module (config writes + shim sanitation) pulled in
 	// through rpc-handlers/tmux-pty.
 	writeFileSync: vi.fn(),
 	lstatSync: vi.fn(() => { throw new Error("ENOENT"); }),
-	statSync: vi.fn(() => ({ isFile: () => true })),
+	statSync: vi.fn(() => ({ isFile: () => true, size: 1 })),
 	readlinkSync: vi.fn(() => { throw new Error("EINVAL"); }),
 	realpathSync: vi.fn((p: string) => p),
 	symlinkSync: vi.fn(),

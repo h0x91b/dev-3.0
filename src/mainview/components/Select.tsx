@@ -340,6 +340,8 @@ function Select({
 	maxListHeight,
 	onOptionDisabledClick,
 	onOpen,
+	onClose,
+	openSignal = 0,
 	searchable,
 	inlineSearch,
 	matchOn = "labelAndValue",
@@ -371,6 +373,10 @@ function Select({
 	onOptionDisabledClick?: (value: string) => void;
 	/** Called each time the list opens. */
 	onOpen?: () => void;
+	/** Called after the list closed, whether or not something was picked. */
+	onClose?: () => void;
+	/** Opens the list when it goes up: another control leads here. */
+	openSignal?: number;
 	/** Show a filter field inside the panel. Implied by `allowCustom`. */
 	searchable?: boolean;
 	/** The field itself is a text input: typing in it filters the list, which
@@ -467,13 +473,49 @@ function Select({
 		seeding.current = false;
 	}, [open]);
 
-	function openList(index = selectedIndex === -1 ? 0 : selectedIndex) {
+	function openList(index = Math.max(unfilteredSelectedIndex, 0)) {
 		setQuery("");
 		setTyped(false);
 		setActiveIndex(index);
 		setOpen(true);
 		onOpen?.();
 	}
+
+	const seenSignal = useRef(openSignal);
+	useEffect(() => {
+		if (openSignal === seenSignal.current) return;
+		seenSignal.current = openSignal;
+		openList();
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per signal
+	}, [openSignal]);
+	const highlighted = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		highlighted.current = rowOptions[activeIndex]?.value;
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- the row the user is on, not what slid under its index
+	}, [activeIndex, open, query]);
+	// Value and options may still be on their way when the list opens: Enter must take the row that was highlighted, never its neighbour.
+	const rowKeys = rowOptions.map((o) => o.value).join("\n");
+	const seenValue = useRef(value);
+	const seenQuery = useRef(query);
+	useEffect(() => {
+		const moved = seenValue.current !== value;
+		const typing = seenQuery.current !== query;
+		seenValue.current = value;
+		seenQuery.current = query;
+		// Typing places the highlight itself, and a list that highlights nothing keeps to that.
+		if (!open || typing || (activeIndex < 0 && !moved && !trimmed)) return;
+		const kept = moved && !trimmed ? -1 : rowOptions.findIndex((o) => o.value === highlighted.current);
+		const next = kept >= 0 ? kept : trimmed ? typingActiveIndex(query) : selectedIndex;
+		setActiveIndex(next);
+		highlighted.current = rowOptions[next]?.value;
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- only when the value or the rows change under an open list
+	}, [value, rowKeys, query]);
+	const wasOpen = useRef(false);
+	useEffect(() => {
+		if (wasOpen.current && !open) onClose?.();
+		wasOpen.current = open;
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per close
+	}, [open]);
 
 	/** Returns false when there was no row to commit, so the list stays open. */
 	function commitOption(index: number): boolean {

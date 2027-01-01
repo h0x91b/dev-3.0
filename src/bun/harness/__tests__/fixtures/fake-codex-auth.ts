@@ -39,8 +39,8 @@ export interface FakeCodexAuth {
 
 const EXPIRED = { error: { message: "Your authentication token has expired. Please try refreshing it.", code: "token_expired" } };
 
-export function chatgptToken(name: string, accountId = "acc-1", user = "user-1"): string {
-	const claims = { sub: user, name, "https://api.openai.com/auth": { chatgpt_account_id: accountId } };
+export function chatgptToken(name: string, accountId = "acc-1", user = "user-1", endsAt?: number): string {
+	const claims = { sub: user, name, ...(endsAt ? { exp: Math.floor(endsAt / 1000) } : {}), "https://api.openai.com/auth": { chatgpt_account_id: accountId } };
 	return `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
 }
 

@@ -520,11 +520,19 @@ describe("HarnessConversationView", () => {
 
 	describe("switching the account (chat-account-switch)", () => {
 		const accounts = [
-			{ id: "acc-1", label: "Work", signedIn: true },
-			{ id: "acc-2", label: "Personal", signedIn: true },
+			{ id: "acc-1", label: "Work", signedIn: true, signIns: [{ provider: "openai", type: "oauth" as const }] },
+			{ id: "acc-2", label: "Personal", signedIn: true, signIns: [{ provider: "openai-codex", type: "oauth" as const }] },
 			{ id: "acc-3", label: "Old", signedIn: false },
 		];
-		const rows = () => within(screen.getByTestId("harness-account-list")).getAllByRole("radio");
+		const openAccounts = () => {
+			fireEvent.click(screen.getByTestId("harness-settings-chip"));
+			fireEvent.click(screen.getByTestId("harness-account-button"));
+		};
+		const switchToPersonal = async () => {
+			openAccounts();
+			fireEvent.click(screen.getByRole("button", { name: /ChatGPT.*Codex/ }));
+			fireEvent.click(await screen.findByRole("option", { name: /Astra/ }));
+		};
 		const composerOn = (accountId: string, model: { provider: string; id: string } | null, thinkingLevel: HarnessThinkingLevel | null): HarnessComposerState => ({
 			account: { ...accounts.find((entry) => entry.id === accountId)!, status: "ready" as const },
 			choice: { accountId, model, thinkingLevel },
@@ -553,9 +561,7 @@ describe("HarnessConversationView", () => {
 				});
 				renderView();
 				await screen.findByTestId("harness-composer");
-				fireEvent.click(screen.getByTestId("harness-settings-chip"));
-				await waitFor(() => expect(rows()).toHaveLength(2));
-				fireEvent.click(rows()[1]);
+				await switchToPersonal();
 				fireEvent.change(input(), { target: { value: "right after the switch" } });
 				fireEvent.keyDown(input(), { key: "Enter", metaKey: true });
 				await new Promise((resolve) => setTimeout(resolve, 20));
@@ -571,9 +577,7 @@ describe("HarnessConversationView", () => {
 				request.setHarnessAccount.mockImplementation(() => new Promise((_resolve, reject) => (refuse = reject)));
 				renderView();
 				await screen.findByTestId("harness-composer");
-				fireEvent.click(screen.getByTestId("harness-settings-chip"));
-				await waitFor(() => expect(rows()).toHaveLength(2));
-				fireEvent.click(rows()[1]);
+				await switchToPersonal();
 				await waitFor(() => expect(request.setHarnessAccount).toHaveBeenCalled());
 				fireEvent.change(input(), { target: { value: "kept" } });
 				fireEvent.keyDown(input(), { key: "Enter", metaKey: true });
@@ -584,7 +588,7 @@ describe("HarnessConversationView", () => {
 			});
 		});
 
-		it("asks before one account's API key pays for what its subscription ran, and names each sign-in", async () => {
+		it("offers what only an account's API key runs under that key alone, not beside its subscription's models", async () => {
 			const both = { id: "acc-1", label: "Both", signedIn: true, signIns: [{ provider: "openai-codex", type: "oauth" as const, email: "sub@example.com" }, { provider: "openai", type: "api_key" as const }] };
 			const composer = { account: { ...both, status: "ready" as const }, choice: { accountId: "acc-1", model: { provider: "openai-codex", id: "gpt-6.3-astra" }, thinkingLevel: null }, accounts: [both] };
 			request.getHarnessConversation.mockResolvedValue(conversation({ composer }));
@@ -596,16 +600,17 @@ describe("HarnessConversationView", () => {
 			request.setHarnessModel.mockResolvedValue(composer);
 			renderView();
 			await screen.findByTestId("harness-composer");
-			fireEvent.click(screen.getByTestId("harness-settings-chip"));
-			await waitFor(() => expect(rows()).toHaveLength(2));
-			expect(rows()[0]).toHaveTextContent("sub@example.com");
-			expect(rows()[0]).toHaveTextContent("Subscription");
-			expect(rows()[1]).toHaveTextContent("API key");
-			expect(rows()[1]).not.toHaveTextContent("sub@example.com");
-			fireEvent.click(screen.getByRole("radio", { name: /GPT-6.2 Sol/ }));
-			expect(screen.getByTestId("harness-route-step")).toHaveTextContent("Choose an account for GPT-6.2 Sol");
+			openAccounts();
+			await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
+			const paying = screen.getByRole("button", { name: /API key/ });
+			expect(paying).not.toHaveTextContent("sub@example.com");
+			fireEvent.click(screen.getByRole("button", { name: /sub@example\.com/ }));
+			expect(await screen.findByRole("option", { name: /GPT-6\.3 Astra/ })).toBeInTheDocument();
+			expect(screen.queryByRole("option", { name: /GPT-6\.2 Sol/ })).toBeNull();
+			fireEvent.click(screen.getByTestId("harness-account-button"));
+			fireEvent.click(screen.getByRole("button", { name: /API key/ }));
 			expect(request.setHarnessModel).not.toHaveBeenCalled();
-			fireEvent.click(rows()[0]);
+			fireEvent.click(await screen.findByRole("option", { name: /GPT-6\.2 Sol/ }));
 			await waitFor(() => expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "openai", id: "gpt-6.2-sol" } }));
 		});
 	});

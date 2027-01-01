@@ -64,10 +64,19 @@ en.NewerInstalled=%1 is already installed in a newer version (%2, this installer
 ru.NewerInstalled=%1 уже установлен, и версия новее (%2, а в установщике %3). Установщик просто откроет его и ничего не изменит.
 es.NewerInstalled=%1 ya está instalado en una versión más nueva (%2; este instalador tiene la %3). El instalador lo abrirá sin cambiar nada.
 pt.NewerInstalled=%1 já está instalado em uma versão mais nova (%2; este instalador tem a %3). O instalador vai abri-lo sem alterar nada.
+en.WebView2Offer=%1 needs Microsoft Edge WebView2 Runtime to show its window. It is missing or broken on this computer.%n%nDownload it from Microsoft and install it now? This needs an internet connection.
+ru.WebView2Offer=Чтобы показать окно, %1 нужна среда Microsoft Edge WebView2 Runtime. На этом компьютере её нет или она повреждена.%n%nСкачать её с сайта Microsoft и установить сейчас? Нужен интернет.
+es.WebView2Offer=%1 necesita Microsoft Edge WebView2 Runtime para mostrar su ventana. En este equipo falta o está dañado.%n%n¿Descargarlo de Microsoft e instalarlo ahora? Se necesita conexión a internet.
+pt.WebView2Offer=O %1 precisa do Microsoft Edge WebView2 Runtime para mostrar a janela. Neste computador ele está ausente ou danificado.%n%nBaixar da Microsoft e instalar agora? É preciso ter conexão com a internet.
+en.WebView2Manual=WebView2 Runtime is still not ready, so the %1 window may not open.%n%nTo install it yourself, get the "Evergreen Standalone Installer" (x64, or ARM64 on an ARM computer) from:%nhttps://developer.microsoft.com/microsoft-edge/webview2/%n%nWithout internet, download it on another computer and copy it here. Run it, then open %1.%n%nIf Windows Settings > Apps already lists it, choose Modify there to repair it.%n%nPress Ctrl+C to copy this text.
+ru.WebView2Manual=WebView2 Runtime всё ещё не готова, поэтому окно %1 может не открыться.%n%nЧтобы установить её самостоятельно, скачайте "Evergreen Standalone Installer" (x64, а для компьютера на ARM — ARM64) отсюда:%nhttps://developer.microsoft.com/microsoft-edge/webview2/%n%nБез интернета скачайте файл на другом компьютере и перенесите сюда. Запустите его, затем откройте %1.%n%nЕсли среда уже есть в «Параметры Windows > Приложения», выберите там «Изменить», чтобы восстановить её.%n%nCtrl+C копирует этот текст.
+es.WebView2Manual=WebView2 Runtime sigue sin estar listo, así que puede que la ventana de %1 no se abra.%n%nPara instalarlo tú mismo, descarga "Evergreen Standalone Installer" (x64, o ARM64 en un equipo ARM) desde:%nhttps://developer.microsoft.com/microsoft-edge/webview2/%n%nSin internet, descárgalo en otro equipo y cópialo aquí. Ejecútalo y después abre %1.%n%nSi ya aparece en Configuración de Windows > Aplicaciones, elige Modificar para repararlo.%n%nPulsa Ctrl+C para copiar este texto.
+pt.WebView2Manual=O WebView2 Runtime ainda não está pronto, então a janela do %1 pode não abrir.%n%nPara instalar você mesmo, baixe o "Evergreen Standalone Installer" (x64, ou ARM64 em um computador ARM) em:%nhttps://developer.microsoft.com/microsoft-edge/webview2/%n%nSem internet, baixe em outro computador e copie para este. Execute-o e depois abra o %1.%n%nSe ele já aparece em Configurações do Windows > Aplicativos, escolha Modificar para repará-lo.%n%nPressione Ctrl+C para copiar este texto.
 
 [Files]
 ; First, so Setup reaches it before the archive is unpacked.
 Source: "close-dev3.ps1"; DestDir: "{#Base}\uninstall"; Flags: ignoreversion
+Source: "verify-microsoft-signature.ps1"; Flags: dontcopy
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -75,7 +84,7 @@ Name: "{userprograms}\{#DisplayName}"; Filename: "{app}\bin\launcher.exe"; Worki
 Name: "{userdesktop}\{#DisplayName}"; Filename: "{app}\bin\launcher.exe"; WorkingDir: "{app}\bin"; Check: NeedsDesktopIcon
 
 [Run]
-Filename: "{app}\bin\launcher.exe"; WorkingDir: "{app}\bin"; Flags: nowait
+Filename: "{app}\bin\launcher.exe"; WorkingDir: "{app}\bin"; Flags: nowait; Check: WebView2Ready
 
 [UninstallDelete]
 ; The updater replaces the whole folder, so its files are not the ones Setup wrote.
@@ -90,6 +99,17 @@ Type: dirifempty; Name: "{localappdata}\{#Identifier}"
 [Code]
 const
   DEV3_RUNS = 10;
+  SIGNED_BY_MICROSOFT = 20;
+  WEBVIEW2_CLIENT = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  { Microsoft's permanent link to the Evergreen Bootstrapper. }
+  WEBVIEW2_URL = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
+  WEBVIEW2_SETUP = 'MicrosoftEdgeWebview2Setup.exe';
+
+type
+  TUserObjectFlags = record
+    Inherit, Reserved: BOOL;
+    Flags: DWORD;
+  end;
 
 var
   HadApp, Closed, Moved, Finished: Boolean;
@@ -146,6 +166,103 @@ begin
   Result := Copy(Text, 1, Pos('"', Text) - 1);
 end;
 
+function GetProcessWindowStation: THandle;
+  external 'GetProcessWindowStation@user32.dll stdcall';
+function GetUserObjectInformation(Obj: THandle; Index: Integer; var Info: TUserObjectFlags; Size: DWORD; var Needed: DWORD): Integer;
+  external 'GetUserObjectInformationW@user32.dll stdcall';
+
+function EnvOn(Name: String): Boolean;
+var
+  Value: String;
+begin
+  Value := Lowercase(GetEnv(Name));
+  Result := (Value <> '') and (Value <> '0') and (Value <> 'false');
+end;
+
+{ Nobody to answer: a silent run, a CI job, or a service without a visible desktop. }
+function Unattended: Boolean;
+var
+  Info: TUserObjectFlags;
+  Needed: DWORD;
+begin
+  Result := WizardSilent or EnvOn('CI') or EnvOn('GITHUB_ACTIONS') or EnvOn('TF_BUILD') or EnvOn('DEV3_HEADLESS') or EnvOn('SSH_CONNECTION');
+  { 1 is UOI_FLAGS, and its first bit WSF_VISIBLE. }
+  if Result then exit;
+  Result := True;
+  if GetUserObjectInformation(GetProcessWindowStation, 1, Info, 12, Needed) = 0 then exit;
+  Result := (Info.Flags and 1) = 0;
+end;
+
+{ Registered with a version, and that version's browser is really on disk: a registry entry can outlive the files. }
+function WebView2At(RootKey: Integer; DefaultFolder: String): Boolean;
+var
+  Version, Folder, Browser: String;
+  MajorMinor, BuildRevision: Cardinal;
+begin
+  Result := False;
+  if not RegQueryStringValue(RootKey, WEBVIEW2_CLIENT, 'pv', Version) then exit;
+  if (Version = '') or (Version = '0.0.0.0') then exit;
+  if not RegQueryStringValue(RootKey, WEBVIEW2_CLIENT, 'location', Folder) or (Folder = '') then Folder := DefaultFolder;
+  Browser := AddBackslash(Folder) + Version + '\msedgewebview2.exe';
+  Result := GetVersionNumbers(Browser, MajorMinor, BuildRevision);
+end;
+
+{ For all users (the 32-bit view of HKLM), or for this one. }
+function WebView2Ready: Boolean;
+begin
+#ifdef WebView2TestMissing
+  Result := False;
+#else
+  Result := WebView2At(HKLM32, ExpandConstant('{commonpf32}\Microsoft\EdgeWebView\Application'))
+    or WebView2At(HKCU, ExpandConstant('{localappdata}\Microsoft\EdgeWebView\Application'));
+#endif
+  if Result then Log('WebView2: ready') else Log('WebView2: missing or broken');
+end;
+
+function SignedByMicrosoft(Path: String): Boolean;
+var
+  Code: Integer;
+begin
+  ExtractTemporaryFile('verify-microsoft-signature.ps1');
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\verify-microsoft-signature.ps1') +
+    '" -Path "' + Path + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = SIGNED_BY_MICROSOFT);
+end;
+
+procedure InstallWebView2;
+var
+  Path: String;
+  Code: Integer;
+begin
+  try
+    DownloadTemporaryFile(WEBVIEW2_URL, WEBVIEW2_SETUP, '', nil);
+    Path := ExpandConstant('{tmp}\') + WEBVIEW2_SETUP;
+    if not SignedByMicrosoft(Path) then
+      Log('WebView2: the download has no valid Microsoft signature, so it was not run')
+    { Without /silent, so Microsoft's own window shows the progress. }
+    else if Exec(Path, '/install', '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+      Log('WebView2: the bootstrapper ended with ' + IntToStr(Code))
+    else
+      Log('WebView2: the bootstrapper did not start: ' + SysErrorMessage(Code));
+  except
+    Log('WebView2: the download failed: ' + GetExceptionMessage);
+  end;
+end;
+
+{ dev3 is installed either way: the answer No, or a failure, only leads to the instructions. }
+procedure OfferWebView2;
+begin
+  if WebView2Ready then exit;
+  if Unattended then begin
+    Log('WebView2: nothing offered, Setup is unattended');
+    exit;
+  end;
+  if SuppressibleMsgBox(FmtMessage(CustomMessage('WebView2Offer'), ['{#DisplayName}']), mbConfirmation, MB_YESNO or MB_DEFBUTTON1, IDNO) = IDYES then
+    InstallWebView2;
+  if not WebView2Ready then
+    SuppressibleMsgBox(FmtMessage(CustomMessage('WebView2Manual'), ['{#DisplayName}']), mbInformation, MB_OK, IDOK);
+end;
+
 function InitializeSetup: Boolean;
 var
   Installed, Ours: Int64;
@@ -157,7 +274,8 @@ begin
   if ComparePackedVersion(Installed, Ours) <= 0 then exit;
   Result := False;
   SuppressibleMsgBox(FmtMessage(CustomMessage('NewerInstalled'), ['{#DisplayName}', InstalledVersion, '{#Version}']), mbInformation, MB_OK, IDOK);
-  if Dev3Processes(SetupScript, 'check') <> DEV3_RUNS then OpenDev3;
+  OfferWebView2;
+  if WebView2Ready and (Dev3Processes(SetupScript, 'check') <> DEV3_RUNS) then OpenDev3;
 end;
 
 function SetAside: Boolean;
@@ -178,6 +296,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  { Before anything is closed or moved. }
+  OfferWebView2;
   if Dev3Processes(SetupScript, 'check') = DEV3_RUNS then begin
     if SuppressibleMsgBox(FmtMessage(CustomMessage('CloseRunning'), ['{#DisplayName}']), mbConfirmation, MB_OKCANCEL, IDOK) <> IDOK then begin
       Result := FmtMessage(CustomMessage('CloseRefused'), ['{#DisplayName}']);

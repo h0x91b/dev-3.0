@@ -1,7 +1,8 @@
+import type { BorrowedSignIn } from "./harness-accounts";
 import type { Project } from "./types";
 
 /** The AI a first job would run on. `dev3`: an account of dev3 Agent. `cli`: an agent found on this computer, signed in. */
-export type FirstStartAi = { kind: "dev3"; provider: string; type: "oauth" | "api_key"; accountId: string } | { kind: "cli"; name: string };
+export type FirstStartAi = { kind: "dev3"; provider: string; type: "oauth" | "api_key"; accountId: string; borrowed?: BorrowedSignIn } | { kind: "cli"; name: string; codex?: true };
 
 export interface FirstStart {
 	/** Nobody has worked here yet: the dashboard shows the three steps instead of itself. */
@@ -9,6 +10,8 @@ export interface FirstStart {
 	/** They closed the three steps and nothing has been added since, so the way back is offered. */
 	skipped: boolean;
 	ai: FirstStartAi | null;
+	/** Codex on this computer has a ChatGPT sign-in dev3 can borrow, and dev3 has no account yet. */
+	codexSignIn?: true;
 }
 
 /** `repo`: every task gets its own copy. `folder`: the agent works on these very files. */

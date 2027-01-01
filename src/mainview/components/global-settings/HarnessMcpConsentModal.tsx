@@ -62,6 +62,7 @@ export default function HarnessMcpConsentModal({ server, baseEnv, chatOnly = fal
 				ref={trapRef}
 				role="dialog"
 				aria-modal="true"
+				data-confirm-panel
 				aria-labelledby="harness-mcp-consent-title"
 				aria-describedby="harness-mcp-consent-intro"
 				tabIndex={-1}
@@ -79,7 +80,7 @@ export default function HarnessMcpConsentModal({ server, baseEnv, chatOnly = fal
 				</h2>
 				<div className="rounded-xl bg-elevated px-3.5 py-3 space-y-2.5">
 					<Fact label={t("harness.mcp.consent.source")}>
-						<span className="font-sans streamer-private">{mcpSourceLine(server, t)}{server.source.kind === "import" && ` · ${server.source.path}`}</span>
+						<span className="font-sans streamer-private">{mcpSourceLine(server, t)}{server.sourcePath && ` · ${server.sourcePath}`}</span>
 					</Fact>
 					{server.transport === "stdio" ? (
 						<>

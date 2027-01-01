@@ -27,6 +27,7 @@ export function mcpTargetClass(server: Pick<HarnessMcpServerView, "transport" | 
 }
 
 /** Where the user set it up. */
-export function mcpSourceLine(server: Pick<HarnessMcpServerView, "apps">, t: TFunction): string {
-	return server.apps.length ? server.apps.map((app) => MCP_IMPORT_APP_NAMES[app]).join(", ") : t("harness.mcp.sourceManual");
+export function mcpSourceLine(server: Pick<HarnessMcpServerView, "apps" | "source">, t: TFunction): string {
+	if (server.apps.length) return server.apps.map((app) => MCP_IMPORT_APP_NAMES[app]).join(", ");
+	return server.source.kind === "import" ? t("harness.mcp.sourceKept", { app: MCP_IMPORT_APP_NAMES[server.source.app] }) : t("harness.mcp.sourceManual");
 }

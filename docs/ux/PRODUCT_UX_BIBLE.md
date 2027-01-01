@@ -52,7 +52,7 @@ Litmus test when shipping a feature: *"does this produce something countable a d
 
 What a coordinator's user must know without reading the chat has one place, "While you were away", and what the coordinator settled has its own beside it, "Decided for you": never one list for both, never a further strip, badge or notification. Both buttons stay when read or empty, only paler (`decisions/2026/12/29/while-you-were-away.md`, `decisions/2026/12/30/decided-for-you-apart.md`).
 
-What stands between a chat and its message box is one height budget: 6px between rows, and what merely runs takes one line until the user opens it, and shares the row of the closed buttons while no question is open (`decisions/2026/12/30/one-line-for-background-commands.md`, `decisions/2026/12/30/commands-share-the-buttons-row.md`).
+Above the message box, leave 6px between rows. Background commands take one full-width line below the decision and jump row, inside the subagent frame if present. A preview grows upward; no command reserves space when idle (`command-line-above-the-composer`).
 
 Question priority, "Decided for you", the autonomy switches and a child's question going to its coordinator first are built. What is settled, proposed and rejected: `decisions/2026/12/27/human-attention-is-the-scarcest-resource.md`.
 
@@ -295,6 +295,8 @@ Evidence: [first-start-in-three-steps](../../decisions/2026/12/28/first-start-in
 - **`FirstStartScreen` replaces the dashboard** until a first job runs: AI, folder, job, one Start. Only
   where nobody ever added a project or a task; Skip is remembered, the strip keeps the way back. No git
   words until a repository is picked; nothing is written before Start.
+- **A sign-in found on this computer is offered first**, as step 1's one primary button, with the ordinary sign-ins below.
+  Nothing uses it before the click ([borrow-the-codex-sign-in](../../decisions/2026/12/31/borrow-the-codex-sign-in.md)).
 
 - The `?` earns attention **next to itself**, never over the first start or its first job — a dismissible callout on the header button until
   closed once (`helpModeDiscovered`, one-way; `HELP_ATTRACTOR_SCREENS`). A screen's centre belongs
@@ -343,7 +345,7 @@ wizard. Evidence:
 4. **`DiagnosticsPanel` + `DiagnosticsIndicator`** — the full viewer (copy/clear, viewport-clamped for phones) opened from a **conditional** floating pill that renders **only in remote mode and only when `errorCount > 0`** — zero chrome on the happy path (no button-creep), absent in the Electrobun desktop shell (which has devtools + "Open logs"). Plus a static pre-React loader in `index.html` (inside `#root`, replaced on mount) so a failed bundle shows a hint + Reload instead of a blank flash.
 5. **`ConnectionStatusPill`, docked with the above in `StatusDock`** — the post-boot half of `BootstrapScreen`. Without it a dropped remote socket is invisible: the board goes stale and actions queue until the 120s RPC timeout. The pill names the unhealthy transport state (warning tokens, pulsing dot), is itself the retry (`reconnectRpc()`), and confirms recovery with a ~2.5s "Back online" (success tokens) so the user gets closure. `auth-failed` is excluded — the scan-QR screen owns it. `StatusDock` owns the bottom-left corner and safe-area insets so the two conditional pills stack instead of overlapping, and it sits **outside** the terminal-immersive gate: transport health is not immersive chrome.
 
-**Hard rules:** the crash fallback and pre-React loader use inline/neutral styling and no providers (they must survive a broken theme/i18n). The diagnostics entry point is earned, not permanent — never a toolbar/header button, never a nav destination. All surfaces are pure React (no native dialog). See `UX_DECISIONS.md` (2026-07-10, 2026-07-25).
+**Hard rules:** the crash fallback and pre-React loader use inline/neutral styling and no providers (they must survive a broken theme/i18n). The diagnostics entry point is earned, not permanent — never a toolbar/header button, never a nav destination. All in-app diagnostics are pure React (no native dialog). Only a failed Windows desktop launch **without a renderer** uses a system message in the active session: explain the failure, recovery and log path, never ask for confirmation. Only Setup can offer to install WebView2, with explicit consent. See `UX_DECISIONS.md` (2026-07-10, 2026-07-25).
 
 **Owed by every transport-fed screen (data-fetch states):** a fetch over the remote transport may hang or die, so the screen must show a **delayed skeleton** (~200 ms, so local fetches don't flash) instead of its empty state, an **error panel** that names the transport cause and offers Retry, and a **self-heal refetch** when `rpcState` returns to `connected`. **Cached data always wins** — a background refetch or a reconnect must never blank a board the user is already reading. Reference implementation: `ProjectView` + `KanbanBoardSkeleton` / `BoardLoadFailed`; an empty board where a load failed is a bug, not an empty state.
 
@@ -398,7 +400,7 @@ Rules:
 - **Origin is resolved centrally, not composed per call site.** A caller passes one token — `taskId`, `projectId`, or `source` — and `ToastHost` composes the line and default click through a resolver from `App.tsx`. Explicit `context`/`onClick` always win.
 - **`contextDetail`** appends one segment after the origin (`dev-3.0 · Nightly digest`) for a named thing inside that scope.
 - **The clickable overlay's accessible name is `context — message`**, not the message alone: a screen reader must hear which task it opens.
-- **News waits under a popup.** While a viewer, dialog, menu or popover is open, `background` toasts (errors too) are held; closing it replays them as ordinary toasts, in arrival order. The user's own results show at once, clear of fields and buttons.
+- **News waits under a popup.** While a viewer, dialog, menu or popover is open, `background` toasts (errors too) are held; closing it replays them as ordinary toasts, in arrival order. The user's own results show at once, top right first, then down that edge, clear of fields, buttons and, space allowing, approval dialogs.
 - **Pointer clicks arm 600 ms after a toast appears/moves** (keys exempt); a replacement keeps its slot and stacks covered messages as a ≤2-layer deck in the gap with an exact `+N earlier` tab (covered, not unread); X ends it.
 
 - **Documented exception to one origin / one click target: agent-to-agent traffic.** Source line `#7 Coordinator → #42 Receiver`, each an underlined link (`#seq` never truncates; projects named only across boards), plus one row: sent `#7` · `Agent traffic` · inbox `#42`. Card → **sender** (inert if unknown); traffic only via its action; links/actions never nested. Violet = identity; silent for human/failed sends.

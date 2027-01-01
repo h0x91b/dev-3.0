@@ -11,6 +11,7 @@ import { runEnded } from "./worker-command-watch";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { beforeFailedRequests, canContinue, continuationMessage, RESTARTED_MESSAGE, goOnNote, RETRY_NOTE_TYPE, sessionStamp } from "./continuation";
 import { appendLedger, readLedger } from "./ledger";
+import { copied, forkGuard, seedFork, useForkCache, watchForkPoint } from "./subagent-fork";
 import { subagentState } from "./subagent-state";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
@@ -60,7 +61,7 @@ import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { claudeUserDir, readClaudeProjectInstructions, readClaudeUserInstructions, scopedRuleText } from "./claude-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions, type TrustedExtensionRef } from "./trusted-extensions";
-import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
+import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension, subagentSessionOf } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
 import { discussionCleanup, removedDiscussionsOf } from "./discussion-cleanup";
@@ -69,7 +70,7 @@ import { openStoredSession } from "./open-session";
 import { ADDS_NOTHING, previewInPlace, rememberSessionPath } from "./session-path";
 import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { basePromptExtension } from "./base-prompt";
-import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
+import { systemSections, systemSectionsExtension, turnAddendum, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
 import { CANCELLED_TOOL_REASON, ToolCallAborts } from "./tool-abort";
@@ -176,13 +177,13 @@ export function compactsAt(modelKey: string | null, hard: number, own: OwnCompac
 	return own.enabled === false || ownReserve(modelKey, own) !== null ? null : hard;
 }
 
-/** The meter's soft limit; none for a subagent, which has no context tools to act on it. */
+/** The meter's soft limit; none for a clean-start subagent, which has no context tools. */
 export function meterLimits(
 	request: Pick<HarnessTurnRequest, "subagent">,
 	limitsFor: (modelKey: string | null, contextWindow: number | null) => HarnessContextLimits,
 	own: OwnCompactionSettings = {},
 ): ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null {
-	if (request.subagent) return null;
+	if (request.subagent && !request.subagent.fork) return null;
 	return (modelKey, contextWindow) => {
 		const set = limitsFor(modelKey, contextWindow);
 		if (set.hardTokens !== undefined) return { soft: set.soft, compactsAt: own.enabled === false ? null : set.hard, ...(set.target !== undefined ? { target: set.target } : {}) };
@@ -318,7 +319,7 @@ function refreshContext(session: AgentSession): void {
 /** The last message's text; `assistantOnly` skips to the last assistant message (a parked batch ends on tool results). */
 function lastAssistantText(session: AgentSession, subagent?: { since: number; cut: boolean }): { text: string; stopReason?: string; topics?: string[] } {
 	const messages = session.messages as { role?: string; content?: unknown; stopReason?: string; timestamp?: number }[];
-	const replies = subagent && [...messages].reverse().filter((message) => message.role === "assistant" && (message.timestamp ?? 0) >= subagent.since);
+	const replies = subagent && [...messages].reverse().filter((message) => message.role === "assistant" && !copied(message) && (message.timestamp ?? 0) >= subagent.since);
 	const says = (message: { content?: unknown }) => Array.isArray(message.content) && (message.content as { type: string; text?: string }[]).some((block) => block.type === "text" && !!block.text?.trim());
 	// One cut short ends on a reply with no words: what it had said by then is all there is.
 	const last = replies ? ((subagent.cut ? replies.find(says) : undefined) ?? replies[0]) : messages[messages.length - 1];
@@ -791,6 +792,7 @@ export function startHarnessTurn(
 		if (request.subscriptionOnly || (request.keepSubscription && !request.model)) holdToSubscription(modelRuntime as never, whose);
 		// A key picked on purpose pays its own provider; what a subscription pays for as the turn starts stays with it.
 		else if (!request.subagent && subscriptions.size > 0) holdToSubscription(modelRuntime as never, whose, new Set(subscriptions));
+		const forkPoint = launch ? watchForkPoint(modelRuntime, request.sessionId) : undefined;
 		// A coordinator may be asked, beside the turn, which topic its last reply belongs in.
 		const askAside = request.topics ? sideQuestions(modelRuntime, () => session?.sessionId) : undefined;
 		if (request.summarizeHandoff) {
@@ -867,6 +869,11 @@ export function startHarnessTurn(
 		keepHistorySound(sessionManager);
 		keepImagesBeside(sessionManager, request.sessionDir, ended);
 		rememberSessionPath(pi, sessionManager);
+		if (!existing && request.subagent?.fork) {
+			if (!request.subagent.snapshot) throw new Error("Missing conversation copy; nothing was sent");
+			seedFork(sessionManager, request.subagent.snapshot);
+		}
+		if (request.subagent?.fork) useForkCache(modelRuntime, sessionManager, request.subagent.fork);
 		const resume = request.planned && plannedResume(sessionManager, request.planned, samePi);
 		if (resume && resume.how !== "batch") onEvent({ type: PLANNED_RESUME, ...resume });
 		if (resume?.how === "refused") {
@@ -1008,7 +1015,7 @@ export function startHarnessTurn(
 			onSettled: () => listAgain(),
 		});
 		discovery = tools;
-		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userBlock ? [{ part: "user-global" as const, text: userBlock }] : [])];
+		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...turnAddendum(request, (provider, id) => accountModels.get(provider, id)?.name), ...(userBlock ? [{ part: "user-global" as const, text: userBlock }] : [])];
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		const laterRules = request.subagent || request.compact ? undefined : request.laterRules;
@@ -1040,6 +1047,7 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: ([
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
+				...(request.subagent?.fork ? [{ name: "dev3-fork-guard", factory: forkGuard }] : []),
 				// Before every handler that reads what a compaction summarizes.
 				...(request.subagent ? [] : [{ name: "dev3-discussion-cleanup", factory: discussionCleanup(pi, request.sessionDir, openSession, () => session && refreshContext(session)) }]),
 				{ name: "dev3-base-prompt", factory: basePromptExtension(pi) },
@@ -1061,7 +1069,12 @@ export function startHarnessTurn(
 							{
 								name: SUBAGENT_EXTENSION,
 								factory: subagentExtension({
-									launch: (call) => launch(call).finally(quiet.hold()),
+									launch: (call) => {
+										const model = session?.model;
+										if (model) call.session = subagentSessionOf(model, session?.thinkingLevel, pi.getSupportedThinkingLevels(model), subscriptions.has(model.provider));
+										if (call.params.to === undefined && call.params.fork && session && forkPoint) call.snapshot = forkPoint(pi, session, call.params.task);
+										return launch(call).finally(quiet.hold());
+									},
 									parentSessionFile: () => sessionFile,
 								}),
 							},
@@ -1118,8 +1131,8 @@ export function startHarnessTurn(
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: guard.extension(refOf(part.id), switches.watchExtension(part.id, verifiedPartFactory(pi, part) as ExtensionFactory)), installed: true })),
 				{ name: "dev3-extension-notes", factory: extensionNotesExtension(extensionNotes) },
 				{ name: TOOL_SWITCHES_EXTENSION, factory: switches.factory },
-				// A subagent runs one short task: it has no long history to manage. The skills come after: they read what the context tools commit.
-				...(request.subagent
+				// A copy can be long. All edits and compactions belong to the child's session.
+				...(request.subagent && !request.subagent.fork
 					? []
 					: [
 							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills, ledger, removedDiscussionsOf(request.sessionDir, openSession)) },
@@ -1162,7 +1175,7 @@ export function startHarnessTurn(
 			return;
 		}
 		const bashOptions = { spawnHook: <C extends { env: NodeJS.ProcessEnv }>(context: C) => ({ ...context, env: { ...bashEnv(context.env, request), ...(asksBeforeCommands() ? { [VENT_REMINDER_ENV]: "off" } : {}) } }) };
-		const bash = commands ? hostBash(pi, request.cwd, bashOptions, commands, { background: !request.subagent }) : pi.createBashTool(request.cwd, bashOptions);
+		const bash = commands ? hostBash(pi, request.cwd, bashOptions, commands, { background: !request.subagent, asks: asksBeforeCommands }) : pi.createBashTool(request.cwd, bashOptions);
 		const created = await pi.createAgentSession({
 			cwd: request.cwd,
 			agentDir,
@@ -1173,7 +1186,8 @@ export function startHarnessTurn(
 			settingsManager,
 			thinkingLevel: thinkingLevelFor(request.thinkingLevel, settingsManager, model ?? undefined, pi.DEFAULT_THINKING_LEVEL) as ThinkingLevelOption,
 			customTools: [aborts.wrap(sampledBash(bash) as never) as typeof bash],
-			...(request.subagent && READ_ONLY_ROLES.has(request.subagent.role) ? { tools: [...READ_ONLY_TOOLS] } : {}),
+			...(request.subagent?.role === "reviewer" ? { tools: [...READ_ONLY_TOOLS, "bash"] }
+				: request.subagent && READ_ONLY_ROLES.has(request.subagent.role) ? { tools: [...READ_ONLY_TOOLS] } : {}),
 		});
 		onSession?.(created.session);
 		if (finished) {
@@ -1491,6 +1505,13 @@ export function startHarnessTurn(
 			}
 			edit = branched;
 		}
+		if (!request.subagent && !request.compact) {
+			await skills.preparePaths(skillContext(session), cancel.signal);
+			if (cancel.signal.aborted) {
+				finish("aborted");
+				return;
+			}
+		}
 		// A resumed run carries the choices its message went out with; anything newer waits for the next message.
 		if (request.contextChoices && !request.subagent && !request.compact && !request.planned && !request.continuation) applyContextChoices(session);
 		if (!request.subagent && !request.compact && !request.planned && !request.continuation) takeOldResultsOut(session);
@@ -1513,7 +1534,7 @@ export function startHarnessTurn(
 			recordMeterStyle(session.sessionManager, [responseStyleReminder(request.responseStyle), ...(profile ? [profile] : [])].join(" · "));
 		}
 		const { goOn } = request;
-		const firstOfTurn = goOn && sessionManager.getBranch().find((entry) => entry.type === "message" && entry.message.role === "user" && Date.parse(entry.timestamp) >= Date.parse(goOn.since))?.id;
+		const firstOfTurn = goOn && sessionManager.getBranch().find((entry) => entry.type === "message" && entry.message.role === "user" && !copied(entry.message) && Date.parse(entry.timestamp) >= Date.parse(goOn.since))?.id;
 		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId ?? firstOfTurn);
 		if (request.planned || goesOn) turnAt = resumedTurnStart(session.sessionManager.getBranch(), goesOn, turnAt);
 		promptSent = true;

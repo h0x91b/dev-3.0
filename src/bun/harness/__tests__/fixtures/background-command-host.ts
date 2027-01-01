@@ -10,7 +10,7 @@ import { dev3ConfigId, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
-import { RestartGate } from "../../../restart-gate";
+import { RestartGate, restartWhenIdle } from "../../../restart-gate";
 import { chunkPiVersion, HarnessAccountWorker } from "../../account-worker";
 import { harnessIdleState, type HarnessTurnChange } from "../../board";
 import type { CommandEnd, CommandSpec } from "../../command-process";
@@ -188,6 +188,12 @@ function chat(id: string, script: Script, { ask, running, updateWaitMs, silenceM
 const idles: Script = (step, messages) => (step === 0 ? background("serve") : { text: `have ${heard(messages).length}` });
 const settle = () => Bun.sleep(250);
 
+function handOver(it: ReturnType<typeof chat>): void {
+	it.conversations.parkCommandsForQuit();
+	const records = it.records().map((record) => record.type === "command-started" ? { ...record, pid: 99_999_999 } : record);
+	writeFileSync(join(it.dir, "runs.jsonl"), records.map((record) => JSON.stringify(record)).join("\n") + "\n");
+}
+
 const scenarios: Record<string, () => Promise<unknown>> = {
 	/** The turn ends beside the command, whose end wakes the agent with its exit code and output. */
 	async after() {
@@ -202,13 +208,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await it.quiet(1);
 		const beside = { active: await it.active(), card: it.card(), working: it.gate.working() };
 		const [{ commandId }] = (await it.view()).commands!.active;
-		const soFar = await it.conversations.commandOutput(it.task, commandId);
+		const soFar = (await it.conversations.commandOutput(it.task, commandId)).output;
 		it.runner.end("serve", { exitCode: 3 });
 		await it.quiet(2);
 		const view = await it.view();
 		return {
 			beside, soFar, handed, told, runs: it.ends(), stored: it.stored(), active: await it.active(), results: await it.results(), working: it.gate.working(),
-			moves: it.moves(), gone: await it.conversations.commandOutput(it.task, commandId),
+			moves: it.moves(), gone: (await it.conversations.commandOutput(it.task, commandId)).output,
 			parts: view.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "command" ? [{ command: part.command, exitCode: part.exitCode, output: part.output }] : [])) : [])),
 			spec: (({ command, cwd, env, shell }) => ({ command, inWorktree: cwd === worktree, home: env.HOME === process.env.HOME, shell: shell.args }))(it.runner.specs[0]),
 		};
@@ -471,6 +477,57 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await it.quiet(2);
 		await settle();
 		return { refused, stopped: it.runner.stopped, stored: it.stored(), active: await it.active(), results: await it.results(), runs: it.ends() };
+	},
+
+	/** A real bash tool call through the gate; only the process runner and the old dev3's death are simulated. */
+	async restartable() {
+		const it = chat("repeat", (step) => step === 0 ? { calls: [{ name: "bash", args: { command: "wait", background: true, restartable: true, timeout: 90 } }] } : { text: "ok" });
+		await it.send();
+		await it.quiet(1);
+		handOver(it);
+		const runner = new ScriptedRunner();
+		const boot = () => new HarnessConversations({ ...it.deps, restartGate: new RestartGate(), commands: { runner } }).recoverAtBoot(project, it.task);
+		await Promise.all([boot(), boot()]);
+		const runs = it.ends();
+		const wait = runner.specs[0];
+		runner.end("wait");
+		await it.quiet(2);
+		return { started: runner.specs.map((each) => each.command), runs, same: wait?.id === it.runner.specs[0].id && wait?.cwd === worktree && wait?.env.DEV3_TASK_ID === it.task.id, left: wait?.timeoutMs, told: it.stored().filter((line) => line.startsWith("wait:")) };
+	},
+
+	async changedAccount() {
+		const it = chat("switch", (step) => step === 0 ? { calls: [{ name: "bash", args: { command: "wait", background: true, restartable: true } }] } : { text: "ok" });
+		const registry = await it.deps.harnessAccounts();
+		it.deps.harnessAccounts = async () => ({ ...registry, accounts: [...registry.accounts, { id: "other", label: "Other", email: null, signedIn: true }] });
+		it.deps.saveChoice = async (_, patch, configId) => Object.assign(it.task, patch, { configId: configId(it.task) });
+		await it.send();
+		await it.quiet(1);
+		const list = () => it.conversations.restartCommands().commands.map(({ name }) => name);
+		const before = list();
+		await it.conversations.setAccount(project, it.task, "other", null, null);
+		const after = list();
+		let ended: number | undefined;
+		const decision = await restartWhenIdle("update", async () => {
+			ended = it.count("command-ended");
+			return { restarting: true };
+		}, it.gate);
+		it.runner.end("wait");
+		await until("restart after exit", () => ended !== undefined);
+		return { before, after, decision, ended };
+	},
+
+	async changedPermission() {
+		const it = chat("permission", (step) => step === 0 ? { calls: [{ name: "bash", args: { command: "wait", background: true, restartable: true } }] } : { text: "ok" });
+		await it.send();
+		await it.quiet(1);
+		handOver(it);
+		it.task.configId = dev3ConfigId(DEV3_MODE_ASK_CHANGES, model);
+		const runner = new ScriptedRunner();
+		const next = new HarnessConversations({ ...it.deps, restartGate: new RestartGate(), commands: { runner } });
+		await next.recoverAtBoot(project, it.task);
+		await next.drain(project, it.task, { quiet: true });
+		await it.quiet(2);
+		return { started: runner.specs.length, told: it.stored() };
 	},
 
 	/** dev3 died with a command at work: the next one says so once, with what its log holds, and never that it finished. */

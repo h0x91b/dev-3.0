@@ -17,7 +17,7 @@ import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import type { AppAction } from "../state";
 import { api } from "../rpc";
 import { useT } from "../i18n";
-import { trackAgentLaunched, trackEvent } from "../analytics";
+import { trackEvent } from "../analytics";
 import posthog from "../posthog";
 import { useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { startErrorMessage } from "../utils/preparationFailureMessage";
@@ -157,6 +157,7 @@ function LaunchVariantsModal({
 	}
 
 	const [variants, setVariants] = useState<VariantRow[]>(() => [makeDefaultVariant()]);
+	const labelsOnce = !variants.some((variant) => variant.agentId === DEV3_AGENT_ID);
 	const { keys: rowKeys, dropKey } = useRowKeys(variants.length);
 	// Once: a dev3 row picked by hand after the answer stays, and its Account field says what is missing.
 	const blockApplied = useRef(false);
@@ -167,6 +168,8 @@ function LaunchVariantsModal({
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [coordinatorBlock]);
 	const [launching, setLaunching] = useState(false);
+	// A double click lands before the disabled state renders; held after success, the dialog closes.
+	const launchingRef = useRef(false);
 	const [error, setError] = useState<string | null>(null);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 	const [agentCheckState, setAgentCheckState] = useState<AgentCheckState>("checking");
@@ -317,7 +320,8 @@ function LaunchVariantsModal({
 	}
 
 	async function handleLaunch() {
-		if (missingAgent || dev3Blocked) return;
+		if (missingAgent || dev3Blocked || launchingRef.current) return;
+		launchingRef.current = true;
 		setLaunching(true);
 		setError(null);
 		try {
@@ -333,9 +337,6 @@ function LaunchVariantsModal({
 				dispatch({ type: "addAttempts", sourceTaskId: task.id, newAttempts, updatedSource });
 				trackEvent("task_add_attempts", { attempt_count: newAttempts.length });
 				posthog.capture("task_add_attempts", { attempt_count: newAttempts.length });
-				for (const variant of variants) {
-					trackAgentLaunched(agents, variant.agentId, variant.configId);
-				}
 			} else {
 				const resultTasks = await api.request.spawnVariants({
 					taskId: task.id,
@@ -346,12 +347,10 @@ function LaunchVariantsModal({
 				dispatch({ type: "spawnVariants", sourceTaskId: task.id, variants: resultTasks });
 				trackEvent("task_spawned", { variant_count: resultTasks.length });
 				posthog.capture("task_spawned", { variant_count: resultTasks.length, target_status: targetStatus });
-				for (const variant of variants) {
-					trackAgentLaunched(agents, variant.agentId, variant.configId);
-				}
 			}
 			onClose();
 		} catch (err) {
+			launchingRef.current = false;
 			setError(startErrorMessage(err, t));
 			// The host refused: the picker's view was stale, so refresh it.
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
@@ -364,7 +363,8 @@ function LaunchVariantsModal({
 	// variants captured here when the moment arrives. The in/at picker + its pure
 	// time resolution live in the shared SchedulePicker (also used by "Send later").
 	async function handleSchedule() {
-		if (!scheduleTarget || missingAgent || dev3Blocked) return;
+		if (!scheduleTarget || missingAgent || dev3Blocked || launchingRef.current) return;
+		launchingRef.current = true;
 		const delayMs = scheduleTarget.getTime() - Date.now();
 		setLaunching(true);
 		setError(null);
@@ -391,6 +391,7 @@ function LaunchVariantsModal({
 			});
 			onClose();
 		} catch (err) {
+			launchingRef.current = false;
 			setError(startErrorMessage(err, t));
 			// The host refused: the picker's view was stale, so refresh it.
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
@@ -402,7 +403,8 @@ function LaunchVariantsModal({
 	// "Starts after #N" chip; the scheduler starts it with this one variant once the
 	// prerequisite completes or its PR merges.
 	async function handleScheduleAfter() {
-		if (!afterChoice.prerequisiteId || variants.length !== 1 || missingAgent || dev3Blocked) return;
+		if (!afterChoice.prerequisiteId || variants.length !== 1 || missingAgent || dev3Blocked || launchingRef.current) return;
+		launchingRef.current = true;
 		setLaunching(true);
 		setError(null);
 		try {
@@ -417,6 +419,7 @@ function LaunchVariantsModal({
 			dispatch({ type: "updateTask", task: updated });
 			onClose();
 		} catch (err) {
+			launchingRef.current = false;
 			setError(startErrorMessage(err, t));
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
 		}
@@ -526,8 +529,9 @@ function LaunchVariantsModal({
 					{/* Labels once for the whole list, not once per variant. The
 					    transparent border + px-3 match a row card's own box, so the
 					    columns align; the middle cell is the picker's width, so the
-					    header appears exactly when the fields sit in a row. */}
-					<div className="grid grid-cols-[1.75rem_minmax(0,1fr)_1.5rem] gap-3 px-3 border border-transparent">
+					    header appears exactly when the fields sit in a row. A dev3
+					    launch has its own rows, so then each picker names its fields. */}
+					{labelsOnce && <div className="grid grid-cols-[1.75rem_minmax(0,1fr)_1.5rem] gap-3 px-3 border border-transparent">
 						<span />
 						<div className={PICKER_HEADER_CONTAINER_CLASS}>
 							<div className={`${pickerLabelsHeaderClass(true)} text-xs text-fg-3 mb-1`}>
@@ -538,7 +542,7 @@ function LaunchVariantsModal({
 							</div>
 						</div>
 						<span />
-					</div>
+					</div>}
 
 					<div className="space-y-3">
 						{variants.map((variant, index) => (
@@ -551,7 +555,7 @@ function LaunchVariantsModal({
 								{/* Variant number. A control-height box, so the index reads as
 								    centred against the fields beside it instead of riding
 								    their top edge. */}
-								<span className="flex h-[34px] items-center text-accent font-bold text-sm">
+								<span className={`flex h-[34px] items-center text-accent font-bold text-sm ${labelsOnce ? "" : "mt-5"}`}>
 									#{index + 1}
 								</span>
 
@@ -574,7 +578,7 @@ function LaunchVariantsModal({
 									onThinkingLevelChange={(harnessThinkingLevel) => updateVariant(index, { harnessThinkingLevel })}
 									taskThinkingLevel={isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null}
 								onAddAccount={() => leaveLaunchForAccountSettings(onClose, t("launch.accountAddLeaving"))}
-									showLabels={false}
+									showLabels={!labelsOnce}
 									pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}
 									showFavorites
 									favorites={globalSettings.favorites ?? []}

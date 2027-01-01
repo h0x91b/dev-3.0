@@ -47,6 +47,11 @@ async function host(root: string, app: string, phase: string): Promise<void> {
 	const { configureHarnessProcess, harnessProcessOn } = await import("../src/bun/harness/harness-thread");
 	const { engineProcesses } = await import("../src/bun/started-processes");
 	assert.ok(harnessProcessOn(), "Off by default here: stamp a channel first, bun scripts/generate-build-info.ts --channel=stable");
+	if (process.platform === "win32") {
+		const { configureWindowsGit, windowsGit } = await import("../src/bun/windows-git");
+		await configureWindowsGit({ windowsGit: "builtin" });
+		assert.equal(windowsGit()?.source, "builtin", "the shipped Git and Bash must work without the runner's Git");
+	}
 	markDev3HostThread();
 	setOwnHarnessEnabled(true);
 	configureHarnessProcess(join(app, "workers"));
@@ -188,7 +193,10 @@ async function prove(archive: string): Promise<void> {
 			const at = messages.findLastIndex((message) => message.text.includes("packaged-"));
 			const phase = /packaged-(\w+)/.exec(messages[at].text)![1];
 			const after = messages.slice(at + 1);
-			if (!after.some((message) => message.role === "tool")) return `echo ${phase} >> counter`;
+			if (!after.some((message) => message.role === "tool")) {
+				const check = process.platform === "win32" ? 'test -n "$BASH_VERSION" && git --version && uname -s && sleep 0 && rg --version && ' : "";
+				return `${check}echo ${phase} >> counter`;
+			}
 			if (phase === "turn" || after.some((message) => message.text.includes("You were interrupted"))) return null;
 			writeFileSync(join(root, "held"), "");
 			await held.promise;

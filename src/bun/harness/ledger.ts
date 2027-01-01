@@ -266,7 +266,7 @@ export type LedgerRecord =
 	| { type: "discussion-notice"; at: string; id: string; messageId: string; notice: string }
 	/** The agent answered the messages `answers`, all of which it had read by then. */
 	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[]; next?: TopicTurn; /** A bare status: it does not count as unread. */ quiet?: true }
-	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; /** Of a close; absent: the user's own. */ by?: "agent" | "dev3"; /** A reopen by the user's Undo. */ undo?: true; /** Of dev3's close: the request it saw end. */ event?: LedgerTopicEvent; /** Of the reopen or close a filed reply wrote: an edit takes it out with the reply. */ toolCallId?: string }
+	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean; /** Of a close; absent: the user's own. */ by?: "agent" | "dev3"; /** A reopen by the user's Undo. */ undo?: true; /** A reopen only so that question can stand there: ending unanswered, it leaves the close as it was. */ forQuestion?: string; /** Of dev3's close: the request it saw end. */ event?: LedgerTopicEvent; /** Of the reopen or close a filed reply wrote: an edit takes it out with the reply. */ toolCallId?: string }
 	/** The user has seen the thread up to the message sent at `to`. */
 	| { type: "discussion-read"; at: string; id: string; to: string }
 	/** The user removed a discussion for good (`discussion-erase.ts`): it shows nowhere from here on. */
@@ -297,7 +297,7 @@ export type LedgerRecord =
 	/** The words run `runId` began with went back to the queue unsent: the turn that takes them records them again. */
 	| { type: "input-requeued"; at: string; runId: string }
 	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
-	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; restartOf?: string; /** From 2 on: it goes on with the session of the earlier run of the same `handle`. */ run?: number; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
+	| { type: "subagent-started"; fork?: string; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; restartOf?: string; /** From 2 on: it goes on with the session of the earlier run of the same `handle`. */ run?: number; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
 	/** Who runs it: a later setting never moves it. A second one is the user's, for an account that failed before it began. */
 	| { type: "subagent-routed"; at: string; id: string; route: SubagentRoute }
 	/** It waits for the user to choose who runs it, and `notice` tells its parent. `again`: it still does. */
@@ -316,6 +316,8 @@ export type LedgerRecord =
 	| { type: "subagent-told"; at: string; id: string }
 	/** A background command of the agent's `bash` (`command-state.ts`); `pid` and `instance` name the dev3 that runs it. */
 	| { type: "command-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; command: string; title?: string; log: string; pid: number; instance: string; service?: true; timeoutMs?: number }
+	/** A new host took the command over. Its original start still sets the deadline. */
+	| { type: "command-resumed"; at: string; id: string; pid: number; instance: string }
 	/** It never ends by itself, so the card does not wait for it. `dev3`: nobody said so, but it ran too long or too quietly. */
 	| { type: "command-service"; at: string; id: string; by: "agent" | "dev3" }
 	/** It is over, once; the end of its output is a file beside the ledger. `quiet`: the user stopped it with no turn running, so it wakes nobody. */

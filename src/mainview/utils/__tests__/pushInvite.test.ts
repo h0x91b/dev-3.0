@@ -3,12 +3,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
 
 const readiness = { ready: true as boolean, reason: undefined as string | undefined };
-let subscribed = false;
+const isSubscribed = vi.fn(async () => false);
 const subscribeCalls: number[] = [];
 
 vi.mock("../webPush", () => ({
 	pushReadiness: () => (readiness.ready ? { ready: true } : { ready: false, reason: readiness.reason }),
-	isSubscribed: async () => subscribed,
+	isSubscribed,
 	subscribeToPush: async () => {
 		subscribeCalls.push(1);
 		return "https://web.push.apple.com/x";
@@ -32,7 +32,6 @@ const messages = () => shown.map((entry) => entry.msg);
 beforeEach(() => {
 	shown.length = 0;
 	subscribeCalls.length = 0;
-	subscribed = false;
 	readiness.ready = true;
 	localStorage.clear();
 	(globalThis as { Notification?: unknown }).Notification = { permission: "default" };
@@ -54,6 +53,15 @@ describe("when it offers", () => {
 });
 
 describe("when it stays silent", () => {
+	it("skips the invite without losing the next chance when the document is inactive", async () => {
+		isSubscribed.mockRejectedValueOnce(new DOMException("Document inactive", "InvalidStateError"));
+		await maybeInvitePushEnrollment(t);
+		expect(shown).toHaveLength(0);
+
+		await maybeInvitePushEnrollment(t);
+		expect(shown).toHaveLength(1);
+	});
+
 	it("never asks twice, even if the user ignored it", async () => {
 		await maybeInvitePushEnrollment(t);
 		shown.length = 0;

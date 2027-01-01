@@ -224,7 +224,7 @@ export function sameBedrockModel(a: { provider: string; id: string }, b: { provi
 export const withoutRegionName = (name: string): string => name.replace(/ \((?:Global|US|EU|JP|AU|CA|Canada|India|APAC)\)$/, "").replace(/^AU Anthropic /, "");
 
 /** A Claude id without its release date and Bedrock version: `claude-haiku-4-5-20251001-v1:0` is `claude-haiku-4-5`. */
-function undated(id: string): string {
+export function undated(id: string): string {
 	return id.replace(/-v\d+(:\d+)?$/, "").replace(/-\d{8}$/, "");
 }
 

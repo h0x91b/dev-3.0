@@ -1328,6 +1328,15 @@ describe("TerminalView – native stream framing", () => {
 		mockTermInstance.viewportY = 0;
 	});
 
+	it("pastes a file for the attached PowerShell pane rather than the browser's OS", async () => {
+		await renderNative();
+		deliver(frame({ t: "attach", role: "writer", seq: 1, sessionId: "t1", paneId: "p1", hostPid: 1, shellPid: 2, resumed: false, pathShell: "powershell" }));
+		mockedUploadFileBase64.mockResolvedValue({ path: "C:/uploads/O'Brien & me.pdf" });
+		const file = new File(["pdf"], "report.pdf", { type: "application/pdf" });
+		dispatchPaste(document.querySelector('[data-terminal="true"]')!, "", [], [file]);
+		await waitFor(() => expect(lastWebSocket?.send).toHaveBeenCalledWith("'C:/uploads/O''Brien & me.pdf'"));
+	});
+
 	it("connects without a watermark and resumes from one after a drop", async () => {
 		const onNativeStatus = vi.fn();
 		await renderNative(onNativeStatus);

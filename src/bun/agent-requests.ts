@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ApprovalBatch } from "../shared/approval-batch";
-import type { AgentLaunchChoice, AgentLaunchRequest, TaskDialogSubject } from "../shared/types";
+import type { AgentLaunchChoice, AgentLaunchRequest, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
 import type { PendingApprovalSummary } from "../shared/agent-approval";
 import type { ApprovalReason } from "../shared/approval-reason";
+import { forgetCompletionRequestsOfTask, isCompletionRequestStored, saveCompletionRequest, type StoredCompletionRequest, updateCompletionRequest } from "./completion-request-store";
 import { createLogger } from "./logger";
 import { forgetLastWord } from "./task-last-word";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
@@ -28,6 +29,12 @@ export interface AgentRequestDecision {
 	newWork?: boolean;
 	/** Launch only: the time limit approved it while the user was around and saw no dialog, so a notice says so. */
 	limitPassed?: boolean;
+	/** The request moved the task to Has Questions, so a decline moves it back out. */
+	parked?: boolean;
+	/** Complete only: the task description when the agent asked. */
+	description?: string;
+	/** Complete only: the task whose agent asked, whoever joined later. */
+	sourceTaskId?: string;
 }
 
 /**
@@ -109,10 +116,32 @@ export interface PendingAgentRequest {
 	launchChoice?: AgentLaunchChoice;
 	/** What the user composed so far in the dialog, unlike `launchChoice` never what the asker suggested. */
 	launchDraft?: AgentLaunchChoice;
+	/** Loaded from disk, never checked against the board: no list or ask sees it; new work and a run's end still end it. */
+	unconfirmed?: boolean;
+	/** The task went to Has Questions for this request, whichever caller it was asked by. */
+	parked?: boolean;
+	/** Completion only: the task description when the agent asked, saved or not. */
+	description?: string;
+	/** Completion only: the task whose agent asked; absent when a person typed the command. */
+	sourceTaskId?: string;
+	/** What is on disk for it; completion requests only. */
+	stored?: StoredCompletionRequest;
 }
 
 const pendingByRequestId = new Map<string, PendingAgentRequest>();
 const requestIdByKey = new Map<string, string>();
+
+/** How the answer to a restored request was carried out. */
+export interface RestoredSettlement {
+	approved: boolean;
+	stale?: boolean;
+	newWork?: boolean;
+	taskStatus?: TaskStatus | null;
+	task?: Task;
+}
+
+/** Restored requests that passed the check, kept after the answer: a chat rehydrated later still gets it. */
+const restoredByRequestId = new Map<string, Promise<RestoredSettlement>>();
 
 /**
  * Requests a client has queued but holds off screen — its user is typing, or another
@@ -169,8 +198,8 @@ function declineSettling(taskId: string, now: number): boolean {
 /**
  * What the app knows about a task's request of one kind — the authority a CLI
  * that lost its socket asks instead of guessing. `none` covers both "never
- * asked" and "asked before this app process started": requests live in memory
- * and do not survive a restart.
+ * asked" and "asked before this app process started": requests live in memory,
+ * and only an unanswered completion request survives a restart.
  */
 export type AgentRequestState =
 	| { state: "pending"; requestId: string }
@@ -203,18 +232,25 @@ export function createAgentRequest(
 		startWithinMs?: number;
 		/** Lets a renderer that connects later be handed this dialog. */
 		dialog?: AgentRequestDialog;
+		/** `complete` with a `dialog` only: the request is kept on disk, so it survives a restart. */
+		persist?: Pick<StoredCompletionRequest, "run" | "description" | "sourceTaskId">;
 	} = {},
-): { requestId: string; decision: Promise<AgentRequestDecision>; autoApproveAt: number | null } {
+): { requestId: string; decision: Promise<AgentRequestDecision>; autoApproveAt: number | null; dialog?: AgentRequestDialog } {
 	const key = dedupKey(kind, taskId);
 	const existingId = requestIdByKey.get(key);
 	if (existingId) {
 		const existing = pendingByRequestId.get(existingId);
-		if (existing) {
+		if (existing?.unconfirmed) {
+			// Never checked, so never joined: the new ask takes its place.
+			forgetCompletionRequestsOfTask(taskId, existing.createdAt);
+			pendingByRequestId.delete(existingId);
+			requestIdByKey.delete(key);
+		} else if (existing) {
 			log.info("Joining existing agent request", { kind, taskId: taskId.slice(0, 8), requestId: existingId });
 			if (existing.callers) addCaller(existing.callers);
 			// A retry joins a running deadline instead of extending it — otherwise
 			// an agent that re-asks every few minutes would postpone the launch forever.
-			return { requestId: existingId, decision: existing.decision, autoApproveAt: existing.autoApproveAt };
+			return { requestId: existingId, decision: existing.decision, autoApproveAt: existing.autoApproveAt, dialog: existing.dialog };
 		}
 	}
 
@@ -234,9 +270,15 @@ export function createAgentRequest(
 		startWithinMs,
 		startBy: startWithinMs > 0 ? Date.now() + startWithinMs : null,
 		...(opts.dialog ? { dialog: opts.dialog } : {}),
+		...(opts.persist ? { description: opts.persist.description, sourceTaskId: opts.persist.sourceTaskId } : {}),
 	};
 	pendingByRequestId.set(requestId, entry);
 	requestIdByKey.set(key, requestId);
+	if (kind === "complete" && opts.dialog && opts.persist) {
+		const record = { requestId, taskId, projectId, createdAt: entry.createdAt, dialog: opts.dialog, ...opts.persist, parked: false };
+		// Kept only when saved: a request with no file has nothing to check and stays approvable.
+		if (saveCompletionRequest(record)) entry.stored = record;
+	}
 	if (kind === "launch") bindCallers(entry);
 
 	if (autoApproveAt !== null) {
@@ -247,7 +289,59 @@ export function createAgentRequest(
 	}
 
 	log.info("Created agent request", { kind, taskId: taskId.slice(0, 8), requestId, autoApproveAt });
-	return { requestId, decision, autoApproveAt };
+	return { requestId, decision, autoApproveAt, dialog: entry.dialog };
+}
+
+/**
+ * Puts a stored completion request back under its own id, unlisted until {@link confirmRestoredRequest}.
+ * Null when the task already has one: newest come first, and the end of that one removes this older file too.
+ */
+export function registerStoredCompletionRequest(record: StoredCompletionRequest): Promise<AgentRequestDecision> | null {
+	const { requestId, taskId, projectId, createdAt, dialog } = record;
+	const key = dedupKey("complete", taskId);
+	if (requestIdByKey.has(key)) return null;
+	let resolve!: (decision: AgentRequestDecision) => void;
+	const decision = new Promise<AgentRequestDecision>((r) => {
+		resolve = r;
+	});
+	pendingByRequestId.set(requestId, {
+		requestId, kind: "complete", taskId, projectId, createdAt, dialog, decision, resolve,
+		autoApproveAt: null, autoApproveMs: 0, startBy: null, startWithinMs: 0, unconfirmed: true, parked: record.parked, description: record.description, sourceTaskId: record.sourceTaskId, stored: record,
+	});
+	requestIdByKey.set(key, requestId);
+	return decision;
+}
+
+/** The task went to Has Questions for this request. A no-op once it is answered. */
+export function markAgentRequestParked(requestId: string): void {
+	const entry = pendingByRequestId.get(requestId);
+	if (!entry) return;
+	entry.parked = true;
+	if (!entry.stored) return;
+	entry.stored = { ...entry.stored, parked: true };
+	updateCompletionRequest(entry.stored);
+}
+
+/** The request passed the check; it may have been withdrawn or answered in the meantime. */
+export function confirmRestoredRequest(requestId: string, settled: Promise<RestoredSettlement>): void {
+	const entry = pendingByRequestId.get(requestId);
+	if (entry) entry.unconfirmed = false;
+	restoredByRequestId.set(requestId, settled);
+}
+
+export function restoredSettlement(requestId: string): Promise<RestoredSettlement> | undefined {
+	return restoredByRequestId.get(requestId);
+}
+
+let restoring: Promise<void> = Promise.resolve();
+
+export function setCompletionRequestsRestoring(check: Promise<void>): void {
+	restoring = check;
+}
+
+/** Settles once the stored completion requests were checked against the board. */
+export function completionRequestsRestored(): Promise<void> {
+	return restoring;
 }
 
 /**
@@ -433,6 +527,27 @@ export function setAgentRequestLaunchDraft(requestId: string, launch: AgentLaunc
 	if (setAgentRequestLaunchChoice(requestId, launch)) pendingByRequestId.get(requestId)!.launchDraft = launch;
 }
 
+/** The open request that another dev3 withdrew, or that is about another description than `task` has. */
+export function outdatedCompletionRequest(task: Pick<Task, "id" | "description">): string | null {
+	const pendingId = requestIdByKey.get(dedupKey("complete", task.id));
+	const entry = pendingId ? pendingByRequestId.get(pendingId) : undefined;
+	if (!entry) return null;
+	const rewritten = entry.description !== undefined && entry.description !== task.description;
+	return rewritten || (entry.stored && !isCompletionRequestStored(entry.stored)) ? entry.requestId : null;
+}
+
+/** An approved completion whose move was called off: its recorded outcome must not say approved. */
+export function recordCompletionCalledOff(taskId: string, requestId: string): void {
+	const outcome = recentOutcomeByKey.get(dedupKey("complete", taskId));
+	if (outcome?.requestId === requestId) Object.assign(outcome, { approved: false, stale: true, newWork: true });
+}
+
+/** The task a pending completion request is about; null once it is answered. */
+export function pendingCompletionTarget(requestId: string): { taskId: string; projectId: string } | null {
+	const entry = pendingByRequestId.get(requestId);
+	return entry?.kind === "complete" ? { taskId: entry.taskId, projectId: entry.projectId } : null;
+}
+
 /** The task a pending launch request is about; null once it is answered. */
 export function pendingLaunchTarget(requestId: string): { taskId: string; projectId: string } | null {
 	const entry = pendingByRequestId.get(requestId);
@@ -454,7 +569,7 @@ export function listPendingAgentRequests(
 ): Array<{ requestId: string; taskId: string; projectId: string; dialog: AgentRequestDialog }> {
 	const out: Array<{ requestId: string; taskId: string; projectId: string; dialog: AgentRequestDialog }> = [];
 	for (const entry of pendingByRequestId.values()) {
-		if (entry.kind !== kind || !entry.dialog) continue;
+		if (entry.kind !== kind || !entry.dialog || entry.unconfirmed) continue;
 		out.push({ requestId: entry.requestId, taskId: entry.taskId, projectId: entry.projectId, dialog: entry.dialog });
 	}
 	return out;
@@ -462,7 +577,7 @@ export function listPendingAgentRequests(
 
 /** Every pending request of every kind, oldest first, for `dev3 approvals list`. */
 export function listPendingApprovalSummaries(): PendingApprovalSummary[] {
-	return [...pendingByRequestId.values()].map((entry) => {
+	return [...pendingByRequestId.values()].filter((entry) => !entry.unconfirmed).map((entry) => {
 		const { dialog } = entry;
 		return {
 			requestId: entry.requestId,
@@ -512,7 +627,8 @@ export function pendingAgentLaunchDialogs(): AgentLaunchRequest[] {
 export function getAgentRequestState(kind: AgentRequestKind, taskId: string, now = Date.now()): AgentRequestState {
 	const key = dedupKey(kind, taskId);
 	const pendingId = requestIdByKey.get(key);
-	if (pendingId && pendingByRequestId.has(pendingId)) return { state: "pending", requestId: pendingId };
+	const pending = pendingId ? pendingByRequestId.get(pendingId) : undefined;
+	if (pending && !pending.unconfirmed) return { state: "pending", requestId: pending.requestId };
 	const outcome = recentOutcomeByKey.get(key);
 	if (outcome && now - outcome.resolvedAt <= AGENT_REQUEST_OUTCOME_TTL_MS) return { state: "answered", ...outcome };
 	if (outcome) recentOutcomeByKey.delete(key);
@@ -645,12 +761,12 @@ function withdrawIfAbandoned(callers: LaunchCallers): void {
 export function joinAgentRequest(
 	kind: AgentRequestKind,
 	taskId: string,
-): { requestId: string; decision: Promise<AgentRequestDecision> } | null {
+): { requestId: string; decision: Promise<AgentRequestDecision>; dialog?: AgentRequestDialog } | null {
 	const pendingId = requestIdByKey.get(dedupKey(kind, taskId));
 	const entry = pendingId ? pendingByRequestId.get(pendingId) : undefined;
-	if (!entry) return null;
+	if (!entry || entry.unconfirmed) return null;
 	log.info("Re-attaching to agent request", { kind, taskId: taskId.slice(0, 8), requestId: entry.requestId });
-	return { requestId: entry.requestId, decision: entry.decision };
+	return { requestId: entry.requestId, decision: entry.decision, dialog: entry.dialog };
 }
 
 /**
@@ -664,9 +780,19 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 		log.debug("resolveAgentRequest: unknown requestId", { requestId });
 		return false;
 	}
+	// Not checked against the board, so nothing would carry out the answer: the request stays for the next start.
+	if (entry.unconfirmed && !decision.stale) {
+		log.warn("resolveAgentRequest: answer to an unchecked request ignored", { requestId });
+		return false;
+	}
 	if (expectedKind && entry.kind !== expectedKind) {
 		log.warn("resolveAgentRequest: answer for the wrong kind ignored", { requestId, kind: entry.kind, expectedKind });
 		return false;
+	}
+	// Another dev3 withdrew it while this dialog stayed open: a late yes must complete nothing.
+	if (entry.kind === "complete" && decision.approved && entry.stored && !isCompletionRequestStored(entry.stored)) {
+		log.info("Approval refused — another dev3 withdrew this completion request", { taskId: entry.taskId.slice(0, 8), requestId });
+		decision = { approved: false, stale: true, newWork: true };
 	}
 	pendingByRequestId.delete(requestId);
 	requestIdByKey.delete(dedupKey(entry.kind, entry.taskId));
@@ -679,11 +805,19 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 	});
 	if (entry.autoApproveTimer) clearTimeout(entry.autoApproveTimer);
 	clearTimeout(entry.withdrawTimer);
+	// Off disk before anyone hears the answer, so an answered request cannot come back.
+	// Older files of other owners go too; a newer request is another dev3's to end.
+	if (entry.kind === "complete") forgetCompletionRequestsOfTask(entry.taskId, entry.createdAt);
 	// Set in the same tick as the answer, so no merge poll slips in before the check starts.
 	if (entry.kind === "complete" && !decision.approved && !decision.stale) {
 		declineSettlingByTask.set(entry.taskId, { requestId, until: Date.now() + DECLINE_MERGE_SETTLE_MAX_MS });
 	}
-	entry.resolve(decision);
+	entry.resolve({
+		...decision,
+		...(entry.parked ? { parked: true } : {}),
+		...(entry.description !== undefined ? { description: entry.description } : {}),
+		...(entry.sourceTaskId !== undefined ? { sourceTaskId: entry.sourceTaskId } : {}),
+	});
 	// The dialog was broadcast to every connected client (windows + remote
 	// browsers); whoever answered first owns the decision, so tell the rest to
 	// close theirs instead of leaving a dialog nobody can act on any more.
@@ -719,6 +853,7 @@ export function voidAgentRequest(kind: AgentRequestKind, taskId: string): boolea
  * is no longer all there is, so a later click must not close the task on it.
  */
 export function withdrawCompletionRequest(taskId: string): boolean {
+	forgetCompletionRequestsOfTask(taskId);
 	const pendingId = requestIdByKey.get(dedupKey("complete", taskId));
 	if (!pendingId) return false;
 	log.info("Withdrawing completion request — new work arrived", { taskId: taskId.slice(0, 8), requestId: pendingId });
@@ -736,6 +871,7 @@ const AGENT_REQUEST_KINDS: readonly AgentRequestKind[] = ["reset", "complete", "
  */
 export function voidAgentRequestsForTask(taskId: string): void {
 	forgetLastWord(taskId);
+	forgetCompletionRequestsOfTask(taskId);
 	for (const kind of AGENT_REQUEST_KINDS) voidAgentRequest(kind, taskId);
 }
 
@@ -749,4 +885,6 @@ export function _resetAgentRequestsForTests(): void {
 	recentOutcomeByKey.clear();
 	declineSettlingByTask.clear();
 	heldByClient.clear();
+	restoredByRequestId.clear();
+	restoring = Promise.resolve();
 }

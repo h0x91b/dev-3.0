@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { panePathShell, quoteTerminalPaths } from "../../../shared/terminal-paths";
 import { PACKAGED_BUN_VERSION } from "../../../shared/native-terminal-runtime";
 import { waitForProcessesToExit } from "./windows-shell-matrix-support";
 import { NativeSessionClient } from "../client";
@@ -214,6 +215,18 @@ async function proveLifecycle(
 			`expected ${expectedArguments}; observed ${observedArguments}`,
 		);
 		addCheck(checks, "root-pid", evidence.parentPid === record.shell.pid, "argv probe was launched directly by the recorded root shell PID");
+		// Type the renderer's actual words, not the batch or Start-Process quoting used by the launch probe.
+		const paths = ["C:/uploads/Ж O'Brien’s & ^ 50% $HOME `echo` $(echo wrong).txt", "C:/uploads/tail.png"];
+		const dialect = panePathShell(process.platform, record.shell.command[0]);
+		const words = quoteTerminalPaths(paths, dialect);
+		if (!words) throw new Error(`No path spelling for ${shell}`);
+		const invoke = shell === "cmd" ? '"%DEV3_BUN_EXE%" "%DEV3_ARG_PROBE%"' : "& $env:DEV3_BUN_EXE $env:DEV3_ARG_PROBE";
+		const pathsReady = waitForText(client, "ARGV-PROBE-WROTE");
+		sendLine(client, `${invoke} ${words.join(" ")}`);
+		await pathsReady;
+		const observedPaths = readJson<ProbeEvidence>(evidencePath).arguments;
+		addCheck(checks, "terminal-paths", JSON.stringify(observedPaths) === JSON.stringify(paths),
+			`expected ${JSON.stringify(paths)}; observed ${JSON.stringify(observedPaths)}`);
 		const state = `state-${shell.replace(/[^a-z0-9]+/g, "-")}-${Date.now()}`;
 		const stateSet = waitForText(client, `STATE-SET[${state}]`);
 		adapter.setState(client, state);

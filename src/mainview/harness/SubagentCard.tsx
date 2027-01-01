@@ -24,7 +24,7 @@ import { StopSubagentButton } from "./StopSubagentButton";
 import { failureText, providerFailureHint } from "./provider-failure";
 import { ACCESS_NAME, ROLE_ACCESS } from "./subagent-kinds";
 import { ROLE_NAME, RouteProblemText } from "./subagent-roles";
-import { isSubagentRole, type OwnSubagentRef, type SubagentAsked, type SubagentRoute } from "../../shared/harness-subagent-roles";
+import { REVIEWER_TOOL_ROLE, isSubagentRole, type OwnSubagentRef, type SubagentAsked, type SubagentRoute } from "../../shared/harness-subagent-roles";
 import { useSubagentLive, type SubagentLiveTool } from "./subagent-live";
 import { SUBAGENT_STATE } from "./subagent-words";
 
@@ -39,6 +39,8 @@ export interface SubagentCardProps extends ToolCardProps {
 	route?: SubagentRoute;
 	/** One of the user's own subagents, which it runs as. */
 	own?: OwnSubagentRef;
+	/** It started with a copy of the conversation. */
+	fork?: boolean;
 	/** From 2 on: it goes on with its earlier work. */
 	run?: number;
 	/** What its agent wrote to it while it works. */
@@ -147,10 +149,29 @@ export function formatSubagentDuration(durationMs: number, locale: string): stri
 	return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short" }).format(value);
 }
 
-function UsageLine({ usage, durationMs }: { usage: HarnessSubagentUsage; durationMs: number }) {
+/** Marks a subagent that started with a copy of the conversation. `textClass` hides the words where the row has no room. */
+export function ForkMark({ className = "", textClass }: { className?: string; textClass?: string }) {
+	const t = useT();
+	return (
+		<span className={`flex shrink-0 items-center gap-1 rounded-full bg-raised px-1.5 text-micro text-fg-2 ${className}`} title={t("harnessSubagent.forkHint")} data-testid="harness-subagent-fork">
+			<HarnessIcon name="messages-square" className="size-3 shrink-0" />
+			<span className={textClass}>{t("harnessSubagent.fork")}</span>
+		</span>
+	);
+}
+
+/** What a run cost the user. A copy of the chat on a subscription also names its list price, as an estimate: it is no bill. */
+function costWord(t: ReturnType<typeof useT>, usage: HarnessSubagentUsage, fork: boolean | undefined): string | null {
+	const sum = usage.priced ? `$${formatUsd(usage.cost)}` : null;
+	if (usage.billing !== "subscription") return sum;
+	const plan = t("harnessSubagent.subscription");
+	return fork && sum ? `${plan} · ${t("harnessSubagent.listPrice", { cost: sum })}` : plan;
+}
+
+function UsageLine({ usage, durationMs, fork }: { usage: HarnessSubagentUsage; durationMs: number; fork?: boolean }) {
 	const t = useT();
 	const [locale] = useLocale();
-	const cost = usage.billing === "subscription" ? t("harnessSubagent.subscription") : usage.priced ? `$${formatUsd(usage.cost)}` : null;
+	const cost = costWord(t, usage, fork);
 	const tokens = t("harnessSubagent.tokens", { input: formatTokens(usage.input + usage.cacheRead + usage.cacheWrite), output: formatTokens(usage.output) });
 	const duration = formatSubagentDuration(durationMs, locale);
 	return (
@@ -168,7 +189,7 @@ function joinedTools(stored: StoredTool[] | null, live: SubagentLiveTool[]): (St
 }
 
 /** Everything the card and its details show about one child, live or stored; `wantSteps` reads its stored steps. */
-function useSubagentView({ id, args, result, state, projectId, taskId, subagentId: childId, phase, elsewhere, route, own, run, messages: sent, part }: SubagentCardProps, wantSteps: (cardKey: string) => boolean) {
+function useSubagentView({ id, args, result, state, projectId, taskId, subagentId: childId, phase, elsewhere, route, own, fork, run, messages: sent, part }: SubagentCardProps, wantSteps: (cardKey: string) => boolean) {
 	const t = useT();
 	const [locale] = useLocale();
 	const summary = part?.subagent ?? result?.subagent;
@@ -199,8 +220,9 @@ function useSubagentView({ id, args, result, state, projectId, taskId, subagentI
 		phase: verdict === "running" ? phase : undefined,
 		stoppable: verdict === "running" && phase !== undefined && !elsewhere,
 		label: summary?.label ?? live?.label ?? (typeof args.label === "string" && args.label ? args.label : typeof args.to === "string" && args.to ? args.to : t("harnessSubagent.kind")),
-		role: summary?.role ?? live?.role ?? (isSubagentRole(args.role) ? args.role : "worker"),
+		role: summary?.role ?? live?.role ?? (args.role === REVIEWER_TOOL_ROLE ? "reviewer" : isSubagentRole(args.role) ? args.role : "worker"),
 		own: summary?.own ?? live?.own ?? own,
+		fork: summary?.fork ?? fork,
 		route: shownRoute,
 		model,
 		modelName: subagentModelName(summary?.modelLabel ?? live?.modelLabel ?? shownRoute?.modelLabel, model),
@@ -227,21 +249,28 @@ function useSubagentView({ id, args, result, state, projectId, taskId, subagentI
 
 type SubagentView = ReturnType<typeof useSubagentView>;
 
-/** The child's facts at a glance: model · tools · time · tokens, each only when known. The cost is in its body. */
+/** The child's facts at a glance: model · tools · time · tokens · cost, each only when known. The cost never truncates. */
 function SubagentMeta({ view }: { view: SubagentView }) {
 	const t = useT();
 	const [locale] = useLocale();
-	const { usage, durationMs, toolCount, modelName } = view;
+	const { usage, durationMs, toolCount, modelName, fork } = view;
+	const tokens = usage ? usage.input + usage.cacheRead + usage.cacheWrite + usage.output : 0;
 	const parts = [
 		modelName,
 		toolCount ? t.plural("harnessSubagent.toolCount", toolCount) : null,
 		durationMs !== undefined ? formatSubagentDuration(durationMs, locale) : null,
-		usage ? t("harnessSubagent.tokensTotal", { tokens: formatTokens(usage.input + usage.cacheRead + usage.cacheWrite + usage.output) }) : null,
+		usage ? t("harnessSubagent.tokensTotal", { tokens: formatTokens(tokens) }) : null,
 	].filter((part): part is string => !!part);
-	if (!parts.length) return null;
+	// Nothing for a run that spent nothing; on a subscription only a copy of the chat names it here.
+	const cost = usage && tokens > 0 && (usage.billing === "api" || fork) ? costWord(t, usage, fork) : null;
+	if (!parts.length && !cost) return null;
+	// A narrow screen keeps only a sum of money; the rest is in the card's body.
+	const narrow = cost && usage?.billing === "api" ? "" : "max-sm:hidden";
 	return (
-		<span className="min-w-0 truncate text-xs tabular-nums text-fg-3 max-sm:hidden" title={parts.join(" · ")} data-testid="harness-subagent-meta">
-			{parts.join(" · ")}
+		<span className={`flex min-w-0 items-center gap-1 text-xs tabular-nums text-fg-3 ${narrow}`} title={[...parts, cost].filter(Boolean).join(" · ")}>
+			{parts.length > 0 && <span className="min-w-0 truncate max-sm:hidden" data-testid="harness-subagent-meta">{parts.join(" · ")}</span>}
+			{parts.length > 0 && cost && <span aria-hidden="true" className="max-sm:hidden">·</span>}
+			{cost && <span className="shrink-0" data-testid="harness-subagent-cost">{cost}</span>}
 		</span>
 	);
 }
@@ -249,15 +278,16 @@ function SubagentMeta({ view }: { view: SubagentView }) {
 /** The kind, label, verdict, scout mark and facts: the card's one line, and its tab's heading. */
 function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView; trailing?: React.ReactNode; facts?: boolean }) {
 	const t = useT();
-	const { verdict, phase, label, role, own, run } = view;
+	const { verdict, phase, label, role, own, fork, run } = view;
 	const word = t(phase ? SUBAGENT_STATE[phase] : VERDICT_WORD[verdict]);
 	return (
 		<>
 			{/* One line, as the mockup: the label keeps its length up to 60% of the row, then the facts truncate first. */}
 			<span className={`flex min-w-0 items-center gap-2 ${facts ? "max-w-[60%] flex-none max-sm:max-w-none max-sm:flex-1" : "flex-1"}`}>
 				<HarnessIcon name="bot" className="size-3.5 shrink-0 text-agent" />
-				<span className={facts ? "shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent max-sm:sr-only" : "sr-only"}>{own?.name ?? t("harnessSubagent.kind")}</span>
+				<span className={facts ? "shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent max-sm:sr-only" : "sr-only"}>{own?.name ?? (role === "reviewer" ? t("subagentRoles.builtInReviewer") : t("harnessSubagent.kind"))}</span>
 				<span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg" data-testid="harness-subagent-label">{plainRefs(label)}</span>
+				{fork && <ForkMark textClass="max-sm:sr-only" />}
 				{run && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro tabular-nums text-fg-3" data-testid="harness-subagent-run">{t("harnessSubagent.run", { number: String(run) })}</span>}
 			</span>
 			{/* Verdict, facts and the open mark stay together at the end edge, whatever the facts hold. */}
@@ -266,7 +296,7 @@ function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView
 					{phase ? <SubagentStateMark state={phase} /> : <VerdictMark verdict={verdict} />}
 					{word}
 				</span>
-				{role !== "worker" && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro text-fg-3 max-sm:sr-only">{t("harnessSubagent.readOnly")}</span>}
+				{(role === "scout" || role === "vision") && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro text-fg-3 max-sm:sr-only">{t("harnessSubagent.readOnly")}</span>}
 				{facts && <SubagentMeta view={view} />}
 				{trailing}
 			</span>
@@ -277,15 +307,16 @@ function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView
 /** Who did the work: the role the agent asked for, and what the user chose for it. */
 function SubagentFacts({ view }: { view: SubagentView }) {
 	const t = useT();
-	const { role, own, route, model, modelName, usage, durationMs } = view;
+	const { role, own, fork, route, model, modelName, usage, durationMs } = view;
 	const asked = (what: SubagentAsked) => route?.asked?.includes(what) && <span className="text-fg-3"> · {t("subagentRoles.detailAsked")}</span>;
-	const rows: [TranslationKey, React.ReactNode][] = [["subagentRoles.detailRole", own ? <>{own.name}<span className="text-fg-3"> · {t("subagentKinds.yours")} · {t(ACCESS_NAME[ROLE_ACCESS[role]])}</span></> : t(ROLE_NAME[role])]];
+	const rows: [TranslationKey, React.ReactNode][] = [["subagentRoles.detailRole", own && role !== "reviewer" ? <>{own.name}<span className="text-fg-3"> · {t("subagentKinds.yours")} · {t(ACCESS_NAME[ROLE_ACCESS[role]])}</span></> : t(ROLE_NAME[role])]];
+	if (fork) rows.push(["harnessSubagent.detailContext", t("harnessSubagent.forkHint")]);
 	if (model) rows.push(["subagentRoles.detailModel", <>{modelName}{modelName !== model && <span className="text-fg-3"> ({model})</span>}{asked("model")}</>]);
 	if (route) {
 		rows.push(["subagentRoles.detailAccount", <><StoredAccountName accountId={route.accountId} stored={route.accountLabel} provider={route.model.provider} />{route.auto && ` · ${t("subagentRoles.auto")}`}{route.from === "attempt" && <span className="text-fg-3"> · {t("subagentRoles.detailAttempt")}</span>}</>]);
 		rows.push(["harness.effort", <>{route.thinkingLevel ? t(effortLabelKey(route.thinkingLevel)) : t("harness.effortDefault")}{asked("effort")}</>]);
 	}
-	if (usage && durationMs !== undefined) rows.push(["subagentRoles.detailUsage", <UsageLine usage={usage} durationMs={durationMs} />]);
+	if (usage && durationMs !== undefined) rows.push(["subagentRoles.detailUsage", <UsageLine usage={usage} durationMs={durationMs} fork={fork} />]);
 	return (
 		<dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs" data-testid="harness-subagent-facts">
 			{rows.map(([name, value]) => (
@@ -433,8 +464,8 @@ export function subagentResultItem(part: HarnessSubagentPart, projectId: string,
 
 /** A subagent at work, as its details show it. */
 export function activeSubagentItem(child: HarnessActiveSubagent, projectId: string, taskId: string): SubagentCardProps {
-	const { subagentId, toolCallId, label, role, own, run, messages, task, state, elsewhere, route } = child;
-	return { id: toolCallId, name: SUBAGENT_TOOL, args: { label, role, task }, state: "running", projectId, taskId, subagentId, phase: state, ...(elsewhere ? { elsewhere } : {}), ...(own ? { own } : {}), ...(run ? { run } : {}), ...(messages ? { messages } : {}), ...(route ? { route } : {}) };
+	const { subagentId, toolCallId, label, role, own, fork, run, messages, task, state, elsewhere, route } = child;
+	return { id: toolCallId, name: SUBAGENT_TOOL, args: { label, role, task }, state: "running", projectId, taskId, subagentId, phase: state, ...(elsewhere ? { elsewhere } : {}), ...(own ? { own } : {}), ...(fork ? { fork } : {}), ...(run ? { run } : {}), ...(messages ? { messages } : {}), ...(route ? { route } : {}) };
 }
 
 /**
@@ -505,7 +536,7 @@ export const SubagentCard = memo(function SubagentCard(props: SubagentCardProps)
 			</button>
 			{restartable && (
 				<div className="flex min-w-0 flex-wrap items-center justify-end gap-2 px-3 pb-2.5 max-sm:gap-[12px]" data-testid="harness-subagent-failure">
-					<div className="line-clamp-3 min-w-0 flex-1 basis-48"><SubagentFailure view={view} /></div>
+					<div className={`min-w-0 flex-1 basis-48 ${view.problem ? "" : "line-clamp-3"}`}><SubagentFailure view={view} /></div>
 					{view.summary?.failure?.session === "aws-sso" && <SubagentAwsSignIn projectId={projectId} taskId={taskId} runId={subagentId} />}
 					<RestartSubagentButton projectId={projectId} taskId={taskId} subagentId={subagentId} label={view.label} />
 				</div>

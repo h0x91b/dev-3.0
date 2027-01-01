@@ -183,7 +183,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 /** A runtime over the account's own auth.json, for a sign-in: no catalog refresh, no network until a flow asks. */
 async function signInRuntime(): Promise<SignInRuntime> {
 	const pi = await whileLoadingCode(loadPi);
-	return (await createAccountRuntime(pi.ModelRuntime, config.agentDir, { refreshOnCreate: false })) as unknown as SignInRuntime;
+	return (await createAccountRuntime(pi.ModelRuntime, config.agentDir, { refreshOnCreate: false, ownOnly: true })) as unknown as SignInRuntime;
 }
 
 const signIns = new Map<string, SignInHandle>();

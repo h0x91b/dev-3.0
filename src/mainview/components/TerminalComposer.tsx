@@ -4,14 +4,25 @@ import type { TerminalHandle } from "../TerminalView";
 import type { Project, Task } from "../../shared/types";
 import { ACTIVE_STATUSES } from "../../shared/types";
 import type { AppAction } from "../state";
-import { useT } from "../i18n";
+import { useT, type TFunction } from "../i18n";
+import type { PathShell } from "../../shared/terminal-paths";
+import { toast } from "../toast";
+import { terminalPaths } from "../utils/droppedFiles";
 import { useAttachUpload } from "../hooks/useAttachUpload";
 import ScheduleMessageModal from "./ScheduleMessageModal";
 
 /** Imperative surface for the host (ExtraKeyBar attach routes paths into the draft). */
 export interface TerminalComposerApi {
 	/** Append ready-to-insert (already escaped) paths to the draft. */
-	appendPaths: (paths: string[]) => void;
+	appendPaths: (paths: string[], shell?: PathShell) => void;
+}
+
+/** Quote once for the same pane that receives the raw paste or owns the draft. */
+export function insertTerminalPaths(paths: string[], handle: TerminalHandle, draft: TerminalComposerApi | null, t: TFunction, taskId?: string) {
+	const quoted = terminalPaths(paths, handle.pathShell, t, taskId);
+	if (!quoted.length) return;
+	if (draft) draft.appendPaths(quoted, handle.pathShell);
+	else handle.paste(`${quoted.join(" ")} `);
 }
 
 interface TerminalComposerProps {
@@ -59,6 +70,7 @@ function TerminalComposer({ handle, task, project, dispatch, projectId, apiRef }
 	const [expanded, setExpanded] = useState(false);
 	// The composer text handed to the message window; it moves there, so a reopen cannot add it twice.
 	const [scheduleSeed, setScheduleSeed] = useState<string | null>(null);
+	const draftShell = useRef<PathShell | null>(null);
 	const taRef = useRef<HTMLTextAreaElement>(null);
 	const focusedViewportHeightRef = useRef<number | null>(null);
 
@@ -136,8 +148,13 @@ function TerminalComposer({ handle, task, project, dispatch, projectId, apiRef }
 	}, []);
 
 	/** Append ready-to-insert (already escaped) paths to the draft so the user can caption and send. */
-	function appendPaths(paths: string[]) {
+	function appendPaths(paths: string[], shell?: PathShell) {
 		if (!paths.length) return;
+		if (shell && draftShell.current && shell !== draftShell.current) {
+			toast.error(t("fileDrop.shellChanged"), { taskId: task?.id });
+			return;
+		}
+		if (shell) draftShell.current = shell;
 		const joined = paths.join(" ");
 		setText((prev) => {
 			if (!prev) return `${joined} `;
@@ -153,9 +170,7 @@ function TerminalComposer({ handle, task, project, dispatch, projectId, apiRef }
 		return () => {
 			apiRef.current = null;
 		};
-		// appendPaths is stable in behavior (setState updater only).
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [apiRef]);
+	}, [apiRef, t, task?.id]);
 
 	// Phone clipboards deliver screenshots as files on the paste event — the
 	// desktop interceptor in TerminalView never sees composer pastes, so handle
@@ -165,12 +180,17 @@ function TerminalComposer({ handle, task, project, dispatch, projectId, apiRef }
 		if (!files.length || !uploadProjectId) return;
 		e.preventDefault();
 		void attach(files).then((paths) => {
-			appendPaths(paths.map((p) => p.replace(/ /g, "\\ ")));
+			insertTerminalPaths(paths, handle, { appendPaths }, t, task?.id);
 		});
 	}
 
 	function deliver(submit: boolean) {
 		if (!text) return;
+		if (draftShell.current && draftShell.current !== handle.pathShell) {
+			toast.error(t("fileDrop.shellChanged"), { taskId: task?.id });
+			return;
+		}
+		draftShell.current = null;
 		if (submit) handle.submit(text);
 		else handle.paste(text);
 		setText("");
@@ -223,6 +243,7 @@ function TerminalComposer({ handle, task, project, dispatch, projectId, apiRef }
 					className={`${iconBtn} bg-elevated text-fg-2 disabled:opacity-40`}
 					onMouseDown={keepFocus}
 					onClick={() => {
+						draftShell.current = null;
 						setScheduleSeed(text);
 						setText("");
 					}}
@@ -269,6 +290,7 @@ function TerminalComposer({ handle, task, project, dispatch, projectId, apiRef }
 			ref={taRef}
 			value={text}
 			onChange={(e) => {
+				if (!e.target.value) draftShell.current = null;
 				setText(e.target.value);
 				autogrow();
 			}}

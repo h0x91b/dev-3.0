@@ -22,6 +22,44 @@ vi.mock("./i18n/dictionaries", async (importOriginal) => {
 	return { LOCALE_DICTIONARIES: englishOnlyDictionaries(en) };
 });
 
+// No unit test makes a real HTTP request. Two separate leaks were doing exactly that:
+//
+//  - analytics.ts asks telemetryEnabled(), which is "on" unless something opts out, and
+//    nothing does under vitest — so every renderer run fired ~24 Google Analytics hits
+//    and an ipify lookup from the dev machine and from every CI runner, and printed
+//    happy-dom's CORS refusal for each.
+//  - importing rpc.ts is enough to POST /rpc, which happy-dom resolves against its
+//    default origin localhost:3000 where nothing listens — 15 raw ECONNREFUSED dumps
+//    per run, from files that never meant to talk to a server.
+//
+// No suite in src/mainview starts a server of its own (no Bun.serve, no createServer),
+// so blocking every http(s) call costs nothing and a test that needs one mocks it.
+const _origFetch = globalThis.fetch;
+
+export function _isBlockedTestUrl(input: unknown): boolean {
+	const raw = typeof input === "string"
+		? input
+		: input instanceof URL
+			? input.href
+			: typeof (input as { url?: unknown })?.url === "string"
+				? (input as { url: string }).url
+				: "";
+	// Relative URLs count: happy-dom resolves them against its own origin and dials it.
+	return /^https?:/i.test(raw) || raw.startsWith("/");
+}
+
+// Installed before the realm snapshot below: restoring after a file must keep the block, or a
+// callback that outlives its file dials the real endpoint with release consent.
+if (typeof _origFetch === "function" && !("dev3Blocked" in _origFetch)) {
+	const blocked = (input: RequestInfo | URL, init?: RequestInit) => {
+		if (_isBlockedTestUrl(input)) {
+			return Promise.reject(new Error("network blocked in tests"));
+		}
+		return _origFetch(input, init);
+	};
+	globalThis.fetch = Object.assign(blocked, { dev3Blocked: true }) as unknown as typeof fetch;
+}
+
 // Registered first so it runs last: the vm pool shares one window between files.
 afterAll(guardSharedRealm());
 
@@ -191,42 +229,6 @@ console.warn = ((...args: unknown[]) => {
 	if (_isUnlayoutableChartWarning(args)) return;
 	_origConsoleWarn(...args);
 }) as typeof console.warn;
-
-// No unit test makes a real HTTP request. Two separate leaks were doing exactly that:
-//
-//  - analytics.ts asks telemetryEnabled(), which is "on" unless something opts out, and
-//    nothing does under vitest — so every renderer run fired ~24 Google Analytics hits
-//    and an ipify lookup from the dev machine and from every CI runner, and printed
-//    happy-dom's CORS refusal for each.
-//  - importing rpc.ts is enough to POST /rpc, which happy-dom resolves against its
-//    default origin localhost:3000 where nothing listens — 15 raw ECONNREFUSED dumps
-//    per run, from files that never meant to talk to a server.
-//
-// No suite in src/mainview starts a server of its own (no Bun.serve, no createServer),
-// so blocking every http(s) call costs nothing and a test that needs one mocks it.
-const _origFetch = globalThis.fetch;
-
-export function _isBlockedTestUrl(input: unknown): boolean {
-	const raw = typeof input === "string"
-		? input
-		: input instanceof URL
-			? input.href
-			: typeof (input as { url?: unknown })?.url === "string"
-				? (input as { url: string }).url
-				: "";
-	// Relative URLs count: happy-dom resolves them against its own origin and dials it.
-	return /^https?:/i.test(raw) || raw.startsWith("/");
-}
-
-if (typeof _origFetch === "function") {
-	globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-		if (_isBlockedTestUrl(input)) {
-			return Promise.reject(new Error("network blocked in tests"));
-		}
-		return _origFetch(input, init);
-	}) as typeof fetch;
-}
-
 
 afterAll(() => {
 	if (_actTally.size === 0) return;

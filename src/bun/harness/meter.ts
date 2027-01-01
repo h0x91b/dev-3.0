@@ -844,7 +844,7 @@ export function withMeters<M extends MeterMessage>(
 	};
 	const out: (M | MeterLine)[] = [];
 	context.forEach((message, index) => {
-		if (message.role === "assistant" && index > 0) {
+		if (message.role === "assistant" && index > 0 && !("dev3Fork" in message)) {
 			// Built even when cut: an older build's line reads the one before it.
 			const past = line(index);
 			if (!isCut(message, past)) out.push(past);

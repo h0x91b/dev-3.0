@@ -1,0 +1,1 @@
+Anonymous analytics now counts saved tasks and completions from the host, including work initiated by agents and automations. It reports first milestones only for new installs, in broad time ranges, and distinguishes days with human activity from unattended work.

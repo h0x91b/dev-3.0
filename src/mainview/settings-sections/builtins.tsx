@@ -217,6 +217,7 @@ function BuiltinSharedAgentSection() {
 			t={s.t}
 			globalSettings={s.globalSettings}
 			onRateLimitTrackingToggle={s.handleRateLimitTrackingToggle}
+			onCodexChatWithPermissionHooksToggle={s.handleCodexChatWithPermissionHooksToggle}
 			onChange={s.handleAgentEnvDefaultsChange}
 		/>
 	);
@@ -268,6 +269,8 @@ function BuiltinWorkspaceSection() {
 		<WorkspaceSettingsSection
 			t={s.t}
 			globalSettings={s.globalSettings}
+			windowsGit={s.windowsGit}
+			onWindowsGitChange={s.handleWindowsGitChange}
 			onAddExternalApp={s.handleAddExternalApp}
 			onDeleteExternalApp={s.handleDeleteExternalApp}
 			onPickCloneBaseDirectory={s.handlePickCloneBaseDirectory}
