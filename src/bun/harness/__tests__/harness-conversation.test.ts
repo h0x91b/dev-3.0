@@ -2228,7 +2228,7 @@ describe("a coordinator's topics", () => {
 		};
 		return { topicEvents, close };
 	};
-	const claimTopic = async (title: string, more: { task?: number; next?: "agent" | "user" } = {}) => topicIdOf(await topicTo({ action: "manage", toolCallId: title, title, task: 1, text: "In canary.", next: "agent", ...more }));
+	const claimTopic = async (title: string, more: { task?: number; next?: "agent" | "user"; userAction?: typeof action } = {}) => topicIdOf(await topicTo({ action: "manage", toolCallId: title, title, task: 1, text: "In canary.", next: "agent", ...more }));
 	const dev3Closes = () => ledger().filter((record) => record.type === "discussion-resolved" && record.by === "dev3").length;
 
 	it("archives topics only the agent's word keeps open once their task is closed", async () => {
@@ -2286,23 +2286,35 @@ describe("a coordinator's topics", () => {
 		const unanswered = await claimTopic("Unanswered");
 		const again = await claimTopic("Again");
 		const unlinked = await claimTopic("Unlinked", { task: undefined });
+		const acting = await claimTopic("Acting", { next: "user", userAction: action });
+		expect(await topicTo({ action: "manage", toolCallId: "on", topicId: acting, text: "Still on it.", next: "agent" })).toMatchObject({ ok: true });
 		const write = async (id: string, count: number) => {
 			await conversations.discussionMessage(project, task, { discussionId: id, text: "And the docs?", messageId: randomUUID() });
 			await vi.waitFor(() => expect(steered).toHaveLength(count));
 			takeSteer(steered[count - 1].id);
 		};
 		await write(unanswered, 1);
+		// A later chat message filed there answers nothing typed in the topic.
+		await conversations.steer(project, task, "Check the docs too");
+		takeSteer(steered[1].id);
+		expect(await topicTo({ action: "manage", toolCallId: "quoted", topicId: unanswered, quote: "Check the docs too", next: "agent" })).toMatchObject({ ok: true });
 		vi.setSystemTime(Date.now() + 1_000);
 		close(1);
 		vi.setSystemTime(Date.now() + 1_000);
-		await write(again, 2);
+		await write(again, 3);
 		expect(await discussTo({ toolCallId: "r1", discussionId: again, text: "On it.", next: "agent" })).toMatchObject({ ok: true });
 		// Looked at last: once it is closed, the others have been looked at too.
 		const control = await claimTopic("Control");
 		release();
 		await ended(1);
 		await vi.waitFor(async () => expect(await thread(conversations, control)).toMatchObject({ resolvedBy: "dev3" }));
-		for (const id of [question, theirs, unanswered, again, unlinked]) expect((await thread(conversations, id))?.resolvedAt).toBeUndefined();
+		for (const id of [question, theirs, unanswered, again, unlinked, acting]) expect((await thread(conversations, id))?.resolvedAt).toBeUndefined();
+		// Nor is a close written that the fold would only reject, at this board change and at every next one.
+		for (let change = 0; change < 2; change++) {
+			close();
+			await vi.advanceTimersByTimeAsync(1_000);
+		}
+		expect(ledger().filter((record) => record.type === "discussion-resolved" && record.id === unanswered)).toEqual([]);
 	});
 
 	it("lets only a close with words written after a linked action end it while it is pending", async () => {

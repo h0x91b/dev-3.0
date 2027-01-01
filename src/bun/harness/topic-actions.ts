@@ -3,7 +3,7 @@
  * said here too), or once the task is closed and only the agent's word keeps the topic open.
  * No polling: it looks after a change it is told of, and only at conversations that hold such a topic.
  */
-import type { Task } from "../../shared/types";
+import { type Task, TERMINAL_STATUSES } from "../../shared/types";
 import { createLogger } from "../logger";
 import type { LedgerTopicEvent } from "./ledger";
 
@@ -27,8 +27,8 @@ export interface TopicEvents {
 	/** The event `ref#id@version` of a task `parentId` watches, present now; else why it cannot be linked. */
 	link(parentId: string, token: string): Promise<{ event: LedgerTopicEvent } | { error: string }>;
 	state(event: LedgerTopicEvent): Promise<TopicEventState>;
-	/** When the last task of number `seq` on that board was closed; null while one is open, or that cannot be told. */
-	closedAt(projectId: string, seq: number): Promise<string | null>;
+	/** The closed task numbers of that board, each with its latest close; empty when the board cannot be read. */
+	closedTasks(projectId: string): Promise<ReadonlyMap<number, string>>;
 	/** Returns its unsubscribe. */
 	onChange(listener: (change: TopicEventChange) => void): () => void;
 }
@@ -82,21 +82,22 @@ export function createTopicEvents(readers: TopicEventReaders): TopicEvents {
 			// Another prompt open there: the linked one is over, the task still waits for the user.
 			return event.id === "prompt" && (events.some((each) => each.id === "prompt") || !seen.has(eventKey(event))) ? "absent" : "gone";
 		},
-		async closedAt(projectId, seq) {
-			let last: string | null = null;
+		async closedTasks(projectId) {
+			const closed = new Map<number, string>();
+			const open = new Set<number>();
 			try {
-				// Variants share a number: all of them must be closed.
 				for (const task of await readers.board(projectId)) {
-					if (task.seq !== seq) continue;
 					const at = task.statusEnteredAt ?? task.movedAt;
-					if ((task.status !== "completed" && task.status !== "cancelled") || !at) return null;
-					if (!last || at > last) last = at;
+					if (!TERMINAL_STATUSES.includes(task.status) || !at) open.add(task.seq);
+					else if (at > (closed.get(task.seq) ?? "")) closed.set(task.seq, at);
 				}
 			} catch (error) {
-				log.warn("Could not read the board for a topic's task", { seq, error: String(error) });
-				return null;
+				log.warn("Could not read the board for a topic's task", { error: String(error) });
+				return new Map();
 			}
-			return last;
+			// Variants share a number: all of them must be closed.
+			for (const seq of open) closed.delete(seq);
+			return closed;
 		},
 		onChange: (listener) => readers.onChange(listener),
 	};
@@ -121,8 +122,12 @@ const touches = (change: TopicEventChange, key: string, event: LedgerTopicEvent)
 		? change.key === key
 		: (!change.projectId || change.projectId === event.projectId) && (!change.taskIds || change.taskIds.includes(event.taskId));
 
+/** Of a conversation's claimed topics. A closed prompt names its task and says nothing about a board. */
+const touchesBoard = (change: TopicEventChange, key: string, projectId: string): boolean =>
+	change.key !== undefined ? change.key === key : !change.taskIds && (!change.projectId || change.projectId === projectId);
+
 /** The conversations known to hold a topic dev3 may close. A second close, here or in another dev3, finds none open. */
-export class TopicActionCloser<T> {
+export class TopicCloser<T> {
 	private readonly held = new Map<string, T>();
 	private readonly changes: TopicEventChange[] = [];
 	private off: (() => void) | null = null;
@@ -141,7 +146,8 @@ export class TopicActionCloser<T> {
 		},
 	) {}
 
-	/** At a turn's start and end, when the chat is opened, when a linked action may end and once a dead run's replies are filed. */
+	/** At a turn's start and end, when the chat is opened, when a linked action may end, an answer is handed over or a
+	 *  dead run's replies are filed. */
 	look(key: string, of: T): void {
 		if (!this.holds(of)) return;
 		this.held.set(key, of);
@@ -153,14 +159,16 @@ export class TopicActionCloser<T> {
 		return this.host.linked(of).length > 0 || this.host.claimed(of).length > 0;
 	}
 
-	private async checkClaimed(key: string, of: T, changes: readonly TopicEventChange[]): Promise<void> {
+	/** `boards`: this pass's reads, one per project. */
+	private async checkClaimed(key: string, of: T, changes: readonly TopicEventChange[], boards: Map<string, Promise<ReadonlyMap<number, string>>>): Promise<void> {
 		const projectId = this.host.projectId(of);
-		// A closed prompt names its task and says nothing about a board.
-		const touched = changes.some((change) => (change.key !== undefined ? change.key === key : !change.taskIds && (!change.projectId || change.projectId === projectId)));
-		if (!touched) return;
-		const closed = new Map<number, string | null>();
+		if (!changes.some((change) => touchesBoard(change, key, projectId)) || !this.host.claimed(of).length) return;
+		let read = boards.get(projectId);
+		if (!read) boards.set(projectId, (read = this.events.closedTasks(projectId)));
+		const closed = await read;
+		// The read may be stale, a task reopened since: the change that came meanwhile has its own pass.
+		if (this.changes.some((change) => touchesBoard(change, key, projectId))) return;
 		for (const topic of this.host.claimed(of)) {
-			if (!closed.has(topic.taskSeq)) closed.set(topic.taskSeq, await this.events.closedAt(projectId, topic.taskSeq));
 			const at = closed.get(topic.taskSeq);
 			// A word of the user's after the close is a new matter.
 			if (at && (topic.userAt ?? "") < at) this.host.closeClaimed(of, topic);
@@ -169,25 +177,32 @@ export class TopicActionCloser<T> {
 
 	private later(change: TopicEventChange): void {
 		this.changes.push(change);
+		this.schedule();
+	}
+
+	private schedule(): void {
 		this.timer ??= setTimeout(() => void this.check(), LOOK_DELAY_MS);
 		this.timer.unref?.();
 	}
 
 	private async check(): Promise<void> {
-		this.timer = null;
 		const changes = this.changes.splice(0);
+		const boards = new Map<string, Promise<ReadonlyMap<number, string>>>();
 		for (const [key, of] of this.held) {
 			try {
 				for (const topic of this.host.linked(of)) {
 					if (!changes.some((change) => touches(change, key, topic.event))) continue;
 					if ((await this.events.state(topic.event)) === "gone") this.host.close(of, topic);
 				}
-				await this.checkClaimed(key, of, changes);
+				await this.checkClaimed(key, of, changes, boards);
 				if (!this.holds(of)) this.held.delete(key);
 			} catch (error) {
 				log.warn("Could not look at a conversation's topics", { error: String(error) });
 			}
 		}
+		// One pass at a time, so what came during this one is still queued: it gets the next.
+		this.timer = null;
+		if (this.changes.length) this.schedule();
 		if (this.held.size) return;
 		this.off?.();
 		this.off = null;

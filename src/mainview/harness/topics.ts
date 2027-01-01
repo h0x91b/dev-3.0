@@ -4,9 +4,11 @@ import { harnessChatId } from "../../shared/harness-chats";
 import type { HarnessConversation, HarnessQuestion, HarnessQuestions, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import type { HarnessDiscussion, TopicTurn } from "../../shared/harness-discussions";
 import { plainRefs } from "../../shared/task-refs";
-import { comparePriority, DEFAULT_PRIORITY, isCoordinatorTask, type Task, type TaskPriority } from "../../shared/types";
+import { otherOpenPullRequests } from "../../shared/task-pull-requests";
+import { AGENT_TIME_STATUSES, comparePriority, DEFAULT_PRIORITY, isCoordinatorTask, type Task, type TaskPRBadgeInfo, type TaskPriority, TERMINAL_STATUSES } from "../../shared/types";
 import { userTextWithoutMarks } from "../../shared/user-quotes";
 import type { TranslationKey } from "../i18n";
+import { taskPrState } from "../utils/taskFacets";
 import { discussionUnread } from "./discussion-store";
 import { coordinatorQuestionsNow } from "./topic-store";
 
@@ -57,15 +59,20 @@ export function topicPlace({ discussion, open }: Topic): TopicPlace {
 	return discussion.turn ?? "none";
 }
 
-/** Why a topic is on the agent, as its card says it; `number`: the open PR it waits for. */
-export function topicWorkReason({ discussion }: Pick<Topic, "discussion">, tasks: readonly Task[], projectId: string): { key: TranslationKey; number?: number } {
+/** Why a topic is on the agent, as its card says it; `number`: the open PR it waits for. `prs`: their live state. */
+export function topicWorkReason({ discussion }: Pick<Topic, "discussion">, tasks: readonly Task[], projectId: string, prs: ReadonlyMap<string, TaskPRBadgeInfo>): { key: TranslationKey; number?: number } {
 	// An older host says no reason, and the user's own act has none until the host answers.
 	if (discussion?.turn !== "agent" || !discussion.work) return { key: "topics.waitsAgent" };
 	if (discussion.work !== "said") return { key: discussion.work === "message" ? "topics.workMessage" : "topics.workAnswer" };
-	const open = tasks.filter((task) => task.projectId === projectId && task.seq === discussion.taskSeq && task.status !== "completed" && task.status !== "cancelled");
-	const [pr] = open.flatMap(({ prNumber, prStatusCache: cache }) => (cache?.mergeState?.state === "OPEN" && (prNumber ?? cache.number) === cache.number ? [cache.number] : []));
-	if (pr !== undefined) return { key: "topics.workPr", number: pr };
-	return { key: open.length ? "topics.workTask" : "topics.workOwed" };
+	const open = tasks.filter((task) => task.projectId === projectId && task.seq === discussion.taskSeq && !TERMINAL_STATUSES.includes(task.status));
+	for (const task of open) {
+		const live = prs.get(task.id);
+		const current = live?.number ?? task.prNumber ?? null;
+		const number = current !== null && taskPrState(task, current, live?.mergeState?.state) === "open" ? current : otherOpenPullRequests(task, current ?? 0)[0];
+		if (number !== undefined) return { key: "topics.workPr", number };
+	}
+	if (!open.length) return { key: "topics.workOwed" };
+	return { key: open.some((task) => AGENT_TIME_STATUSES.includes(task.status)) ? "topics.workTask" : "topics.waitsAgent" };
 }
 
 /** A finished topic with an answer not seen yet; one the user closed himself owes him no news. */

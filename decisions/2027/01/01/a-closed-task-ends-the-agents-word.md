@@ -10,9 +10,9 @@ A topic is on the agent either because something of the user's is in its hands (
 
 ## Decision
 
-dev3 archives a topic when all of these hold: it is on the agent only by that claim; it names a task that the coordinator's own board holds; every variant of the task is completed or cancelled; the user's last word there is older than the latest close. A promise of a build or a pull request in that last message changes nothing.
+dev3 archives a topic when all of these hold: it is on the agent only by that claim; it names a task that the coordinator's own board holds; every variant of the task is completed or cancelled; the user's last word there is older than the latest close. Nothing there may wait: no open question, no unanswered message, no answer the agent has not read, and no action left to the user. A promise of a build or a pull request in that last message changes nothing.
 
-It looks after board changes and whenever the conversation's topics may have changed, beside the close of a linked action (`src/bun/harness/topic-actions.ts`). The record carries what dev3 saw (`seen`), and the fold ignores it when the topic has moved since, so a racing message or a second process changes nothing. An older dev3 ignores the record. It closes no such topic while a run is live or a dead run's replies are still to be filed: a reply filed behind the close counts as late and would move nothing, even one that asks the user.
+It looks after board changes and whenever the conversation's topics may have changed, beside the close of a linked action (`src/bun/harness/topic-actions.ts`). The record carries what dev3 saw (`seen`), and the fold ignores it when the topic has moved since, so a racing message or a second process changes nothing. An older dev3 ignores the record. It closes no such topic while a run is live, here or in another dev3, or a dead run's replies are still to be filed: a reply filed behind the close counts as late and would move nothing, even one that asks the user.
 
 The host also says why a topic is on the agent (`work`), and the card shows that reason in place of "In progress".
 

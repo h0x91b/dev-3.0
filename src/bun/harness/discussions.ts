@@ -276,9 +276,9 @@ function forgetClose(thread: DiscussionThread): void {
 	if (thread.asked?.closed) thread.asked = { questions: thread.asked.questions };
 }
 
-/** Whether dev3 may still end the agent's word: the topic is as it saw it, and nothing there waits. */
-const endsClaim = (seen: string | undefined, thread: Readonly<DiscussionThread>): boolean =>
-	seen !== undefined && seen === thread.moved && thread.latest?.next === "agent" && !thread.asked?.questions.length && !unansweredMessage(thread);
+/** Only the agent's word keeps the topic open: nothing there waits, and no action is left to the user. */
+const onlyAgentsWord = (thread: Readonly<DiscussionThread>): boolean =>
+	thread.latest?.next === "agent" && !thread.asked?.questions.length && !thread.action && !unansweredMessage(thread);
 
 /** `records` after `base`, which stays as it is: a thread or a chat message of it is copied before it changes. */
 function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[]): ThreadState {
@@ -530,7 +530,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				if (record.to > (found.readTo ?? "")) writable(found.id).readTo = record.to;
 			} else if (record.type === "discussion-resolved") {
 				// dev3's close ends only what it saw: anything newer, or a second process saying it again, changes nothing.
-				if (record.by === "dev3" && !(record.event ? sameEvent(record.event, found.action?.event) : endsClaim(record.seen, found))) continue;
+				if (record.by === "dev3" && !(record.event ? sameEvent(record.event, found.action?.event) : record.seen !== undefined && record.seen === found.moved && onlyAgentsWord(found))) continue;
 				// An edit took the question away: the reopening for it goes with it.
 				if (record.forQuestion && dropped.has(record.forQuestion)) continue;
 				const thread = writable(found.id);
@@ -1177,14 +1177,16 @@ export function linkedTopics(records: readonly LedgerRecord[]): { topicId: strin
 
 /** The topics about a task that only the agent's word keeps open, for dev3 to close once that task is. */
 export function claimedTopics(records: readonly LedgerRecord[], live: DiscussionLive): ClaimedTopic[] {
-	// Most conversations have none: they cost no fold.
-	if (!records.some((record) => "next" in record && record.next === "agent")) return [];
+	// Most conversations have no topic about a task: they cost no fold.
+	if (!records.some((record) => "taskSeq" in record && record.taskSeq)) return [];
 	const context = threadContext(records, live);
 	const newest = (list: readonly { at: string }[]) => list.reduce((last, { at }) => (at > last ? at : last), "");
 	return discussionThreads(records).flatMap((thread) => {
 		const { id: topicId, anchor, taskSeq, moved: seen } = thread;
-		if (anchor || !taskSeq || !seen || turnOf(thread, context).work !== "said") return [];
+		if (anchor || !taskSeq || !seen || !onlyAgentsWord(thread) || turnOf(thread, context).work !== "said") return [];
 		const settled = context.settled.get(topicId) ?? [];
+		// An answer of the user's the agent has not read: only the questions' records tell.
+		if (settled.some((question) => question.undelivered)) return [];
 		const userAt = newest([...thread.messages.filter((message) => message.from === "user"), ...settled.filter((question) => question.outcome === "answered")]);
 		return [{ topicId, taskSeq, seen, at: newest([...thread.messages, ...settled]), ...(userAt ? { userAt } : {}) }];
 	});

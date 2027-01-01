@@ -1,4 +1,4 @@
-import { type MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { answerWithoutNote, type HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { discussionWaits, type FinishedTopicsCursor, type HarnessDiscussion, type TopicTurn } from "../../shared/harness-discussions";
 import { plainRefs } from "../../shared/task-refs";
@@ -13,6 +13,7 @@ import { chatTextScaleStyle, useChatTextScale } from "../harness/chat-text-size"
 import { setTopicsOnScreen, subscribeTopics, takeWantedTopic, type TopicFilter, topicVersion, topicView, useCoordinatorQuestions, wantedTopic } from "../harness/topic-store";
 import { coordinatorTopics, deriveTopics, finishedUnread, type Topic, type TopicMove, type TopicPlace, topicName, topicPlace, topicPriority, turnSince } from "../harness/topics";
 import { runningRunIdOf, type TailRead, useHarnessConversation } from "../harness/useHarnessConversation";
+import { useTaskPrBadges } from "../hooks/useTaskPrBadges";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { pressedByTouch } from "../utils/last-press";
@@ -104,6 +105,9 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 	const redraw = () => setDrawn((drawn) => drawn + 1);
 	const finished = useFinishedPages(task.projectId, taskId);
 	const { pages } = finished;
+	// A new PR state is pushed apart from the tasks, so a card that names a PR needs the live map.
+	const knowsProject = useCallback((projectId: string) => projectId === task.projectId, [task.projectId]);
+	const prs = useTaskPrBadges({ tasks: tasks as Task[], knowsProject });
 	/** Where the user's own act took a topic, until the host's list says so too. */
 	const acts = useRef(new Map<string, { to: TopicMove; turn: TopicTurn | undefined; heard: ReadonlySet<string> }>());
 	/** The cards as last drawn: they keep their places, and when the current one leaves, the one after it takes over. */
@@ -418,6 +422,7 @@ function TopicsBody({ taskId, task, tasks }: { taskId: string; task: Task; tasks
 			projectId={task.projectId}
 			taskId={taskId}
 			tasks={tasks}
+			prs={prs}
 			writable={!!conversation && !conversation.newerVersion && !task.hibernated}
 			running={running}
 			view={view}
