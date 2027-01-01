@@ -2400,9 +2400,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const linkedRules = await both(linked);
 			// The user's own file names nothing now, so the computer's counts: first with both in order, then with the user's broken.
 			const nested = async () => ({ outer: await both(outer), own: await both(own), perTree: await both(perTree), tree: await both(tree), gone: await both(gone) });
-			const unreadable = () => {
-				writeFileSync(join(settings, "git", "config"), Buffer.from(`[core]\n\texcludesFile = ${join(settings, "mine")}\n`, "utf16le"));
-				return both(own);
+			// Broken, and named in ways only git can read: in UTF-16, after two headers in one line, after a value that goes on in the next.
+			const unreadable = async () => {
+				const said: string[] = [];
+				const named = `excludesFile = ${join(settings, "mine")}\n`;
+				for (const text of [Buffer.from(`[core]\n${named}`, "utf16le"), `[a][core] ${named}[broken\n`, `[core]\neditor = a\\\n[user] b\n${named}[broken\n`]) {
+					writeFileSync(join(settings, "git", "config"), text);
+					said.push(...(await both(own)));
+				}
+				return said;
 			};
 			writeFileSync(join(settings, "git", "config"), "");
 			const inOrder = await nested();

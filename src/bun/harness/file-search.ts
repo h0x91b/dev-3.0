@@ -233,7 +233,7 @@ function problemList(): { report: Report; shown: () => string } {
 	let count = 0;
 	return {
 		report(error, folder) {
-			if (folder && ++count <= MAX_PROBLEMS) folders.push(folder);
+			if (folder && ++count <= MAX_PROBLEMS) folders.push(JSON.stringify(folder));
 			if (reasons.length < MAX_PROBLEMS) reasons.push(error instanceof Error ? error.message : String(error));
 		},
 		shown() {
@@ -437,6 +437,8 @@ async function readExcludesFile(files: string[], said: string): Promise<string |
 		let section = "";
 		for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
 			const [, header, setting] = /^\s*(\[(?:"[^"]*"|[^\]"])*\]?)?\s*(.*)$/.exec(line) as RegExpExecArray;
+			// A value that goes on in the next line, or a second header in this one: what follows may not be what it looks like.
+			if (line.endsWith("\\") || setting.startsWith("[")) throw new Error(said);
 			if (header) section = header.toLowerCase().replace(/\s/g, "");
 			if (section.startsWith("[include")) throw new Error(said);
 			// A header that is not closed may stand for any section.
