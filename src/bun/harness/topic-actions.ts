@@ -11,6 +11,8 @@ const log = createLogger("topic-actions");
 
 /** Changes come in bursts (one board save after another): one look covers them. */
 const LOOK_DELAY_MS = 300;
+/** Board reads one look makes at most, while saves keep overtaking them. */
+const BOARD_READS = 3;
 
 /** What may have ended a request; naming nothing means any of them. `key`: one conversation, to be looked at whole. */
 export interface TopicEventChange {
@@ -98,7 +100,8 @@ export function createTopicEvents(readers: TopicEventReaders): TopicEvents {
 				return { closed, current };
 			} catch (error) {
 				log.warn("Could not read the board for a topic's task", { error: String(error) });
-				return { closed: new Map(), current: () => false };
+				// Nothing closes on it, and reading it again at once would not help.
+				return { closed: new Map(), current: () => true };
 			}
 		},
 		onChange: (listener) => readers.onChange(listener),
@@ -167,18 +170,27 @@ export class TopicCloser<T> {
 		if (!changes.some((change) => touchesBoard(change, key, projectId))) return false;
 		const topics = this.host.claimed(of);
 		if (!topics.length) return false;
-		let read = boards.get(projectId);
-		if (!read) boards.set(projectId, (read = this.events.closedTasks(projectId)));
-		const { closed, current } = await read;
-		// A task may have reopened since the read: no await from here to the close. A newer save gets its own look.
-		if (!current()) return true;
 		let held = true;
-		for (const topic of topics) {
-			const at = closed.get(topic.taskSeq);
-			// A word of the user's after the close is a new matter.
-			if (!at || (topic.userAt ?? "") >= at) continue;
-			this.host.closeClaimed(of, topic);
-			held = false;
+		for (let reads = 0; reads < BOARD_READS; reads++) {
+			let read = boards.get(projectId);
+			if (!read) boards.set(projectId, (read = this.events.closedTasks(projectId)));
+			const { closed, current } = await read;
+			// A task may reopen at any save, another dev3's unannounced too: no await from here to the closes.
+			let stale = !current();
+			for (const topic of topics) {
+				const at = closed.get(topic.taskSeq);
+				// A word of the user's after the close is a new matter.
+				if (!at || (topic.userAt ?? "") >= at) continue;
+				if (!current()) {
+					stale = true;
+					break;
+				}
+				// A repeat after a stale read is safe: closeClaimed refuses a topic already closed.
+				this.host.closeClaimed(of, topic);
+				held = false;
+			}
+			if (!stale) break;
+			boards.delete(projectId);
 		}
 		return held;
 	}

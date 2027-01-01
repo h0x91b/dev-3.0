@@ -376,27 +376,36 @@ describe("dev3's close of a topic whose task is closed", () => {
 		expect([...(await events.closedTasks("p1")).closed]).toEqual(expected);
 	});
 
-	it("closes nothing from a board saved again while it was read, though nobody said so", async () => {
+	it("reads again when a save overtakes the read, and closes no task reopened since, though nobody said so", async () => {
 		vi.useFakeTimers();
 		onTestFinished(() => void vi.useRealTimers());
 		let saves = 0;
+		let reads = 0;
+		let reopened = false;
 		const events = createTopicEvents({
 			watched: async () => [],
 			current: async () => [],
 			board: async () => {
-				const read = saves;
-				// The task reopens while this read is on its way.
-				saves++;
-				return { tasks: [{ seq: 7, status: "completed", statusEnteredAt: at(3) }], current: () => saves === read };
+				// The first read is overtaken by a save about something else.
+				const read = ++reads === 1 ? saves++ : saves;
+				const tasks = [7, 8].map((seq) => ({ seq, status: seq === 8 && reopened ? ("in-progress" as const) : ("completed" as const), statusEnteredAt: at(3) }));
+				return { tasks, current: () => saves === read };
 			},
 			onChange: () => () => {},
 		});
-		const closeClaimed = vi.fn();
-		const claimed = () => [{ topicId: "d-1", taskSeq: 7, seen: "m-1", at: at(1) }];
+		const closed: string[] = [];
+		const claimed = () => [7, 8].map((taskSeq) => ({ topicId: `d-${taskSeq}`, taskSeq, seen: "m-1", at: at(1) }));
+		const closeClaimed = (_of: string, { topicId }: { topicId: string }) => {
+			if (closed.includes(topicId)) return;
+			closed.push(topicId);
+			// Another dev3 reopens the other task as this close is written.
+			reopened = true;
+			saves++;
+		};
 		new TopicCloser<string>(events, { linked: () => [], close: () => {}, projectId: () => "p1", claimed, closeClaimed }).look("t1", "t1");
 		await vi.advanceTimersByTimeAsync(1_000);
-		expect(saves).toBe(1);
-		expect(closeClaimed).not.toHaveBeenCalled();
+		expect(closed).toEqual(["d-7"]);
+		expect(reads).toBe(3);
 	});
 });
 
