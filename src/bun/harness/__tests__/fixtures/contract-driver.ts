@@ -2330,19 +2330,27 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		execFileSync("git", ["-C", kept, "config", "core.excludesFile", join(kept, "own-list")]);
 		// Three repositories in one: each tries to undo what its user hides, and `gone` is one git cannot open. The computer's settings hide more in `own` alone.
 		const [outer, computer] = [join(workDir, "outer"), join(workDir, "computer")];
-		const [own, perTree, gone] = ["own", "per-tree", "gone"].map((name) => join(outer, name));
-		for (const repo of [outer, own, perTree, gone]) {
-			execFileSync("git", ["init", "-q", repo]);
+		const [own, perTree, tree, gone, strays] = ["own", "per-tree", "tree", "gone", "strays"].map((name) => join(outer, name));
+		for (const repo of [outer, own, perTree, tree, gone, strays]) {
+			if (repo !== tree) execFileSync("git", ["init", "-q", repo]);
+			else {
+				execFileSync("git", ["-C", perTree, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"]);
+				execFileSync("git", ["-C", perTree, "worktree", "add", "-q", tree]);
+			}
 			for (const name of ["ok.ts", "everywhere.ts", "conditional.ts", "for-fd.ts", "here.ts", "set-here.ts", "per-tree.ts"]) writeFileSync(join(repo, name), "needle\n");
 			for (const name of [".gitignore", ".ignore", ".rgignore", ".fdignore", "undo"]) writeFileSync(join(repo, name), "!*.ts\n");
 			writeFileSync(join(repo, "set-list"), "!*.ts\nset-here.ts\n");
 			writeFileSync(join(repo, "per-tree-list"), "!*.ts\nper-tree.ts\n");
+			if (repo === tree) continue;
 			writeFileSync(join(repo, ".git", "info", "exclude"), "here.ts\n");
 			writeFileSync(join(repo, ".git", "config.worktree"), "[core]\n\texcludesFile = per-tree-list\n");
 			execFileSync("git", ["-C", repo, "config", "core.excludesFile", "set-list"]);
 		}
 		execFileSync("git", ["-C", perTree, "config", "extensions.worktreeConfig", "true"]);
+		writeFileSync(join(perTree, ".git", "worktrees", "tree", "config.worktree"), "[core]\n\texcludesFile = set-list\n");
 		rmSync(join(gone, ".git", "HEAD"));
+		execFileSync("git", ["-C", strays, "config", "core.excludesFile", stranger]);
+		execFileSync("git", ["-C", own, "config", "extensions.worktreeConfig", "false"]);
 		rmSync(join(own, ".git", "config.worktree"));
 		symlinkSync(join(own, "per-tree-list"), join(own, ".git", "config.worktree"));
 		mkdirSync(computer);
@@ -2391,11 +2399,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			symlinkSync(join(settings, "mine"), join(kept, ".git", "info", "exclude"));
 			const linkedRules = await both(linked);
 			// The user's own file names nothing now, so the computer's counts: first with both in order, then with the user's broken.
-			const nested = async () => ({ outer: await both(outer), own: await both(own), perTree: await both(perTree), gone: await both(gone) });
+			const nested = async () => ({ outer: await both(outer), own: await both(own), perTree: await both(perTree), tree: await both(tree), gone: await both(gone) });
+			const unreadable = () => {
+				writeFileSync(join(settings, "git", "config"), Buffer.from(`[core]\n\texcludesFile = ${join(settings, "mine")}\n`, "utf16le"));
+				return both(own);
+			};
 			writeFileSync(join(settings, "git", "config"), "");
 			const inOrder = await nested();
 			writeFileSync(join(settings, "git", "config"), "[broken\n");
-			return { ...answers, userRulesUnreadByGit, linkedRules, nested: [inOrder, await nested()] };
+			return { ...answers, userRulesUnreadByGit, linkedRules, nested: [inOrder, await nested()], unreadable: await unreadable() };
 		} finally {
 			for (const [name, value] of host) {
 				if (value === undefined) delete process.env[name];

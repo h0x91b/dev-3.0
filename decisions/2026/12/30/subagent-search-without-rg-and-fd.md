@@ -18,7 +18,7 @@ pi runs its `grep` only through `rg` and its `find` only through `fd`, and downl
 - **`find` is that walk** plugged into pi's own `find`, with the `ignore` and `minimatch` packages already in the bundle. `ignore` must stay at 7.0.18 or newer: 7.0.8 reads a lone `!` as "hide nothing", misses `/**`, and does not hide `aws-secret.json` for the rule `*secret*.json`. `git ls-files` needs a repository and does not enter nested ones.
 - **`grep` says what it missed.** Git skips links, files its attributes call binary (lockfiles, snapshots) and files it cannot read, and still ends as if nothing matched. So a named link is followed, `-a` plus dev3's own zero-byte check replaces `-I`, and git's stderr reaches the subagent. A file name git cannot be asked for is reported. A line break or look-around in a pattern is refused, since git would answer "no match". `rg` refuses them too, but takes `\n` beside other choices, as in `[;\n]`.
 - A folder the rules hide is searched when it is the one asked for. Rules that name files in it still count.
-- `find` adds the same note as `grep` about a folder or repository it left out.
+- Both tools end with a note that names each folder or repository left out, up to 20, before the reasons. Without it a subagent would take a partial result for a whole one.
 - pi names these tools `<sdk:grep>` and `<sdk:find>`, so `approvals.ts` lists them as reading only. pi also puts them before an extension's tool of the same name, so a name an extension registered is left out.
 
 ## Risks
@@ -34,6 +34,7 @@ pi runs its `grep` only through `rg` and its `find` only through `fd`, and downl
 - A user setting under `includeIf "gitdir:..."` whose pattern goes through a linked folder does not count, since the real path is searched. Git counts it only after a shell went in through the link. `rg` and `fd` know no `includeIf` at all.
 - `include.path` in a repository's own settings is followed by git wherever it leads, as in every git command. It can only change which ignore file is named, and that file must lie in the repository.
 - When the computer's temporary folder is searched itself, the search can find its own temporary `HEAD` file there.
+- A relative `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` is not found: git is started away from the searched folder.
 - `git config --show-scope` needs git 2.26. An older git counts as one that cannot read its settings.
 - Names in ignore rules are matched with their letter case, as by `rg` and `fd`, also where git would not care. `?` and `[!a]` stand for one letter, also an accented one; git and `rg` count its bytes.
 - `^` misses the first line of a file that starts with a byte order mark. A pattern with nested repetition, `(\w+\s*)+\(`, can end with git's "match limit exceeded" error, and a dense one is much slower than in `rg`.

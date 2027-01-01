@@ -21,6 +21,8 @@ type FindTool = ReturnType<PiModule["createFindToolDefinition"]>;
 
 const DEFAULT_MATCHES = 100;
 const SKIPPED_DIR = ".git";
+/** In any letter case: the file system says whether `.GIT` is `.git`, as on a Mac. */
+const RULE_NAMES = /^\.(?:git|(?:git|rg|fd)?ignore)$/i;
 const MAX_BRACE_CHOICES = 1_000;
 /** As far as git itself looks for a zero byte. */
 const BINARY_PROBE_BYTES = 8_000;
@@ -159,7 +161,7 @@ async function* linesOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<stri
 }
 
 /** The files below a folder that may be searched, in groups for one git process each. */
-async function* fileGroups(pi: PiModule, dir: string, glob: string | undefined, report: (error: unknown) => void, signal?: AbortSignal): AsyncGenerator<string[]> {
+async function* fileGroups(pi: PiModule, dir: string, glob: string | undefined, report: Report, signal?: AbortSignal): AsyncGenerator<string[]> {
 	let files: string[] = [];
 	for await (const { path, isFile } of walk(pi, dir, ".rgignore", report, signal, glob && !NAMES_NOTHING.test(glob) ? globFilter(pi, glob) : undefined)) {
 		if (!isFile) continue;
@@ -191,7 +193,7 @@ function indexOf(files: string[]): Buffer {
 }
 
 /** What `git grep` answers for each group of files, line by line. A reader that stops early ends git too. */
-async function* gitLines(dir: string, args: string[], groups: AsyncIterable<string[]> | string[][], isDone: () => boolean, report: (error: unknown) => void, signal?: AbortSignal): AsyncGenerator<string> {
+async function* gitLines(dir: string, args: string[], groups: AsyncIterable<string[]> | string[][], isDone: () => boolean, report: Report, signal?: AbortSignal): AsyncGenerator<string> {
 	// An empty repository outside the searched tree, for the index alone.
 	const gitDir = await mkdtemp(join(tmpdir(), "dev3-search-"));
 	try {
@@ -221,16 +223,25 @@ async function* gitLines(dir: string, args: string[], groups: AsyncIterable<stri
 	}
 }
 
-/** What a search had to leave out, for the subagent to read. */
-function problemList() {
-	const problems: string[] = [];
-	const report = (error: unknown) => {
-		if (problems.length < MAX_PROBLEMS) problems.push(error instanceof Error ? error.message : String(error));
-	};
-	return { problems, report };
-}
+/** Hears of what a search could not read: a `folder` when all of it had to be left out. */
+type Report = (error: unknown, folder?: string) => void;
 
-const shown = (problems: string[]) => problems.join("; ").slice(0, MAX_ERROR_CHARS);
+/** What a search could not read, for the subagent: every folder left out comes before the reasons, which may be cut. */
+function problemList(): { report: Report; shown: () => string } {
+	const folders: string[] = [];
+	const reasons: string[] = [];
+	let count = 0;
+	return {
+		report(error, folder) {
+			if (folder && ++count <= MAX_PROBLEMS) folders.push(folder);
+			if (reasons.length < MAX_PROBLEMS) reasons.push(error instanceof Error ? error.message : String(error));
+		},
+		shown() {
+			const why = reasons.join("; ").slice(0, MAX_ERROR_CHARS);
+			return count ? `left out ${folders.join(", ")}${count > folders.length ? ` and ${count - folders.length} more` : ""}. ${why}` : why;
+		},
+	};
+}
 
 function gitGrep(pi: PiModule, cwd: string): GrepTool {
 	return {
@@ -255,7 +266,7 @@ function gitGrep(pi: PiModule, cwd: string): GrepTool {
 			let last = { path: "", until: 0 };
 			let at = { path: "", binary: false };
 			let read = 0;
-			const { problems, report } = problemList();
+			const { report, shown } = problemList();
 			const isFull = () => more || bytes - 1 > pi.DEFAULT_MAX_BYTES;
 			const args = [
 				// `--column` prints a third field for a match and none for a context line: with `-z` nothing else tells them apart.
@@ -292,8 +303,8 @@ function gitGrep(pi: PiModule, cwd: string): GrepTool {
 				// The context of the last match is still shown after the match that proves there are more.
 				if (bytes - 1 > pi.DEFAULT_MAX_BYTES || (more && Number(number) >= last.until)) break;
 			}
-			const problem = shown(problems);
-			if (matches === 0) return { content: [{ type: "text", text: problem ? `No matches found in what could be searched\n\n[${problem}]` : "No matches found" }], details: undefined };
+			const problem = shown();
+			if (matches === 0) return { content: [{ type: "text", text: problem ? `No matches found in what could be searched\n\n[Not everything could be searched: ${problem}]` : "No matches found" }], details: undefined };
 
 			const truncation = pi.truncateHead(lines.join("\n"), { maxLines: Number.MAX_SAFE_INTEGER });
 			const notices = [
@@ -420,8 +431,11 @@ const settingsDir = () => process.env.XDG_CONFIG_HOME || join(homedir(), ".confi
 async function readExcludesFile(files: string[], said: string): Promise<string | undefined> {
 	let named: string | undefined;
 	for (const file of files) {
+		const text = (await readRules(file, stat)) ?? "";
+		// Not text as git reads it, UTF-16 for one.
+		if (text.includes("\0")) throw new Error(said);
 		let section = "";
-		for (const line of ((await readRules(file, stat)) ?? "").replace(/^\uFEFF/, "").split(/\r?\n/)) {
+		for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
 			const [, header, setting] = /^\s*(\[(?:"[^"]*"|[^\]"])*\]?)?\s*(.*)$/.exec(line) as RegExpExecArray;
 			if (header) section = header.toLowerCase().replace(/\s/g, "");
 			if (section.startsWith("[include")) throw new Error(said);
@@ -479,7 +493,7 @@ async function settingsOf({ common, own }: Repository): Promise<string[]> {
 	};
 	const shared = join(common, "config");
 	await add(shared);
-	if (/worktreeconfig/i.test((await readRules(shared)) ?? "")) await add(join(own, "config.worktree"));
+	if (/worktreeconfig(?!\s*=\s*(?:false|no|off|0)\s*$)/im.test((await readRules(shared)) ?? "")) await add(join(own, "config.worktree"));
 	return files;
 }
 
@@ -563,14 +577,13 @@ async function listFolder(dir: string): Promise<Dirent[]> {
 }
 
 /** Everything below `root` that no rule hides, folder by folder. `report` hears of a folder that had to be left out. */
-async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (error: unknown) => void, signal?: AbortSignal, keeps: (path: string, isDir: boolean) => boolean = () => true): AsyncGenerator<{ path: string; isDir: boolean; isFile: boolean }> {
+async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: Report, signal?: AbortSignal, keeps: (path: string, isDir: boolean) => boolean = () => true): AsyncGenerator<{ path: string; isDir: boolean; isFile: boolean }> {
 	const { repository, around } = await repositoryAround(root);
 	const usersIn: UserRules = (top, its) => userRules(pi, ownFile, signal, top, its);
 	let scope: Scope = { users: [], own: [], search: [], git: [], inRepository: false, gitDirs: around };
 	for (const dir of foldersAbove(root)) scope = await enter(pi, dir, scope, ownFile, usersIn, dir === repository);
 	if (!repository) scope.users = await usersIn(root);
 
-	const ruleFiles = new Set([SKIPPED_DIR, ownFile, ".ignore", ".gitignore"]);
 	let checked = 0;
 	let turnAt = performance.now();
 	// Names only, a folder's whole path is built when its turn comes.
@@ -587,15 +600,17 @@ async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (
 		const inside: string[] = [];
 		let entries: Dirent[];
 		let rules: Scope;
+		let isRepository: boolean;
 		try {
 			entries = await listFolder(dir);
-			const names = new Set(entries.filter((entry) => ruleFiles.has(entry.name)).map((entry) => entry.name));
-			rules = await enter(pi, dir, at.above, ownFile, usersIn, names.has(SKIPPED_DIR), names);
+			const names = new Set(entries.filter((entry) => RULE_NAMES.test(entry.name)).map((entry) => entry.name.toLowerCase()));
+			isRepository = names.has(SKIPPED_DIR) && !!(await lstat(join(dir, SKIPPED_DIR)).catch(orNull));
+			rules = await enter(pi, dir, at.above, ownFile, usersIn, isRepository, names);
 		} catch (error) {
 			signal?.throwIfAborted();
 			// One closed folder inside does not end the search.
 			if (dir === root) throw error;
-			report(error);
+			report(error, posix(relative(root, dir)));
 			continue;
 		}
 		// Taken off the list, so that a large folder is let go of while it is gone through.
@@ -608,7 +623,7 @@ async function* walk(pi: PiModule, root: string, ownFile: OwnRuleFile, report: (
 			}
 			const isDir = entry.isDirectory();
 			const path = `${below}${entry.name}`;
-			if (entry.name === SKIPPED_DIR || !keeps(path, isDir) || isIgnored(entry.name, isDir, rules)) continue;
+			if ((isRepository && entry.name.toLowerCase() === SKIPPED_DIR) || !keeps(path, isDir) || isIgnored(entry.name, isDir, rules)) continue;
 			yield { path, isDir, isFile: entry.isFile() };
 			if (isDir) inside.push(entry.name);
 		}
@@ -625,7 +640,7 @@ function globMatcher(pi: Pick<PiModule, "Minimatch">, glob: string): (path: stri
 	return isAbsolute(pattern) ? (path, searched) => matches(posix(join(searched, path))) : (path) => matches(posix(path));
 }
 
-async function findNames(pi: PiModule, glob: string, searched: string, limit: number, report: (error: unknown) => void, signal?: AbortSignal): Promise<string[]> {
+async function findNames(pi: PiModule, glob: string, searched: string, limit: number, report: Report, signal?: AbortSignal): Promise<string[]> {
 	const root = await realpath(searched);
 	if (!(await stat(root)).isDirectory()) throw new Error(`Not a directory: ${searched}`);
 	const matches = globMatcher(pi, glob);
@@ -645,14 +660,15 @@ function walkingFind(pi: PiModule, cwd: string): FindTool {
 	return {
 		...pi.createFindToolDefinition(cwd),
 		async execute(id, params, signal, onUpdate, ctx) {
-			const { problems, report } = problemList();
+			const { report, shown } = problemList();
 			const result = await pi.createFindToolDefinition(cwd, {
 				operations: {
 					exists: (path) => stat(path).then(() => true, () => false),
 					glob: (pattern, path, { limit }) => findNames(pi, pattern, path, limit, report, signal),
 				},
 			}).execute(id, params, signal, onUpdate, ctx);
-			if (problems.length) result.content.push({ type: "text", text: `\n\n[Not everything could be searched: ${shown(problems)}]` });
+			const problem = shown();
+			if (problem) result.content.push({ type: "text", text: `\n\n[Not everything could be searched: ${problem}]` });
 			return result;
 		},
 	};
