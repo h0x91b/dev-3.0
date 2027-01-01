@@ -387,6 +387,8 @@ export class SubagentRouting {
 
 	/** A subagent failed: a refusal of the account itself keeps other subagents and a restart away from it for a while. */
 	failed(route: SubagentRoute, { failure, error, startedAt }: SubagentFailedEnd): void {
+		// The user signs in to AWS outside the account, which would not lift the refusal; the next request finds out by itself.
+		if (failure?.session === "aws-sso") return;
 		if (failure ? ACCOUNT_REFUSALS.has(failure.kind) : ACCOUNT_REFUSED.test(error ?? "")) this.deps.limits.noteRefused(route.accountId, route.model.provider, failure?.retryAt ? Date.parse(failure.retryAt) : null, { turnStartedAt: startedAt });
 	}
 

@@ -775,6 +775,16 @@ describe("a restarted subagent", () => {
 		expect(routing.setup("chat-a")).toMatchObject([{ key: "account:amazon-bedrock", account: { options: [{ accountId: "other", payment: "api" }] } }]);
 	});
 
+	it("goes on with an account whose AWS session expired, but not with one whose key was rejected", async () => {
+		const { routing, state } = setup();
+		bedrock(state, "aws");
+		const rejected: HarnessProviderFailure = { kind: "sign-in", provider: "amazon-bedrock", credential: "api_key", phase: "before-reply" };
+		routing.failed(paid, { failure: { ...rejected, session: "aws-sso" } });
+		expect(await routing.open(paid, "worker", "", "chat-a")).toMatchObject({ ok: true });
+		routing.failed(paid, { failure: rejected });
+		expect(await routing.open(paid, "worker", "", "chat-a")).toMatchObject({ ok: false });
+	});
+
 	it("does not ask about the key a chat's role was saved with, and never takes it for a subagent that was paid for one start", async () => {
 		const { routing, routed, state } = setup({ chat: { worker: { accountId: "aws", model: BEDROCK, thinkingLevel: null, payment: "api" } } });
 		bedrock(state, "aws");
