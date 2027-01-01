@@ -24,7 +24,7 @@ export const harnessTopicEvents = createTopicEvents({
 		// Stamped before the read: a save that lands during it, or before dev3 acts on it, shows.
 		const stamp = data.tasksFileStamp(project);
 		const tasks = await data.loadTasksUnfiltered(project);
-		return { tasks, current: () => stamp !== null && data.tasksFileStamp(project) === stamp };
+		return { tasks, current: () => data.tasksFileStamp(project) === stamp };
 	},
 	onChange: (listener) => {
 		const offs = [

@@ -11,7 +11,7 @@ const log = createLogger("topic-actions");
 
 /** Changes come in bursts (one board save after another): one look covers them. */
 const LOOK_DELAY_MS = 300;
-/** Board reads one look makes at most, while saves keep overtaking them. */
+/** Board reads one look makes at most for one conversation, while saves keep overtaking them. */
 const BOARD_READS = 3;
 
 /** What may have ended a request; naming nothing means any of them. `key`: one conversation, to be looked at whole. */
