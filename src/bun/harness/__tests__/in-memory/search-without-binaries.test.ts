@@ -31,12 +31,11 @@ it("never shows a scout an ignored file it did not ask for, nor waits on a rule 
 	expect(out.piped).toEqual(["ok.ts:1: needle", "ok.ts"]);
 });
 
-it("keeps hidden what the user hides everywhere or in one repository, also when git cannot read its settings", () => {
+it("keeps hidden what the user hides everywhere or in one repository, and searches nothing when git cannot read which list that is", () => {
 	const { userRules, userRulesUnreadByGit, linkedRules } = output<Record<string, string[]>>("search-without-rg-and-fd");
-	for (const [text, names] of [userRules, userRulesUnreadByGit]) {
-		expect(text.split("\n").sort()).toEqual(["for-fd.ts:1: needle", "ok.ts:1: needle"]);
-		expect(names).toBe("ok.ts");
-	}
+	expect(userRules[0].split("\n").sort()).toEqual(["for-fd.ts:1: needle", "ok.ts:1: needle"]);
+	expect(userRules[1]).toBe("ok.ts");
+	for (const said of userRulesUnreadByGit) expect(said).toMatch(/^fatal: bad config/);
 	for (const said of linkedRules) expect(said).toMatch(/^\S+info\/exclude is a link/);
 });
 

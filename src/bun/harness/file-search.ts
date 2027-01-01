@@ -70,7 +70,7 @@ async function askGit(args: string[], signal?: AbortSignal, env: Record<string, 
 		child = startGit(args, parse(process.cwd()).root, signal, { ...GIT_ENV, ...env }, GIT_SETTINGS_TIMEOUT_MS);
 	} catch (error) {
 		signal?.throwIfAborted();
-		log.warn("git did not start: a file search reads git's settings itself", { error: String(error) });
+		log.warn("git did not start: a file search cannot ask for its settings", { error: String(error) });
 		return { said: NEEDS_GIT, missing: true };
 	}
 	const [out, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -427,28 +427,10 @@ async function excludeRules(gitDir: string): Promise<string> {
 
 const settingsDir = () => process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
 
-/** The same from these files, without git. Only a plain line is taken: a wrong guess would show what they hide. */
-async function readExcludesFile(files: string[], said: string): Promise<string | undefined> {
-	let named: string | undefined;
-	for (const file of files) {
-		const text = (await readRules(file, stat)) ?? "";
-		// Not text as git reads it, UTF-16 for one.
-		if (text.includes("\0")) throw new Error(said);
-		let section = "";
-		for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-			const [, header, setting] = /^\s*(\[(?:"[^"]*"|[^\]"])*\]?)?\s*(.*)$/.exec(line) as RegExpExecArray;
-			// A value that goes on in the next line, or a second header in this one: what follows may not be what it looks like.
-			if (line.endsWith("\\") || setting.startsWith("[")) throw new Error(said);
-			if (header) section = header.toLowerCase().replace(/\s/g, "");
-			if (section.startsWith("[include")) throw new Error(said);
-			// A header that is not closed may stand for any section.
-			if (!/^excludesfile/i.test(setting) || (section !== "[core]" && section.endsWith("]"))) continue;
-			const plain = /^excludesfile\s*=\s*(?!"?(?:~[^/]|[%:]))(?:"([^"\\]*)"|([^\s"\\#;]+))\s*$/i.exec(setting);
-			if (!plain) throw new Error(said);
-			named = plain[1] ?? plain[2];
-		}
-	}
-	return named?.replace(/^~(?=\/)/, homedir());
+/** Passes only when none of these settings files, which git could not read, can name an ignore file. dev3 never reads the value itself: a wrong guess would show what it hides. */
+async function namesNone(files: string[], said: string): Promise<void> {
+	// A zero byte: not text as git reads it, UTF-16 for one.
+	for (const file of files) if (/excludesfile|include|\0/i.test((await readRules(file, stat)) ?? "")) throw new Error(said);
 }
 
 /**
@@ -474,15 +456,14 @@ async function excludesFiles(repository?: Repository, signal?: AbortSignal): Pro
 	if (answer.fields) return split(answer.fields);
 	if (GIT_CONFIG_COUNT || GIT_CONFIG_PARAMETERS) throw new Error(answer.said);
 	if (answer.missing) {
-		// Only git can tell whether settings per worktree are on.
-		if (theirs.length > 1) throw new Error(answer.said);
-		return { users: await readExcludesFile(files, answer.said), here: await readExcludesFile(theirs, answer.said) };
+		await namesNone([...files, ...theirs], answer.said);
+		return {};
 	}
 	// It is the user's own file then, which git can leave out: it knows best where the computer's is.
 	const without = await ask({ GIT_CONFIG_GLOBAL: "/dev/null" });
 	if (!without.fields) throw new Error(answer.said);
-	const { users, here } = split(without.fields);
-	return { users: (await readExcludesFile(own, answer.said)) ?? users, here };
+	await namesNone(own, answer.said);
+	return split(without.fields);
 }
 
 /** The settings files of a repository, with the one of its worktree where settings per worktree may be on. */
