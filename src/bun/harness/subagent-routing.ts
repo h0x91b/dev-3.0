@@ -98,7 +98,7 @@ export interface RoutedChat {
 	projectId?: string;
 	/** The account the chat itself runs on. */
 	account: () => Promise<string | null>;
-	/** What its newest turn was sent on, as far as that is on record. */
+	/** What its turn runs on, or after it what its next one would, as far as that is on record. Null before any turn. */
 	runsOn: () => Promise<{ accountId: string; provider?: string; payment?: RoutePayment } | null>;
 	choices: () => Promise<SubagentRoleChoices>;
 	saveChoices: (change: SubagentRoleChoices) => Promise<unknown>;
@@ -439,7 +439,8 @@ export class SubagentRouting {
 		const open = answers.flatMap((answer) => {
 			const item = entry.items.find((each) => each.key === answer.key && !each.answering);
 			return item ? [{ item, answer }] : [];
-		});
+			// A yes to a key last: checking a model may take a while, in which the chat could leave that key.
+		}).sort((a, b) => Number(!!a.item.account && !a.answer.pick) - Number(!!b.item.account && !b.answer.pick));
 		const held = new Set(open.map(({ item }) => item));
 		for (const item of held) item.answering = true;
 		try {
@@ -472,8 +473,14 @@ export class SubagentRouting {
 						problems[item.key] = { code: "removed" };
 						continue;
 					}
+					// A yes to what is no longer true is none: its jobs look again, and ask anew.
+					const { why } = item.account;
+					if ("session" in why && (await Promise.all(item.waiting.map((each) => each.over?.()))).some(Boolean)) {
+						outcomes.push({ item, outcome: "works" });
+						continue;
+					}
 					// The chat's own key: agreed to for roles that follow a chat, never for the provider's other subagents.
-					if (!once) accounts["session" in item.account.why ? chatKeyOf(item.account.provider, option.accountId) : item.account.provider] = pinOf(option);
+					if (!once) accounts["session" in why ? chatKeyOf(item.account.provider, option.accountId) : item.account.provider] = pinOf(option);
 					outcomes.push({ item, outcome: once ? { once: option } : "again" });
 				} else {
 					try {

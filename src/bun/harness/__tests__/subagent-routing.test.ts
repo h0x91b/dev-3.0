@@ -471,6 +471,30 @@ describe("a role that follows its chat", () => {
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { moved: true } }, jobs: [{ id: "2" }] }]));
 	});
 
+	it.each([["leaves the key", false], ["comes back to it", true]])("takes no yes to a card whose chat %s before any recheck, and asks anew", async (_, left) => {
+		const made = setup({ recheckMs: HOUR });
+		const { routing, routed, state } = made;
+		state.accounts[1] = account("gpt", "openai", "api_key");
+		const onKey = { accountId: "gpt", provider: "openai", payment: "api" as const };
+		const away = { accountId: "claude", provider: "anthropic", payment: "subscription" as const };
+		for (const once of [true, false]) {
+			state.runsOn = left ? away : onKey;
+			const job = routing.prepare(routed, spawn(`once ${once}`, "worker", { session: KEY }));
+			const shown = await asks(made);
+			expect(!!(shown.account?.why as { moved?: true }).moved).toBe(left);
+			state.runsOn = left ? onKey : away;
+			await routing.answer("chat-a", [{ key: shown.key, accountId: "gpt", ...(once ? { once } : {}) }], "shared");
+			expect(state.chosen).toEqual({});
+			const updated = await asks(made);
+			expect(updated).toMatchObject({ jobs: [{ id: `once ${once}` }] });
+			expect(!!(updated.account?.why as { moved?: true }).moved).toBe(!left);
+			// The card that is true now takes the answer.
+			await routing.answer("chat-a", [{ key: updated.key, accountId: "gpt", ...(once ? { once } : {}) }], "shared");
+			expect(await job).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "api" } });
+		}
+		expect(state.chosen).toHaveProperty("session:openai:gpt");
+	});
+
 	it("does not ask for a Vision model that was saved while a second job still looked for one", async () => {
 		const { routing, routed, state } = setup();
 		void routing.prepare(routed, spawn("1", "vision", { session: gpt }));

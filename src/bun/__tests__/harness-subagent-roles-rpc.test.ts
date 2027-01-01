@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, dev3ConfigId } from "../../shared/dev3-agent";
 import type { Project, Task } from "../../shared/types";
 import { requireTestSandbox } from "../../../test-isolation";
 
@@ -17,7 +17,10 @@ import { setOwnHarnessEnabled } from "../harness-visibility";
 import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { _setHarnessAutoDeps } from "../harness/auto-account";
 import { subagentRequest } from "../harness/subagents";
-import { saveSharedRoles, SUBAGENT_INSTRUCTIONS_FILE, SUBAGENT_ACCOUNTS_FILE, SUBAGENT_ROLES_FILE } from "../harness/subagent-role-store";
+import { appendLedger } from "../harness/ledger";
+import { acquireRunLock, markDev3HostThread } from "../harness/lock";
+import { harnessTaskDataDir } from "../../shared/project-storage";
+import { readSubagentAccounts, saveSharedRoles, SUBAGENT_INSTRUCTIONS_FILE, SUBAGENT_ACCOUNTS_FILE, SUBAGENT_ROLES_FILE } from "../harness/subagent-role-store";
 import { DEV3_HOME } from "../paths";
 import { _setHarnessConversationDeps } from "../rpc-handlers/harness-conversation";
 import { harnessSubagentRoleHandlers as rpc, routedChat, subagentRouting } from "../rpc-handlers/harness-subagent-roles";
@@ -79,6 +82,68 @@ describe("who does a subagent role", () => {
 		expect(prompt("worker")).not.toContain(text);
 		await rpc.setHarnessSubagentInstructions({ role: "reviewer", text: "" });
 		expect(prompt("reviewer")).not.toContain(text);
+	});
+
+	describe("a yes to a chat's key, given after the chat changed and before any recheck", () => {
+		const CODEX = { provider: "openai-codex", id: "sol" };
+		const models = [{ ...pick.model, name: "Terra" }, { ...CODEX, name: "Sol", isDefault: true }];
+		const key = { provider: "openai", type: "api_key" as const };
+		const plan = { provider: "openai-codex", type: "oauth" as const };
+		const config = (model: typeof CODEX | null) => dev3ConfigId(DEV3_MODE_ASK_CHANGES, model);
+		const change = (to: Partial<Task>) => data.updateTask(project, task.id, to);
+		let accounts: { id: string; label: string; signedIn: boolean; signIns: (typeof key | typeof plan)[] }[];
+		let dir: string;
+		const at = new Date().toISOString();
+
+		beforeEach(async () => {
+			accounts = [{ id: "gpt", label: "Sample", signedIn: true, signIns: [key, plan] }, { id: "other", label: "Other", signedIn: true, signIns: [plan] }];
+			_setHarnessConversationDeps({ harnessAccounts: async () => ({ accounts, activeId: "gpt" }), account: async (id) => ({ id, agentDir: project.path }), worker: ({ id }) => ({ models: async () => (id === "gpt" ? models : Promise.reject(new Error("list down"))) }) as never, defaultModel: () => null, liveTask: async () => null, push: () => {}, reconcile: async () => {} });
+			await change({ configId: config(pick.model) });
+			dir = harnessTaskDataDir(DEV3_HOME, project, task.id);
+			mkdirSync(dir, { recursive: true });
+			appendLedger(dir, { type: "run-start", at, runId: "1", pid: 1, instance: "qa", route: { accountId: "gpt", model: pick.model, thinkingLevel: null }, payment: "api" });
+		});
+
+		/** The card opens, `then` happens, and the user says "always". */
+		const answered = async (then: () => unknown) => {
+			const job = subagentRouting.prepare(routedChat(main), { childId: "1", label: "job", role: "worker", session: { accountId: "gpt", model: pick.model, thinkingLevel: null, payment: "api" } });
+			const shown = () => vi.waitFor(async () => {
+				const [card] = await rpc.getHarnessSubagentSetup(main);
+				expect(card).toBeDefined();
+				return card;
+			});
+			const { key } = await shown();
+			await then();
+			await rpc.answerHarnessSubagentSetup({ ...main, answers: [{ key, accountId: "gpt" }], scope: "shared" });
+			return { job, shown };
+		};
+
+		it.each<[string, () => unknown]>([
+			["another account is picked, whose models cannot be read", () => change({ accountId: "other", configId: config(null) })],
+			["the account's default is picked, which a subscription pays", () => change({ configId: config(null) })],
+		])("is not taken when %s: the card says so", async (_, then) => {
+			appendLedger(dir, { type: "run-end", at, runId: "1", outcome: "settled", piVersion: "1" });
+			const { shown } = await answered(then);
+			expect(readSubagentAccounts()).toEqual({});
+			expect((await shown()).account?.why).toMatchObject({ code: "key", moved: true });
+			await rpc.answerHarnessSubagentSetup({ ...main, answers: [{ key: (await shown()).key }], scope: "shared" });
+		});
+
+		it("is not saved once the account no longer has the key", async () => {
+			const { job } = await answered(() => (accounts[0].signIns = [plan]));
+			expect(readSubagentAccounts()).toEqual({});
+			expect(await job).toMatchObject({ ok: false });
+		});
+
+		it("counts while the turn still runs on the key, and not once a crash cut it short", async () => {
+			markDev3HostThread();
+			const lock = acquireRunLock(dir, "1");
+			if (!lock.ok) throw new Error("No lock");
+			await change({ accountId: "other", configId: config(CODEX) });
+			expect(await routedChat(main).runsOn()).toEqual({ accountId: "gpt", provider: "openai", payment: "api" });
+			lock.lock.release();
+			expect(await routedChat(main).runsOn()).toEqual({ accountId: "other", provider: "openai-codex", payment: "subscription" });
+		});
 	});
 
 	describe("with several accounts", () => {

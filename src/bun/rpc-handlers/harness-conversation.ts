@@ -437,6 +437,8 @@ export async function dev3LaunchAccount(pickedId: string | null | undefined): Pr
 export const roleAccounts = async () => (await deps.harnessAccounts()).accounts;
 export const roleModels = (accountId: string) => conversations.models(accountId);
 export const roleWorker = async (accountId: string, extensionSet: string, chat: string) => deps.worker({ ...(await deps.account(accountId)), extensionSet, chat });
+/** What a chat's next turn would run on, as its composer shows it. */
+export const chatComposer = (project: Project, task: Task) => conversations.composer(project, task);
 
 /** Whether the chat holds its message until the user agrees to an API key. */
 export async function harnessPaymentAsked(ids: { projectId: string; taskId: string }): Promise<boolean> {

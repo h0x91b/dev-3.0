@@ -16,10 +16,12 @@ import {
 	type SubagentSetupProblem,
 	withRoleChoice,
 } from "../../shared/harness-subagent-roles";
+import { paymentOf } from "../../shared/harness-accounts";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { harnessAccountOut, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../harness/auto-account";
 import { readChatImages } from "../harness/chat-images";
 import { harnessSessionId, latestRun, readLedger } from "../harness/ledger";
+import { runLockLive } from "../harness/lock";
 import { KIND_INSTRUCTIONS_MAX, normalizeInstructions } from "../../shared/harness-subagent-kinds";
 import { readRoleInstructions, saveRoleInstructions, readSharedRoles, readSubagentAccounts, saveSharedRoles, saveSubagentAccounts } from "../harness/subagent-role-store";
 import { RolePickError, type RoutedChat, SubagentRouting } from "../harness/subagent-routing";
@@ -28,7 +30,7 @@ import { setupReason } from "../harness/board";
 import type { SetupAsk } from "../harness/conversation";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { DEV3_HOME } from "../paths";
-import { harnessTask, roleAccounts, roleModels, roleWorker, saveChatRoles } from "./harness-conversation";
+import { chatComposer, harnessTask, roleAccounts, roleModels, roleWorker, saveChatRoles } from "./harness-conversation";
 import { getPushMessage } from "./shared";
 import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
@@ -74,9 +76,20 @@ export function routedChat(ids: ChatIds, asked: (asks: SetupAsk[]) => void = () 
 		projectId: ids.projectId,
 		account: async () => (await harnessTask(ids)).task.accountId ?? null,
 		runsOn: async () => {
-			const { project } = await harnessTask(ids);
-			const run = latestRun(readLedger(harnessTaskDataDir(DEV3_HOME, project, ids.taskId)))?.start;
-			return run?.route ? { accountId: run.route.accountId, provider: run.route.model?.provider, payment: run.payment } : null;
+			const { project, task } = await harnessTask(ids);
+			const dir = harnessTaskDataDir(DEV3_HOME, project, ids.taskId);
+			const run = latestRun(readLedger(dir));
+			if (!run?.start.route) return null;
+			const ran = { accountId: run.start.route.accountId, provider: run.start.route.model?.provider, payment: run.start.payment };
+			// One cut short by a crash has no end, and runs no more.
+			if (!run.end && runLockLive(dir)) return ran;
+			const { account, choice } = await chatComposer(project, task);
+			if (!account) return ran;
+			const same = account.id === ran.accountId;
+			// The composer names no model when the account's list decides its default. Another account has moved without it.
+			const provider = (choice?.model ?? (same && choice ? (await roleModels(account.id)).find((each) => each.isDefault) : undefined))?.provider;
+			if (same && !provider) return ran;
+			return { accountId: account.id, provider, payment: (provider && paymentOf(account.signIns, provider)) || undefined };
 		},
 		choices: async () => parseRoleChoices((await harnessTask(ids)).task.harnessSubagentRoles),
 		saveChoices: async (change) => {
