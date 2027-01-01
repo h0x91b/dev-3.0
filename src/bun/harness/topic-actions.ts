@@ -27,8 +27,9 @@ export interface TopicEvents {
 	/** The event `ref#id@version` of a task `parentId` watches, present now; else why it cannot be linked. */
 	link(parentId: string, token: string): Promise<{ event: LedgerTopicEvent } | { error: string }>;
 	state(event: LedgerTopicEvent): Promise<TopicEventState>;
-	/** The closed task numbers of that board, each with its latest close; empty when the board cannot be read. */
-	closedTasks(projectId: string): Promise<ReadonlyMap<number, string>>;
+	/** The closed task numbers of that board, each with its latest close; none when the board cannot be read.
+	 *  `current`: whether the board is still saved as it was read. */
+	closedTasks(projectId: string): Promise<{ closed: ReadonlyMap<number, string>; current(): boolean }>;
 	/** Returns its unsubscribe. */
 	onChange(listener: (change: TopicEventChange) => void): () => void;
 }
@@ -40,8 +41,8 @@ export interface TopicEventReaders {
 	watched(parentId: string): Promise<readonly { ref: string; variantIndex?: number | null; projectId: string; taskId: string; conditions: readonly (WatchEvent & { actionable: boolean })[] }[]>;
 	/** One task's events now; null when it is closed or no board holds it. Throws when that cannot be read. */
 	current(projectId: string, taskId: string): Promise<readonly WatchEvent[] | null>;
-	/** The board's tasks, hidden ones too. */
-	board(projectId: string): Promise<readonly Pick<Task, "seq" | "status" | "statusEnteredAt" | "movedAt">[]>;
+	/** The board's tasks, hidden ones too; `current` is synchronous, for the moment dev3 acts on them. */
+	board(projectId: string): Promise<{ tasks: readonly Pick<Task, "seq" | "status" | "statusEnteredAt" | "movedAt">[]; current(): boolean }>;
 	onChange: TopicEvents["onChange"];
 }
 
@@ -86,18 +87,19 @@ export function createTopicEvents(readers: TopicEventReaders): TopicEvents {
 			const closed = new Map<number, string>();
 			const open = new Set<number>();
 			try {
-				for (const task of await readers.board(projectId)) {
+				const { tasks, current } = await readers.board(projectId);
+				for (const task of tasks) {
 					const at = task.statusEnteredAt ?? task.movedAt;
 					if (!TERMINAL_STATUSES.includes(task.status) || !at) open.add(task.seq);
 					else if (at > (closed.get(task.seq) ?? "")) closed.set(task.seq, at);
 				}
+				// Variants share a number: all of them must be closed.
+				for (const seq of open) closed.delete(seq);
+				return { closed, current };
 			} catch (error) {
 				log.warn("Could not read the board for a topic's task", { error: String(error) });
-				return new Map();
+				return { closed: new Map(), current: () => false };
 			}
-			// Variants share a number: all of them must be closed.
-			for (const seq of open) closed.delete(seq);
-			return closed;
 		},
 		onChange: (listener) => readers.onChange(listener),
 	};
@@ -159,50 +161,50 @@ export class TopicCloser<T> {
 		return this.host.linked(of).length > 0 || this.host.claimed(of).length > 0;
 	}
 
-	/** `boards`: this pass's reads, one per project. */
-	private async checkClaimed(key: string, of: T, changes: readonly TopicEventChange[], boards: Map<string, Promise<ReadonlyMap<number, string>>>): Promise<void> {
+	/** `boards`: this pass's reads, one per project. True: a claimed topic was seen and none closed, so it is still held. */
+	private async checkClaimed(key: string, of: T, changes: readonly TopicEventChange[], boards: Map<string, ReturnType<TopicEvents["closedTasks"]>>): Promise<boolean> {
 		const projectId = this.host.projectId(of);
-		if (!changes.some((change) => touchesBoard(change, key, projectId)) || !this.host.claimed(of).length) return;
+		if (!changes.some((change) => touchesBoard(change, key, projectId))) return false;
+		const topics = this.host.claimed(of);
+		if (!topics.length) return false;
 		let read = boards.get(projectId);
 		if (!read) boards.set(projectId, (read = this.events.closedTasks(projectId)));
-		const closed = await read;
-		// The read may be stale, a task reopened since: the change that came meanwhile has its own pass.
-		if (this.changes.some((change) => touchesBoard(change, key, projectId))) return;
-		for (const topic of this.host.claimed(of)) {
+		const { closed, current } = await read;
+		// A task may have reopened since the read: no await from here to the close. A newer save gets its own look.
+		if (!current()) return true;
+		let held = true;
+		for (const topic of topics) {
 			const at = closed.get(topic.taskSeq);
 			// A word of the user's after the close is a new matter.
-			if (at && (topic.userAt ?? "") < at) this.host.closeClaimed(of, topic);
+			if (!at || (topic.userAt ?? "") >= at) continue;
+			this.host.closeClaimed(of, topic);
+			held = false;
 		}
+		return held;
 	}
 
 	private later(change: TopicEventChange): void {
 		this.changes.push(change);
-		this.schedule();
-	}
-
-	private schedule(): void {
 		this.timer ??= setTimeout(() => void this.check(), LOOK_DELAY_MS);
 		this.timer.unref?.();
 	}
 
 	private async check(): Promise<void> {
+		this.timer = null;
 		const changes = this.changes.splice(0);
-		const boards = new Map<string, Promise<ReadonlyMap<number, string>>>();
+		const boards = new Map<string, ReturnType<TopicEvents["closedTasks"]>>();
 		for (const [key, of] of this.held) {
 			try {
 				for (const topic of this.host.linked(of)) {
 					if (!changes.some((change) => touches(change, key, topic.event))) continue;
 					if ((await this.events.state(topic.event)) === "gone") this.host.close(of, topic);
 				}
-				await this.checkClaimed(key, of, changes, boards);
-				if (!this.holds(of)) this.held.delete(key);
+				const claimed = await this.checkClaimed(key, of, changes, boards);
+				if (!claimed && !this.holds(of)) this.held.delete(key);
 			} catch (error) {
 				log.warn("Could not look at a conversation's topics", { error: String(error) });
 			}
 		}
-		// One pass at a time, so what came during this one is still queued: it gets the next.
-		this.timer = null;
-		if (this.changes.length) this.schedule();
 		if (this.held.size) return;
 		this.off?.();
 		this.off = null;

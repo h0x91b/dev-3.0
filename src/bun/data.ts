@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { cp, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { HARNESS_TASKS_FILE_NAME, TASKS_FILE_NAME, storesInProject } from "../shared/project-storage";
 import { qualifyRefsFor, renumberSelfRefs } from "../shared/task-refs";
@@ -173,10 +173,20 @@ function sameFileIdentity(a: FileIdentity, b: FileIdentity): boolean {
 	return a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.size === b.size;
 }
 
+const identityFields = ({ mtimeNs, size, ino }: FileIdentity): FileIdentity => ({ mtimeNs, size, ino });
+
 async function fileIdentity(file: string): Promise<FileIdentity | null> {
 	try {
-		const { mtimeNs, size, ino } = await stat(file, { bigint: true });
-		return { mtimeNs, size, ino };
+		return identityFields(await stat(file, { bigint: true }));
+	} catch {
+		return null;
+	}
+}
+
+/** Which `tasks.json` is saved now, for a caller that must compare with no await; null when there is none. */
+export function tasksFileStamp(project: Project): string | null {
+	try {
+		return Object.values(identityFields(statSync(tasksFile(project), { bigint: true }))).join(":");
 	} catch {
 		return null;
 	}

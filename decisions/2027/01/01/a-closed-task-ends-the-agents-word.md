@@ -12,13 +12,14 @@ A topic is on the agent either because something of the user's is in its hands (
 
 dev3 archives a topic when all of these hold: it is on the agent only by that claim; it names a task that the coordinator's own board holds; every variant of the task is completed or cancelled; the user's last word there is older than the latest close. Nothing there may wait: no open question, no unanswered message, no answer the agent has not read, and no action left to the user. A promise of a build or a pull request in that last message changes nothing.
 
-It looks after board changes and whenever the conversation's topics may have changed, beside the close of a linked action (`src/bun/harness/topic-actions.ts`). The record carries what dev3 saw (`seen`), and the fold ignores it when the topic has moved since, so a racing message or a second process changes nothing. An older dev3 ignores the record. It closes no such topic while a run is live, here or in another dev3, or a dead run's replies are still to be filed: a reply filed behind the close counts as late and would move nothing, even one that asks the user.
+It looks after board changes and whenever the conversation's topics may have changed, beside the close of a linked action (`src/bun/harness/topic-actions.ts`). The record carries what dev3 saw (`seen`), and the fold ignores it when the topic has moved since, so a racing message or a second process changes nothing. An older dev3 ignores the record. A task may reopen while the board is being read, before anything says so: dev3 closes only while the board's file is still the one it read, checked with no wait before the close, which covers another dev3's save too. It closes no such topic while a run is live, here or in another dev3, or a dead run's replies are still to be filed: a reply filed behind the close counts as late and would move nothing, even one that asks the user.
 
 The host also says why a topic is on the agent (`work`), and the card shows that reason in place of "In progress".
 
 ## Risks
 
 - A topic with no task link stays.
+- An action the agent set without an event stays in the topic until the agent ends it, so such a topic is not archived even if the user did it.
 - A word of the user's after the close keeps the topic.
 - Work the agent starts by itself afterwards shows there again only with a new task link or a new message.
 

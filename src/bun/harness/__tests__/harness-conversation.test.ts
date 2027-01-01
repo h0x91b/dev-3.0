@@ -2172,7 +2172,7 @@ describe("a coordinator's topics", () => {
 		const topicEvents = createTopicEvents({
 			watched: async () => [{ ref: "seq:4", projectId: "p1", taskId: "t4", conditions: events.map((event) => ({ ...event, actionable: true })) }],
 			current: async () => events,
-			board: async () => [],
+			board: async () => ({ tasks: [], current: () => true }),
 			onChange: (listener) => {
 				changed = listener;
 				return () => {};
@@ -2216,7 +2216,7 @@ describe("a coordinator's topics", () => {
 		const topicEvents = createTopicEvents({
 			watched: async () => [],
 			current: async () => [],
-			board: async () => tasks,
+			board: async () => ({ tasks, current: () => true }),
 			onChange: (listener) => {
 				changed = listener;
 				return () => {};

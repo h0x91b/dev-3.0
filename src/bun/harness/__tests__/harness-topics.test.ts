@@ -9,7 +9,7 @@ import { appendLedger, type LedgerRecord, type LedgerWords, readLedger } from ".
 import { hostEvent } from "../host-event";
 import { QUESTION_NOTE_TYPE, questionNoteExtension, questionNoteText } from "../question-note";
 import { questionState } from "../questions";
-import { createTopicEvents, type TopicEventChange, TopicCloser, type TopicEventReaders } from "../topic-actions";
+import { createTopicEvents, TopicCloser, type TopicEventReaders } from "../topic-actions";
 import { type HarnessTopicCall, type HarnessTopicReply, topicExtension } from "../topic-tool";
 import { noteRequeued } from "../unsent-prompt";
 
@@ -337,7 +337,7 @@ describe("whose turn a topic is", () => {
 describe("a request a topic waits on", () => {
 	it("is not over for a prompt never seen here, as after a restart, nor while another prompt is open", async () => {
 		let open: { id: string; version: string }[] = [];
-		const events = createTopicEvents({ watched: async () => [], current: async () => open, board: async () => [], onChange: () => () => {} });
+		const events = createTopicEvents({ watched: async () => [], current: async () => open, board: async () => ({ tasks: [], current: () => true }), onChange: () => () => {} });
 		const prompt = { projectId: "p1", taskId: "t4", id: "prompt", version: "r-1" };
 		expect(await events.state(prompt)).toBe("absent");
 		expect(await events.state({ ...prompt, id: "launch-failed" })).toBe("gone");
@@ -364,43 +364,38 @@ describe("dev3's close of a topic whose task is closed", () => {
 	});
 
 	const done = (statusEnteredAt: string, status: "completed" | "cancelled" = "completed", seq = 7) => ({ seq, status, statusEnteredAt });
-	it.each<[string, TopicEventReaders["board"], [number, string][]]>([
+	type Rows = () => Promise<Awaited<ReturnType<TopicEventReaders["board"]>>["tasks"]>;
+	it.each<[string, Rows, [number, string][]]>([
 		["every variant closed: the latest close", async () => [done(at(3)), done(at(5), "cancelled"), { seq: 7, status: "completed", movedAt: at(4) }, { seq: 8, status: "in-progress" }], [[7, at(5)]]],
 		["one variant open", async () => [done(at(3)), { seq: 7, status: "review-by-user" }], []],
 		["a variant closed at no known time", async () => [done(at(3)), { seq: 7, status: "completed" }], []],
 		["a board that cannot be read", async () => Promise.reject(new Error("EACCES")), []],
-	])("takes a task as closed only when it can tell: %s", async (_row, board, expected) => {
+	])("takes a task as closed only when it can tell: %s", async (_row, rows, expected) => {
+		const board = async () => ({ tasks: await rows(), current: () => true });
 		const events = createTopicEvents({ watched: async () => [], current: async () => [], board, onChange: () => () => {} });
-		expect([...(await events.closedTasks("p1"))]).toEqual(expected);
+		expect([...(await events.closedTasks("p1")).closed]).toEqual(expected);
 	});
 
-	it("closes nothing from a board read that a reopened task overtook", async () => {
+	it("closes nothing from a board saved again while it was read, though nobody said so", async () => {
 		vi.useFakeTimers();
 		onTestFinished(() => void vi.useRealTimers());
-		let status: "completed" | "in-progress" = "completed";
-		let reads = 0;
-		let changed: (change: TopicEventChange) => void = () => {};
+		let saves = 0;
 		const events = createTopicEvents({
 			watched: async () => [],
 			current: async () => [],
 			board: async () => {
-				const tasks = [{ seq: 7, status, statusEnteredAt: at(3) }];
-				if (++reads === 1) {
-					status = "in-progress";
-					changed({ projectId: "p1" });
-				}
-				return tasks;
+				const read = saves;
+				// The task reopens while this read is on its way.
+				saves++;
+				return { tasks: [{ seq: 7, status: "completed", statusEnteredAt: at(3) }], current: () => saves === read };
 			},
-			onChange: (listener) => {
-				changed = listener;
-				return () => {};
-			},
+			onChange: () => () => {},
 		});
 		const closeClaimed = vi.fn();
 		const claimed = () => [{ topicId: "d-1", taskSeq: 7, seen: "m-1", at: at(1) }];
 		new TopicCloser<string>(events, { linked: () => [], close: () => {}, projectId: () => "p1", claimed, closeClaimed }).look("t1", "t1");
 		await vi.advanceTimersByTimeAsync(1_000);
-		expect(reads).toBe(2);
+		expect(saves).toBe(1);
 		expect(closeClaimed).not.toHaveBeenCalled();
 	});
 });
