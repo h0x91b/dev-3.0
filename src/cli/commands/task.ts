@@ -461,7 +461,10 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 	Object.assign(params, epic);
 	Object.assign(params, startAfter, dependencyParams(args));
 
-	const resp = await sendRequest(socketPath, "task.create", params);
+	// Keep the socket open through PR lookup (20s), fetch (30s), and failure diagnosis (10s).
+	const resp = prFlag
+		? await sendRequest(socketPath, "task.create", params, { timeoutMs: 90_000 })
+		: await sendRequest(socketPath, "task.create", params);
 	if (!resp.ok) {
 		// An unresolvable --pr/--branch created NOTHING, and it is not the same
 		// failure as "the task could not be written".

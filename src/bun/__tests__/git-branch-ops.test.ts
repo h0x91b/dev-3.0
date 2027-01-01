@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { startManualClock } from "../../../test-auto-clock";
 
 const { spawnMock } = vi.hoisted(() => ({
 	spawnMock: vi.fn(),
@@ -11,10 +12,6 @@ vi.mock("../logger", () => ({
 		warn: vi.fn(),
 		error: vi.fn(),
 	}),
-}));
-
-vi.mock("../paths", () => ({
-	DEV3_HOME: "/tmp/dev3-test",
 }));
 
 // Queue of canned responses for spawn() calls
@@ -53,7 +50,7 @@ spawnMock.mockImplementation(() => {
 		return makeFakeProc(response.stdout, response.stderr, response.exitCode);
 });
 
-import { getTaskDiff, detectDefaultCompareRef, isForeignBranchRef, _resetFetchState, _resetCompareRefCache } from "../git";
+import { fetchFork, getTaskDiff, detectDefaultCompareRef, isForeignBranchRef, _resetFetchState, _resetCompareRefCache } from "../git";
 
 beforeEach(() => {
 	spawnResponses = [];
@@ -158,7 +155,33 @@ describe("detectDefaultCompareRef", () => {
 
 // ─── deriveForkUrl ───────────────────────────────────────────────────────────
 
-// ─── fetchFork ───────────────────────────────────────────────────────────────
+it("stops a stalled fork fetch without prompting or accepting a stale ref", async () => {
+	startManualClock();
+	vi.stubEnv("GIT_SSH", "");
+	vi.stubEnv("GIT_SSH_COMMAND", "");
+	const kill = vi.fn();
+	spawnMock.mockImplementation((cmd: string[]) => {
+		if (cmd.includes("fetch")) return { ...makeFakeProc("", "", 0), exited: new Promise(() => {}), kill };
+		if (cmd.includes("core.sshCommand")) return makeFakeProc("", "", 1);
+		const owner = cmd.includes("origin") ? "upstream" : "contributor";
+		return makeFakeProc(`git@github.com:${owner}/repo.git`, "", 0);
+	});
+	try {
+		const result = fetchFork("/repo", "contributor", "fix/bug");
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(kill).toHaveBeenCalled();
+		expect(await result).toBe(false);
+		const fetch = spawnMock.mock.calls.find(([cmd]) => cmd.includes("fetch"));
+		expect(fetch?.[1].env).toMatchObject({
+			GIT_TERMINAL_PROMPT: "0",
+			GIT_ASKPASS: "",
+			GCM_INTERACTIVE: "Never",
+			GIT_SSH_COMMAND: expect.stringContaining("BatchMode=yes"),
+		});
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});
 
 // ─── isForeignBranchRef ──────────────────────────────────────────────────────
 

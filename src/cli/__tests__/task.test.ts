@@ -218,7 +218,8 @@ describe("task create", () => {
 				title: "Review of #1512",
 				taskType: "pr-review",
 				pr: "1512",
-			});
+			}, { timeoutMs: expect.any(Number) });
+			expect(mockSend.mock.calls[0]![3]?.timeoutMs).toBeGreaterThan(60_000);
 			expect(stderrOutput).toContain("Starts on: arditti/fix/ctrl-o");
 			expect(stderrOutput).toContain("someone else's code");
 
