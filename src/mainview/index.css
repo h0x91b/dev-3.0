@@ -731,7 +731,7 @@ body, #root {
 	background-color: var(--secondary-fill);
 	border-color: var(--secondary-edge);
 }
-.secondary-lift:not(:disabled):hover {
+.secondary-lift:not(:disabled, [aria-disabled="true"]):hover {
 	background-color: var(--secondary-fill-hover);
 	border-color: rgb(var(--border-active));
 }
