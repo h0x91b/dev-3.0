@@ -1,4 +1,6 @@
 import AutoHibernateSuggestions from "./components/AutoHibernateSuggestions";
+import type { MemoryPressureRelief } from "../shared/auto-hibernate";
+import { showRelief } from "./utils/memoryPressureCopy";
 import InterfaceOnboarding from "./components/InterfaceOnboarding";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useAppState, AGENTS_SETTINGS_ROUTE, canGoBack, routeTaskId, routeShowsTaskWorkspace, projectIdForRoute, routeSpaceId, routeAfterTaskClosed, routeIsTaskView, taskOpenRoute, getTaskOpenMode, OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail, type NavigateOptions, type Route } from "./state";
@@ -2014,8 +2016,13 @@ function App() {
 			const { taskId, projectId } = (event as CustomEvent).detail;
 			toast.info(t("task.autoHibernated"), { background: true, taskId, projectId });
 		};
+		const onRelief = (event: Event) => showRelief((event as CustomEvent<MemoryPressureRelief>).detail, t);
 		window.addEventListener("rpc:taskAutoHibernated", onAutoHibernate);
-		return () => window.removeEventListener("rpc:taskAutoHibernated", onAutoHibernate);
+		window.addEventListener("rpc:memoryPressureRelief", onRelief);
+		return () => {
+			window.removeEventListener("rpc:taskAutoHibernated", onAutoHibernate);
+			window.removeEventListener("rpc:memoryPressureRelief", onRelief);
+		};
 	}, [t]);
 
 	// A task left a project's board (deleted, or moved to another project). Scoped to

@@ -450,6 +450,8 @@ export interface GlobalSettings {
 	autoHibernateMinutes?: number;
 	/** Suggestion auto-confirm delay in whole minutes; absent uses 30 minutes. */
 	autoHibernateConfirmMinutes?: number;
+	/** When false, sustained memory pressure never opens a hibernation suggestion. Undefined ⇒ it does. */
+	memoryPressureHibernate?: boolean;
 	/**
 	 * When false, the Create-PR handoff stops asking the agent to append the
 	 * deep link back to the originating task. Default on; the opt-out exists

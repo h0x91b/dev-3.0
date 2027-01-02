@@ -1,4 +1,6 @@
 import { readFile } from "node:fs/promises";
+import { isQaScope } from "../shared/qa-scope";
+import { DEV3_HOME } from "./paths";
 import { runProbeText } from "./probe-spawn";
 import { parseLinuxMemory, parseMacMemory, type MemoryFacts } from "./system-memory";
 
@@ -58,11 +60,18 @@ async function probeLinux(): Promise<MemoryFacts | null> {
 	return parseLinuxMemory(meminfo, psi, vmstat);
 }
 
+/** A QA scope can pretend: `echo critical > $DEV3_HOME/qa-memory-pressure`. Real pressure would need a starved machine. */
+async function withQaPressure(facts: MemoryFacts | null): Promise<MemoryFacts | null> {
+	if (!facts || !isQaScope()) return facts;
+	const level = (await readTextFile(`${DEV3_HOME}/qa-memory-pressure`)).trim();
+	return level === "normal" || level === "warn" || level === "critical" ? { ...facts, osPressure: level } : facts;
+}
+
 /** Current platform memory facts, or null when the platform is unsupported or unreadable. */
 export async function probeMemoryFacts(): Promise<MemoryFacts | null> {
 	try {
-		if (process.platform === "darwin") return await probeMac();
-		if (process.platform === "linux") return await probeLinux();
+		if (process.platform === "darwin") return await withQaPressure(await probeMac());
+		if (process.platform === "linux") return await withQaPressure(await probeLinux());
 		return null;
 	} catch {
 		return null;

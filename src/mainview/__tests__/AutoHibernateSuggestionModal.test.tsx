@@ -73,3 +73,17 @@ it("does not treat a cursor passing over the dialog or a focus update as interac
 	expect(screen.getByTestId("auto-hibernate-countdown")).toBeInTheDocument();
 });
 
+
+it("ticks only idle tasks under memory pressure and says what an unticked one would lose", async () => {
+	const [idle, busy] = suggestion().tasks;
+	const { onRespond } = setup(suggestion({
+		autoConfirmAt: null,
+		tasks: [{ ...idle, memory: { bytes: 1024 ** 3, state: "idle" } }, { ...busy, memory: { bytes: 4 * 1024 ** 3, state: "background", program: "python3" } }],
+		pressure: { level: "critical", mainConsumer: { name: "fseventsd", bytes: 40 * 1024 ** 3 }, excluded: null },
+	}));
+	expect(screen.getByRole("checkbox", { name: /Fix the parser/ })).toBeChecked();
+	expect(screen.getByRole("checkbox", { name: /Refresh the docs.*python3 is still running/ })).not.toBeChecked();
+	expect(screen.getByTestId("memory-main-consumer")).toHaveTextContent("Restarting the Mac");
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Hibernate selected (1)" })));
+	expect(onRespond).toHaveBeenCalledWith("hibernate", ["task-1"]);
+});

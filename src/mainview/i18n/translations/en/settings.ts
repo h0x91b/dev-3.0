@@ -355,6 +355,8 @@ const settings = {
 	"settings.autoHibernateConfirmAfter": "Auto-confirm dialog after",
 	"settings.autoHibernateMinutes": "minutes",
 	"settings.autoHibernateWarning": "Defaults: 1440 minutes (24 hours) inactive, then a 30-minute countdown once the dialog appears. Interacting with the dialog stops its countdown permanently. Not now asks again after another full inactivity period. Hibernation stops the agent and terminal and clears scrollback; worktree, files, conversations, and unrelated processes survive. Wake manually.",
+	"settings.memoryPressureHibernate": "Suggest hibernating when memory runs low",
+	"settings.memoryPressureHibernateDesc": "When the system reports memory pressure for about a minute, dev3 lists the running tasks with the memory each one holds. Idle tasks are ticked, and nothing is hibernated until you confirm. Keep alive tasks and custom columns are left out. On by default.",
 	"settings.agentLaunchAutoApprove": "Auto-approve agent launch requests",
 	"settings.agentLaunchAutoApproveDesc": "When an agent asks to start another task, the dialog approves itself after this long so the asking agent is not left waiting. Touch the dialog and the countdown stops for good — it then waits for your answer. Decline still cancels it. Never applies to completion requests.",
 	"settings.resourceLevels": "CPU and disk warning levels",

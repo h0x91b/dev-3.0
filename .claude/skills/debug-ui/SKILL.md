@@ -126,6 +126,11 @@ other name works as a custom agent's base command. The folder must not be on PAT
 it is refused. For Bobr, dev3's built-in agent, add an account in the scope that points at a local fake
 server.
 
+### QA of the memory pressure surfaces
+
+Inside a scope, `echo critical > <root>/home/.dev3.0/qa-memory-pressure` (or `warn`, `normal`) replaces the
+system's own verdict from the next 10-second tick. Delete the file to get the real one back.
+
 `--env HOME=...` is refused by `dev3 dev-server` for every project, because the wrapper itself needs
 the real one. The scope sets HOME for the app instead.
 

@@ -53,6 +53,7 @@ function renderSection(
 				onTipsDisabledToggle={vi.fn()}
 				onTipsReset={vi.fn()}
 				onReviewModePromptChange={onReviewModePromptChange}
+				onMemoryPressureHibernateToggle={vi.fn()}
 				onCoordinatorPromptChange={vi.fn()}
 			/>
 		</I18nProvider>,

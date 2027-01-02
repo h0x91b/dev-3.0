@@ -14,6 +14,8 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2027-01-02 — `Ask` on each news row quotes it in the chat's own message box; nothing is sent. Rejected: a discussion beside the news. Record `news-quote-is-a-paste`.
 
+2026-12-31 — Sustained memory pressure reuses the hibernation suggestion dialog: idle tasks ticked, working ones never, no countdown, Dismiss beside Snooze. Rejected: a second dialog, a toast. Record `hibernate-on-memory-pressure`.
+
 2026-12-31 — Windows launch failure before a renderer exists: system message only on an interactive desktop, bible §5.5. Record `windows-webview-launch-failure`.
 
 2026-12-30 — "While you were away" and "Decided for you" are two lasting buttons at the end of the question row: names while they fit, else icons; pale once read. Rejected: one list, a row of their own, decisions in the message box, hiding routine decisions. Record `decided-for-you-apart`.

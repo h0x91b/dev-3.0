@@ -18,6 +18,7 @@ function input(rows: Row[], rest: Partial<OwnerInput> = {}): OwnerInput {
 		cwd: (pid) => row(pid)?.cwd ?? null,
 		responsible: (pid) => row(pid)?.responsible ?? null,
 		threads: () => [],
+		counters: () => null,
 	};
 	return {
 		table: { tree, cmdlines: new Map(rows.map(({ pid, cmd }) => [pid, cmd])), resources: new Map(rows.map(({ pid, cpu }) => [pid, { cpu, rss: 1 }])) },
