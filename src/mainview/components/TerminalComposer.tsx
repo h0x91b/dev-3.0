@@ -319,6 +319,7 @@ function TerminalComposer({ handle, task, project, dispatch, projectId, apiRef }
 					? "absolute inset-0 z-30 bg-base flex flex-col gap-2 p-2"
 					: "flex-shrink-0 flex items-end gap-2 px-2 py-1.5 bg-base border-t border-edge"
 			}
+			data-terminal-composer
 			data-testid="terminal-composer"
 		>
 			{textarea}

@@ -256,6 +256,7 @@ export interface TerminalHandle {
 const TERMINAL_COPY_HINT_SEEN_KEY = "dev3-terminal-copy-hint-seen";
 
 interface TerminalViewProps {
+	taskOwnsOsc52Clipboard?: boolean;
 	ptyUrl: string;
 	taskId: string;
 	projectId: string;
@@ -344,7 +345,7 @@ const TMUX_MULTI_CLICK_MS = 350;
  */
 const NATIVE_SCROLLBACK_BYTES = 50_000_000;
 
-function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, native, onSessionLost, onSessionUnknown, touchComposeMode, onScrolledIntoHistory, onFocusDirection, onFitMetrics, maxColumns }: TerminalViewProps) {
+function TerminalView({ taskOwnsOsc52Clipboard = false, ptyUrl, taskId, projectId, onReady, onNativeStatus, native, onSessionLost, onSessionUnknown, touchComposeMode, onScrolledIntoHistory, onFocusDirection, onFitMetrics, maxColumns }: TerminalViewProps) {
 	const t = useT();
 	// Rebuild budget for a dead ghostty renderer (see recoverFromRendererCrash).
 	const [terminalGeneration, setTerminalGeneration] = useState(0);
@@ -800,22 +801,24 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			const text = detail.text;
 			// TEMP DIAGNOSTIC: correlate OSC52 copy payloads with clipboard write results.
 			copyDiagnosticsRef.current?.markOsc52Copy(text.length);
-			logCopyEvent("info", "osc52 clipboard payload received", {
-				len: text.length,
-			});
-			void writeClipboardText(text).then((method) => {
-				logCopyEvent(
-					method === "failed" ? "warn" : "info",
-					"osc52 clipboard write result",
-					{ method, len: text.length },
-				);
-			});
+			if (!taskOwnsOsc52Clipboard) {
+				logCopyEvent("info", "osc52 clipboard payload received", {
+					len: text.length,
+				});
+				void writeClipboardText(text).then((method) => {
+					logCopyEvent(
+						method === "failed" ? "warn" : "info",
+						"osc52 clipboard write result",
+						{ method, len: text.length },
+					);
+				});
+			}
 			if (selectionQuoteRef.current.claim(performance.now())) quoteSelection(text);
 		}
 
 		window.addEventListener("rpc:osc52Clipboard", handleOsc52Clipboard);
 		return () => window.removeEventListener("rpc:osc52Clipboard", handleOsc52Clipboard);
-	}, [taskId, quoteSelection]);
+	}, [taskId, quoteSelection, taskOwnsOsc52Clipboard]);
 
 	useEffect(() => {
 		let disposed = false;

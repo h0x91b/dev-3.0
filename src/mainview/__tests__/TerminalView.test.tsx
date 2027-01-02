@@ -146,6 +146,7 @@ vi.mock("../toast", () => ({
 
 vi.mock("../zoom", () => ({
 	getEffectiveZoom: () => 1,
+	overlayScaleUp: () => 1,
 	ZOOM_CHANGED_EVENT: "dev3-zoom-changed",
 }));
 

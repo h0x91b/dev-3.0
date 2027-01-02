@@ -1,5 +1,5 @@
 import { terminalIsNative } from "../../shared/dev3-agent";
-import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Task, Project, TaskSessionState } from "../../shared/types";
 import { getTaskTitle, isAttachedRepoInTaskFolder, isTaskAgentless, isTaskWorking, taskUsesWorktree } from "../../shared/types";
@@ -14,7 +14,8 @@ import { moveTaskToStatus } from "../utils/moveTaskToStatus";
 import TerminalView from "../TerminalView";
 import type { TerminalHandle } from "../TerminalView";
 import TaskHeader from "./TaskHeader";
-import TaskCompletionStrip from "./task-info-panel/TaskCompletionStrip";
+import TaskCompletionStrip, { CompletionViewCoveredContext } from "./task-info-panel/TaskCompletionStrip";
+import TerminalCopySheet from "./TerminalCopySheet";
 import TaskPreparingView from "./TaskPreparingView";
 import BackToKanbanEmptyState from "./BackToKanbanEmptyState";
 import TaskShutdownOverlay from "./TaskShutdownOverlay";
@@ -111,6 +112,8 @@ function LaunchFailureBlock({ failure, showTitle = true }: { failure: NonNullabl
 
 function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, onEnded, workspaceTabs = false, toolbarSlot, activeWindowId }: TaskTerminalProps) {
 	const t = useT();
+	const covered = useContext(CompletionViewCoveredContext);
+	const terminalRoot = useRef<HTMLDivElement>(null);
 	const touchInput = !isElectrobun && isTouchPrimary();
 	// Which pane is scrolled into history, by pane id (the single tmux view uses
 	// TMUX_VIEW). Keyed rather than a boolean: focus can move in the tiled layout
@@ -1132,6 +1135,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	}
 
 	// ── Native multi-pane rendering ─────────────────────────────────────────────
+	const copySheet = <TerminalCopySheet key={taskId} taskId={taskId} active={!background && !covered} terminalRoot={terminalRoot} />;
+
 	if (isNative) {
 		// Build pane rects from the split tree for absolute positioning.
 		const rects = parsedTree ? getPaneRects(parsedTree) : new Map();
@@ -1223,6 +1228,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 				<div className="h-full w-full flex flex-col overflow-hidden">
 					{url ? (
 						<TerminalView
+							taskOwnsOsc52Clipboard
 							key={terminalGeneration}
 							ptyUrl={url}
 							taskId={taskId}
@@ -1261,6 +1267,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			const activePaneUrl = focusPaneId ? paneUrls.get(focusPaneId) : undefined;
 			const nativeTerminalArea = activePaneUrl ? (
 				<TerminalView
+					taskOwnsOsc52Clipboard
 					key={`${focusPaneId}:${terminalGeneration}`}
 					ptyUrl={activePaneUrl}
 					taskId={taskId}
@@ -1287,7 +1294,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			);
 
 			return (
-				<div className="relative h-full w-full flex flex-col overflow-hidden">
+				<div ref={terminalRoot} className="relative h-full w-full flex flex-col overflow-hidden">
+					{copySheet}
 					{!hideInfoPanel && task && project && (
 						<div className="contents" data-collapse-on-compose>
 							<TaskHeader task={task} project={project} dispatch={dispatch} navigate={navigate} isFullPage />
@@ -1330,7 +1338,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		// Wide: absolute-positioned panes from SplitTree rects — stable keys, no remounting on sibling changes.
 
 		return (
-			<div className="relative h-full w-full flex flex-col overflow-hidden">
+			<div ref={terminalRoot} className="relative h-full w-full flex flex-col overflow-hidden">
+				{copySheet}
 				{!hideInfoPanel && task && project && (
 					<div className="contents" data-collapse-on-compose>
 						<TaskHeader task={task} project={project} dispatch={dispatch} navigate={navigate} isFullPage />
@@ -1443,6 +1452,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 
 	const terminalArea = ptyUrl ? (
 		<TerminalView
+			taskOwnsOsc52Clipboard
 			key={terminalGeneration}
 			ptyUrl={ptyUrl}
 			taskId={taskId}
@@ -1471,7 +1481,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	const widthToggle = ptyUrl && width.toggleable ? <TerminalWidthToggle taskId={taskId} fullWidth={width.fullWidth} /> : null;
 
 	return (
-		<div className="relative h-full w-full flex flex-col overflow-hidden">
+		<div ref={terminalRoot} className="relative h-full w-full flex flex-col overflow-hidden">
+			{copySheet}
 			{!hideInfoPanel && task && project && (
 				<div className="contents" data-collapse-on-compose>
 					<TaskHeader task={task} project={project} dispatch={dispatch} navigate={navigate} isFullPage />

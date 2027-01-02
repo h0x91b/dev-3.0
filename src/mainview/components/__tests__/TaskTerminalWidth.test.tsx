@@ -71,7 +71,10 @@ vi.mock("../TaskHeader", () => ({ default: () => null }));
 vi.mock("../NativeViewerBar", () => ({ default: () => null }));
 vi.mock("../PaneZoomBadge", () => ({ default: () => null }));
 vi.mock("../ClosePanePicker", () => ({ default: () => null }));
-vi.mock("../task-info-panel/TaskCompletionStrip", () => ({ default: () => null }));
+vi.mock("../task-info-panel/TaskCompletionStrip", async (importOriginal) => ({
+	...await importOriginal<typeof import("../task-info-panel/TaskCompletionStrip")>(),
+	default: () => null,
+}));
 vi.mock("../../hooks/useAgents", () => ({ useAgents: () => [] }));
 let narrow = false;
 vi.mock("../../hooks/useNarrowViewport", () => ({ useNarrowViewport: () => narrow }));
