@@ -52,7 +52,7 @@ import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessContextChange, HarnessContextChoicesState } from "../harness-context-choices";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
-import type { HarnessSubagentRole, RouteProblem, SubagentRoleSelection, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
+import type { HarnessSubagentRole, RouteProblem, SubagentRoleSelection, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem, SubagentSetupProblem } from "../harness-subagent-roles";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessBackgroundWork, HarnessCommandOutput,
 	HarnessConversationEvent, HarnessDelivery, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSettledQuestion, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { FinishedTopicsCursor, HarnessDiscussion, HarnessDiscussionAnchor } from "../harness-discussions";
@@ -1302,7 +1302,7 @@ export type AppRPCSchema = {
 			/** Answers them; with a problem in one, nothing is saved. */
 			answerHarnessSubagentSetup: {
 				params: { projectId: string; taskId: string; answers: SubagentSetupAnswer[]; scope: SubagentRoleScope };
-				response: { problems: Record<string, RouteProblem> };
+				response: { problems: Record<string, SubagentSetupProblem> };
 			};
 			/**
 			 * The account, model and effort for the conversation's next turns, stored together: a running turn and its retries
