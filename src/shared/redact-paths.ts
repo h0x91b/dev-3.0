@@ -10,8 +10,9 @@ const SCRIPT_NAME = /^[\w.-]+\.(?:m?js|css)(?::\d+){0,2}$/i;
 // a quote: the point is to remove the whole path, not to parse it.
 const ABSOLUTE_PATH_PATTERN =
 	/(?:\/(?:Users|home|var|tmp|private|opt|root|mnt|Volumes)\/[^\s'"`)]*)|(?:[A-Za-z]:\\[^\s'"`)]*)|(?:(?<![\w/])~[/\\][^\s'"`)]*)/gi;
-/** Only after an opening quote: one that follows a word, as in `"$HOME"/work`, closes. */
-const QUOTED_PATH = /(?<=(?:^|[\s=([{:,>\\])(["'`]))(?:\/|~[/\\]|[A-Za-z]:[\\/]|\\\\)(?:(?!\1)[^\r\n])+(?=\1)/;
+/** In quotes a path may hold spaces. An unknown root needs an opening quote: the one in `"$HOME"/work` closes. */
+const QUOTED_PATH =
+	/(?<=(["'`]))(?:\/(?:Users|home|var|tmp|private|opt|root|mnt|Volumes)\/|(?<=(?:^|[\s=([{:,>*\\])["'`])\/|~[/\\]|[A-Za-z]:[\\/]|\\\\)(?:(?!\1)[^\r\n])+(?=\1)/;
 // For the screen: stops at markup and knows `C:/`. It blurs the tail of `src/home/a.ts` too: a stricter start
 // would show `/c/Users/…` and `-I/Users/…`, and blurring too much costs less than a name on a stream.
 const PLAIN_PATH =
