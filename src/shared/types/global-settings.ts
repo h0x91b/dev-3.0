@@ -421,6 +421,11 @@ export interface GlobalSettings {
 	/** When false, merged branches show a notice instead of a completion prompt. */
 	suggestCompletingTasksAfterMerge?: boolean;
 	/**
+	 * When false, review threads on a task's own PR stay passive. Otherwise dev3 wakes
+	 * the task if needed and asks its agent to address threads waiting on it.
+	 */
+	resumeAgentsOnPrReviewThreads?: boolean;
+	/**
 	 * How a merge or agent completion offer asks: a modal that waits for an
 	 * answer, or a bar on the task's terminal that blocks nothing. Undefined ⇒
 	 * {@link DEFAULT_COMPLETION_OFFER_STYLE}.

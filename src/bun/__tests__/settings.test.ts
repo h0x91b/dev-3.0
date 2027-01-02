@@ -308,6 +308,7 @@ describe("saveSettings", () => {
 			autoAccountExclusions: ["system:claude"],
 			watchByDefault: true,
 			suggestCompletingTasksAfterMerge: false,
+			resumeAgentsOnPrReviewThreads: false,
 			completionOfferStyle: "inline",
 			prOriginTaskLink: false,
 			agentsLayoutRevision: 1,

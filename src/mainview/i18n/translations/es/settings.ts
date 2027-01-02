@@ -343,6 +343,8 @@ const settings = {
 	"settings.watchByDefaultDesc": "Preselecciona Observar al iniciar una tarea. Puedes cambiarlo para cada tarea.",
 	"settings.suggestCompletingTasksAfterMerge": "Sugerir completar tareas tras un merge",
 	"settings.suggestCompletingTasksAfterMergeDesc": "Desactivado, una rama fusionada muestra un aviso informativo en lugar de preguntar si se completa la tarea.",
+	"settings.resumeAgentsOnPrReviewThreads": "Retomar hilos de revisión del PR",
+	"settings.resumeAgentsOnPrReviewThreadsDesc": "Cuando el PR propio de una tarea recibe hilos de revisión pendientes, dev3 despierta la tarea si está hibernada y pide a su agente que los atienda. Solo cuentan comentarios de miembros del repositorio, apps y el autor del PR.",
 	"settings.completionOfferStyle": "Cómo se ofrece completar",
 	"settings.completionOfferStyleDesc": "Se aplica a las ofertas tras una fusión y a las solicitudes de completar de un agente. Cada tarea abierta ocupa memoria y CPU, así que responder pronto las libera.",
 	"settings.completionOfferStyleDialog": "Diálogo",

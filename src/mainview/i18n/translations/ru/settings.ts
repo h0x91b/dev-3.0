@@ -357,6 +357,8 @@ const settings = {
 	"settings.watchByDefaultDesc": "Предварительно включает «Следить» при запуске задачи. Для каждой задачи это можно изменить отдельно.",
 	"settings.suggestCompletingTasksAfterMerge": "Предлагать завершить задачу после merge",
 	"settings.suggestCompletingTasksAfterMergeDesc": "Если выключено, после merge показывается информационное уведомление вместо вопроса о завершении задачи.",
+	"settings.resumeAgentsOnPrReviewThreads": "Подхватывать треды ревью в PR",
+	"settings.resumeAgentsOnPrReviewThreadsDesc": "Когда в PR задачи появляются треды ревью, ждущие ответа, dev3 будит задачу, если она в гибернации, и просит агента их разобрать. Учитываются только комментарии участников репозитория, приложений и автора PR.",
 	"settings.completionOfferStyle": "Как предлагать завершение",
 	"settings.completionOfferStyleDesc": "Касается предложений после merge и запросов агента на завершение. Каждая открытая задача держит память и CPU, поэтому быстрый ответ их освобождает.",
 	"settings.completionOfferStyleDialog": "Диалог",

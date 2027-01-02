@@ -343,6 +343,8 @@ const settings = {
 	"settings.watchByDefaultDesc": "Preselect Watch when launching a task. You can override it for each task.",
 	"settings.suggestCompletingTasksAfterMerge": "Suggest completing tasks after merge",
 	"settings.suggestCompletingTasksAfterMergeDesc": "When off, a merged branch shows an informational toast instead of asking to complete the task.",
+	"settings.resumeAgentsOnPrReviewThreads": "Pick up PR review threads",
+	"settings.resumeAgentsOnPrReviewThreadsDesc": "When a task's own PR gets review threads waiting on it, dev3 wakes the task if it is hibernated and asks its agent to address them. Only comments from repository members, apps and the PR author count.",
 	"settings.completionOfferStyle": "How completion offers ask",
 	"settings.completionOfferStyleDesc": "Applies to merge offers and agent requests to complete. Every open task holds memory and CPU, so answering soon frees them.",
 	"settings.completionOfferStyleDialog": "Dialog",

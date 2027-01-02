@@ -54,6 +54,7 @@ function renderSection(
 				onTipsReset={vi.fn()}
 				onReviewModePromptChange={onReviewModePromptChange}
 				onCoordinatorPromptChange={vi.fn()}
+				onResumeAgentsOnPrReviewThreadsToggle={vi.fn()}
 			/>
 		</I18nProvider>,
 	);

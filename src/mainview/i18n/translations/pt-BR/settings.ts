@@ -343,6 +343,8 @@ const settings = {
 	"settings.watchByDefaultDesc": "Pré-seleciona Acompanhar ao iniciar uma tarefa. Você pode mudar isso em cada tarefa.",
 	"settings.suggestCompletingTasksAfterMerge": "Sugerir concluir tarefas após o merge",
 	"settings.suggestCompletingTasksAfterMergeDesc": "Desativado, uma branch mesclada mostra um aviso informativo em vez de perguntar se deve concluir a tarefa.",
+	"settings.resumeAgentsOnPrReviewThreads": "Retomar threads de revisão do PR",
+	"settings.resumeAgentsOnPrReviewThreadsDesc": "Quando o PR da própria tarefa recebe threads de revisão aguardando resposta, o dev3 acorda a tarefa se estiver hibernada e pede ao agente que as resolva. Só contam comentários de membros do repositório, de apps e do autor do PR.",
 	"settings.completionOfferStyle": "Como as ofertas de conclusão perguntam",
 	"settings.completionOfferStyleDesc": "Vale para ofertas de merge e pedidos de conclusão de agentes. Toda tarefa aberta consome memória e CPU, então responder logo os libera.",
 	"settings.completionOfferStyleDialog": "Janela",

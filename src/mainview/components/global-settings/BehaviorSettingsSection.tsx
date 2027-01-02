@@ -183,6 +183,7 @@ interface BehaviorSettingsSectionProps {
 	/** Blank string = the default `~/.dev3.0` folder. */
 	onArtifactTemplatePathChange: (path: string) => void;
 	onSuggestCompletingTasksAfterMergeToggle: (enabled: boolean) => void;
+	onResumeAgentsOnPrReviewThreadsToggle: (enabled: boolean) => void;
 	onCompletionOfferStyleChange: (style: CompletionOfferStyle) => void;
 	onPrOriginTaskLinkToggle: (enabled: boolean) => void;
 	/** Minutes before an unanswered agent-launch dialog approves itself; 0 = never. */
@@ -216,6 +217,7 @@ export default function BehaviorSettingsSection({
 	onArtifactTemplateChange,
 	onArtifactTemplatePathChange,
 	onSuggestCompletingTasksAfterMergeToggle,
+	onResumeAgentsOnPrReviewThreadsToggle,
 	onCompletionOfferStyleChange,
 	onPrOriginTaskLinkToggle,
 	onAgentLaunchAutoApproveChange,
@@ -320,6 +322,26 @@ export default function BehaviorSettingsSection({
 					offLabel={t("settings.off")}
 					onToggle={() =>
 						onSuggestCompletingTasksAfterMergeToggle(globalSettings.suggestCompletingTasksAfterMerge === false)
+					}
+				/>
+			</div>
+			</SettingsEntry>
+
+			<SettingsEntry anchor="resume-agents-on-pr-review-threads">
+			<div>
+				<p className="block text-fg text-sm font-semibold mb-2">
+					{t("settings.resumeAgentsOnPrReviewThreads")}
+				</p>
+				<p className="text-fg-3 text-sm mb-3">
+					{t("settings.resumeAgentsOnPrReviewThreadsDesc")}
+				</p>
+				<SettingsToggle
+					checked={globalSettings.resumeAgentsOnPrReviewThreads !== false}
+					ariaLabel={t("settings.resumeAgentsOnPrReviewThreads")}
+					onLabel={t("settings.on")}
+					offLabel={t("settings.off")}
+					onToggle={() =>
+						onResumeAgentsOnPrReviewThreadsToggle(globalSettings.resumeAgentsOnPrReviewThreads === false)
 					}
 				/>
 			</div>
