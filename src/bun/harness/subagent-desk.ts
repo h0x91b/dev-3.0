@@ -833,11 +833,13 @@ export class SubagentDesk {
 				const resume = child.resumed && (await this.resume(child, child.resumed));
 				if (child.stop) return this.whole(child, unstarted(child.id, "aborted"));
 				if (resume && "end" in resume) return this.whole(child, resume.end);
-				const opened = await routes.open(route, role, own);
+				// One that was at work goes on: only a start asks again, also one its dev3 did not live to make.
+				const atWork = !!resume && Object.keys(resume.more).length > 0;
+				const opened = await routes.open(atWork ? { ...route, always: undefined } : route, role, own);
 				if (child.stop) return this.whole(child, unstarted(child.id, "aborted"));
 				// One that goes on keeps its account, so there is nothing to choose.
-				if (!opened.ok && !child.spawn.fork && opened.routeAgain && attempt === 1 && !child.run && !child.resumed) {
-					this.routeAgain(child, route);
+				if (!opened.ok && (opened.code === "unasked" || (opened.routeAgain && !child.spawn.fork && attempt === 1 && !child.run && !child.resumed))) {
+					this.routeAgain(child, opened.code === "unasked" ? route : { ...route, always: undefined });
 					return null;
 				}
 				if (!opened.ok) {
@@ -881,7 +883,7 @@ export class SubagentDesk {
 				child.refusedBy = [...(isPicked(route) ? [] : child.refusedBy), refusalOf(route)];
 				// It holds only the request nobody answered; the next account writes it anew.
 				if (result.sessionFile) rmSync(result.sessionFile, { force: true });
-				this.routeAgain(child, route);
+				this.routeAgain(child, { ...route, always: undefined });
 				return null;
 			}
 			const lost = !child.stop && result.outcome === "interrupted" && (result.stopCause === "worker-stopped" || result.stopCause === "unresponsive-worker");
@@ -924,10 +926,12 @@ export class SubagentDesk {
 		return true;
 	}
 
-	/** Its account failed before it did anything: back to finding one that can. */
+	/** Its account failed before it did anything, or the "always" for its key was taken back: its route is found anew. */
 	private routeAgain(child: LiveChild, route: SubagentRoute): void {
 		dropRunningSubagent(child.chat.dir, child.request.sessionId);
-		Object.assign(child, { state: "setup", routing: false, route: undefined, queuedMs: undefined, sent: false, worker: undefined });
+		// Nothing answered what its parent wrote meanwhile either: it is part of the first prompt again, on disk too.
+		const prompt = [child.request.prompt, ...child.messages.splice(0).map(({ text }) => text)].join("\n\n");
+		Object.assign(child, { state: "setup", routing: false, route: undefined, queuedMs: undefined, sent: false, worker: undefined, resumed: undefined, request: { ...child.request, prompt } });
 		child.spawn = { ...child.spawn, queued: route };
 		child.chat.changed();
 	}

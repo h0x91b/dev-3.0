@@ -19,6 +19,7 @@ export const FOLLOWS_NAME: Record<FollowsChat, TranslationKey> = { lower: "subag
 export const roleModelName = (t: TFunction, choice: StoredRole): string => (followsChat(choice) ? t(FOLLOWS_NAME[choice]) : choice.modelLabel ?? choice.model.id);
 
 const ROLES_EVENT = "rpc:harnessSubagentRolesChanged";
+const ACCOUNTS_EVENT = "rpc:harnessAccountsChanged";
 const SETUP_EVENT = "rpc:harnessSubagentSetupChanged";
 
 /** The saved choices, kept current; null until read, "failed" when the read failed. */
@@ -42,9 +43,16 @@ export function useSubagentRoles(ids: ChatIds) {
 			stop();
 			stop = load();
 		};
+		/** A sign-in may have changed what an account pays by. */
+		const onAccounts = () => {
+			stop();
+			stop = load();
+		};
 		window.addEventListener(ROLES_EVENT, onChange);
+		window.addEventListener(ACCOUNTS_EVENT, onAccounts);
 		return () => {
 			stop();
+			window.removeEventListener(ACCOUNTS_EVENT, onAccounts);
 			window.removeEventListener(ROLES_EVENT, onChange);
 		};
 	}, [load, taskId]);
