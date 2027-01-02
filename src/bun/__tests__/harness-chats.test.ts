@@ -229,6 +229,13 @@ describe("closing an added chat", () => {
 	const ids = async () => (await stored()).harnessChats?.map(({ id }) => id);
 	const running = async (id: string) => (await harnessConversationHandlers.getHarnessConversation(request(id))).runningRunId;
 	const send = (id: string, text: string) => harnessConversationHandlers.sendHarnessMessage({ ...request(id), text });
+	/** With an account and a model, so its first message starts a turn. */
+	const addReady = async () => {
+		const { chatId } = await add();
+		const ready = { configId: `${DEV3_MODE_ASK_CHANGES}|model=fake/one`, accountId: "qa", accountLabel: "Sample", accountPick: undefined, harnessSubscriptions: undefined };
+		await data.updateTask(project, task.id, { harnessChats: (await stored()).harnessChats!.map((chat) => (chat.id === chatId ? { ...chat, ...ready } : chat)) });
+		return { chatId };
+	};
 	/** Turns that run until they are aborted; `slow`: an abort is heard, and `ends` ends the turn. */
 	const liveTurns = (slow = false) => {
 		markDev3HostThread();
@@ -253,7 +260,7 @@ describe("closing an added chat", () => {
 
 	it("asks before it cuts a turn off, then ends that turn only; the chat takes no more messages and its files stay", async () => {
 		const { ends } = liveTurns();
-		const [first, second] = [(await add()).chatId, (await add()).chatId];
+		const [first, second] = [(await addReady()).chatId, (await addReady()).chatId];
 		for (const id of [first, second]) await harnessConversationHandlers.sendHarnessMessage({ ...request(id), text: "work" });
 		await vi.waitFor(() => expect(ends.size).toBe(2));
 		const watch = { id: "w", until: "ci", prNumber: null };
@@ -280,7 +287,7 @@ describe("closing an added chat", () => {
 
 	it("takes nothing in while it closes, and settles a promotion first: the chat that won the role keeps its turn", async () => {
 		const { ends, abort } = liveTurns(true);
-		const [first, second] = [(await add()).chatId, (await add()).chatId];
+		const [first, second] = [(await addReady()).chatId, (await addReady()).chatId];
 		for (const id of [first, second]) await send(id, "work");
 		await vi.waitFor(() => expect(ends.size).toBe(2));
 
@@ -306,7 +313,7 @@ describe("closing an added chat", () => {
 
 	it("leaves a chat alone whose background command another dev3 runs, even when confirmed, and its own turn goes on", async () => {
 		const { ends, abort } = liveTurns();
-		const { chatId } = await add();
+		const { chatId } = await addReady();
 		await send(chatId, "work");
 		await vi.waitFor(() => expect(ends.size).toBe(1));
 		appendLedger(dir(chatId), { type: "command-started", at: new Date().toISOString(), id: "c", runId: "r", toolCallId: "t", handle: "cmd-c", command: "serve", log: "/none", pid: process.ppid, instance: "other", service: true });

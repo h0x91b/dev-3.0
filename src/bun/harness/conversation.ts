@@ -5374,11 +5374,14 @@ export class HarnessConversations {
 			this.shut.delete(task.id);
 			if (!held) {
 				this.reopen(task.id);
-				void this.drain(project, task, { respectHold: true });
+				void this.drain(project, task, { respectHold: true }).catch((failed) => this.waitsForLimit(project, task, failed));
 			}
 			throw error;
 		}
 		this.longRetries.delete(task.id);
+		this.limitClock.delete(task.id);
+		this.limitWaits.delete(task.id);
+		this.modelWaits.delete(task.id);
 		this.desk.forget(task.id);
 		forgetConversationBoard(task.id);
 		const records = readLedger(dir);
