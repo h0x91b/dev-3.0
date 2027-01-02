@@ -115,13 +115,13 @@ import { questionEvent } from "./question-tally";
 import { forUser, handOverOwed, MAX_ANSWER_CHARS, noticeRefused, noticeText, type OpenQuestion, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import { DiscussionPreviews } from "./discussion-preview";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
-import { checkedAnchor, checkedDiscussionText, checkedMessageId, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, openTopicsAbout, otherTask, severalTopics, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
+import { checkedAnchor, checkedDiscussionText, checkedMessageId, claimedTopics, type DiscussionThread, discussionNotices, type DiscussionLive, discussionsAfter, discussionThreads, discussionView, finishedTopicsPage, shownDiscussions, sourceTopics, leftToAnswer, linkedTopics, namedTopic, newDiscussionId, openTopicsAbout, otherTask, severalTopics, owedAnswer, quotedMessage, removedDiscussions, wordsIn, takenWords, threadOf, topicListing, topicNote, topicPieces, topicResolver, topicText, unansweredMessage, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "./discussions";
 import type { AutonomyInForce } from "../../shared/coordinator-autonomy";
 import { awayEntries, awayView, lastUserWords } from "./away";
 import { askedBefore, ownDecisions } from "./own-decisions";
 import type { OwnTaskDetails } from "./own-task-tool";
 import type { JobOrder } from "./start-job-tool";
-import { type LinkedTopic, TopicActionCloser, type TopicEvents } from "./topic-actions";
+import { type ClaimedTopic, type LinkedTopic, TopicCloser, type TopicEvents } from "./topic-actions";
 import { type HarnessTopicCall, type HarnessTopicReply, MAX_SETTLE_IDS, NEXT_PARAMETER, storedNext } from "./topic-tool";
 import { createLogger } from "../logger";
 import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
@@ -1000,13 +1000,16 @@ export class HarnessConversations {
 	/** Chats whose user was called to a subagent's AWS sign-in. */
 	private readonly signInWaits = new Set<string>();
 
-	private readonly topicActions?: TopicActionCloser<{ project: StorageProject & { id: string }; task: ConversationTask }>;
+	private readonly topicCloser?: TopicCloser<{ project: StorageProject & { id: string }; task: ConversationTask }>;
 
 	constructor(private deps: ConversationDeps) {
 		if (deps.topicEvents) {
-			this.topicActions = new TopicActionCloser(deps.topicEvents, {
+			this.topicCloser = new TopicCloser(deps.topicEvents, {
 				linked: ({ project, task }) => linkedTopics(readLedger(this.dir(project, task.id))),
 				close: ({ project, task }, topic) => this.closeDoneTopic(project, task, topic),
+				projectId: ({ project }) => project.id,
+				claimed: ({ project, task }) => this.topicsClaimed(project, task),
+				closeClaimed: ({ project, task }, topic) => this.closeClaimed(project, task, topic),
 			});
 		}
 		this.longRetries = new LongRetryClock({ addresses: deps.networkAddresses });
@@ -1286,7 +1289,7 @@ export class HarnessConversations {
 			// Whatever kept the queue waiting (no account, the setting off, another dev3's lock) may be gone now.
 			void this.drain(project, task, { quiet: true });
 		}
-		this.topicActions?.look(task.id, { project, task });
+		this.topicCloser?.look(task.id, { project, task });
 		const composer = await this.composer(project, task);
 		// The transcript and `reply` must describe one moment: a message that ended during the read is in neither.
 		for (let attempt = 1; ; attempt++) {
@@ -3244,7 +3247,7 @@ export class HarnessConversations {
 		this.pushQuestions(project, task);
 		void this.closeOtherSide(project, task, id);
 		// The question's end, or the answer it brought, may be all that held dev3's close of a linked topic.
-		this.topicActions?.look(task.id, { project, task });
+		this.topicCloser?.look(task.id, { project, task });
 		const dir = this.dir(project, task.id);
 		this.board({ projectId: project.id, taskId: task.id }, (target) => {
 			const entry = this.turns.get(task.id);
@@ -3548,6 +3551,8 @@ export class HarnessConversations {
 		if (!heldAnswer(readLedger(dir), id)) return;
 		appendLedger(dir, { type: "answer-handed-over", at: new Date().toISOString(), id });
 		this.pushDiscussions(project, task);
+		// Its topic may have only the agent's word left.
+		this.topicCloser?.look(task.id, { project, task });
 	}
 
 	/** The user wrote to this chat: they lead the task until its coordinator writes again. */
@@ -3716,7 +3721,7 @@ export class HarnessConversations {
 		else {
 			this.discussionChanged(project, task);
 			// Undo may bring a linked action back.
-			this.topicActions?.look(task.id, { project, task });
+			this.topicCloser?.look(task.id, { project, task });
 		}
 	}
 
@@ -3954,7 +3959,7 @@ export class HarnessConversations {
 		// The turn may have ended while these were asked.
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was stored" };
 		const reply = this.manageTopic(project, task, runId, call, (notice) => entry.steers.get(notice)?.delivered === false, link, over);
-		if (reply.ok && link) this.topicActions?.look(task.id, { project, task });
+		if (reply.ok && link) this.topicCloser?.look(task.id, { project, task });
 		return reply;
 	}
 
@@ -4065,7 +4070,7 @@ export class HarnessConversations {
 			for (const record of filed) appendLedger(dir, record);
 			if (filed.length) {
 				this.pushDiscussions(project, task);
-				this.topicActions?.look(task.id, { project, task });
+				this.topicCloser?.look(task.id, { project, task });
 			}
 			return true;
 		} catch (error) {
@@ -4112,13 +4117,18 @@ export class HarnessConversations {
 			const due = unfiledRuns(records);
 			if (!due.length || this.runState(project, task).newerVersion) return;
 			const file = findHarnessSessionFile(dir, harnessSessionId(task.id, records));
+			let marked = false;
 			for (const run of due) {
 				// Without its run-end a run another dev3 holds may still be writing.
 				if (!run.ended && runLockLive(dir)) continue;
 				const replies = file ? storedReplies(await readEntriesBetween(file, run.from, run.to)) : [];
 				const done = replies.map((reply) => this.appendReply(project, task, run.runId, reply));
-				if (done.every(Boolean)) appendLedger(dir, { type: "reply-filed", runId: run.runId, at: new Date().toISOString() });
+				if (!done.every(Boolean)) continue;
+				appendLedger(dir, { type: "reply-filed", runId: run.runId, at: new Date().toISOString() });
+				marked = true;
 			}
+			// dev3's close of a topic waits for that mark.
+			if (marked) this.topicCloser?.look(task.id, { project, task });
 		} catch (error) {
 			log.warn("Could not read back a chat's replies", { taskId: task.id.slice(0, 8), error: String(error) });
 		}
@@ -4133,6 +4143,28 @@ export class HarnessConversations {
 		if (!thread?.action?.event || !sameEvent(event, thread.action.event) || unansweredMessage(thread)) return;
 		appendLedger(dir, { type: "discussion-resolved", at: new Date().toISOString(), id: topicId, resolved: true, by: "dev3", event });
 		this.discussionChanged(project, task);
+	}
+
+	private topicsClaimed(project: StorageProject, task: ConversationTask): ClaimedTopic[] {
+		if (!this.deps.hasTopics?.(task)) return [];
+		const dir = this.dir(project, task.id);
+		const records = readLedger(dir);
+		const live = this.discussionLive(task.id, dir, records);
+		// A run, another dev3's before its start is written too, may file a reply there: late behind a close, it moves nothing.
+		if (live.runId || runLockElsewhere(dir) || unfiledRuns(records).length) return [];
+		return claimedTopics(this.heard(task.id, records), live);
+	}
+
+	/** The topic's task is closed: dev3 ends the agent's word there. Read again, as above. */
+	private closeClaimed(project: StorageProject & { id: string }, task: ConversationTask, { topicId, taskSeq, seen }: ClaimedTopic): void {
+		if (this.runState(project, task).newerVersion) return;
+		// Taken before the read: another dev3's run starting after it replies later, so a reply read back after a crash is not late.
+		const now = new Date().toISOString();
+		const topic = this.topicsClaimed(project, task).find((each) => each.topicId === topicId && each.seen === seen && each.taskSeq === taskSeq);
+		if (!topic) return;
+		// Never older than the topic: a clock set back would leave it open, to be closed again and again.
+		appendLedger(this.dir(project, task.id), { type: "discussion-resolved", at: now > topic.at ? now : topic.at, id: topicId, resolved: true, by: "dev3", seen });
+		this.pushDiscussions(project, task);
 	}
 
 	private discussionChanged(project: StorageProject & { id: string }, task: ConversationTask): void {
@@ -4181,7 +4213,7 @@ export class HarnessConversations {
 			if (entry.topics && thread.resolvedAt && next !== "none") appendLedger(dir, { type: "discussion-resolved", at, id: thread.id, resolved: false });
 			this.pushDiscussions(project, task);
 			// The answer may be all that held dev3's close of a linked topic.
-			this.topicActions?.look(task.id, { project, task });
+			this.topicCloser?.look(task.id, { project, task });
 		}
 		entry.previews?.accepted(call.toolCallId);
 		const after = readLedger(dir);
@@ -5168,7 +5200,7 @@ export class HarnessConversations {
 				if (entry.context.changes) void this.markSent(project, task, entry.context.sent);
 				this.pushAnyQuestions(project, task);
 				this.pushDiscussions(project, task);
-				this.topicActions?.look(task.id, { project, task });
+				this.topicCloser?.look(task.id, { project, task });
 				this.pushBeside(project, task);
 				countSubagents(entry.retry?.entryId ? undefined : parts);
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
@@ -5226,6 +5258,8 @@ export class HarnessConversations {
 					if (entry.runId && signIn) this.deps.awsSessionEnded?.(ids, { runId: entry.runId, accountId: signIn, again: !entry.answered && awsEnded(readLedger(this.dir(project, task.id)), entry.goOn?.runId ?? entry.retry?.runId) });
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
+					// A topic may fall back to the agent's word once its run is over.
+					this.topicCloser?.look(task.id, { project, task });
 					this.pushBeside(project, task);
 					// Undelivered steers wait in the queue again; a held or waiting queue shows as such.
 					if (entry.steers.size) this.pushQueued(project, task);
@@ -5238,6 +5272,7 @@ export class HarnessConversations {
 					this.ended(ids, entry, stream, progress, { outcome: "error", error: String((error as Error)?.message ?? error) }, release);
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
+					this.topicCloser?.look(task.id, { project, task });
 					this.pushBeside(project, task);
 					return false;
 				},

@@ -5,7 +5,7 @@ import { discussionWaits, type HarnessDiscussion, type HarnessDiscussionMessage,
 import type { UnsentSend } from "../../shared/unsent-text";
 import { sendingUnsent } from "../unsent-text";
 import { plainRefs } from "../../shared/task-refs";
-import { getTaskTitle, type Task } from "../../shared/types";
+import { getTaskTitle, type Task, type TaskPRBadgeInfo } from "../../shared/types";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { hasTextRefs, TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import Tooltip from "../components/Tooltip";
@@ -25,7 +25,7 @@ import { HIT_ICON, ROUND_HIT_TARGET, TOUCH_TARGET } from "../harness/touch-targe
 import { revealTopicEntry, type TopicView } from "../harness/topic-store";
 import { useReadWhenSeen } from "../harness/useReadWhenSeen";
 import { UserText } from "../harness/UserText";
-import { type Topic, type TopicMove, type TopicPlace, topicName } from "../harness/topics";
+import { type Topic, type TopicMove, type TopicPlace, topicName, topicWorkReason } from "../harness/topics";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { openTaskBySeq } from "../task-ref-open";
@@ -61,6 +61,8 @@ export interface TopicCardProps {
 	taskId: string;
 	/** The project's tasks, to name the one a topic is about. */
 	tasks: readonly Task[];
+	/** Their pull requests' live state, by task id. */
+	prs: ReadonlyMap<string, TaskPRBadgeInfo>;
 	writable: boolean;
 	/** A turn runs: an open question says until when the agent waits. */
 	running: boolean;
@@ -131,7 +133,7 @@ function UserAction({ action }: { action: NonNullable<HarnessDiscussion["action"
 }
 
 /** One topic: what it is about, what was said, what waits, and one row to reply. */
-export function TopicCard({ topic, place, projectId, taskId, tasks, writable, running, view, folds, cardRef, redraw, onCurrent, onMoving, onActed, reload }: TopicCardProps) {
+export function TopicCard({ topic, place, projectId, taskId, tasks, prs, writable, running, view, folds, cardRef, redraw, onCurrent, onMoving, onActed, reload }: TopicCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
 	const { key, discussion, open, settled } = topic;
@@ -378,6 +380,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 		});
 
 	const time = clockDated(topic.at, locale);
+	const work = place === "agent" ? topicWorkReason(topic, tasks, projectId, prs) : undefined;
 	const closeLabel = t(open.length > 0 ? "topics.closeQuestion" : "topics.close");
 	// One row says the user's words still wait, in the box the reply's first line will take.
 	const waiting = messages.filter((message) => message.from === "user" && discussionWaits(message)).pop();
@@ -413,7 +416,7 @@ export function TopicCard({ topic, place, projectId, taskId, tasks, writable, ru
 						<div className="flex flex-wrap items-center gap-x-3">
 							<p className={`flex items-center gap-1.5 text-sm-plus ${place === "user" ? "text-warning-strong" : "text-fg-3"}`} data-testid="topic-state">
 								<span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
-								{t(place === "user" ? "topics.waits" : place === "agent" ? "topics.waitsAgent" : "topics.finished")}
+								{work ? t(work.key, work.number === undefined ? undefined : { number: work.number }) : t(place === "user" ? "topics.waits" : "topics.finished")}
 								{time && <time dateTime={time.iso} title={time.full} className="tabular-nums">{time.label}</time>}
 							</p>
 							{discussion && (

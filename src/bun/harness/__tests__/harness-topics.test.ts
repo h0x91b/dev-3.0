@@ -1,15 +1,15 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { turnQuestions } from "../conversation";
 import { replyRecords } from "../reply-filing";
-import { type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, quotedMessage, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "../discussions";
+import { claimedTopics, type DiscussionLive, discussionNotices, discussionsAfter, shownDiscussions, discussionThreads, finishedTopicsPage, namedTopic, newDiscussionId, quotedMessage, sourceTopics, threadOf, topicListing, unansweredQuestionOrMessage, unansweredRead, userWrote, withoutUnheardWords, wordsForTask } from "../discussions";
 import { appendLedger, type LedgerRecord, type LedgerWords, readLedger } from "../ledger";
 import { hostEvent } from "../host-event";
 import { QUESTION_NOTE_TYPE, questionNoteExtension, questionNoteText } from "../question-note";
 import { questionState } from "../questions";
-import { createTopicEvents } from "../topic-actions";
+import { createTopicEvents, TopicCloser, type TopicEventReaders } from "../topic-actions";
 import { type HarnessTopicCall, type HarnessTopicReply, topicExtension } from "../topic-tool";
 import { noteRequeued } from "../unsent-prompt";
 
@@ -233,6 +233,18 @@ describe("whose turn a topic is", () => {
 		expect({ turn: thread.turn, ...(thread.turn === "none" || "turnAt" in expected ? { turnAt: thread.turnAt } : {}) }).toEqual(expected);
 	});
 
+	const typed = [news("agent"), wrote("d-1", 2, "And?")];
+	const takenBy = start("r1", 3, [], { inbox: ["n-2"] });
+	it.each<[string, LedgerRecord[], DiscussionLive, object]>([
+		["on its way", typed, running, { turn: "agent" }],
+		["held for approval", [...typed, takenBy, end("r1", { parked: { calls: [], head: null, worktree: "/wt" } })], idle, { turn: "agent" }],
+		["a run has taken it", [...typed, takenBy], running, { turn: "agent", work: "message" }],
+		["its failed run waits to go on by itself", [...typed, takenBy, end("r1", { outcome: "error" }), { type: "retry-wait", at: at(60), runId: "r1", attempt: 1, due: 1 } as LedgerRecord], idle, { turn: "agent" }],
+	])("says the agent is on a message only while a run is: %s", (_row, records, live, expected) => {
+		const [thread] = shownDiscussions(records, live, true).discussions;
+		expect({ turn: thread.turn, ...(thread.work ? { work: thread.work } : {}) }).toEqual(expected);
+	});
+
 	it("leaves the user's message without an answer when the reply to it went with a dismissed question", () => {
 		const typed = [news("agent"), wrote("d-1", 2, "And?"), start("r2", 2, [], { inbox: ["n-2"] }), end("r2")];
 		const reply = (second: number, next: string, answers = ["n-2"]) => ({ type: "discussion-replied", at: at(second), id: "d-1", runId: "r2", toolCallId: `t-${second}`, text: "Which one?", answers, next }) as LedgerRecord;
@@ -337,7 +349,7 @@ describe("whose turn a topic is", () => {
 describe("a request a topic waits on", () => {
 	it("is not over for a prompt never seen here, as after a restart, nor while another prompt is open", async () => {
 		let open: { id: string; version: string }[] = [];
-		const events = createTopicEvents({ watched: async () => [], current: async () => open, onChange: () => () => {} });
+		const events = createTopicEvents({ watched: async () => [], current: async () => open, board: async () => ({ tasks: [], current: () => true }), onChange: () => () => {} });
 		const prompt = { projectId: "p1", taskId: "t4", id: "prompt", version: "r-1" };
 		expect(await events.state(prompt)).toBe("absent");
 		expect(await events.state({ ...prompt, id: "launch-failed" })).toBe("gone");
@@ -347,6 +359,74 @@ describe("a request a topic waits on", () => {
 		expect(await events.state(prompt)).toBe("absent");
 		open = [];
 		expect(await events.state(prompt)).toBe("gone");
+	});
+});
+
+describe("dev3's close of a topic whose task is closed", () => {
+	it("is ignored when it was written before dev3 saw a newer message or answer", () => {
+		const records = [openedByAgent("d-1", 1, { taskSeq: 7, text: "In canary.", next: "agent" })];
+		const close = resolved("d-1", 9, { by: "dev3", seen: claimedTopics(records, idle)[0].seen });
+		const closedAt = (list: LedgerRecord[]) => discussionThreads([...list, close])[0].resolvedAt;
+		expect(closedAt(records)).toBe(at(9));
+		expect(closedAt([...records, post("d-1", 3)])).toBeUndefined();
+		const answered = { type: "question-answered", at: at(3), id: "q-1", text: "Yes", notice: "n" } as LedgerRecord;
+		expect(closedAt([...records, asked("q-1", 2, "d-1"), answered])).toBeUndefined();
+		// The agent went on without reading the answer: dev3 does not even try.
+		expect(claimedTopics([...records, asked("q-1", 2, "d-1"), answered, post("d-1", 4)], idle)).toEqual([]);
+	});
+
+	it("counts Ask again in an open topic as the user's latest word", () => {
+		const records = [
+			openedByAgent("d-1", 1, { taskSeq: 7, text: "News" }), wrote("d-1", 2, "And?"), start("r1", 3, [], { inbox: ["n-2"] }), end("r1", { outcome: "error" }),
+			{ type: "discussion-notice", at: at(4), id: "d-1", messageId: "n-2", notice: "n-4" } as LedgerRecord, start("r2", 5, [], { inbox: ["n-4"] }),
+			{ type: "discussion-replied", at: at(6), id: "d-1", runId: "r2", toolCallId: "t", text: "On it.", answers: ["n-2"], next: "agent" } as LedgerRecord, end("r2"),
+		];
+		expect(claimedTopics(records, idle)).toMatchObject([{ topicId: "d-1", userAt: at(4) }]);
+	});
+
+	const done = (statusEnteredAt: string, status: "completed" | "cancelled" = "completed", seq = 7) => ({ seq, status, statusEnteredAt });
+	type Rows = () => Promise<Awaited<ReturnType<TopicEventReaders["board"]>>["tasks"]>;
+	it.each<[string, Rows, [number, string][]]>([
+		["every variant closed: the latest close", async () => [done(at(3)), done(at(5), "cancelled"), { seq: 7, status: "completed", movedAt: at(4) }, { seq: 8, status: "in-progress" }], [[7, at(5)]]],
+		["one variant open", async () => [done(at(3)), { seq: 7, status: "review-by-user" }], []],
+		["a variant closed at no known time", async () => [done(at(3)), { seq: 7, status: "completed" }], []],
+		["a board that cannot be read", async () => Promise.reject(new Error("EACCES")), []],
+	])("takes a task as closed only when it can tell: %s", async (_row, rows, expected) => {
+		const board = async () => ({ tasks: await rows(), current: () => true });
+		const events = createTopicEvents({ watched: async () => [], current: async () => [], board, onChange: () => () => {} });
+		expect([...(await events.closedTasks("p1")).closed]).toEqual(expected);
+	});
+
+	it("reads again when a save overtakes the read, and closes no task reopened since, though nobody said so", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => void vi.useRealTimers());
+		let saves = 0;
+		let reads = 0;
+		let reopened = false;
+		const events = createTopicEvents({
+			watched: async () => [],
+			current: async () => [],
+			board: async () => {
+				// The first read is overtaken by a save about something else.
+				const read = ++reads === 1 ? saves++ : saves;
+				const tasks = [7, 8].map((seq) => ({ seq, status: seq === 8 && reopened ? ("in-progress" as const) : ("completed" as const), statusEnteredAt: at(3) }));
+				return { tasks, current: () => saves === read };
+			},
+			onChange: () => () => {},
+		});
+		const closed: string[] = [];
+		const claimed = () => [7, 8].map((taskSeq) => ({ topicId: `d-${taskSeq}`, taskSeq, seen: "m-1", at: at(1) }));
+		const closeClaimed = (_of: string, { topicId }: { topicId: string }) => {
+			if (closed.includes(topicId)) return;
+			closed.push(topicId);
+			// Another dev3 reopens the other task as this close is written.
+			reopened = true;
+			saves++;
+		};
+		new TopicCloser<string>(events, { linked: () => [], close: () => {}, projectId: () => "p1", claimed, closeClaimed }).look("t1", "t1");
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(closed).toEqual(["d-7"]);
+		expect(reads).toBe(3);
 	});
 });
 
