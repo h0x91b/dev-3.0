@@ -59,11 +59,11 @@ export type ProviderUsageSource = "kimi-code";
 
 export const PROVIDER_USAGE_SOURCES: ProviderUsageSource[] = ["kimi-code"];
 
-/** The request shapes dev3 can put in front of a custom endpoint. Both are
+/** The request shapes dev3 can put in front of a custom endpoint. All are
  *  proxied by the sidecar; the agent still only ever talks to the proxy. */
-export type CustomApiFormat = "openai" | "anthropic";
+export type CustomApiFormat = "openai" | "anthropic" | "gemini";
 
-export const CUSTOM_API_FORMATS: CustomApiFormat[] = ["openai", "anthropic"];
+export const CUSTOM_API_FORMATS: CustomApiFormat[] = ["openai", "anthropic", "gemini"];
 
 /** One named model: the user's own name bound to exactly one provider and one
  *  provider-native model id. The name is what travels on the wire. */
@@ -210,7 +210,7 @@ export const ENCRYPTION_KEY_ENV = "DEV3_BIFROST_ENCRYPTION_KEY";
 /**
  * True when dev3's own generated config tells the sidecar this model's provider
  * cannot be listed (`allowed_requests.list_models: false` — a custom endpoint
- * speaking the Anthropic protocol, which declares no listing path).
+ * speaking the Anthropic or Gemini protocol, where dev3 does not ask the endpoint).
  *
  * Such a model is absent from every listing by construction, so "it is not in
  * the list" says nothing about whether it can be served, and must never block a
@@ -219,7 +219,7 @@ export const ENCRYPTION_KEY_ENV = "DEV3_BIFROST_ENCRYPTION_KEY";
 export function providerCannotListModels(catalog: ModelCatalog, catalogModelId: string): boolean {
 	const model = catalog.models.find((m) => m.id === catalogModelId);
 	const provider = catalog.providers.find((p) => p.id === model?.providerId);
-	return provider?.kind === "custom" && provider.apiFormat === "anthropic";
+	return provider?.kind === "custom" && (provider.apiFormat === "anthropic" || provider.apiFormat === "gemini");
 }
 
 /**
@@ -353,6 +353,18 @@ export function sidecarBaseUrl(raw: string): string {
 	return url.toString().replace(/\/+$/, "");
 }
 
+/** The sidecar's Gemini provider wants the API version in its base URL
+ *  (`https://generativelanguage.googleapis.com/v1beta`), so a bare host gets
+ *  `/v1beta`, the version Google's own default uses. A path the user typed is kept. */
+export function sidecarGeminiBaseUrl(raw: string): string {
+	const base = raw.trim().replace(/\/+$/, "");
+	try {
+		return new URL(base).pathname.replace(/\/+$/, "") === "" ? `${base}/v1beta` : base;
+	} catch {
+		return base;
+	}
+}
+
 /** The sidecar's whole configuration, from catalog state. A provider is declared
  *  as soon as it exists — naming models is what comes after asking it what it
  *  offers. Every credential stays a symbolic `env.*` reference. */
@@ -388,7 +400,8 @@ export function buildSidecarConfig(catalog: ModelCatalog, dataDir = "."): Sideca
 			// not an SSRF (decisions/2026/11/30/custom-provider-private-network.md).
 			entry.network_config = {
 				...NETWORK_CONFIG,
-				base_url: sidecarBaseUrl(provider.baseUrl ?? ""),
+				base_url:
+					provider.apiFormat === "gemini" ? sidecarGeminiBaseUrl(provider.baseUrl ?? "") : sidecarBaseUrl(provider.baseUrl ?? ""),
 				allow_private_network: true,
 			};
 			// Absent means the OpenAI shape: that is what every custom provider
@@ -400,9 +413,9 @@ export function buildSidecarConfig(catalog: ModelCatalog, dataDir = "."): Sideca
 				// Partial `allowed_requests` means "everything not listed is denied",
 				// so the Responses pair must be spelled out — Codex speaks nothing else.
 				// The operation names do NOT change with the format: the sidecar's own
-				// anthropic profile maps all four onto `/v1/messages`. It declares no
-				// listing path there, so asking the endpoint what it offers is an
-				// OpenAI-only affordance.
+				// anthropic profile maps all four onto `/v1/messages`, and its gemini
+				// profile onto `:generateContent`. Neither declares a listing path dev3
+				// relies on, so asking the endpoint what it offers is an OpenAI-only affordance.
 				allowed_requests: {
 					list_models: format === "openai",
 					chat_completion: true,
