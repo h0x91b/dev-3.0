@@ -1,5 +1,7 @@
 # The chat's text menu shows where the answer will come
 
+> Superseded in part by `decisions/2027/01/02/news-quote-is-a-paste.md`: the message box holds more than text by now, and quoted news stands in it. The text menu is unchanged.
+
 ## Context
 
 Text selected in a dev3 Agent reply can be discussed beside it or commented on in the chat. People did not know that the first exists, and the user himself mixed the two up: two similar rows, with no word on where the answer appears or that the agent remembers a discussion in the chat as well.

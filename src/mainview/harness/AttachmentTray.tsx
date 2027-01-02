@@ -7,8 +7,11 @@ import type { TrayPaste, WindowRefusal } from "./composer-pastes";
 import { formatTokens, formatTokensDown } from "./composer-commands";
 import { PastedTextLabel, pasteSize } from "./MessagePastes";
 import { openAttachmentPreview, type PreviewItem, takeParkedEdit } from "./AttachmentPreview";
+import { plainRefs } from "../../shared/task-refs";
+import { HarnessIcon } from "./HarnessIcon";
+import { NEWS_QUOTES_ID, NewsQuote } from "./NewsQuote";
 import { formatBytes } from "../utils/formatBytes";
-import { TRAY_REMOVE_ICON_TOUCH, TRAY_REMOVE_TOUCH, TRAY_GAP_TOUCH } from "./touch-target";
+import { ROUND_HIT_TARGET, TRAY_REMOVE_ICON_TOUCH, TRAY_REMOVE_TOUCH, TRAY_GAP_TOUCH } from "./touch-target";
 
 const REFUSAL_KEY: Record<TrayRefusal, TranslationKey> = {
 	unavailable: "harness.fileRefusedUnavailable",
@@ -87,9 +90,10 @@ const preview = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…
  * stayed out and why, and warns when the chosen model cannot see images: pi would only swap each one for a note the
  * user never sees.
  */
-export function AttachmentTray({ conversation, images, pastes, refused, tooBig = null, blindModel, onRemoveImage, onRemovePaste, onEditPaste }: {
-	/** The chat the draft belongs to, as `data-conversation` names it. */
-	conversation: string;
+export function AttachmentTray({ projectId, taskId, images, pastes: all, refused, tooBig = null, blindModel, onRemoveImage, onRemovePaste, onEditPaste }: {
+	/** The chat the draft belongs to. */
+	projectId: string;
+	taskId: string;
 	images: readonly TrayImage[];
 	pastes: readonly TrayPaste[];
 	refused: readonly TrayRefusal[];
@@ -102,6 +106,10 @@ export function AttachmentTray({ conversation, images, pastes, refused, tooBig =
 	onEditPaste: (key: string, text: string) => boolean;
 }) {
 	const t = useT();
+	/** As `data-conversation` names it. */
+	const conversation = `${projectId}/${taskId}`;
+	const quotes = all.filter((paste) => paste.news);
+	const pastes = all.filter((paste) => !paste.news);
 	const list = useRef<HTMLUListElement>(null);
 	// The popup outlives the render that opened it: its Save must reach the draft as it is then.
 	const actions = useRef({ onEditPaste, onRemovePaste });
@@ -134,9 +142,21 @@ export function AttachmentTray({ conversation, images, pastes, refused, tooBig =
 		const frame = requestAnimationFrame(() => resume.current());
 		return () => cancelAnimationFrame(frame);
 	}, [conversation]);
-	if (images.length === 0 && pastes.length === 0 && refused.length === 0 && !tooBig) return null;
+	if (images.length === 0 && all.length === 0 && refused.length === 0 && !tooBig) return null;
 	return (
 		<div className="flex flex-col gap-1.5" data-testid="harness-attachment-tray">
+			{quotes.length > 0 && (
+				<ul id={NEWS_QUOTES_ID} className="flex max-h-36 flex-col gap-1.5 overflow-y-auto" aria-label={t("away.quotes")}>
+					{quotes.map(({ key, news }) => news && (
+						<li key={key} className="flex items-start gap-2 rounded-xl bg-accent/[0.07] py-1.5 pe-1.5 ps-2" data-testid="harness-tray-news">
+							<div className="min-w-0 flex-1"><NewsQuote quote={news} projectId={projectId} taskId={taskId} clamp /></div>
+							<button type="button" onClick={() => onRemovePaste(key)} aria-label={t("away.quoteRemove", { text: plainRefs(news.text) })} title={t("away.quoteRemoveTitle")} className={`ghost flex size-6 shrink-0 items-center justify-center !rounded-full !p-0 text-fg-2 hover:text-fg ${ROUND_HIT_TARGET}`} data-testid="harness-tray-news-remove">
+								<HarnessIcon name="x" className="size-3.5" />
+							</button>
+						</li>
+					))}
+				</ul>
+			)}
 			{(images.length > 0 || pastes.length > 0) && (
 				<ul ref={list} className={`flex flex-wrap gap-x-1.5 gap-y-3 ${TRAY_GAP_TOUCH}`} aria-label={t("harness.attachments")}>
 					{pastes.map((paste, position) => {

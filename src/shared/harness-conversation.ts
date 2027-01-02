@@ -4,6 +4,7 @@ import type { TaskPriority } from "./types/task-priority";
 import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
 import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
 import type { HarnessAway } from "./harness-away";
+import { type HarnessNewsQuote, NEWS_QUOTE_HEADER, parseNewsQuote } from "./harness-news-quote";
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart, HarnessDiscussionPreview } from "./harness-discussions";
 import type { HarnessAnswerTopic } from "./harness-answer-topics";
@@ -379,6 +380,8 @@ export interface HarnessPastedPart {
 	index: number;
 	lines: number;
 	chars: number;
+	/** It is a line of "While you were away" the user asks about: the agent's words, not theirs. */
+	news?: HarnessNewsQuote;
 }
 
 /** A block of a user message the agent folded into its summary in its own context (`context_edit` fold). */
@@ -449,6 +452,7 @@ function fenceFor(text: string): string {
 }
 
 function pasteHeader(text: string): string {
+	if (parseNewsQuote(text)) return NEWS_QUOTE_HEADER;
 	const lines = pastedLineCount(text);
 	return `Pasted text (${lines === 1 ? "1 line" : `${lines} lines`}):\n`;
 }
@@ -1038,6 +1042,8 @@ export interface HarnessQueueItem {
 	text: string;
 	images: number;
 	pastes: number;
+	/** How many of the pastes are quoted news. */
+	news?: number;
 	/** Who sent an `agent` row, when dev3 recorded it. */
 	from?: HarnessMessageSender;
 	subject?: string;

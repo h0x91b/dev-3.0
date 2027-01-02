@@ -1,4 +1,5 @@
 import { composedPromptLength, type HarnessModelOption, type HarnessPastedPart, type HarnessPendingSource, isChipPaste, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES, messageTokens, overContextWindow, pastedLineCount, windowMessageTokens } from "../../shared/harness-conversation";
+import { type HarnessNewsQuote, parseNewsQuote } from "../../shared/harness-news-quote";
 import { api } from "../rpc";
 import type { TrayRefusal } from "./composer-images";
 import { type AttachmentRead, boundedReadCache, pendingSourceKey, readPending } from "./read-cache";
@@ -8,11 +9,14 @@ export interface TrayPaste {
 	key: string;
 	text: string;
 	lines: number;
+	/** It is quoted news, shown as what it says and never edited. */
+	news?: HarnessNewsQuote;
 }
 
 let nextKey = 0;
 export function trayPaste(text: string): TrayPaste {
-	return { key: `paste-${++nextKey}`, text, lines: pastedLineCount(text) };
+	const news = parseNewsQuote(text);
+	return { key: `paste-${++nextKey}`, text, lines: pastedLineCount(text), ...(news ? { news } : {}) };
 }
 
 /** The same chip, in its place, holding an edited text. */

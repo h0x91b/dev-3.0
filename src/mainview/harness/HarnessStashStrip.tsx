@@ -1,6 +1,7 @@
 import { userTextWithoutMarks } from "../../shared/user-quotes";
 import { useT } from "../i18n";
 import { HarnessIcon } from "./HarnessIcon";
+import { pastesLabel } from "./MessagePastes";
 import type { StashedDraft } from "./composer-stash";
 
 interface HarnessStashStripProps {
@@ -20,7 +21,7 @@ function HarnessStashStrip({ drafts, busy, keys, onRestore }: HarnessStashStripP
 	const firstLine = userTextWithoutMarks(newest.text).trim().split("\n", 1)[0] ?? "";
 	const preview = firstLine || [
 		...(newest.images.length ? [t.plural("harness.queueImages", newest.images.length)] : []),
-		...(newest.pastes.length ? [t.plural("harness.queuePastes", newest.pastes.length)] : []),
+		...(newest.pastes.length ? [pastesLabel(t, newest.pastes.length, newest.pastes.filter((paste) => paste.news).length)] : []),
 	].join(", ");
 	return (
 		<div

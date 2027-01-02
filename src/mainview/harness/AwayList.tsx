@@ -1,7 +1,7 @@
 /** "While you were away" and "Decided for you": each a card of the bar above the composer, and a history in the Session tab. */
 import { type ReactNode, useEffect, useId, useState } from "react";
 import type { DecisionKind } from "../../shared/coordinator-autonomy";
-import { AWAY_KINDS, type AwayListName, awayListOf, type HarnessAway, type HarnessAwayEntry, type HarnessAwayFacts, type HarnessAwayKind } from "../../shared/harness-away";
+import { AWAY_KINDS, type AwayListName, awayListOf, type HarnessAway, type HarnessAwayEntry, type HarnessAwayFacts } from "../../shared/harness-away";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { plainRefs } from "../../shared/task-refs";
 import { hasTextRefs, TaskRefText } from "../components/TaskRefText";
@@ -11,7 +11,10 @@ import { DisclosureSection, FailedLine } from "../task-panels/panel-cards";
 import { toast } from "../toast";
 import type { OpenAway } from "./away";
 import { KIND_LABELS } from "./CoordinatorAutonomy";
-import { HarnessIcon, type HarnessIconName } from "./HarnessIcon";
+import { type HarnessNewsEntry, quoteOfNews } from "../../shared/harness-news-quote";
+import { HarnessIcon } from "./HarnessIcon";
+import { askAboutNews } from "./news-ask";
+import { NEWS_KINDS } from "./news-kinds";
 import { OVER_CONTROL } from "./OptionText";
 import { formatAway } from "./since-you-left";
 import { SMALL_ACTION } from "./small-action";
@@ -25,14 +28,6 @@ interface Chat {
 	topics: boolean;
 }
 
-const KINDS: Record<HarnessAwayKind, { label: TranslationKey; icon: HarnessIconName }> = {
-	bad: { label: "away.kindBad", icon: "triangle-alert" },
-	wrong: { label: "away.kindWrong", icon: "undo-2" },
-	plan: { label: "away.kindPlan", icon: "corner-up-right" },
-	notice: { label: "away.kindNotice", icon: "eye" },
-	answer: { label: "away.kindAnswer", icon: "message-square-text" },
-	decided: { label: "away.kindDecided", icon: "check-check" },
-};
 export const AWAY_TITLES: Record<AwayListName, TranslationKey> = { news: "away.title", decided: "away.kindDecided" };
 const EMPTY: Record<AwayListName, TranslationKey> = { news: "away.neverNews", decided: "away.neverDecided" };
 /** Seen entries each press on "Show earlier" adds. */
@@ -42,7 +37,6 @@ const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const failed = (taskId: string, message: string) => toast.error(message, { taskId: harnessOwnerTaskId(taskId) });
 
 type DecidedEntry = Extract<HarnessAwayEntry, { kind: "decided" }>;
-type NewsEntry = Exclude<HarnessAwayEntry, DecidedEntry>;
 
 /** An older dev3 kept no line of its own: what was chosen comes first, for the end may be cut. */
 const decidedLine = ({ decision }: DecidedEntry): string => decision.line ?? `${decision.options[decision.chosen]} · ${decision.question}`;
@@ -87,20 +81,24 @@ function useShowPlace(entry: HarnessAwayEntry, chat: Chat): () => void {
 
 const ROW = "relative -mx-2 rounded-lg px-2 transition-colors hover:bg-raised-hover max-sm:min-h-[44px]";
 
-function NewsRow({ entry, chat }: { entry: NewsEntry; chat: Chat }) {
+function NewsRow({ entry, chat }: { entry: HarnessNewsEntry; chat: Chat }) {
 	const t = useT();
 	const show = useShowPlace(entry, chat);
-	const { icon, label } = KINDS[entry.kind];
+	const { icon, label } = NEWS_KINDS[entry.kind];
 	return (
 		<li className={`${ROW} py-1.5 [container-type:inline-size]`} data-testid="away-entry" data-entry-id={entry.id} data-kind={entry.kind}>
 			<button type="button" aria-label={`${t(label)}: ${awayLine(entry)}`} title={t("away.show")} className={`absolute inset-0 rounded-lg ${FOCUS}`} onClick={show} />
-			<div className={`${OVER_CONTROL} relative grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-0.5 [@container(min-width:34rem)]:grid-cols-[8.5rem_1fr_auto]`}>
+			<div className={`${OVER_CONTROL} relative grid grid-cols-[1fr_auto_auto] items-baseline gap-x-3 gap-y-0.5 [@container(min-width:34rem)]:grid-cols-[8.5rem_1fr_auto] [@container(min-width:34rem)]:grid-rows-[auto_1fr] [@container(min-width:34rem)]:gap-y-1.5`}>
 				<span className="flex min-w-0 items-baseline gap-1.5 text-xs font-medium text-fg-2">
 					<HarnessIcon name={icon} className={`size-3.5 shrink-0 translate-y-[2.5px] ${entry.kind === "bad" ? "text-danger" : ""}`} />
 					{t(label)}
 				</span>
-				<span className={`order-last col-span-2 min-w-0 break-words text-sm text-pretty [@container(min-width:34rem)]:order-none [@container(min-width:34rem)]:col-span-1 ${entry.seen ? "text-fg-2" : "text-fg"}`}>{refText(chat, entry.text)}</span>
-				<About entry={entry} chat={chat} className="flex items-baseline" />
+				<span className={`col-span-2 col-start-1 row-start-2 min-w-0 break-words text-sm text-pretty [@container(min-width:34rem)]:col-span-1 [@container(min-width:34rem)]:col-start-2 [@container(min-width:34rem)]:row-span-2 [@container(min-width:34rem)]:row-start-1 ${entry.seen ? "text-fg-2" : "text-fg"}`}>{refText(chat, entry.text)}</span>
+				<About entry={entry} chat={chat} className="col-span-2 col-start-2 row-start-1 flex items-baseline justify-self-end [@container(min-width:34rem)]:col-span-1 [@container(min-width:34rem)]:col-start-3" />
+				<button type="button" aria-label={t("away.askAbout", { text: awayLine(entry) })} title={t("away.askTitle")} className={`${SMALL_ACTION} col-start-3 row-start-2 self-start justify-self-end`} onClick={() => askAboutNews(chat.taskId, quoteOfNews(entry))} data-testid="away-ask">
+					<HarnessIcon name="corner-up-left" className="size-3.5 shrink-0" />
+					{t("away.ask")}
+				</button>
 			</div>
 		</li>
 	);

@@ -10,6 +10,7 @@ import { DISCUSSION_TOOL, removedDiscussionPart } from "../../shared/harness-dis
 import { hasUserWords } from "../../shared/harness-user-words";
 import { INBOX_SEPARATOR, type InboxLogRecord, inboxTextHash, noticePartOf } from "./inbox";
 import { type LedgerRecord, type PromptPiece, steerReturned } from "./ledger";
+import { parseNewsQuote } from "../../shared/harness-news-quote";
 import { pastedBody } from "./prompt-pastes";
 import { storedAnswer } from "./ask-user";
 import { type Line, parseLine, toMessage } from "./transcript";
@@ -112,7 +113,8 @@ export function splitComposedPrompt(text: string, pieces: readonly PromptPiece[]
 			return;
 		}
 		const body = pastedBody(piece);
-		parts.push({ kind: "pasted", index: pastes.length, lines: pastedLineCount(body), chars: body.length });
+		const news = parseNewsQuote(body);
+		parts.push({ kind: "pasted", index: pastes.length, lines: pastedLineCount(body), chars: body.length, ...(news ? { news } : {}) });
 		pastes.push(body);
 	});
 	return { typed, parts, pastes };

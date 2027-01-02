@@ -15,6 +15,10 @@ function PasteIcon() {
 export const pasteSize = (t: TFunction, lines: number, chars: number): string =>
 	lines > 1 ? t.plural("harness.pastedLines", lines) : t.plural("harness.pastedChars", chars, { count: new Intl.NumberFormat(currentLocale()).format(chars) });
 
+/** What a waiting message carries: quoted news by its own name, then the other pastes. */
+export const pastesLabel = (t: TFunction, pastes: number, news = 0): string =>
+	[...(news ? [t.plural("away.quoted", news)] : []), ...(pastes > news ? [t.plural("harness.queuePastes", pastes - news)] : [])].join(", ");
+
 /** The paste's name over its size and what a click does: plain words, since a bare card reads as a label nobody can open. */
 export function PastedTextLabel({ lines, chars, name, action }: { lines: number; chars: number; name?: string; action?: string }) {
 	const t = useT();
