@@ -16,7 +16,7 @@ const MON = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл
 const month = m => `${MON[+m.slice(5, 7) - 1]} ${m.slice(2, 4)}`;
 const cell = (rows, k) => rows?.find(r => r.d[0] === k)?.m ?? [0, 0];
 
-export function build(o, { releases = [], notes = null, toolVersion = '' } = {}) {
+export function build(o, { releases = [], notes = null, calendar = [], toolVersion = '' } = {}) {
   const Y = o.reportDate, B = [], back = k => add(Y, -k), { d, d_prev: dp, w, w_prev: wp, m, m_prev: mp } = o.windows, c = o.cohorts;
   const h = t => B.push({ h: t }), h3 = t => B.push({ h3: t }), p = t => B.push({ p: t }), note = t => B.push({ p: t, note: true }), list = l => l.length && B.push({ list: l }), table = (head, rows) => B.push({ table: { head, rows } });
   const e = (win, n) => win.ev[n] ?? { users: 0, events: 0 };
@@ -67,6 +67,10 @@ export function build(o, { releases = [], notes = null, toolVersion = '' } = {})
     `Bobr: ${N(bobr.users)} из ${N(A?.all.users)} запускавших агентов с ${dm(A?.start ?? Y)} (запусков ${N(bobr.events)}).${shipped ? ' В старых версиях чаты Bobr не считаются.' : ' Занижено: выпущенные версии не считают чаты Bobr.'}`,
     `Windows за 28 дней: ${N(winI)} новых установок, работали ${N(m.workOs.Windows ?? 0)}, ошибки у ${frac(...winErr)} против ${P(rate(...macErr))} на macOS.`,
     `Стало заметно лучше: ${better.length ? better.join('; ') : 'ничего за пределами шума'}.`, `Стало заметно хуже: ${worse.length ? worse.join('; ') : 'ничего за пределами шума'}.`];
+
+  // Days when the world, not the product, moves the numbers. One in either 28-day window spoils the comparison.
+  const special = calendar.filter(x => x.from <= Y && (x.to ?? Y) >= back(55)).map(x => `${x.to === x.from ? dm(x.from) : `${dm(x.from)}–${x.to ? dm(x.to) : 'сейчас'}`}: ${x.text}`);
+  if (special.length) summary.push(`Особые дни в окнах сравнения: ${special.join('; ')}. Изменения вокруг них не читать как реакцию на продукт.`);
 
   h('Кратко');
   B.push({ tiles: [{ label: 'D1 работы, 28 дней', value: P(d1.m.rate), sub: `${d1.m.num} из ${d1.m.den}, 95%: ${ci(d1.m.num, d1.m.den)}` }, { label: 'Работали за 7 дней', value: N(w.work), sub: `неделей раньше ${N(wp.work)}` }, { label: 'Новые установки, 28 дней', value: N(ins.m), sub: `раньше ${N(ins.mp)}` }, { label: 'Главная → скачать', value: P(rate(m.homeDownload, m.home), 1), sub: `${m.homeDownload} из ${m.home}` }] });
