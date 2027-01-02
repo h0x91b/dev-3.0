@@ -20,10 +20,15 @@ import {
 	createHarnessAccountDir,
 	discardHarnessAccountDir,
 	harnessAccountDir,
+	harnessKeyInPlace,
 	isRegisteredHarnessAccount,
+	noteHarnessKeyReplaced,
 	registerHarnessAccount,
 } from "./accounts";
 import type { HarnessAccount } from "./runner";
+import { createLogger } from "../logger";
+
+const log = createLogger("harness-sign-in");
 
 /** The worker calls a session makes; `HarnessAccountWorker` satisfies it. */
 export interface SignInWorker {
@@ -64,6 +69,8 @@ interface Session {
 	expiry: ReturnType<typeof setTimeout>;
 	/** The AWS profile a Bedrock sign-in answered with: it names the new account, which would otherwise read like every other. */
 	awsProfile: string | null;
+	/** The API key an API-key sign-in is about to replace, as `harnessKeyPrint`. */
+	replaces: string | null;
 }
 
 /** A stable id for this install, which some providers ask a sign-in to name (OpenAI's agent host id). */
@@ -97,6 +104,7 @@ function freshState(sessionId: string, accountId: string, isNew: boolean): Harne
 		prompt: null,
 		error: null,
 		busyPort: null,
+		replacesKey: false,
 	};
 }
 
@@ -127,6 +135,7 @@ export class HarnessSignIns {
 			loginId: null,
 			running: null,
 			awsProfile: null,
+			replaces: null,
 			expiry: setTimeout(() => void this.close(sessionId), this.deps.maxSessionMs ?? MAX_SESSION_MS),
 		};
 		this.sessions.set(sessionId, session);
@@ -147,6 +156,7 @@ export class HarnessSignIns {
 		const loginId = randomUUID();
 		session.loginId = loginId;
 		session.awsProfile = null;
+		session.replaces = method === "oauth" ? null : harnessKeyInPlace(session.state.accountId, providerId, this.deps.root);
 		this.update(sessionId, {
 			phase: "running",
 			providerId,
@@ -158,6 +168,7 @@ export class HarnessSignIns {
 			prompt: null,
 			error: null,
 			busyPort: null,
+			replacesKey: session.replaces !== null,
 		});
 		const live = () => this.sessions.get(sessionId)?.loginId === loginId;
 		const ended = (current: Session | undefined) => {
@@ -195,6 +206,8 @@ export class HarnessSignIns {
 	answer(sessionId: string, promptId: string, value: string | null, env?: Record<string, string>): void {
 		const session = this.require(sessionId);
 		if (!session.loginId || session.state.prompt?.id !== promptId) return;
+		// Another window may have put a key there since the sign-in began.
+		if (session.replaces && session.state.providerId) session.replaces = harnessKeyInPlace(session.state.accountId, session.state.providerId, this.deps.root) ?? session.replaces;
 		const isProfile = session.state.prompt.kind === "aws-profile";
 		const extra = isProfile ? bedrockProfileEnv(env) : {};
 		if (isProfile && value !== null) session.awsProfile = value.trim() || null;
@@ -254,6 +267,12 @@ export class HarnessSignIns {
 			registerHarnessAccount(session.state.accountId, label, this.deps.root);
 			// Registered now: closing the session must keep it.
 			session.state = { ...session.state, isNew: false };
+		}
+		try {
+			if (session.replaces) noteHarnessKeyReplaced(session.state.accountId, provider.id, session.replaces, this.deps.root);
+		} catch (error) {
+			// The key itself is saved: its subagents ask, as they would for a key from outside.
+			log.warn("Could not note that the user replaced an API key", { error: String(error) });
 		}
 		this.update(sessionId, { phase: "succeeded", prompt: null, progress: null, error: null });
 		this.deps.accountsChanged(session.state.accountId);

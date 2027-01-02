@@ -21,6 +21,8 @@ import { ACCOUNT_SLOT, HarnessRouteList, HarnessUnroutedNotes, moveRadioFocus, w
 import type { AccountModelList } from "./model-lists";
 import { accountChoices, accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, modelsForSignIn, type ModelScope, rowAcrossRegions, type ModelEntry, type ModelRoute, onePerRegionModel, onlyOnApiKey, quickEntries, regionEntries, sameScope, scopeOf, supersededKeys, unroutedAccounts, usableRoutes } from "./model-routes";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
+import type { TaskSubscription } from "../../shared/provider-subscriptions";
+import { isSubscriptionSignIn, providerFamily } from "../../shared/harness-accounts";
 import { CoordinatorAutonomyMenu, CoordinatorAutonomyRow, useCoordinatorAutonomy } from "./CoordinatorAutonomy";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
 import HarnessAccountName from "./HarnessAccountName";
@@ -76,7 +78,11 @@ interface HarnessSettingsChipProps {
 	/** What is left on the subscriptions; null until read. */
 	limits: AgentRateLimitsReport | null;
 	/** Takes an account and its model for the next messages, together; resolves with the effort it had to change, rejects with nothing changed. */
-	onRoute: (route: ModelRoute) => Promise<CarriedEffort["change"]>;
+	onRoute: (route: ModelRoute, bySettings?: boolean) => Promise<CarriedEffort["change"]>;
+	/** How the account was chosen, and the switch between Auto and this very account. */
+	payer?: { mode: TaskSubscription["mode"]; onAuto: () => Promise<void>; onKeep: () => Promise<void> };
+	/** No model was ever picked: a pick here takes only the model, and its provider's setting says who runs it. */
+	needsModel?: boolean;
 	/** Back to the model the conversation's account starts on. */
 	onDefaultModel: () => void;
 	/** A turn runs: a change applies from the next message. */
@@ -102,7 +108,7 @@ interface HarnessSettingsChipProps {
  * The composer's settings control (H8 item 5): the chip names the model and its effort; its popover holds the account,
  * that account's models (`account-first-then-its-models` decision), the effort slider, the permissions and the chat's text size. The usage has its own meter.
  */
-function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists, limits, onRoute, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, chat, coordinator, open, triggerClassName = "" }: HarnessSettingsChipProps) {
+function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists, limits, onRoute, payer, needsModel, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, chat, coordinator, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
 	const [view, setView] = useState<SettingsChipOpen["view"] | "accounts">("main");
 	/** Whose models are listed: null is the chat's own account. Looking around saves nothing. */
@@ -174,7 +180,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const modelsFailed = own?.status === "failed";
 	const next = nextModelOf(choice, models, lists.map((list) => list.account));
 	const mustPick = mustPickModel(choice, models);
-	const modelName = !choice
+	const modelName = !choice || needsModel
 		? t("harness.modelChoose")
 		: choice.model
 			? (next?.name ?? `${choice.model.provider}/${choice.model.id}`)
@@ -184,7 +190,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const levels = next?.thinkingLevels ?? [];
 	// Only a level the model has: a saved one it lacks runs as its default.
 	const effortLevel = choice?.thinkingLevel && levels.includes(choice.thinkingLevel) ? choice.thinkingLevel : null;
-	const effort = effortLevel ? t(effortLabelKey(effortLevel)) : null;
+	const effort = effortLevel && !needsModel ? t(effortLabelKey(effortLevel)) : null;
 	const chipLabel = effort ? t("harness.settingsLabelEffort", { model: modelName, effort }) : t("harness.settingsLabel", { model: modelName });
 
 	const accounts = useMemo(() => lists.map((list) => list.account), [lists]);
@@ -222,9 +228,16 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const superseded = supersededKeys(shortlist);
 	const anyChecked = shortlist.some((entry) => entry.key === currentEntry?.key);
 
+	/** A model of a provider this chat does not run on yet takes what the chat keeps for that provider: only its subscription, and only until an account is browsed by hand. */
+	const bySetting = (entry: ModelEntry): ModelRoute | null => {
+		if (scope || (!needsModel && (!current?.model || providerFamily(current.model.provider) === providerFamily(entry.option.provider)))) return null;
+		return usableRoutes(entry).find((route) => route.billing === "subscription") ?? null;
+	};
 	/** Under one account the pick is final. Across all of them only a model that a single one can run is. */
 	const finalRoute = (entry: ModelEntry, anyRegion = true): ModelRoute | null => {
 		if (scope) return entry.routes.find((route) => route.account.id === scope.accountId) ?? null;
+		const set = bySetting(entry);
+		if (set) return set;
 		const routes = usableRoutes((anyRegion && rowAcrossRegions(entries, entry)) || entry);
 		return routes.length === 1 && !lists.some((list) => list.account.signedIn && list.status === "loading") ? routes[0] : null;
 	};
@@ -237,19 +250,19 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 			setView("route");
 			return false;
 		}
-		void pickRoute(route);
+		void pickRoute(route, route === bySetting(entry));
 		return true;
 	};
 	/** A typed provider/id runs on the chat's own account, and asks first when another sign-in would pay. */
 	const chooseTyped = (entry: ModelEntry) => choose({ ...entry, typed: true }, "model", false, directRoute(entry, current));
-	const pickRoute = async (route: ModelRoute) => {
+	const pickRoute = async (route: ModelRoute, bySettings = false) => {
 		if (switching) return;
 		const moves = route.account.id !== account?.id || (!!currentRoute && route.billing !== currentRoute.billing);
 		setSwitching(true);
 		setSwitched(null);
 		try {
-			const effort = await onRoute(route);
-			if (moves) setSwitched({ effort, route });
+			const effort = await onRoute(route, bySettings);
+			if (moves && !bySettings) setSwitched({ effort, route });
 			if (viewRef.current === "route") backToMain("model");
 		} catch {
 			// The composer names the failure under the box; the panel stays where the pick was made.
@@ -367,6 +380,19 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 		</button>
 	);
 	const accountSection = <><div className="popover-title" id={`${panelId}-account`}>{t("harness.account")}</div>{accountButton}</>;
+	const hasOther = payer?.mode === "auto" || choices.some(({ scope: each }) => isSubscriptionSignIn(each.provider, each.type) && !!scope && providerFamily(each.provider) === providerFamily(scope.provider));
+	const payerNote = payer && choice && (
+		<div className="flex items-center gap-2 px-2.5 pb-1 text-xs text-fg-2" data-testid="harness-account-mode" data-mode={payer.mode}>
+			<span className="min-w-0 flex-1 text-pretty">{t(payer.mode === "auto" ? "harness.payerAuto" : payer.mode === "key" ? "harness.payerKey" : "harness.payerPicked")}</span>
+			{hasOther && (
+				<button type="button" data-popover-keep-open disabled={switching} className={`!w-auto shrink-0 !px-2 !text-xs !font-medium !text-accent ${POPOVER_TOUCH_TARGET}`} onClick={() => {
+					setSwitching(true);
+					// The composer says why it failed, under the box.
+					void (payer.mode === "auto" ? payer.onKeep() : payer.onAuto()).catch(() => {}).finally(() => setSwitching(false));
+				}}>{t(payer.mode === "auto" ? "harness.payerKeep" : "harness.payerToAuto")}</button>
+			)}
+		</div>
+	);
 	const switchedNote = switched && (
 		<div role="status" className="px-2.5 pb-1 pt-0.5 text-xs text-fg-2 text-pretty" data-testid="harness-account-switched">
 			{switched.effort
@@ -486,6 +512,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 				) : (
 					<div className="flex flex-col">
 						{accountSection}
+						{payerNote}
 						{switchedNote}
 						<div className="popover-title" id={`${panelId}-model`}>{t("harness.model")}</div>
 						<div role="radiogroup" aria-labelledby={`${panelId}-model`} onKeyDownCapture={moveRadioFocus} data-testid="harness-model-shortlist">

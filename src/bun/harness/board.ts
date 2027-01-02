@@ -81,6 +81,7 @@ export function closedReasons(change: HarnessTurnChange): string[] {
 
 const ACCOUNT_REASONS: Record<AccountAsk["code"], (name: string) => string> = {
 	key: (name) => `only an API key could pay on ${name}`,
+	conflict: (name) => `two ${name} accounts were picked, one for this chat and one for subagents`,
 	"api-key": (name) => `an API key would now pay on ${name}`,
 	limit: (name) => `the ${name} account they use is at its limit`,
 	refused: (name) => `${name} refused the account they use`,

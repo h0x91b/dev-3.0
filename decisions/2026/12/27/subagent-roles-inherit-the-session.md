@@ -1,5 +1,7 @@
 Superseded in part on 2026-12-31 by `decisions/2026/12/31/built-in-reviewer-and-role-instructions.md`: Reviewer defaults to `inherit` and can save `lower` globally.
 
+> Partly superseded on 2027-01-02 by `decisions/2027/01/02/bobr-subscriptions-per-provider-and-task.md`: a subagent whose model was named keeps the task's subscription too.
+
 # A subagent follows its chat, on a lighter model, unless its role has a choice
 
 ## Context

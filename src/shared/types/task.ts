@@ -188,6 +188,8 @@ export interface Task {
 	} | null;
 	/** What paid when this dev3 task's account was chosen; null or absent: not known. An older dev3 ignores it. */
 	harnessPayment?: import("../harness-accounts").ChatPayment | null;
+	/** What this dev3 task's first chat uses per provider, kept from its start on; an older dev3 ignores it. */
+	harnessSubscriptions?: import("../provider-subscriptions").TaskSubscriptions | null;
 	createdAt: string;
 	updatedAt: string;
 	movedAt?: string;

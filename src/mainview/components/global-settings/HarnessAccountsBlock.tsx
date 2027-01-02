@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useState } from "react";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState } from "../../../shared/harness-accounts";
+import { type KeyboardEvent, useCallback, useEffect, useId, useState } from "react";
+import { harnessProviderName, type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState } from "../../../shared/harness-accounts";
 import { accountOwnName, signInFacts } from "../../../shared/harness-account-label";
 import { confirm } from "../../confirm";
 import { accountLabelWords, harnessAccountText, harnessSignInKindText } from "../../harness/HarnessAccountName";
@@ -9,6 +9,10 @@ import { HarnessIcon } from "../../harness/HarnessIcon";
 import type { TFunction } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
+import { HarnessAccountIdentity } from "../../harness/HarnessAccountCard";
+import { accountOrdinal } from "../../harness/model-routes";
+import { type ProviderOption, type ProviderSetting, providerSettings } from "../../harness/provider-settings";
+import ProviderSettingNote from "../../harness/ProviderSettingNote";
 import HarnessContextLimitsPanel, { hasCustomLimits } from "./HarnessContextLimitsPanel";
 import HarnessSignInModal from "./HarnessSignInModal";
 
@@ -48,10 +52,56 @@ function SignInChip({ signIn, onSignOut, t }: { signIn: HarnessSignIn; onSignOut
 	);
 }
 
+const ROW = "flex flex-wrap items-center gap-2.5 px-3 py-2 bg-glass-card border rounded-lg";
+
+/** One provider's setting for new tasks. A click or Enter picks, the arrows only move: each pick is saved at once. */
+function ProviderChoices({ setting: { family, options, chosen, keysOnly }, accounts, busy, onPick, t }: { setting: ProviderSetting; accounts: readonly HarnessAccountInfo[]; busy: boolean; onPick: (option: ProviderOption) => void; t: TFunction }) {
+	const id = useId();
+	const stop = chosen ?? options[0];
+	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+		event.preventDefault();
+		const radios = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]'));
+		const index = radios.indexOf(document.activeElement as HTMLElement);
+		radios[(index + (event.key === "ArrowDown" ? 1 : -1) + radios.length) % radios.length]?.focus();
+	};
+	return (
+		<section className="space-y-1.5" data-testid={`harness-provider-${family}`}>
+			<h4 id={id} className="text-fg-2 text-xs font-semibold">{harnessProviderName(family)}</h4>
+			<div role="radiogroup" aria-labelledby={id} onKeyDown={onKeyDown} className="space-y-1">
+				{options.map((option) => {
+					const { account, signIn } = option;
+					const checked = option === chosen;
+					return (
+						<button
+							key={option.id}
+							type="button"
+							role="radio"
+							aria-checked={checked}
+							tabIndex={option === stop ? 0 : -1}
+							disabled={busy}
+							onClick={() => checked || onPick(option)}
+							data-testid={`harness-provider-${family}-${option.id}`}
+							className={`${ROW} w-full text-left transition-colors max-md:min-h-11 ${checked ? "border-accent/50" : "border-edge hover:bg-elevated-hover"}`}
+						>
+							<span aria-hidden className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${checked ? "border-accent bg-accent" : "border-fg-muted/50"}`} />
+							<span className="min-w-0 flex-1 text-sm">
+								{account && signIn
+									? <HarnessAccountIdentity account={account} signIns={[signIn]} provider={signIn.provider} ordinal={accountOrdinal(accounts, account, signIn.provider)} />
+									: <span className="text-fg font-medium">{t("launch.accountAuto")}</span>}
+							</span>
+							{checked && <span className="text-success-strong text-xs px-1.5 py-0.5 bg-success/15 rounded">{t("harnessAccounts.default")}</span>}
+						</button>
+					);
+				})}
+			</div>
+			<ProviderSettingNote chosen={chosen} keysOnly={keysOnly} />
+		</section>
+	);
+}
+
 function AccountRow({
 	account,
-	isDefault,
-	onDefault,
 	onRename,
 	onAddSignIn,
 	onReplaceBorrowed,
@@ -60,8 +110,6 @@ function AccountRow({
 	t,
 }: {
 	account: HarnessAccountInfo;
-	isDefault: boolean;
-	onDefault: () => void;
 	onRename: (label: string) => void;
 	onAddSignIn: () => void;
 	/** dev3's own ChatGPT sign-in in place of the one borrowed from Codex. */
@@ -107,27 +155,7 @@ function AccountRow({
 	);
 	return (
 		<div className="flex flex-col gap-1.5">
-		<div
-			role="radio"
-			aria-checked={isDefault}
-			tabIndex={isDefault ? 0 : -1}
-			onClick={isDefault ? undefined : onDefault}
-			onKeyDown={(event) => {
-				if (event.target !== event.currentTarget) return;
-				if ((event.key === "Enter" || event.key === " ") && !isDefault) {
-					event.preventDefault();
-					onDefault();
-				}
-				if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-				event.preventDefault();
-				const radios = Array.from(event.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []);
-				const idx = radios.indexOf(event.currentTarget);
-				radios[(idx + (event.key === "ArrowDown" ? 1 : -1) + radios.length) % radios.length]?.focus();
-			}}
-			data-testid={`harness-account-${account.id}`}
-			className={`flex flex-wrap items-center gap-2.5 px-3 py-2 bg-glass-card border rounded-lg transition-colors ${isDefault ? "border-accent/50" : "border-edge cursor-pointer hover:bg-elevated-hover"}`}
-		>
-			<span aria-hidden className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${isDefault ? "border-accent bg-accent" : "border-fg-muted/50"}`} />
+		<div data-testid={`harness-account-${account.id}`} className={`${ROW} border-edge`}>
 			<div className="basis-40 min-w-0 flex-1 flex flex-wrap items-center gap-2">
 				{editing ? (
 					<input
@@ -159,7 +187,6 @@ function AccountRow({
 				{borrowEnded ? <span className="text-warning-strong text-xs">{t("harness.borrowedEnded")}</span> : account.signIns.length === 0 ? <span className="text-fg-muted text-xs">{t("harnessAccounts.notSignedIn")}</span> : null}
 			</div>
 			<div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-				{isDefault ? <span className="text-success text-xs px-1.5 py-0.5 bg-success/15 rounded">{t("harnessAccounts.default")}</span> : null}
 				<button
 					type="button"
 					onClick={(event) => {
@@ -278,6 +305,7 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 	}
 
 	const title = t("harnessAccounts.title");
+	const settings = providerSettings(state);
 	return (
 		<div className="bg-glass-card border border-edge rounded-xl p-4 space-y-2.5" data-testid="harness-accounts-block">
 			<div className="flex items-center gap-2">
@@ -288,13 +316,24 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 			</div>
 			<p className="text-fg-3 text-xs text-pretty">{t("harnessAccounts.desc")}</p>
 			{state && state.accounts.length > 0 ? (
-				<div role="radiogroup" aria-label={title} className="space-y-1.5">
+				<>
+				{settings.length > 0 && (
+					<section className="space-y-3 pb-2" data-testid="harness-provider-settings">
+						<div>
+							<h3 className="text-fg text-sm font-medium">{t("harnessAccounts.newTasks")}</h3>
+							<p className="text-fg-3 text-xs text-pretty">{t("harnessAccounts.newTasksHint")} {t("harnessAccounts.autoHint")}</p>
+						</div>
+						{settings.map((setting) => (
+							<ProviderChoices key={setting.family} setting={setting} accounts={state.accounts} busy={busy} onPick={({ choice }) => void run(() => api.request.setHarnessProviderAccount({ provider: setting.family, ...choice }))} t={t} />
+						))}
+					</section>
+				)}
+				<div role="group" aria-label={t("harnessAccounts.signedIn")} className="space-y-1.5">
+					<h3 className="text-fg text-sm font-medium">{t("harnessAccounts.signedIn")}</h3>
 					{state.accounts.map((account) => (
 						<AccountRow
 							key={account.id}
 							account={account}
-							isDefault={account.id === state.defaultId}
-							onDefault={() => void run(() => api.request.setDefaultHarnessAccount({ accountId: account.id }))}
 							onRename={(label) => void run(() => api.request.renameHarnessAccount({ accountId: account.id, label }))}
 							onAddSignIn={() => openSignIn(account)}
 							onReplaceBorrowed={() => own.open(account, ownChatgptSignIn())}
@@ -304,6 +343,7 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 						/>
 					))}
 				</div>
+				</>
 			) : state ? (
 				<p className="text-fg-muted text-xs">{t("harnessAccounts.none")}</p>
 			) : (

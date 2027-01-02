@@ -6,7 +6,9 @@ const host = vi.hoisted(() => ({
 	asked: [] as Record<string, unknown>[],
 	released: [] as string[],
 	unreadable: false,
+	saved: {} as Record<string, { accountId: string; key?: true }>,
 }));
+vi.mock("../settings", () => ({ loadSettingsSync: () => ({ defaultAgentId: "builtin-claude", defaultConfigId: "c", dev3ProviderAccounts: host.saved }) }));
 vi.mock("../harness/accounts", () => ({
 	harnessComposerAccounts: () => {
 		if (host.unreadable) throw new Error("unreadable");
@@ -22,7 +24,7 @@ vi.mock("../harness/auto-account", () => ({
 }));
 
 import { pickedEarlier } from "../../shared/launch-payment";
-import { rememberPayments, routeDev3Launch, withDefaultAccounts } from "../dev3-launch-accounts";
+import { rememberPayments, routeDev3Launch } from "../dev3-launch-accounts";
 import { adoptDev3Launch } from "../lifecycle/default-dev3-launch";
 import type { Task } from "../../shared/types";
 
@@ -30,7 +32,7 @@ const dev3 = (accountId?: string | null, configId = "dev3-ask-changes|model=anth
 const picked = (accountId: string) => ({ ok: true, accountId, label: accountId, basis: "usage", reason: { code: "tie-short", short: 10 } });
 
 beforeEach(() => {
-	Object.assign(host, { accounts: [{ id: "a", label: "A", signedIn: true }, { id: "out", label: "Out", signedIn: false }], picks: [], asked: [], released: [], unreadable: false });
+	Object.assign(host, { accounts: [{ id: "a", label: "A", signedIn: true }, { id: "out", label: "Out", signedIn: false }], picks: [], asked: [], released: [], unreadable: false, saved: {} });
 });
 
 describe("a dev3 launch's accounts", () => {
@@ -51,8 +53,18 @@ describe("a dev3 launch's accounts", () => {
 		expect((await routeDev3Launch([dev3("a")], {})).variants[0].harnessPayment).toMatchObject({ kind: "api" });
 	});
 
-	it("counts a launch on the default account for the favorite saved under that account", () => {
-		expect(withDefaultAccounts([dev3(), dev3("auto"), { agentId: "builtin-claude", configId: "c" }])).toEqual([dev3("a"), dev3("auto"), { agentId: "builtin-claude", configId: "c" }]);
+	it("takes each provider's own setting where a launch names no account, and a key only where the key itself was picked", async () => {
+		const both = { signedIn: true, signIns: [{ provider: "anthropic", type: "oauth" }, { provider: "openai", type: "api_key" }] };
+		host.accounts = [{ id: "a", label: "A", ...both }, { id: "b", label: "B", ...both }];
+		host.saved = { anthropic: { accountId: "b" }, openai: { accountId: "a", key: true } };
+		const gpt = "dev3-ask-changes|model=openai/sol";
+		const { variants } = await routeDev3Launch([dev3(), dev3(undefined, gpt)], {});
+		expect(variants.map(({ accountId, harnessPayment }) => [accountId, harnessPayment?.kind])).toEqual([["b", "subscription"], ["a", "api"]]);
+		host.saved = { openai: { accountId: "a" } };
+		await expect(routeDev3Launch([dev3(undefined, gpt)], {})).rejects.toThrow("no subscription");
+		host.saved = {};
+		host.picks = [{ ok: false, why: "no-account", message: "no subscription runs it" }];
+		await expect(routeDev3Launch([dev3(undefined, gpt)], {})).rejects.toThrow("no subscription");
 	});
 
 	it("gives back every reservation when one variant has no account", async () => {

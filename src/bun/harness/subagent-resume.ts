@@ -78,7 +78,7 @@ export function workDone({ toolCalls, cut }: SubagentWork): string {
 
 export async function subagentResume(dir: string, saved: RunningSubagent, options: { cwd: string; foreignCode: boolean; /** The ends of its own commands it has not heard of. */ commandEnds: () => Promise<string> }): Promise<SubagentResume> {
 	const { began, messages, planned, request } = saved;
-	const paused = !!planned || !!saved.waits || !!saved.awsSignIn;
+	const paused = !!planned || !!saved.waits || !!saved.awsSignIn || !!saved.limit;
 	if (!saved.worktree || worktreeIdentity(options.cwd) !== saved.worktree) return { how: "refused", why: "the task's worktree is another one now" };
 	if (options.foreignCode && !paused) return { how: "refused", why: "work on someone else's code does not go on by itself after a crash" };
 	if (!paused && !saved.quit && saved.losses >= MAX_RETRIES) return { how: "refused", why: `it was cut off ${saved.losses + 1} times in a row` };

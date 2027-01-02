@@ -6,7 +6,7 @@ import { type HarnessEffortDefaults, type HarnessModelOption, type HarnessModelR
  * a sign-in here never touches `agent-accounts/` or `~/.pi`, and theirs never land here.
  * See decisions/2026/12/12/dev3-harness-account-kind.md.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import { codexLoginKey, parseCodexIdentity } from "../../shared/agent-accounts";
 import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../../shared/aws-profiles";
 import { modelContext } from "../../shared/harness-context-budget";
 import { contextPoints, type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
-import { type HarnessAccountInfo, type HarnessAccountsState, harnessSignInName, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
+import { type HarnessAccountInfo, type HarnessAccountsState, harnessSignInName, isSubscriptionSignIn, parseHarnessSignIns, providerFamily, type HarnessSignIn } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
 import { PROFILE_FILE, oauthAccessTokens, openaiProfile, readProfiles } from "./profile-store";
@@ -200,6 +200,47 @@ export function harnessSubscriptionKeys(root: string, id: string): Readonly<Reco
 	const { subscriptions } = accountFiles(root, id);
 	const borrowed = borrowedOf(harnessAccountDir(root, id))?.subscription;
 	return borrowed ? { ...subscriptions, "openai-codex": borrowed } : subscriptions;
+}
+
+/**
+ * Tells the account's API key for a provider family from any other put in its place; null without one. Host only, and
+ * too short to say anything of the key.
+ */
+export function harnessKeyPrint(id: string, family: string, root: string = defaultHarnessAccountsRoot()): string | null {
+	const auth = readJson(join(harnessAccountDir(root, id), "auth.json")) as Record<string, unknown> | null;
+	const keys = readHarnessSignIns(root, id).filter(({ provider, type }) => providerFamily(provider) === family && !isSubscriptionSignIn(provider, type)).map(({ provider }) => [provider, auth?.[provider] ?? null]);
+	return keys.length ? createHash("sha256").update(JSON.stringify(keys)).digest("hex").slice(0, 16) : null;
+}
+
+const KEY_REPLACED_FILE = "dev3-key-replaced.json";
+/** By provider family: the key the user put there through dev3, and the ones it came after, each as `harnessKeyPrint`. */
+type ReplacedKeys = Record<string, { to: string; from: string[] } | undefined>;
+
+/** The print a new API key for `provider` would take the place of; null when the account has no such key. */
+export function harnessKeyInPlace(id: string, provider: string, root: string = defaultHarnessAccountsRoot()): string | null {
+	const held = (readJson(join(harnessAccountDir(root, id), "auth.json")) as Record<string, { type?: unknown; key?: unknown } | undefined> | null)?.[provider];
+	return held?.type === "api_key" && typeof held.key === "string" && held.key ? harnessKeyPrint(id, providerFamily(provider), root) : null;
+}
+
+/** The user replaced the key `before` in dev3: what it was allowed to pay for, the new one pays. A file changed past dev3 never gets here. */
+export function noteHarnessKeyReplaced(id: string, provider: string, before: string, root: string = defaultHarnessAccountsRoot()): void {
+	const to = harnessKeyInPlace(id, provider, root);
+	if (!to || to === before) return;
+	const file = join(harnessAccountDir(root, id), KEY_REPLACED_FILE);
+	const family = providerFamily(provider);
+	const all = (readJson(file) ?? {}) as ReplacedKeys;
+	const earlier = all[family]?.to === before ? all[family].from : [];
+	const temp = `${file}.${randomUUID()}.tmp`;
+	writeFileSync(temp, JSON.stringify({ ...all, [family]: { to, from: [...new Set([...earlier, before])] } }), { mode: 0o600 });
+	renameSync(temp, file);
+}
+
+/** Whether what the user allowed the key `print` stands for the one there now: the same key, or the one they replaced it with in dev3. */
+export function harnessKeyStands(id: string, family: string, print: string, root: string = defaultHarnessAccountsRoot()): boolean {
+	const now = harnessKeyPrint(id, family, root);
+	if (!now || now === print) return !!now;
+	const replaced = (readJson(join(harnessAccountDir(root, id), KEY_REPLACED_FILE)) as ReplacedKeys | null)?.[family];
+	return replaced?.to === now && replaced.from.includes(print);
 }
 
 interface AccountFiles {

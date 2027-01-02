@@ -211,7 +211,7 @@ export type LedgerRecord =
 			payment?: PaymentKind;
 	  }
 	/** Run `runId` failed on something that passes: dev3 goes on with it at `due`, or sooner (`long-retry.ts`). */
-	| { type: "retry-wait"; runId: string; at: string; attempt: number; due: number; notBefore?: number }
+	| { type: "retry-wait"; runId: string; at: string; attempt: number; due: number; notBefore?: number; /** A spent subscription is why: `auto` looks for another one meanwhile, `picked` waits for this one. */ limit?: "auto" | "picked" }
 	/** That wait is over with no try: the user stopped it, or the try cannot be sent. */
 	/** An installed extension's agent part had a fault in this chat; `extension-cleared` is the user's Try again, `extension-fault-hidden` their Dismiss: it stays as it is, unmentioned. */
 	| ({ type: "extension-fault"; runId: string; at: string } & ExtensionFault)

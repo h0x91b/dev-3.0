@@ -17,8 +17,9 @@ import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, type Dev3Sta
 import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { useAutoPreviews } from "../harness/auto-previews";
 import { EffortSelect } from "../harness/EffortSelect";
-import { autoModel, autoOffered, launchPick, listsKnown, subscriptionRoutes, subscriptionUnread } from "../harness/launch-routes";
+import { autoModel, launchPick, listsKnown, subscriptionRoutes, subscriptionUnread } from "../harness/launch-routes";
 import { modelKey, type ModelEntry, type ModelRoute, type ModelScope, modelUnder, onlyOnApiKey, regionEntries, rowAcrossRegions, sameScope, usableRoutes } from "../harness/model-routes";
+import { isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { launchModelOf, useDev3Launch } from "../harness/use-dev3-launch";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
@@ -54,6 +55,9 @@ import { agentAwsProvider, agentBedrockProfiles, awsRegionFitsGeo, BEDROCK_GEOS,
 
 import ConnectProviderModal from "./ConnectProviderModal";
 import RecommendedUpdateModal from "./RecommendedUpdateModal";
+
+/** Who a saved dev3 account pays with. */
+type Payer = { provider: string; key: boolean };
 
 /** Which account registry a pick draws from; dev3 has its own, which no base command names. */
 function accountKindOf(agent: CodingAgent | undefined, configId: string | null): AgentAccountKind | "dev3" | null {
@@ -213,8 +217,8 @@ interface AgentConfigPickerProps {
 	 *  here (spawn dialogs). When omitted the pill stays the global default
 	 *  switcher (Settings surfaces). */
 	onAccountChange?: (accountId: string | null | undefined) => void;
-	/** Settings surfaces: `accountId` is the saved dev3 default, and a pick saves a new one. A model picked under All accounts saves the account that runs it. */
-	onDefaultAccountChange?: (accountId: string) => void;
+	/** Settings surfaces: a pick is saved, for the provider `pays` names. A model picked under All accounts saves the account that runs it. */
+	onDefaultAccountChange?: (accountId: string, pays: Payer | null) => void;
 	/** What the "add another account" link in the account popover must do before
 	 *  Settings opens — a launch dialog closes itself. Omitted → no link. */
 	onAddAccount?: () => void;
@@ -525,7 +529,7 @@ function AgentConfigPicker({
 	const keptByAuto = useRef<string | null>(null);
 	useEffect(() => {
 		const { entry, lists, model } = launch;
-		if (!isDev3 || launching || !isAutoAccountId(accountId) || !entry || !model || !livePick || keptByAuto.current !== modelKey(model)) return;
+		if (!isDev3 || launching || !launch.current.auto || !entry || !model || !livePick || keptByAuto.current !== modelKey(model)) return;
 		if (subscriptionUnread(lists, model.provider) || subscriptionRoutes(entry).some(({ option }) => option.provider === model.provider)) return;
 		const key = autoModel(entry);
 		if (key) onChange({ agentId, configId: liveModelConfigId(livePick.presetId, `${key.provider}/${key.id}`) });
@@ -654,7 +658,7 @@ function AgentConfigPicker({
 	function applyDev3Model(presetId: string, model: HarnessModelRef, nextAgentId: string | null) {
 		const entry = launch.entries.find((candidate) => candidate.key === modelKey(model));
 		const startsOn = isDev3 ? undefined : dev3Start?.accountId;
-		const current = startsOn ? { stored: startsOn, account: launch.accounts?.find((account) => account.id === startsOn) ?? null } : launch.current;
+		const current = startsOn ? { stored: startsOn, auto: isAutoAccountId(startsOn), account: launch.accounts?.find((account) => account.id === startsOn) ?? null } : launch.current;
 		const pick = entry && launchPick(entry, current, launch.model);
 		// Another account takes over only when every one of them has answered.
 		const waits = !pick || (pick.accountId !== undefined && !launch.settled);
@@ -665,16 +669,17 @@ function AgentConfigPicker({
 	}
 
 	/** Puts the launch on one account and one of its models; without a model, on the account's default. */
-	function runOn(accountId: string, presetId: string, model: HarnessModelRef | null) {
+	function runOn(accountId: string, presetId: string, model: HarnessModelRef | null, pays: Payer | null) {
 		setPendingModel(null);
 		appliedFavorite.current = null;
 		modelPickedByHand.current = !!model;
 		const nextConfigId = model ? liveModelConfigId(presetId, `${model.provider}/${model.id}`) : presetId;
 		if (nextConfigId !== configId) emitSelection(agentId, nextConfigId);
-		(onAccountChange ?? onDefaultAccountChange)?.(accountId);
+		saveAccount(accountId, pays);
 	}
+	const saveAccount = (accountId: string, pays: Payer | null) => (onAccountChange ? onAccountChange(accountId) : onDefaultAccountChange?.(accountId, pays));
 	const dev3Preset = livePick?.presetId ?? configId ?? "";
-	const answerWith = ({ account, option }: ModelRoute, presetId = asking?.presetId ?? dev3Preset) => runOn(account.id, presetId, option);
+	const answerWith = ({ account, option, billing }: ModelRoute, presetId = asking?.presetId ?? dev3Preset) => runOn(account.id, presetId, option, { provider: option.provider, key: billing !== "subscription" });
 	const openModels = () => setModelListOpens((count) => count + 1);
 	/** The account's models open at once, on the one the launch would now run: a changed model is never a surprise. */
 	function pickAccount(scope: ModelScope) {
@@ -685,19 +690,21 @@ function AgentConfigPicker({
 		const model = stands ? null : modelUnder(launch.lists, scope, launch.model);
 		// Without a model, an account of several sign-ins would start on another of them: the launch stays as it is and says so.
 		const several = (launch.accounts?.find(({ id }) => id === scope.accountId)?.signIns?.length ?? 0) > 1;
-		if (!stands && (model || !several)) runOn(scope.accountId, dev3Preset, model);
+		const pays = { provider: scope.provider, key: !isSubscriptionSignIn(scope.provider, scope.type) };
+		if (!stands && (model || !several)) runOn(scope.accountId, dev3Preset, model, pays);
 		// Shown only as the fallback until now: picked, it stays when that changes.
-		else if (accountId !== scope.accountId) (onAccountChange ?? onDefaultAccountChange)?.(scope.accountId);
+		else if (accountId !== scope.accountId) saveAccount(scope.accountId, pays);
 		openModels();
 	}
 	function pickAuto() {
 		const unread = !!launch.model && subscriptionUnread(launch.lists, launch.model.provider);
 		const own = unread ? launch.model : launch.entry && autoModel(launch.entry);
-		const start = launch.entries.find(autoOffered);
+		const start = launch.entries.find(autoModel);
 		// An account whose list is not known may be the one that runs this model, so nothing replaces it yet.
 		const instead = start && (listsKnown(launch.lists) || !launch.model) ? autoModel(start) : launch.model;
 		keptByAuto.current = launch.model && modelKey(launch.model);
-		runOn(AUTO_ACCOUNT_ID, dev3Preset, own ?? instead);
+		const next = own ?? instead;
+		runOn(AUTO_ACCOUNT_ID, dev3Preset, next, next && { provider: next.provider, key: false });
 		openModels();
 	}
 
@@ -735,14 +742,14 @@ function AgentConfigPicker({
 		const nextId = next?.id ?? group.configs[0]?.id ?? null;
 		const model = isDev3 ? launchModelOf(nextId) : null;
 		const entry = model && launch.entries.find((candidate) => candidate.key === modelKey(model));
-		if (picksAccount && entry && nextId && (browsingAll || (!launch.scope && !isAutoAccountId(accountId)))) {
+		if (picksAccount && entry && nextId && (browsingAll || (!launch.scope && !launch.current.auto && !launch.current.bySettings))) {
 			const presetId = parseLiveModelConfigId(nextId)?.presetId ?? nextId;
 			const routes = usableRoutes(rowAcrossRegions(launch.entries, entry) ?? entry);
 			// The launch's own account may still run its model when its list could not be read: no other takes over unasked.
 			const ownUnread = ownList?.status === "failed" && !!launch.model && (entry.key === modelKey(launch.model) || sameBedrockModel(entry.option, launch.model));
 			if (routes.length === 1 && launch.settled && !ownUnread) answerWith(routes[0], presetId);
 			else setAsking({ entry, presetId });
-		} else if (model && nextId && !picksAccount) applyDev3Model(parseLiveModelConfigId(nextId)?.presetId ?? nextId, model, agentId);
+		} else if (model && nextId && (!picksAccount || launch.current.bySettings)) applyDev3Model(parseLiveModelConfigId(nextId)?.presetId ?? nextId, model, agentId);
 		else emitSelection(agentId, nextId);
 	}
 
@@ -768,7 +775,7 @@ function AgentConfigPicker({
 	// An agent without profiles has no pick to hold, and its row shows None all the same.
 	const awsNone = !!onBedrockProfileChange && (bedrockProfile === null || (bedrockProfile === undefined && !inheritAws && !wantsAwsPick));
 	// With no pick, the row shows the default account and the launch pays with it, so that is the one a favorite names.
-	const currentAccount: FavoriteAccount = isDev3 ? (accountId === UNPICKED_ACCOUNT_ID ? null : (accountId ?? launch.current.account?.id ?? null)) : onAws ? (awsNone ? NO_AWS_PROFILE_ACCOUNT : (bedrockProfile ?? null)) : null;
+	const currentAccount: FavoriteAccount = isDev3 ? (accountId === UNPICKED_ACCOUNT_ID ? null : (accountId ?? (launch.current.auto ? AUTO_ACCOUNT_ID : launch.current.account?.id) ?? null)) : onAws ? (awsNone ? NO_AWS_PROFILE_ACCOUNT : (bedrockProfile ?? null)) : null;
 	const accountUnread = isDev3 ? !accountId && !launch.accounts : onAws && !!onBedrockProfileChange && wantsAwsPick && !awsPickValid;
 	// A favorite resolved to the model the account lists (another provider key) still names the current combo. One that names
 	// no account does not: the same combo can be saved for this account beside it.

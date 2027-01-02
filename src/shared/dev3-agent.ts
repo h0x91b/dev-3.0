@@ -1,7 +1,8 @@
-import { AUTO_ACCOUNT_ID, isAutoAccountId } from "./agent-accounts";
 import type { CodingAgent, LaunchVariant, Task, UserTerminal } from "./types";
 import type { TerminalBackendIdentity } from "./terminal-backend-identity";
 import type { HarnessModelRef } from "./harness-conversation";
+import { providerFamily } from "./harness-accounts";
+import type { TaskSubscriptions } from "./provider-subscriptions";
 import { OWN_AGENT_FULL_NAME, OWN_AGENT_NAME, OWN_AGENT_OFF } from "./own-agent-name";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
@@ -147,43 +148,44 @@ export function assertTerminalAgent(agentId: string | null | undefined): void {
  * Auto placed this dev3 task on the subscription of the account it is still on, so only a subscription may pay for its
  * turns. An `accountPick` without the account id came from a terminal agent's Auto and promises nothing here.
  */
-export function onAutoSubscription(task: { accountId?: string | null; accountPick?: { subscriptionAccountId?: string } | null }): boolean {
-	return !!task.accountId && task.accountPick?.subscriptionAccountId === task.accountId;
+export function onAutoSubscription(task: { accountId?: string | null; configId?: string | null; accountPick?: { subscriptionAccountId?: string } | null; harnessSubscriptions?: TaskSubscriptions | null }): boolean {
+	const { accountId, harnessSubscriptions } = task;
+	const provider = harnessSubscriptions && parseDev3ConfigId(task.configId)?.model?.provider;
+	const kept = provider ? harnessSubscriptions[providerFamily(provider)] : undefined;
+	return !!accountId && (kept?.accountId === accountId ? kept.mode === "auto" : task.accountPick?.subscriptionAccountId === accountId);
 }
 
-export type LaunchDefaultSettings = { defaultAgentId: string; defaultConfigId: string; defaultLaunchAgentId?: string; defaultLaunchConfigId?: string; defaultLaunchAccountId?: string };
+export type LaunchDefaultSettings = { defaultAgentId: string; defaultConfigId: string; defaultLaunchAgentId?: string; defaultLaunchConfigId?: string; dev3DefaultModel?: HarnessModelRef };
 
-/** What a dev3 launch starts on when it names no account: `accountId` absent means the registry's default account. */
+/** What a dev3 launch starts on where it names nothing itself. `accountId` absent: by the setting of its model's provider (`provider-subscriptions.ts`). */
 export interface Dev3Start {
 	configId: string;
 	accountId?: string;
 }
 
-/** The agent, preset and dev3 account a launch starts on when nothing is picked: dev3 only while Own harness is on, else the terminal default. */
-export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boolean): { agentId: string; configId: string; accountId?: string } {
-	if (ownHarnessOn && settings.defaultLaunchAgentId === DEV3_AGENT_ID) {
-		const configId = settings.defaultLaunchConfigId && parseDev3ConfigId(settings.defaultLaunchConfigId) ? settings.defaultLaunchConfigId : DEV3_MODE_NEVER_ASK;
-		return { agentId: DEV3_AGENT_ID, configId, ...(isAutoAccountId(settings.defaultLaunchAccountId) ? { accountId: AUTO_ACCOUNT_ID } : {}) };
-	}
+/** The agent and preset a launch starts on when nothing is picked: dev3 only while Own harness is on, else the terminal default. */
+export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boolean): { agentId: string; configId: string } {
+	if (ownHarnessOn && settings.defaultLaunchAgentId === DEV3_AGENT_ID) return { agentId: DEV3_AGENT_ID, configId: withSavedModel(settings.defaultLaunchConfigId, settings) };
 	return { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
 }
 
-/** The dev3 preset saved in Settings, else Bypass. An Ask there was picked by hand: dev3 itself only ever saves Never ask. */
-export function savedDev3Config(settings: LaunchDefaultSettings): string {
-	const own = launchDefault(settings, true);
-	return own.agentId === DEV3_AGENT_ID ? own.configId : DEV3_MODE_NEVER_ASK;
+function withSavedModel(configId: string | undefined, { dev3DefaultModel }: LaunchDefaultSettings): string {
+	const saved = parseDev3ConfigId(configId);
+	return dev3ConfigId(saved?.mode ?? DEV3_MODE_NEVER_ASK, saved?.model ?? dev3DefaultModel ?? null);
 }
 
-/**
- * `variant` on the dev3 account new launches start on, when it names none. Auto balances one model, so a pick without one
- * takes the saved model too; with none saved either, it stays on Auto and the launch says a model is missing.
- */
+/** The dev3 preset saved in Settings, else Bypass, with the default model of every new dev3 task. An Ask there was picked by hand: dev3 itself only ever saves Never ask. */
+export function savedDev3Config(settings: LaunchDefaultSettings): string {
+	const own = launchDefault(settings, true);
+	return own.agentId === DEV3_AGENT_ID ? own.configId : withSavedModel(undefined, settings);
+}
+
+/** `variant` with what Settings say of a new dev3 launch where it says nothing: a model, and the account a coordinator has of its own. */
 export function onDefaultDev3Account<V extends LaunchVariant>(variant: V, start: Dev3Start): V {
-	if (!isDev3Variant(variant) || variant.accountId != null || !start.accountId) return variant;
-	if (!isAutoAccountId(start.accountId)) return { ...variant, accountId: start.accountId };
+	if (!isDev3Variant(variant)) return variant;
 	const own = parseDev3ConfigId(variant.configId);
 	const saved = parseDev3ConfigId(start.configId);
-	const model = own?.model ?? saved?.model;
-	const mode = own?.mode ?? saved?.mode;
-	return { ...variant, ...(model && mode ? { configId: dev3ConfigId(mode, model) } : {}), accountId: start.accountId };
+	const config = !own?.model && saved?.model ? { configId: dev3ConfigId(own?.mode ?? saved.mode, saved.model) } : {};
+	const account = variant.accountId == null && start.accountId ? { accountId: start.accountId } : {};
+	return "configId" in config || "accountId" in account ? { ...variant, ...config, ...account } : variant;
 }

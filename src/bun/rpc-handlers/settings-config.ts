@@ -8,7 +8,8 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PATHS } from "../electrobun-platform";
 import type { AgentCheckResult, AgentModelAvailability, BedrockProfile, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
-import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessModelRef, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { ProviderChoice } from "../../shared/provider-subscriptions";
 import { SHELL_FALLBACK_ORDER, type ShellFlavor, shellCandidatePaths } from "../../shared/posix-shell";
 import { getUserShell, resolveUserShell, setShellPreference } from "../shell-env";
 import * as data from "../data";
@@ -57,7 +58,7 @@ import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
 import { commandIds, RESTART_TYPING_QUIET_MS, restartGate, restartWhenIdle } from "../restart-gate";
 import { msUntilClientsQuiet, pagesHoldingDrafts } from "../focus-tracker";
-import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, isDev3Variant } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, isDev3Variant, parseDev3ConfigId, savedDev3Config } from "../../shared/dev3-agent";
 import type { RestartChat, RestartCommands, RestartWaitState } from "../../shared/restart-wait";
 import { dropQueuedAgentMessagePopups, extractConfigFromParams, getPushMessage, getSystemRequirements, log, resolveBinaryPath, setFocusMode } from "./shared";
 import { pushRestoreSummary } from "./restore-summary";
@@ -479,6 +480,10 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		simplifiedModeSource: stored.simplifiedModeSource,
 		defaultAgentStock: stored.defaultAgentStock && sameDefaultAgent(stored, params) ? true : undefined,
 		firstStartSkipped: stored.firstStartSkipped,
+		// Only their own writers change them: a window's older snapshot must not move who pays for new launches.
+		defaultLaunchAccountId: stored.defaultLaunchAccountId,
+		dev3ProviderAccounts: stored.dev3ProviderAccounts,
+		dev3DefaultModel: stored.dev3DefaultModel,
 		analyticsDistinctId: stored.analyticsDistinctId ?? params.analyticsDistinctId,
 		// The payload's own toggles win; a snapshot from before the split carries only the
 		// legacy key, so the stored toggles stand in for it rather than being reseeded.
@@ -1234,7 +1239,7 @@ async function checkAgentAvailability(): Promise<AgentCheckResult[]> {
 	return results;
 }
 
-const DEFAULT_AGENT_FIELDS = ["defaultAgentId", "defaultConfigId", "defaultLaunchAgentId", "defaultLaunchConfigId", "defaultLaunchAccountId"] as const;
+const DEFAULT_AGENT_FIELDS = ["defaultAgentId", "defaultConfigId", "defaultLaunchAgentId", "defaultLaunchConfigId"] as const;
 
 function sameDefaultAgent(a: GlobalSettings, b: GlobalSettings): boolean {
 	return DEFAULT_AGENT_FIELDS.every((field) => (a[field] ?? undefined) === (b[field] ?? undefined));
@@ -1290,6 +1295,35 @@ async function checkHarnessReadiness(): Promise<HarnessReadinessReport> {
 
 async function getFirstStart(): Promise<FirstStart> {
 	return readFirstStart(await settleStockDefaultAgent(), checkHarnessReadiness);
+}
+
+/** One change to what every new dev3 launch starts on; `null`: it stands as it is. */
+function changeDev3Start(change: (stored: GlobalSettings) => Partial<GlobalSettings> | null): Promise<void> {
+	return serializeSettingsWrite(async () => {
+		// A corrupt settings.json loads as defaults; saving those would erase it.
+		if (!readSettingsFileStrict()) throw new Error("settings.json is unreadable; not overwriting it");
+		const stored = await loadSettings();
+		const updates = change(stored);
+		if (!updates) return;
+		const next: GlobalSettings = { ...stored, ...updates };
+		await saveSettings(next);
+		getPushMessage()?.("globalSettingsUpdated", next);
+	});
+}
+
+/** What new tasks use for one provider. Other providers and running tasks keep theirs. */
+export function setProviderAccount(family: string, choice: ProviderChoice): Promise<void> {
+	return changeDev3Start(({ dev3ProviderAccounts }) => ({ dev3ProviderAccounts: { ...dev3ProviderAccounts, [family]: choice } }));
+}
+
+/** The model the user picked where a task had none becomes the default: true. Theirs already stands: one task's model changes nothing. */
+export async function rememberFirstModel({ provider, id }: HarnessModelRef): Promise<boolean> {
+	let first = false;
+	await changeDev3Start((stored) => {
+		first = !parseDev3ConfigId(savedDev3Config(stored))?.model;
+		return first ? { dev3DefaultModel: { provider, id } } : null;
+	});
+	return first;
 }
 
 function setFirstStartSkipped(params: { skipped: boolean }): Promise<void> {

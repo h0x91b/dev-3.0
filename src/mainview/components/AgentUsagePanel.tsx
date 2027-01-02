@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { AgentAccountIdentity, AgentAccountKind, AgentAccountsState, PinnedClaudeLogin, RoutableAccountKind } from "../../shared/agent-accounts";
 import { AUTO_ACCOUNT_ID, ROUTABLE_ACCOUNT_KINDS, managedClaudeTwin, managedCodexTwin, shortClaudeConfigDir } from "../../shared/agent-accounts";
 import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../../shared/rate-limits";
@@ -9,6 +9,13 @@ import { useT, type TFunction } from "../i18n";
 import type { OpenTaskUsage } from "../hooks/useOpenTaskUsage";
 import { notifyAgentAccountsChanged } from "./AgentAccountIndicator";
 import { autoRowEarned } from "./auto-account-ui";
+import { harnessProviderName, type HarnessAccountInfo, type HarnessAccountsState } from "../../shared/harness-accounts";
+import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
+import { HarnessAccountIdentity, HarnessAccountLimits } from "../harness/HarnessAccountCard";
+import { harnessAccountText } from "../harness/HarnessAccountName";
+import { accountOrdinal } from "../harness/model-routes";
+import { type ProviderOption, providerSettings } from "../harness/provider-settings";
+import ProviderSettingNote from "../harness/ProviderSettingNote";
 import UsageSessionsStrip from "./UsageSessionsStrip";
 import {
 	ACCOUNT_CARD_CLASS,
@@ -268,6 +275,70 @@ function kimiRows(report: AgentRateLimitsReport): UsageRow[] {
 		}));
 }
 
+/** One choice of a dev3 provider group: Auto, a subscription over its limits, or an API key. */
+function Dev3RowBody({ option: { account, signIn }, checked, accounts, report }: { option: ProviderOption; checked: boolean; accounts: readonly HarnessAccountInfo[]; report: AgentRateLimitsReport }) {
+	const t = useT();
+	return (
+		<span className="flex flex-col gap-1" data-testid={signIn ? "usage-dev3-sign-in" : undefined}>
+			<span className="flex items-start gap-1.5">
+				<span className="mt-0.5 flex w-3 shrink-0"><RadioMark checked={checked} selectable /></span>
+				<span className="min-w-0 flex-1">
+					{account && signIn
+						? <HarnessAccountIdentity account={account} signIns={[signIn]} provider={signIn.provider} ordinal={accountOrdinal(accounts, account, signIn.provider)} />
+						: <span className="font-medium text-fg-2">{t("launch.accountAuto")}</span>}
+				</span>
+				{checked && <DefaultChip />}
+			</span>
+			{account && <HarnessAccountLimits report={report} accountId={account.id} signIn={signIn} />}
+		</span>
+	);
+}
+
+interface RadioCardProps {
+	label: string;
+	checked: boolean;
+	inert: boolean;
+	/** Roving tabindex: one stop per group, so Tab does not walk every account. */
+	focusable: boolean;
+	onSetDefault: () => void;
+	onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => void;
+	rowRef: (el: HTMLButtonElement | null) => void;
+	children: ReactNode;
+}
+
+function RadioCard({ label, checked, inert, focusable, onSetDefault, onKeyDown, rowRef, children }: RadioCardProps) {
+	return (
+		<button
+			ref={rowRef}
+			type="button"
+			role="radio"
+			aria-checked={checked}
+			aria-disabled={inert || undefined}
+			tabIndex={focusable ? 0 : -1}
+			// Only an actionable row gets the "make default" name; an informational
+			// one would otherwise promise something the click cannot do.
+			aria-label={inert ? undefined : label}
+			onClick={() => {
+				if (inert) return;
+				onSetDefault();
+			}}
+			onKeyDown={onKeyDown}
+			className={`${ACCOUNT_CARD_CLASS} w-full text-left ${checked ? "border-accent/50" : ""} ${inert ? "cursor-default" : "cursor-pointer hover:bg-elevated-hover"} transition-colors`}
+		>
+			{children}
+		</button>
+	);
+}
+
+function RadioMark({ checked, selectable = true }: { checked: boolean; selectable?: boolean }) {
+	return <span aria-hidden className={`w-3 h-3 rounded-full border-2 shrink-0 ${checked ? "border-accent bg-accent" : selectable ? "border-fg-muted/50" : "border-transparent"}`} />;
+}
+
+function DefaultChip() {
+	const t = useT();
+	return <span className="text-success text-micro px-1 py-px bg-success/15 rounded shrink-0">{t("settings.accountsActive")}</span>;
+}
+
 function UsageRowCard({
 	row,
 	now,
@@ -294,12 +365,7 @@ function UsageRowCard({
 	const body = (
 		<>
 			<div className="flex items-center gap-1.5">
-				<span
-					aria-hidden
-					className={`w-3 h-3 rounded-full border-2 shrink-0 ${
-						row.isDefault ? "border-accent bg-accent" : row.selectable ? "border-fg-muted/50" : "border-transparent"
-					}`}
-				/>
+				<RadioMark checked={row.isDefault} selectable={row.selectable} />
 				<span className="min-w-0 flex-1">
 					<AccountCardHeader
 						source={row.kind}
@@ -311,11 +377,7 @@ function UsageRowCard({
 				{row.chip && !row.configDir ? (
 					<span title={row.chip} className="text-fg-3 text-micro px-1 py-px bg-raised rounded truncate max-w-[45%] streamer-private">{row.chip}</span>
 				) : null}
-				{row.isDefault ? (
-					<span className="text-success text-micro px-1 py-px bg-success/15 rounded shrink-0">
-						{t("settings.accountsActive")}
-					</span>
-				) : null}
+				{row.isDefault ? <DefaultChip /> : null}
 				{/* An account with nothing to plot says so on its headline instead of
 				    spending a whole second line on three muted words. */}
 				{!row.snap && !row.auto ? (
@@ -349,27 +411,9 @@ function UsageRowCard({
 	// Read-only readings (Kimi, agy before any managed account): no radio, no tab stop, nothing to switch.
 	if (readOnly) return <div className={`${ACCOUNT_CARD_CLASS} w-full text-left`}>{body}</div>;
 	return (
-		<button
-			ref={rowRef}
-			type="button"
-			role="radio"
-			aria-checked={row.isDefault}
-			aria-disabled={inert || undefined}
-			tabIndex={focusable ? 0 : -1}
-			// Only an actionable row gets the "make default" name; an informational
-			// one would otherwise promise something the click cannot do.
-			aria-label={inert ? undefined : t("rateLimits.makeDefault", { label: name })}
-			onClick={() => {
-				if (inert) return;
-				onSetDefault();
-			}}
-			onKeyDown={onKeyDown}
-			className={`${ACCOUNT_CARD_CLASS} w-full text-left ${
-				row.isDefault ? "border-accent/50" : ""
-			} ${inert ? "cursor-default" : "cursor-pointer hover:bg-elevated-hover"} transition-colors`}
-		>
+		<RadioCard label={t("rateLimits.makeDefault", { label: name })} checked={row.isDefault} inert={inert} focusable={focusable} onSetDefault={onSetDefault} onKeyDown={onKeyDown} rowRef={rowRef}>
 			{body}
-		</button>
+		</RadioCard>
 	);
 }
 
@@ -396,6 +440,7 @@ function ChatAccountCard({ chat, now }: { chat: OpenTaskUsage; now: number }) {
 				) : (
 					<span className="text-fg-3">{noGaugeText(snap, payPerUse)}</span>
 				)}
+				{chat.mode && <span className="text-fg-2" data-testid="usage-this-chat-mode">{t(chat.mode === "auto" ? "harness.payerAuto" : chat.mode === "key" ? "harness.payerKey" : "harness.payerPicked")}</span>}
 				{snap?.assumed && <span className="text-fg-3">{t("rateLimits.fromCodex")}</span>}
 			</div>
 		</div>
@@ -430,6 +475,7 @@ const ARM_DELAY_MS = 300;
 export default function AgentUsagePanel({
 	report,
 	accounts,
+	dev3Accounts = null,
 	pinnedLogins = [],
 	projectPinned = false,
 	projectId = null,
@@ -440,6 +486,8 @@ export default function AgentUsagePanel({
 }: {
 	report: AgentRateLimitsReport;
 	accounts: AgentAccountsState | null;
+	/** The accounts of dev3's own agent; null while it is off or not read yet. */
+	dev3Accounts?: HarnessAccountsState | null;
 	/** Logins projects pin via `CLAUDE_CONFIG_DIR`; each gets an informational row. */
 	pinnedLogins?: PinnedClaudeLogin[];
 	/** The screen's project pins its own login, so the default login is left out. */
@@ -464,15 +512,14 @@ export default function AgentUsagePanel({
 	 *  freshly-rebuilt blocks array. */
 	const orderedKeys = useRef<{ key: string; isDefault: boolean }[]>([]);
 
-	const setDefault = useCallback(async (kind: AgentAccountKind, accountId: string | null, label: string) => {
+	const save = useCallback(async (label: string, write: () => Promise<unknown>) => {
 		setBusy(true);
 		try {
 			// Same contract as Settings → Agent Accounts: the default is only the
 			// preselect for future launches, so no confirmation is needed. The toast
 			// is the receipt — hover-out can close this panel before the moved
 			// "Default" chip is ever seen.
-			await api.request.setActiveAgentAccount({ kind, accountId });
-			notifyAgentAccountsChanged();
+			await write();
 			toast.success(t("rateLimits.defaultSwitched", { label }), { source: "settings" });
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : String(err), { source: "settings" });
@@ -480,6 +527,12 @@ export default function AgentUsagePanel({
 			setBusy(false);
 		}
 	}, [t]);
+
+	const setDefault = (kind: AgentAccountKind, accountId: string | null, label: string) =>
+		save(label, async () => {
+			await api.request.setActiveAgentAccount({ kind, accountId });
+			notifyAgentAccountsChanged();
+		});
 
 	const labels = {
 		systemLogin: t("settings.accountsDefaultLogin", { dir: accounts?.claude.systemConfigDir ?? "~/.claude" }),
@@ -497,7 +550,8 @@ export default function AgentUsagePanel({
 	// Kimi, and agy until a managed agy account exists, are readings only.
 	const isReadOnly = (kind: UsageSource) => kind === "kimi" || (kind === "agy" && !accounts?.agy.accounts.length);
 	const isInert = (row: UsageRow) => busy || !armed || !row.selectable || row.isDefault;
-	orderedKeys.current = blocks.flatMap((block) => block.rows.map((row) => ({ key: row.key, isDefault: row.isDefault })));
+	const ownGroups = providerSettings(dev3Accounts).map((setting) => ({ ...setting, rows: setting.options.map((option) => ({ key: `dev3:${setting.family}:${option.id}`, option, isDefault: option === setting.chosen })) }));
+	orderedKeys.current = [...ownGroups.flatMap(({ rows }) => rows), ...blocks.flatMap((block) => block.rows)].map(({ key, isDefault }) => ({ key, isDefault }));
 
 	// Pinning is the moment the panel becomes usable to a KEYBOARD, so it is also
 	// the moment focus belongs inside it: the panel is portaled to <body>, so Tab
@@ -519,12 +573,17 @@ export default function AgentUsagePanel({
 	/** Arrows move focus only; Enter/Space commits. Selection-follows-focus is the
 	 *  radiogroup norm, but here a selection writes durable state — arrowing past
 	 *  three accounts must not switch the default three times. */
-	const onRowKeyDown = (rowsInGroup: UsageRow[], index: number) => (e: React.KeyboardEvent<HTMLButtonElement>) => {
+	const onRowKeyDown = (rowsInGroup: ReadonlyArray<{ key: string }>, index: number) => (e: React.KeyboardEvent<HTMLButtonElement>) => {
 		const delta = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
 		if (delta === 0) return;
 		e.preventDefault();
 		const next = rowsInGroup[(index + delta + rowsInGroup.length) % rowsInGroup.length];
 		if (next) rowRefs.current.get(next.key)?.focus();
+	};
+
+	const rowRef = (key: string) => (el: HTMLButtonElement | null) => {
+		if (el) rowRefs.current.set(key, el);
+		else rowRefs.current.delete(key);
 	};
 
 	return (
@@ -561,6 +620,39 @@ export default function AgentUsagePanel({
 				</button>
 			</div>
 			{chat && <ChatAccountCard chat={chat} now={now} />}
+			{dev3Accounts && ownGroups.length > 0 && (
+				<section className="space-y-1" aria-label={OWN_AGENT_NAME} data-testid="usage-dev3">
+					{ownGroups.map(({ family, rows, chosen, keysOnly }) => {
+						const provider = harnessProviderName(family);
+						const stop = rows.find((row) => row.isDefault) ?? rows[0];
+						return (
+							<div key={family} className="space-y-1">
+								<div className="px-2 text-fg-muted text-micro font-semibold uppercase tracking-wider">{OWN_AGENT_NAME} · {provider}</div>
+								<div role="radiogroup" aria-label={`${OWN_AGENT_NAME} · ${provider}`} className="space-y-1" data-testid={`usage-dev3-${family}`}>
+									{rows.map(({ key, option, isDefault }, index) => {
+										const label = option.account ? harnessAccountText(t, option.account) : t("launch.accountAuto");
+										return (
+											<RadioCard
+												key={key}
+												label={t("rateLimits.makeDefault", { label: `${provider}: ${label}` })}
+												checked={isDefault}
+												inert={busy || !armed || isDefault}
+												focusable={key === stop.key}
+												onSetDefault={() => void save(`${provider}: ${label}`, () => api.request.setHarnessProviderAccount({ provider: family, ...option.choice }))}
+												onKeyDown={onRowKeyDown(rows, index)}
+												rowRef={rowRef(key)}
+											>
+												<Dev3RowBody option={option} checked={isDefault} accounts={dev3Accounts.accounts} report={report} />
+											</RadioCard>
+										);
+									})}
+								</div>
+								<ProviderSettingNote chosen={chosen} keysOnly={keysOnly} className="px-2" />
+							</div>
+						);
+					})}
+				</section>
+			)}
 			{blocks.map((block) => {
 				// One tab stop per group: the current default, or the first row.
 				const stop = block.rows.find((row) => row.isDefault) ?? block.rows[0];
@@ -587,10 +679,7 @@ export default function AgentUsagePanel({
 										void setDefault(row.kind, row.accountId, spokenName(row, SOURCE_NAMES[row.kind] ?? row.kind));
 									}}
 									onKeyDown={onRowKeyDown(block.rows, index)}
-									rowRef={(el) => {
-										if (el) rowRefs.current.set(row.key, el);
-										else rowRefs.current.delete(row.key);
-									}}
+									rowRef={rowRef(row.key)}
 									t={t}
 								/>
 							))}

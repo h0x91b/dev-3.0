@@ -1,5 +1,7 @@
 # Auto is a saved default for dev3 Agent, kept in the settings beside the account registry
 
+> Partly superseded on 2027-01-02 by `decisions/2027/01/02/one-bobr-account-default.md`: Auto no longer depends on the default agent, Settings → Accounts and the usage menu set it too, and the host alone writes it. Later the same day `decisions/2027/01/02/bobr-subscriptions-per-provider-and-task.md` made it a setting per provider.
+
 > Auto here is the account, not a permission mode. The mode a new task starts in is settled in `decisions/2026/12/28/new-dev3-tasks-start-in-bypass.md`.
 
 ## Context

@@ -5,7 +5,7 @@
  * can work; the account is checked again when the work starts. Nothing here runs a subagent (`SubagentDesk` does).
  */
 import { harnessProviderName, isSubscriptionSignIn, providerFamily } from "../../shared/harness-accounts";
-import { AUTO_ACCOUNT_ID, isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
+import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
 import type { HarnessComposerAccount, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { lighterThan } from "../../shared/lower-class-model";
 import {
@@ -41,7 +41,8 @@ import {
 	type SubagentSetupProblem,
 	type UsableModel,
 } from "../../shared/harness-subagent-roles";
-import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harness-usage";
+import type { TaskSubscription } from "../../shared/provider-subscriptions";
+import type { SubscriptionRequest, TakenSubscription } from "./chat-subscriptions";
 import type { SubagentKindChoice } from "../../shared/harness-subagent-kinds";
 import { createLogger } from "../logger";
 import type { HarnessProviderFailureKind } from "../../shared/harness-provider-failure";
@@ -69,8 +70,6 @@ export interface AccountLimits {
 	out: (accountId: string, provider: string) => { until: number | null; spent: boolean } | null;
 	/** `untilMs`: when the provider said it may be asked again; `turnStartedAt`: when the refused turn began. */
 	noteRefused: (accountId: string, provider: string, untilMs?: number | null, options?: { turnStartedAt?: number }) => void;
-	/** The launch's own Auto: which subscription has the most room. `reserveAs` counts this start there until it shows in a reading. */
-	auto: (request: HarnessAutoRequest, reserveAs: string | null) => Promise<HarnessAutoPreview>;
 	/** The start it was reserved for did not happen. */
 	release: (reservedAs: string) => void;
 }
@@ -96,8 +95,12 @@ export interface RoutedChat {
 	/** The conversation key: a background chat is its own. */
 	id: string;
 	projectId?: string;
-	/** The account the chat itself runs on. */
-	account: () => Promise<string | null>;
+	/** The one account this chat and all its subagents use at a model's provider. `reserveAs` counts a new choice there. */
+	take: (request: SubscriptionRequest, reserveAs: string | null) => Promise<TakenSubscription<unknown>>;
+	/** The user's word on that account: it serves the chat and every subagent from now on. */
+	bind: (provider: string, account: { accountId: string; label: string; /** It is the one the chat uses already: how it was chosen stays. */ keeps?: true }) => Promise<unknown>;
+	/** Whether the task started on this very key as its provider's setting: it then pays for every subagent there unasked. */
+	helpersPaid?: (provider: string, accountId: string) => Promise<boolean>;
 	/** What its turn runs on, or after it what its next one would, as far as that is on record. Null before any turn. */
 	runsOn: () => Promise<{ accountId: string; provider?: string; payment?: RoutePayment } | null>;
 	choices: () => Promise<SubagentRoleChoices>;
@@ -133,8 +136,8 @@ export interface SubagentSpawn {
 export type SubagentFailedEnd = Pick<HarnessTurnResult, "error" | "failure"> & { startedAt?: number };
 export type RouteFailure = "cancelled" | "unavailable" | "images";
 export type PreparedSubagent = { ok: true; route: SubagentRoute; images: HarnessPromptImage[] } | { ok: false; code: RouteFailure; message: string; problem?: RouteProblem };
-/** `routeAgain`: only its account fails it, so the user may name another before it begins. `unasked`: the "always" its key was to pay by is taken back. */
-export type OpenedRoute = { ok: true; worker: HarnessAccountWorker } | { ok: false; code: "unasked" } | { ok: false; code: "unavailable"; message: string; problem: RouteProblem; routeAgain: boolean };
+/** `routeAgain`: only its account fails it, so the user may name another before it begins. `moved`: its chat uses another account since. `unasked`: the "always" its key was to pay by is taken back. */
+export type OpenedRoute = { ok: true; worker: HarnessAccountWorker } | { ok: false; code: "unasked" } | { ok: false; code: "moved" } | { ok: false; code: "unavailable"; message: string; problem: RouteProblem; routeAgain: boolean };
 
 const whoIs = (role: HarnessSubagentRole, own?: OwnSubagentRef) => (own ? `"${own.name}"` : role);
 
@@ -203,6 +206,8 @@ interface Wanted {
 	paidBefore?: true;
 	/** It goes on for a failed or ended one, whose subscription is never traded for a key; only a model the user picked for it may ask for one. */
 	replaces?: true;
+	/** The user restarts a failed one: with nothing to offer they pick who replaces it, rather than wait. */
+	restarts?: true;
 }
 
 interface OnAccount {
@@ -332,7 +337,7 @@ export class SubagentRouting {
 					if ("problem" in next) return this.unavailable(whoIs(spawn.role, spawn.own), next.problem);
 					// A yes to a key was for the model it would have run then.
 					if (!next.session || !this.mayPay(spawn, next.model)) once = undefined;
-					wanted = { ...next, ...(spawn.replaces || spawn.goesOn ? { replaces: true as const } : {}) };
+					wanted = { ...next, ...(spawn.replaces || spawn.goesOn ? { replaces: true as const } : {}), ...(spawn.replaces ? { restarts: true as const } : {}) };
 				}
 				// One that comes back for another account gives up what it held on the last.
 				this.deps.limits.release(reserveAs);
@@ -342,7 +347,8 @@ export class SubagentRouting {
 					return STOPPED;
 				}
 				if ("route" in settled) return { ok: true, route: settled.route, images: loaded.images };
-				const about = "ask" in settled ? { key: wanted.session ? `${chatKeyOf(settled.ask.provider, wanted.session.accountId)}:${hasMoved(settled.ask) ? "left" : settled.ask.why.code}` : `account:${settled.ask.provider}`, role: spawn.role, account: settled.ask, ...(settled.ask.waits ? { moves: { out: await this.out() } } : {}) }
+				const keyed = "ask" in settled && settled.ask.why.code === "key" && wanted.session;
+				const about = "ask" in settled ? { key: keyed ? `${chatKeyOf(settled.ask.provider, keyed.accountId)}:${hasMoved(settled.ask) ? "left" : settled.ask.why.code}` : `account:${settled.ask.provider}`, role: spawn.role, account: settled.ask, ...(settled.ask.waits ? { moves: { out: await this.out() } } : {}) }
 					: spawn.replaces && !wanted.picked ? await this.attempt(chat, spawn, spawn.replaces.id, settled.problem) : null;
 				if (!about) return this.unavailable(whoIs(spawn.role, spawn.own), (settled as { problem: RouteProblem }).problem);
 				const problem = "ask" in settled ? settled.ask.why : settled.problem;
@@ -350,7 +356,7 @@ export class SubagentRouting {
 				const byUser = settledByUser;
 				const paid = asked.session ? once : undefined;
 				/** Its role was given another choice since. */
-				const moved = async () => !spawn.fork && !!asked.session && !asked.replaces && (await this.choiceOf(chat, spawn.role)).choice !== asked.from;
+				const moved = async () => !spawn.fork && !!asked.session && followsChat(asked.from) && !asked.replaces && (await this.choiceOf(chat, spawn.role)).choice !== asked.from;
 				const over = "ask" in settled ? async () => {
 					if (await moved()) return true;
 					const now = await this.settle(chat, asked, { once: paid, settledByUser: byUser });
@@ -363,14 +369,16 @@ export class SubagentRouting {
 					wanted = null;
 					continue;
 				}
-				const answer = await this.ask(chat, about, spawn, signal, { asks: tell, over, untrue, keep, ...(asked.session && !asked.replaces && followsChat(asked.from) ? { follows: asked.from } : {}), asked: open, replaced, why: problem.code === "key" ? (problem.moved ? "it would run on an API key this chat no longer uses, and the user has not said whether that may pay" : problem.session ? "this chat pays with an API key, and the user has not said whether it may too" : "only an API key could pay for it") : problemText(problem) });
+				const answer = await this.ask(chat, about, spawn, signal, { asks: tell, over, untrue, keep, ...(asked.session && !asked.replaces && followsChat(asked.from) ? { follows: asked.from } : {}), asked: open, replaced, why: problem.code === "conflict" ? "the user once picked another account for subagents than the one this chat uses, and has not said which of the two goes on" : problem.code === "key" ? (problem.moved ? "it would run on an API key this chat no longer uses, and the user has not said whether that may pay" : problem.session ? "this chat pays with an API key, and the user has not said whether it may too" : "only an API key could pay for it") : problemText(problem) });
 				if (answer === "again") settledByUser = true;
 				replaced = answer === "works";
 				const outcome = answer === "works" ? "again" : answer;
 				if (outcome === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(whoIs(spawn.role, spawn.own)) };
 				if (outcome === "stopped") return STOPPED;
 				if (outcome !== "again" || !asked.session) once = undefined;
-				if (outcome === "again") wanted = wanted.picked ? wanted : null;
+				// Who pays was settled anew: a key this chat used there is no longer what it follows.
+				if (outcome === "again" && asked.session && !followsChat(asked.from) && !asked.replaces) wanted = null;
+				if (outcome === "again") wanted = wanted?.picked ? wanted : null;
 				else if ("once" in outcome) {
 					once = outcome.once;
 					if (asked.session) this.agreed.set(spawn.childId, modelRefName(asked.model));
@@ -390,7 +398,7 @@ export class SubagentRouting {
 	/** Whether the route of a finished subagent still works, before it goes on. Never asks the user: `prepare` does, for a paid one. */
 	async check(route: SubagentRoute, role: HarnessSubagentRole): Promise<{ ok: true } | { ok: false; error: string }> {
 		try {
-			const found = await this.on(route.accountId, { ...route, needsImages: role === "vision" }, route.payment);
+			const found = await this.on(route.accountId, { ...route, needsImages: role === "vision" }, route.payment, { sameName: true });
 			return "problem" in found ? { ok: false, error: problemText(found.problem) } : { ok: true };
 		} catch (error) {
 			log.warn("Could not check a subagent's account", { role, error: String(error) });
@@ -399,13 +407,13 @@ export class SubagentRouting {
 	}
 
 	/** When its slot is free: the account may have been signed out, removed or used up while it waited. Never another account. */
-	async open(route: SubagentRoute, role: HarnessSubagentRole, extensionSet: string, chat: string, own?: OwnSubagentRef): Promise<OpenedRoute> {
+	async open(route: SubagentRoute, role: HarnessSubagentRole, extensionSet: string, chat: string, own?: OwnSubagentRef, helpersPaid?: RoutedChat["helpersPaid"]): Promise<OpenedRoute> {
 		try {
-			const found = await this.on(route.accountId, { ...route, needsImages: role === "vision" }, route.payment);
+			const found = await this.on(route.accountId, { ...route, needsImages: role === "vision" }, route.payment, { sameName: true });
 			if ("problem" in found) return { ...this.unavailable(whoIs(role, own), found.problem), routeAgain: (followsChat(route.from) ? PASSES : ACCOUNT_PROBLEMS).has(found.problem.code) };
 			const worker = await this.deps.worker(route.accountId, extensionSet, chat);
 			// Last of all, so an "always" taken back while the worker started counts too.
-			if (route.always && !this.alwaysPays(familyOf(route.model), route.accountId)) return { ok: false, code: "unasked" };
+			if (route.always && !this.alwaysPays(familyOf(route.model), route.accountId) && !(await helpersPaid?.(familyOf(route.model), route.accountId))) return { ok: false, code: "unasked" };
 			return { ok: true, worker };
 		} catch (error) {
 			log.warn("Could not open a subagent's account", { role, error: String(error) });
@@ -418,6 +426,10 @@ export class SubagentRouting {
 		// The user signs in to AWS outside the account, which would not lift the refusal; the next request finds out by itself.
 		if (failure?.session === "aws-sso") return;
 		if (failure ? ACCOUNT_REFUSALS.has(failure.kind) : ACCOUNT_REFUSED.test(error ?? "")) this.deps.limits.noteRefused(route.accountId, route.model.provider, failure?.retryAt ? Date.parse(failure.retryAt) : null, { turnStartedAt: startedAt });
+	}
+
+	spent({ accountId, model }: SubagentRoute): boolean {
+		return !!this.deps.limits.out(accountId, model.provider);
 	}
 
 	/** The user wrote in the chat: what they cancelled may be asked about again. */
@@ -452,6 +464,7 @@ export class SubagentRouting {
 			const outcomes: { item: Setup; outcome: Outcome; only?: Waiting[] }[] = [];
 			const problems: Record<string, SubagentSetupProblem> = {};
 			const accounts: SubagentAccounts = {};
+			const bound: { provider: string; option: SubagentAccountOption; keeps?: true }[] = [];
 			const kept: Record<SubagentRoleScope, SubagentRoleChoices> = { shared: {}, chat: {} };
 			for (const { item, answer } of open) {
 				const { pick, accountId, once } = answer;
@@ -471,6 +484,7 @@ export class SubagentRouting {
 						continue;
 					}
 					if (moved.kept) keepFor(moved.kept);
+					if (moved.to.payment === "subscription") bound.push({ provider: familyOf(moved.picked.model), option: moved.to });
 					outcomes.push({ item, only: movable, outcome: { picked: moved.picked, from: "attempt", moved } });
 				} else if (item.account) {
 					const option = item.account.options.find((each) => each.accountId === accountId);
@@ -484,9 +498,16 @@ export class SubagentRouting {
 						outcomes.push({ item, outcome: "works" });
 						continue;
 					}
+					// A subscription is the whole chat's, so it is never one job's alone.
+					if (option.payment === "subscription") {
+						bound.push({ provider: item.account.provider, option, ...(why.code === "conflict" && why.accountId === option.accountId ? { keeps: true as const } : {}) });
+						outcomes.push({ item, outcome: "again" });
+						continue;
+					}
 					// The chat's own key: agreed to for roles that follow a chat, never for the provider's other subagents.
-					if (!once) accounts["session" in why ? chatKeyOf(item.account.provider, option.accountId) : item.account.provider] = pinOf(option);
-					outcomes.push({ item, outcome: once ? { once: option } : "again" });
+					const lasts = why.code === "key" && !why.named && !once;
+					if (lasts) accounts["session" in why ? chatKeyOf(item.account.provider, option.accountId) : item.account.provider] = pinOf(option);
+					outcomes.push({ item, outcome: lasts ? "again" : { once: option } });
 				} else {
 					try {
 						const choice = await this.choiceFrom(pick as SubagentRolePick, item.role);
@@ -501,6 +522,7 @@ export class SubagentRouting {
 			}
 			if (Object.keys(problems).length > 0) return { problems };
 			if (Object.keys(accounts).length > 0) await this.keepAccounts(accounts, entry.chat);
+			for (const { provider, option: { accountId, label }, keeps } of bound) await entry.chat.bind(provider, { accountId, label, ...(keeps ? { keeps } : {}) });
 			const saved = [...new Set(Object.values(kept).flatMap((choices) => Object.keys(choices) as HarnessSubagentRole[]))];
 			const forAll = Object.keys(kept.shared).length > 0;
 			if (forAll) await this.keepShared(kept.shared);
@@ -518,6 +540,7 @@ export class SubagentRouting {
 				held.delete(item);
 			}
 			this.accountsChosen(Object.keys(accounts));
+			for (const { provider } of bound) this.accountsChosen([provider], chatId);
 			// Another chat may be asking the same, or a job of this one that came while the answer was saved.
 			if (saved.length > 0) await this.roleChosen(forAll ? null : chatId).catch((error) => log.warn("Could not tell waiting subagents of a role's model", { error: String(error) }));
 			return { problems };
@@ -560,13 +583,9 @@ export class SubagentRouting {
 		await this.roleChosen(null);
 	}
 
-	/** The one account every subagent on `provider` keeps to, or Auto, from the settings. */
-	async setAccount(provider: string, accountId: string): Promise<{ problem: RouteProblem } | null> {
-		const option = isAutoAccountId(accountId) ? null : (await this.holders(provider)).find((each) => each.accountId === accountId);
-		if (option === undefined) return { problem: { code: "removed" } };
-		await this.keepAccounts({ [provider]: option ? pinOf(option) : { accountId: AUTO_ACCOUNT_ID, payment: "subscription" } });
-		this.accountsChosen([provider]);
-		return null;
+	/** The user moved the chat itself to another account: what waited for the old one looks again. */
+	chatMoved(chatId: string, provider: string): void {
+		this.accountsChosen([providerFamily(provider)], chatId);
 	}
 
 	/** Takes back an "always" for a chat's own key: subagents that follow a chat on it ask again. */
@@ -598,7 +617,7 @@ export class SubagentRouting {
 		const provider = familyOf(pick.model);
 		const wanted = { ...pick, needsImages: role === "vision" };
 		const pin = this.pin(provider, before);
-		if (pin) {
+		if (pin && !(await this.holders(provider)).some((holder) => holder.payment === "subscription")) {
 			const found = await this.on(pin.accountId, wanted, pin.payment, { limits: false });
 			if ("problem" in found) throw new RolePickError(found.problem);
 			return { accountId: pin.accountId, accountLabel: found.account.label, ...pickOf(pick), model: { provider: found.option.provider, id: found.option.id }, modelLabel: found.option.name, payment: found.payment, byProvider: true };
@@ -636,17 +655,21 @@ export class SubagentRouting {
 		});
 	}
 
-	/**
-	 * The one account the user keeps a provider's subagents to; null: Auto. An API key they agreed to pay is one too, also
-	 * where only the roles saved before accounts were chosen per provider say so.
-	 */
+	/** The API key the user agreed to for a provider's subagents, also where only the roles saved before accounts were chosen per provider say so. */
 	private pin(provider: string, choice?: SubagentRoleChoice): SubagentAccount | null {
 		const saved = this.deps.chosenAccounts()[provider];
-		if (saved) return !isAutoAccountId(saved.accountId) && (saved.pinned || saved.payment === "api") ? saved : null;
+		if (saved) return !isAutoAccountId(saved.accountId) && saved.payment === "api" ? saved : null;
 		const own = choice && isOwnAccountChoice(choice) && !isAutoAccountId(choice.accountId) && familyOf(choice.model) === provider ? choice : null;
 		if (own) return own.payment === "api" ? { accountId: own.accountId, payment: "api", ...(own.accountLabel ? { accountLabel: own.accountLabel } : {}) } : null;
 		const carried = carriedAccount(provider, this.deps.shared(), []);
 		return carried && carried !== "differ" && carried.payment === "api" ? carried : null;
+	}
+
+	/** The subscription once picked for subagents alone, while it still is one and is not the chat's. */
+	private async earlierPick(provider: string, accountId: string): Promise<SubagentAccountOption | null> {
+		const saved = this.deps.chosenAccounts()[provider];
+		if (!saved?.pinned || saved.payment !== "subscription" || saved.accountId === accountId) return null;
+		return (await this.holders(provider)).find((holder) => holder.accountId === saved.accountId && holder.payment === "subscription") ?? null;
 	}
 
 	/** Whether the chat went on to another account, provider or payment since it ran on `session`. */
@@ -675,9 +698,7 @@ export class SubagentRouting {
 			const pin = this.pin(provider);
 			const stands = pin && options.some((option) => option.accountId === pin.accountId && option.payment === pin.payment);
 			if (options.length < 2 && options[0]?.payment !== "api" && (!pin || stands)) return [];
-			const saved = this.deps.chosenAccounts()[provider];
-			const before = !pin && saved && !isAutoAccountId(saved.accountId) ? { accountId: saved.accountId, label: saved.accountLabel ?? "" } : null;
-			return [{ provider, options, chosen: pin ? (stands ? pin.accountId : "") : null, ...(before ? { before } : {}) }];
+			return [{ provider, options, chosen: pin ? (stands ? pin.accountId : "") : null }];
 		}))).flat();
 	}
 
@@ -710,10 +731,7 @@ export class SubagentRouting {
 
 	/** Models that read images and that an account subagents may use can run now: one per provider first, subscriptions before keys. */
 	private async usableForImages(effort?: HarnessThinkingLevel): Promise<UsableModel[]> {
-		const able = (await this.served()).filter(({ option, payment, accountId }) => {
-			const pin = this.pin(familyOf(option));
-			return option.images && (!effort || option.thinkingLevels?.includes(effort)) && (!pin || (pin.accountId === accountId && pin.payment === payment)) && !this.deps.limits.out(accountId, option.provider);
-		}).sort((a, b) => Number(a.payment === "api") - Number(b.payment === "api") || Number(!!b.option.isDefault) - Number(!!a.option.isDefault));
+		const able = (await this.served()).filter(({ option, accountId }) => option.images && (!effort || option.thinkingLevels?.includes(effort)) && !this.deps.limits.out(accountId, option.provider)).sort((a, b) => Number(a.payment === "api") - Number(b.payment === "api") || Number(!!b.option.isDefault) - Number(!!a.option.isDefault));
 		const leads = able.filter((each, i) => able.findIndex((other) => familyOf(other.option) === familyOf(each.option)) === i);
 		const models = new Map<string, UsableModel>();
 		for (const { option: { provider, id, name }, payment } of [...leads, ...able]) {
@@ -794,89 +812,89 @@ export class SubagentRouting {
 	}
 
 	/**
-	 * Finds the account: `once` when the user named one for this start, the route it had while that works, the one they keep
-	 * to, else Auto. Without `reserveAs` it only looks.
+	 * Finds the account: the one the chat uses at the model's provider, whether or not a model was named. Only where no
+	 * subscription serves it may a key pay, and only one the user agreed to. Without `reserveAs` nothing is reserved.
 	 */
 	private async settle(chat: RoutedChat, wanted: Wanted, { once, reserveAs = null, settledByUser = false }: { once?: SubagentAccountOption; reserveAs?: string | null; settledByUser?: boolean } = {}): Promise<Settled> {
 		const provider = familyOf(wanted.model);
-		if (wanted.session) {
-			const { accountId, payment } = wanted.session;
-			const found = await this.on(accountId, wanted, payment, { limits: false });
-			if ("problem" in found) return found;
-			const unasked = found.payment === "api" && !wanted.paid && !(once?.accountId === accountId && once.payment === "api");
-			if (unasked && !this.alwaysPays(provider, accountId)) {
-				const { label } = found.account;
-				return { ask: { provider, why: { code: "key", session: true, ...((await this.hasLeft(chat, wanted.session)) ? { moved: true as const } : {}), account: label, accountId, provider }, options: [{ accountId, label, payment: "api" }], waits: false } };
-			}
-			const now = await this.on(accountId, wanted, payment);
-			if ("problem" in now && PASSES.has(now.problem.code) && !wanted.replaces) return { ask: { provider, why: now.problem, options: [], waits: true } };
-			const settled = this.routed(now, wanted);
-			return unasked && "route" in settled ? { route: { ...settled.route, always: true } } : settled;
+		if (once?.payment === "api" && wanted.session?.accountId !== once.accountId) return this.routed(await this.on(once.accountId, wanted, once.payment), { ...wanted, from: "attempt" });
+		const { model, thinkingLevel, effortMayYield } = wanted;
+		const taken = await chat.take({ model, thinkingLevel, ...(effortMayYield ? { effortMayYield } : {}) }, reserveAs);
+		const holder = taken.ok ? (await this.holders(provider)).find((each) => each.accountId === taken.accountId) : undefined;
+		if (taken.ok && (taken.entry.mode === "auto" || holder?.payment === "subscription")) {
+			const settled = await this.onSubscription(provider, wanted, taken.accountId, taken.entry);
+			if (!("route" in settled) && reserveAs !== null) this.deps.limits.release(reserveAs);
+			return settled;
 		}
-		if (once) return this.routed(await this.on(once.accountId, wanted, once.payment), { ...wanted, from: "attempt" });
+		if (taken.ok && !wanted.session && holder) wanted.session = { accountId: taken.accountId, model, thinkingLevel, payment: "api" };
+		if (wanted.session?.payment === "api") return this.onChatKey(chat, provider, wanted, wanted.session, once);
+		if (taken.ok) {
+			const found = await this.on(taken.accountId, wanted, "subscription");
+			return "problem" in found ? this.question(provider, wanted, found.problem) : this.routed(found, wanted);
+		}
+		const why = await this.whyNone(provider, wanted, taken);
+		// A key agreed to earlier pays where no subscription can, and never because one is spent.
+		// Nor does it take over work a subscription had, without a new word.
+		const pin = why.code === "key" && (settledByUser || wanted.pinned?.payment !== "subscription") ? this.pin(provider, wanted.choice) : null;
+		if (pin && !(wanted.paidBefore && wanted.pinned?.accountId !== pin.accountId)) {
+			const found = await this.on(pin.accountId, wanted, pin.payment);
+			return "problem" in found && ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, wanted, found.problem, true) : this.routed(found, wanted);
+		}
 		const { pinned: had } = wanted;
-		const own = had ? await this.on(had.accountId, wanted, had.payment) : null;
-		if (own && ("problem" in own || !wanted.paidBefore) && (!("problem" in own) || !ACCOUNT_PROBLEMS.has(own.problem.code))) return this.routed(own, wanted, had?.auto);
-		// It was paid by key before, so a key may be offered again.
-		const asked: Wanted = wanted.paidBefore ? { ...wanted, picked: true } : wanted;
-		const pin = this.pin(provider, wanted.choice);
-		// The card said a subscription runs it: a key kept earlier takes over only on a new word.
-		if (pin?.payment === "api" && wanted.queued && had?.from === "attempt" && had.payment === "subscription" && !settledByUser && own && "problem" in own) {
-			const other = await this.question(provider, wanted, own.problem, null);
-			if ("ask" in other) return other;
-			// Nothing to offer: when the key is only out for now, it waits for that, and is asked about it then.
-			const key = await this.on(pin.accountId, wanted, pin.payment);
-			return "problem" in key && !PASSES.has(key.problem.code) ? other : this.question(provider, wanted, "problem" in key ? key.problem : own.problem, null);
+		if (had?.payment === "api" && !wanted.paidBefore) {
+			const own = await this.on(had.accountId, wanted, had.payment);
+			if (!("problem" in own) || !ACCOUNT_PROBLEMS.has(own.problem.code)) return this.routed(own, wanted);
 		}
-		if (pin) {
-			const found = own && had?.accountId === pin.accountId && had.payment === pin.payment ? own : await this.on(pin.accountId, wanted, pin.payment);
-			return "problem" in found && ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, asked, found.problem, pin.payment) : this.routed(found, wanted);
-		}
-		const picked = await this.auto(chat, wanted, reserveAs);
-		if ("why" in picked) return this.question(provider, asked, picked.why, null);
-		const found = await this.on(picked.accountId, wanted, "subscription");
-		if (!("problem" in found)) return this.routed(found, wanted, true);
-		if (reserveAs !== null) this.deps.limits.release(reserveAs);
-		return ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, asked, found.problem, null) : found;
+		return this.question(provider, wanted.paidBefore ? { ...wanted, picked: true } : wanted, why);
 	}
 
-	/** The subscription Auto takes, or why it takes none. With no usage ever measured, the chat's own does: it is at work on it now. */
-	private async auto(chat: RoutedChat, wanted: Wanted, reserveAs: string | null): Promise<{ accountId: string } | { why: AccountAsk }> {
-		const { model, thinkingLevel, effortMayYield } = wanted;
-		const provider = familyOf(model);
-		const modelName = wanted.modelLabel ?? model.id;
-		const holders = await this.holders(provider);
-		const signedIn = (await this.deps.accounts()).flatMap((account) => (account.signedIn ? (account.signIns ?? []) : []));
-		// ChatGPT signs in under two names: the model's own first.
-		const names = [...new Set([model.provider, ...signedIn.flatMap((signIn) => (providerFamily(signIn.provider) === provider && isSubscriptionSignIn(signIn.provider, signIn.type) ? [signIn.provider] : []))])];
-		let refused: Extract<HarnessAutoPreview, { ok: false }> | undefined;
-		for (const effort of effortMayYield && thinkingLevel ? [thinkingLevel, null] : [thinkingLevel]) {
-			for (const name of names) {
-				const pick = await this.deps.limits.auto({ model: { provider: name, id: model.id }, thinkingLevel: effort, takeUnconfirmed: true, projectId: chat.projectId }, reserveAs);
-				if (pick.ok) return { accountId: pick.accountId };
-				if (!refused || refused.why === "no-account") refused = pick;
-			}
-			if (refused?.why !== "no-account") break;
+	private async onSubscription(provider: string, wanted: Wanted, accountId: string, entry: TaskSubscription): Promise<Settled> {
+		const found = await this.on(accountId, wanted, "subscription");
+		const other = entry.settled ? null : await this.earlierPick(provider, accountId);
+		if (other) {
+			const account = (await this.holders(provider)).find((each) => each.accountId === accountId);
+			if (account) return { ask: { provider, why: { code: "conflict", account: account.label, accountId, provider }, options: [account, other], waits: false } };
 		}
-		const found = await Promise.all(holders.map((holder) => this.on(holder.accountId, wanted, null)));
+		if (!("problem" in found)) return this.routed(found, wanted, entry.mode === "auto" ? true : undefined);
+		return ACCOUNT_PROBLEMS.has(found.problem.code) ? this.question(provider, wanted, found.problem) : found;
+	}
+
+	/** The chat pays with a key there: its subagents may too once the user says so. */
+	private async onChatKey(chat: RoutedChat, provider: string, wanted: Wanted, session: SessionRoute, once?: SubagentAccountOption): Promise<Settled> {
+		const { accountId, payment } = session;
+		const found = await this.on(accountId, wanted, payment, { limits: false });
+		if ("problem" in found) return found;
+		const unasked = found.payment === "api" && !wanted.paid && !(once?.accountId === accountId && once.payment === "api");
+		const follows = followsChat(wanted.from);
+		if (unasked && !(await chat.helpersPaid?.(provider, accountId)) && !(follows ? this.alwaysPays(provider, accountId) : this.pin(provider)?.accountId === accountId)) {
+			const { label } = found.account;
+			const moved = follows && (await this.hasLeft(chat, session));
+			return { ask: { provider, why: { code: "key", session: true, ...(moved ? { moved: true as const } : {}), ...(follows ? {} : { named: true as const }), account: label, accountId, provider }, options: [{ accountId, label, payment: "api" }], waits: false } };
+		}
+		const now = await this.on(accountId, wanted, payment);
+		if ("problem" in now && PASSES.has(now.problem.code) && !wanted.replaces) return { ask: { provider, why: now.problem, options: [], waits: true } };
+		const settled = this.routed(now, wanted);
+		return unasked && "route" in settled ? { route: { ...settled.route, always: true } } : settled;
+	}
+
+	/** Why the chat has no subscription for this model now. */
+	private async whyNone(provider: string, wanted: Wanted, { refusal, waits, until }: Extract<TakenSubscription<unknown>, { ok: false }>): Promise<AccountAsk> {
+		const modelName = wanted.modelLabel ?? wanted.model.id;
+		const found = await Promise.all((await this.holders(provider)).map((holder) => this.on(holder.accountId, wanted, null)));
 		const problems = found.flatMap((each) => ("problem" in each ? [each.problem] : []));
-		if (refused?.why === "limits") {
+		if (waits) {
 			// One subscription is named; of several, what counts is when the first opens.
-			const [only, second] = refused.accounts;
+			const [only, second] = refusal.accounts;
 			const spent = problems.find((problem) => "accountId" in problem && problem.accountId === only?.accountId);
-			return { why: !second && spent ? spent : { code: "auto-limits", model: modelName, resetsAt: refused.earliestResetAt } };
+			return !second && spent ? spent : { code: "auto-limits", model: modelName, resetsAt: until };
 		}
-		if (refused?.why === "no-account") {
-			const key = found.find((each): each is OnAccount => !("problem" in each) && each.payment === "api");
-			// Auto says so too when one it may take lacks the model and one kept out of it has it.
-			if (key && (await this.subscriptionHas(wanted))) return { why: { code: "auto-excluded", model: modelName } };
-			if (key) return { why: { code: "key", account: key.account.label, accountId: key.account.id, provider: key.option.provider } };
-			return { why: problems[0] ?? { code: "no-account", provider } };
-		}
-		if (refused?.why === "excluded") return { why: { code: "auto-excluded", model: modelName } };
-		const own = await chat.account();
-		if (own && refused && (refused.why === "unread-models" || refused.accounts.some((each) => each.accountId === own && each.state === "unread")) && holders.some((holder, i) => holder.accountId === own && !("problem" in found[i]))) return { accountId: own };
-		return { why: { code: "auto-no-data", model: modelName } };
+		if (refusal.why === "excluded") return { code: "auto-excluded", model: modelName };
+		if (refusal.why !== "no-account") return { code: "auto-no-data", model: modelName };
+		const key = found.find((each): each is OnAccount => !("problem" in each) && each.payment === "api");
+		// Auto says so too when one it may take lacks the model and one kept out of it has it.
+		if (key && (await this.subscriptionHas(wanted))) return { code: "auto-excluded", model: modelName };
+		if (key) return { code: "key", account: key.account.label, accountId: key.account.id, provider: key.option.provider };
+		return problems[0] ?? { code: "no-account", provider };
 	}
 
 	private routed(found: OnAccount | { problem: RouteProblem }, { from, asked, lighter }: Wanted, auto?: true): Settled {
@@ -886,7 +904,7 @@ export class SubagentRouting {
 	}
 
 	/** Asks for an account that can do it now: a subscription, and an API key only where none is left. With nothing to offer or wait for, `why` is the answer. */
-	private async question(provider: string, wanted: Wanted, why: AccountAsk, keptPayment: RoutePayment | null): Promise<Settled> {
+	private async question(provider: string, wanted: Wanted, why: AccountAsk, onKey = false): Promise<Settled> {
 		// The view starts on the first: the one that did the work before.
 		const before = wanted.pinned?.accountId;
 		const holders = (await this.holders(provider)).sort((a, b) => Number(b.accountId === before) - Number(a.accountId === before));
@@ -896,9 +914,9 @@ export class SubagentRouting {
 			return "problem" in each ? [] : [{ ...holder, payment: each.payment }];
 		});
 		const subscriptions = able.filter((option) => option.payment === "subscription");
-		const options = keptPayment === "api" ? able : subscriptions.length || (wanted.replaces && !wanted.picked) ? subscriptions : able;
+		const options = onKey ? able : subscriptions.length || (wanted.replaces && !wanted.picked) ? subscriptions : able;
 		const waits = PASSES.has(why.code);
-		if (options.length === 0 && (!waits || wanted.replaces)) return { problem: isProblem(why) ? why : { code: "auto-none", model: wanted.modelLabel ?? wanted.model.id } };
+		if (options.length === 0 && (!waits || (wanted.restarts && !wanted.picked))) return { problem: isProblem(why) ? why : { code: "auto-none", model: wanted.modelLabel ?? wanted.model.id } };
 		return { ask: { provider, why, options, waits } };
 	}
 
@@ -1010,14 +1028,15 @@ export class SubagentRouting {
 	}
 
 	/** Whatever waits for one of these accounts, saved by provider or as a chat's own key, in any chat, looks again. */
-	private accountsChosen(saved: readonly string[]): void {
+	private accountsChosen(saved: readonly string[], chatId?: string): void {
 		if (!saved.length) return;
 		const about = (key: string) => saved.some((entry) => key === `account:${entry}` || key.startsWith(`account:${entry}:`) || key.startsWith(`session:${entry}:`) || key.startsWith(`${entry}:`));
-		for (const entry of [...this.setups.values()]) {
+		for (const [id, entry] of [...this.setups]) {
+			if (chatId !== undefined && id !== chatId) continue;
 			for (const item of [...entry.items]) if (about(item.key) && !item.answering) this.close(entry, item, "again");
 			this.changed(entry);
 		}
-		for (const declined of this.declined.values()) for (const key of [...declined]) if (about(key)) declined.delete(key);
+		for (const [id, declined] of this.declined) if (chatId === undefined || id === chatId) for (const key of [...declined]) if (about(key)) declined.delete(key);
 	}
 
 	/** Saves the roles for every chat; what the ones saved before say of an account is kept first, as this may drop it. */
@@ -1052,7 +1071,7 @@ export class SubagentRouting {
 	}
 
 	/** The model on one account. `paidBy`: how it must pay; a subscription is never traded for a key. */
-	private async on(accountId: string, wanted: Pick<Wanted, "model" | "thinkingLevel" | "needsImages" | "effortMayYield" | "modelLabel" | "lighter"> | (SubagentRoute & { needsImages: boolean }), paidBy: RoutePayment | null, { limits = true } = {}): Promise<OnAccount | { problem: RouteProblem }> {
+	private async on(accountId: string, wanted: Pick<Wanted, "model" | "thinkingLevel" | "needsImages" | "effortMayYield" | "modelLabel" | "lighter"> | (SubagentRoute & { needsImages: boolean }), paidBy: RoutePayment | null, { limits = true, sameName = false } = {}): Promise<OnAccount | { problem: RouteProblem }> {
 		const { model, thinkingLevel, needsImages } = wanted;
 		const account = (await this.deps.accounts()).find((each) => each.id === accountId);
 		if (!account) return { problem: { code: "removed" } };
@@ -1065,7 +1084,7 @@ export class SubagentRouting {
 			return payment ? [{ option, payment }] : [];
 		});
 		const exact = same.find((each) => each.option.provider === model.provider);
-		const found = inherited ? exact : (paidBy === "api" ? undefined : same.find((each) => each.payment === "subscription")) ?? exact ?? same[0];
+		const found = inherited ? (exact ?? (paidBy === "subscription" && !sameName ? same.find((each) => each.payment === "subscription") : undefined)) : (paidBy === "api" ? undefined : same.find((each) => each.payment === "subscription")) ?? exact ?? same[0];
 		if (!found) return { problem: { code: "model", ...about, model: wanted.modelLabel ?? modelRefName(model) } };
 		const { option, payment } = found;
 		if (paidBy === "subscription" && payment === "api") return { problem: { code: "api-key", ...about, model: option.name } };
@@ -1097,6 +1116,6 @@ function keepsOf(waiting: readonly Waiting[]): SubagentSetupItem["keeps"] {
 	return keeps.length ? { roles: [...new Set(keeps.map(({ role }) => role))], scope: keeps.some(({ scope }) => scope === "chat") ? "chat" : "shared" } : undefined;
 }
 
-const isProblem = (why: AccountAsk): why is RouteProblem => why.code !== "key";
+const isProblem = (why: AccountAsk): why is RouteProblem => why.code !== "key" && why.code !== "conflict";
 /** A choice made since there is Auto: subagents keep to it. */
 const pinOf = ({ accountId, label, payment }: SubagentAccountOption): SubagentAccount => ({ accountId, accountLabel: label, payment, pinned: true });

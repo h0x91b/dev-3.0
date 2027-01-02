@@ -4,9 +4,12 @@
  * sign-in sessions are `harness/sign-in.ts`.
  */
 import type { AwsProfileList } from "../../shared/aws-profiles";
-import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../../shared/harness-accounts";
+import { type HarnessAccountsState, harnessProviderName, type HarnessSignInMethod, type HarnessSignInState, providerFamily } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../../shared/harness-context-limits";
 import type { BedrockAccount } from "../../shared/bedrock-accounts";
+import { isAutoAccountId } from "../../shared/agent-accounts";
+import { paysBy } from "../../shared/provider-subscriptions";
+import { providerDefaults } from "../harness/provider-defaults";
 import { listAwsProfiles } from "../aws-profiles";
 import { addBedrockAccount, listBedrockAccounts, type NewBedrockAccount } from "../bedrock-accounts";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -23,7 +26,6 @@ import {
 	readPiCompactionReserve,
 	removeHarnessAccount,
 	renameHarnessAccount,
-	setDefaultHarnessAccount,
 	writeHarnessContextLimits,
 } from "../harness/accounts";
 import { borrowedOf, forgetBorrow } from "../harness/borrowed-codex";
@@ -32,7 +34,7 @@ import { forgetUsageReadings } from "../harness/usage-readings";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
 import { harnessSignInWorker, retireHarnessAccountWorker, stopHarnessAccountWorker } from "../harness/runner";
 import { HarnessSignIns, type SignInDeps } from "../harness/sign-in";
-import { settleStockDefaultAgent } from "./settings-config";
+import { setProviderAccount, settleStockDefaultAgent } from "./settings-config";
 import { getPushMessage } from "./shared";
 import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
@@ -113,9 +115,15 @@ function requireAccount(accountId: string): void {
 	if (!isRegisteredHarnessAccount(accountId, deps.root)) throw new Error(`Unknown dev3 harness account ${accountId}`);
 }
 
+/** The registry's accounts with what new tasks use of them. */
+function accountsState(): HarnessAccountsState {
+	const state = listHarnessAccounts(deps.root);
+	return { ...state, providers: providerDefaults(state.accounts, state.defaultId).choices };
+}
+
 function changed(): HarnessAccountsState {
 	getPushMessage()?.("harnessAccountsChanged", {});
-	return listHarnessAccounts(deps.root);
+	return accountsState();
 }
 
 async function dropAccount(accountId: string): Promise<void> {
@@ -130,7 +138,7 @@ export const harnessAccountsHandlers = {
 	async listHarnessAccounts(): Promise<HarnessAccountsState> {
 		requireOn();
 		void lookUpHarnessOwners();
-		return listHarnessAccounts(deps.root);
+		return accountsState();
 	},
 	async renameHarnessAccount(params: { accountId: string; label: string }): Promise<HarnessAccountsState> {
 		requireOn();
@@ -149,9 +157,16 @@ export const harnessAccountsHandlers = {
 		const setting = writeHarnessContextLimits(params.accountId, params.setting, deps.root);
 		return { setting, piReserve: readPiCompactionReserve(params.accountId, deps.root) };
 	},
-	async setDefaultHarnessAccount(params: { accountId: string }): Promise<HarnessAccountsState> {
+	/** What new tasks use for one provider, from every screen that shows it. Running tasks keep theirs. Naming a key is the yes to it. */
+	async setHarnessProviderAccount(params: { provider: string; accountId: string; key?: boolean }): Promise<HarnessAccountsState> {
 		requireOn();
-		setDefaultHarnessAccount(params.accountId, deps.root);
+		const family = providerFamily(params.provider);
+		const key = params.key === true;
+		if (!isAutoAccountId(params.accountId)) {
+			const account = listHarnessAccounts(deps.root).accounts.find(({ id }) => id === params.accountId);
+			if (!paysBy(account, family, key)) throw new Error(`That account has no ${harnessProviderName(params.provider)} ${key ? "API key" : "subscription"} now`);
+		} else if (key) throw new Error("Auto never takes an API key");
+		await setProviderAccount(family, { accountId: params.accountId, ...(key ? { key } : {}) });
 		return changed();
 	},
 	/** False: Codex's sign-in can no longer be offered, so nothing was added. */
@@ -194,7 +209,7 @@ export const harnessAccountsHandlers = {
 			pushDev3AgentLimits();
 			changed();
 		}
-		return listHarnessAccounts(deps.root);
+		return accountsState();
 	},
 	async openHarnessSignIn(params: { accountId: string | null }): Promise<HarnessSignInState> {
 		requireOn();

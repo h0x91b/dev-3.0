@@ -38,6 +38,8 @@ export interface LongRetryPlan {
 	/** When the turn that goes on began: its messages are all newer. */
 	origin: string;
 	notBefore?: number;
+	/** The subscription was spent: it goes on there after the reset, or on another one of the same provider. */
+	limit?: true;
 	/** It goes on once the user has signed in to AWS again, never by the clock. */
 	afterSignIn?: true;
 }
@@ -56,12 +58,14 @@ export function longRetryPlan(records: readonly LedgerRecord[], messages: readon
 	const worked = since(start.at).some((message) => message.role === "user" || (message.role === "assistant" && (!message.error || message.blocks.length > 0)));
 	const errored = end?.outcome === "error" && !end.stopCause;
 	const afterSignIn = errored && end.failure?.session === "aws-sso";
-	const failed = errored && (afterSignIn || passesByItself(end.error ?? "", end.failure));
+	// A key that is spent needs its owner: nobody knows when it is filled again.
+	const limit = errored && end.failure?.kind === "usage-limit" && (start.payment === "subscription" || !!start.subscriptionOnly);
+	const failed = errored && (afterSignIn || limit || passesByItself(end.error ?? "", end.failure));
 	// A try that died with its worker or with dev3 before it did anything is one more failed try.
 	const lost = longRetry && !worked && (end ? end.outcome === "interrupted" && (end.stopCause === "unresponsive-worker" || end.stopCause === "worker-stopped") : !pidAlive(start.pid));
 	if (!failed && !lost) return null;
 	const notBefore = Date.parse(end?.failure?.retryAt ?? "");
-	return { runId: start.runId, origin, attempt: longRetry && !worked ? longRetry.attempt + 1 : 1, ...(notBefore ? { notBefore } : {}), ...(afterSignIn ? { afterSignIn } : {}) };
+	return { runId: start.runId, origin, attempt: longRetry && !worked ? longRetry.attempt + 1 : 1, ...(notBefore ? { notBefore } : {}), ...(limit ? { limit } : {}), ...(afterSignIn ? { afterSignIn } : {}) };
 }
 
 /** This computer's own addresses; empty while it has no network. It asks no one. */

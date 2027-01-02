@@ -1,5 +1,7 @@
 # Subagents take Auto by default, and old readings still count
 
+> Partly superseded on 2027-01-02 by `decisions/2027/01/02/bobr-subscriptions-per-provider-and-task.md`: Auto works for the whole task, not for each subagent. The payment rules below stand.
+
 Superseded in part by [subagent-roles-inherit-the-session](../27/subagent-roles-inherit-the-session.md): a role with nothing saved keeps to the chat's account. Auto is the default only for a role with a model of its own.
 
 ## Context

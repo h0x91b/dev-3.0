@@ -1,5 +1,4 @@
 import { addAutomation, deleteAutomation, loadAutomations, updateAutomation } from "../automations-data";
-import { currentDefaultAccount } from "../automation-launch";
 import { refreshAutomationOutcomes } from "../automation-outcomes";
 import * as data from "../data";
 import { dev3Start } from "../../shared/coordinator-launch";
@@ -11,8 +10,8 @@ import type { Handler } from "./shared";
 import { findByIdPrefix } from "./task-resolution";
 
 /** `--agent default` is the user's real default agent. A caller here may be an agent, so it never brings a consent to spend an API key. */
-function agentDraft(agentId: string | undefined, configId: string | undefined): Pick<AutomationDraft, "agentId" | "configId" | "defaultAgent" | "defaultAccountId" | "launch"> {
-	if (!agentId || agentId === "default") return { agentId: null, configId: null, defaultAgent: "launch", defaultAccountId: currentDefaultAccount() };
+function agentDraft(agentId: string | undefined, configId: string | undefined): Pick<AutomationDraft, "agentId" | "configId" | "defaultAgent" | "launch"> {
+	if (!agentId || agentId === "default") return { agentId: null, configId: null, defaultAgent: "launch" };
 	if (agentId !== DEV3_AGENT_ID) return { agentId, configId: configId ?? null };
 	const start = dev3Start(loadSettingsSync(), { coordinator: false });
 	const named = { agentId, configId: configId ?? start.configId };

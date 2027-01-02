@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { harnessProviderName } from "../../shared/harness-accounts";
-import { followsChat, type FollowsChat, type HarnessSubagentRole, type RouteProblem, type StoredRole, type SubagentRoleView, type SubagentRoute, type SubagentSetupItem } from "../../shared/harness-subagent-roles";
+import { type AccountAsk, followsChat, type FollowsChat, type HarnessSubagentRole, type StoredRole, type SubagentRoleView, type SubagentRoute, type SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { type TFunction, type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { useStreamerMode } from "../streamer-mode";
@@ -86,7 +86,7 @@ export function useSubagentSetup(projectId: string, taskId: string): SubagentSet
 }
 
 /** Why a choice cannot do the work, in the user's words, with the account named by its sign-in. */
-export function RouteProblemText({ problem }: { problem: RouteProblem }) {
+export function RouteProblemText({ problem }: { problem: Exclude<AccountAsk, { code: "key" }> }) {
 	const t = useT();
 	const [locale] = useLocale();
 	return <>{routeProblemText(t, locale, problem)}</>;
@@ -94,12 +94,13 @@ export function RouteProblemText({ problem }: { problem: RouteProblem }) {
 
 const shortTime = (locale: string, at: number) => new Date(at).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
-function routeProblemText(t: TFunction, locale: string, problem: RouteProblem): ReactNode {
+function routeProblemText(t: TFunction, locale: string, problem: Exclude<AccountAsk, { code: "key" }>): ReactNode {
 	const account = ACCOUNT_SLOT;
 	// Signed out of the model's provider, it goes by what it still has.
 	const named = (text: string) => ("account" in problem ? withAccount(text, <StoredAccountName accountId={problem.accountId} stored={problem.account} provider={problem.code === "signed-out" ? null : problem.provider} />) : text);
 	switch (problem.code) {
 		case "removed": return t("subagentRoles.problemRemoved");
+		case "conflict": return named(t("subagentRoles.problemConflict", { account, provider: harnessProviderName(problem.provider ?? "") }));
 		case "no-account": return t("subagentRoles.problemNoAccount", { provider: harnessProviderName(problem.provider) });
 		case "failed": return t("subagentRoles.problemFailed");
 		case "signed-out": return named(t("subagentRoles.problemSignedOut", { account, provider: harnessProviderName(problem.provider) }));

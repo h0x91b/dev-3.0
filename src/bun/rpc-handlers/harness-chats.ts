@@ -1,17 +1,20 @@
 import { recordAgentLaunch } from "../work-events";
-import { paymentNow } from "../../shared/harness-accounts";
+import { paymentNow, providerFamily } from "../../shared/harness-accounts";
+import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
+import type { TaskSubscriptions } from "../../shared/provider-subscriptions";
+import { subscriptionsAtStart } from "../harness/provider-defaults";
 import { randomUUID } from "node:crypto";
 import { agentPromptMayHaveLanded } from "../../shared/agent-prompt-delivery";
 import { coordinatorDev3Config } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, foreignBypassFor, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
-import { clearedPromotions, harnessConversationKey, pendingMigration, withoutPromotion, type ChatHandoff, type HarnessChat } from "../../shared/harness-chats";
+import { clearedPromotions, harnessConversationKey, pendingMigration, taskSubscriptions, withoutPromotion, type ChatHandoff, type HarnessChat } from "../../shared/harness-chats";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { ACTIVE_STATUSES, getTaskTitle, isCoordinatorTask, type Project, type Task } from "../../shared/types";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import * as data from "../data";
 import { closeHandoffSource, handoffSourceEntry, sourceExitTarget, type SourceExitTarget } from "../handoff-takeover";
-import { withRoutedDev3Launch } from "../dev3-launch-accounts";
+import { type RoutedVariant, withRoutedDev3Launch } from "../dev3-launch-accounts";
 import { chatHandoff, chatOf, saveHandoffSummary, updateChat } from "../harness-chat-store";
 import { prepareHarnessHandoff } from "../harness-handoff";
 import { primaryChat } from "../harness-sender";
@@ -161,16 +164,21 @@ async function addHarnessChat(params: AddChat) {
 	if (params.migrate && !params.handoff) throw new Error("Migrating continues this task's conversation.");
 	if ((params.asMain || params.closeSource) && !params.handoff) throw new Error("Choose a conversation to hand off first.");
 	if (params.closeSource && !params.handoffFromPaneId) throw new Error("Choose the agent to close. Nothing was started.");
-	return withRoutedDev3Launch(
-		[{ agentId: DEV3_AGENT_ID, configId: params.configId, accountId: params.accountId, harnessThinkingLevel: params.thinkingLevel ?? null }],
-		{ projectId: project.id },
-		([{ accountId }]) => startHarnessChat({ ...params, accountId }, project, params.accountId),
-	);
+	const variant = { agentId: DEV3_AGENT_ID, configId: params.configId, accountId: params.accountId, harnessThinkingLevel: params.thinkingLevel ?? null };
+	// One more chat does the same work, so it starts on what the task uses now, not on settings changed since.
+	const kept = taskSubscriptions(await data.getTask(project, params.taskId)) ?? null;
+	const model = parseDev3ConfigId(params.configId)?.model;
+	const own = params.accountId == null && model ? kept?.[providerFamily(model.provider)] : undefined;
+	if (own?.accountId) {
+		const routed: RoutedVariant = { ...variant, accountId: own.accountId, harnessPayment: { accountId: own.accountId, provider: model!.provider, kind: own.mode === "key" ? "api" : "subscription", at: new Date().toISOString() } };
+		return startHarnessChat(params, project, routed, kept);
+	}
+	return withRoutedDev3Launch([own ? { ...variant, accountId: AUTO_ACCOUNT_ID } : variant], { projectId: project.id }, ([routed]) => startHarnessChat(params, project, routed, kept));
 }
 
-/** The chat itself, on a settled account. `picked`: what the user chose, Auto included, which a favorite is saved under. */
-async function startHarnessChat(params: AddChat, project: Project, picked: AddChat["accountId"]) {
-	const account = await requireChatAccount(params.accountId);
+/** The chat itself, on a settled account; none yet when it waits for a model or a subscription. `kept`: what the task uses per provider now. */
+async function startHarnessChat(params: AddChat, project: Project, routed: RoutedVariant, kept: TaskSubscriptions | null) {
+	const account = routed.accountId ? await requireChatAccount(routed.accountId) : null;
 	const id = randomUUID();
 	// Bound before the chat is stored, so an unclosable source starts nothing. Memory only: a restart drops it.
 	let closeTarget: SourceExitTarget | null = null;
@@ -182,12 +190,17 @@ async function startHarnessChat(params: AddChat, project: Project, picked: AddCh
 	const { task, result: existing } = await data.updateTaskWith(project, params.taskId, (current) => {
 		assertActive(project, current);
 		const configId = params.migrate && isCoordinatorTask(current)
-			? coordinatorDev3Config(params.configId, loadSettingsSync(), current.foreignCode)
-			: params.configId;
+			? coordinatorDev3Config(routed.configId, loadSettingsSync(), current.foreignCode)
+			: routed.configId;
 		if (!configId || !parseDev3ConfigId(configId)) throw new Error("Select a dev3 mode.");
+		const payment = account && (routed.harnessPayment ?? paymentNow(account.id, parseDev3ConfigId(configId)?.model?.provider, account.signIns));
+		const chosen = { configId, accountId: account?.id ?? null, accountLabel: account?.label ?? null, accountPick: routed.accountPick, harnessPayment: payment };
+		const started = subscriptionsAtStart(chosen, { early: true });
+		const family = providerFamily(parseDev3ConfigId(configId)?.model?.provider ?? "");
 		const chat: HarnessChat = {
-			id, configId, ...(foreignBypassFor(configId, current.foreignCode) ? { foreignBypass: true } : {}), accountId: account.id, accountLabel: account.label,
-			harnessPayment: paymentNow(account.id, parseDev3ConfigId(configId)?.model?.provider, account.signIns),
+			id, configId, ...(foreignBypassFor(configId, current.foreignCode) ? { foreignBypass: true } : {}), accountId: chosen.accountId, accountLabel: chosen.accountLabel,
+			harnessPayment: payment,
+			harnessSubscriptions: kept && started ? { ...kept, ...(params.accountId != null && started[family] ? { [family]: started[family] } : kept[family]?.mode === "auto" && started[family]?.accountId ? { [family]: { ...kept[family], accountId: started[family].accountId, label: started[family].label } } : {}) } : started,
 			harnessThinkingLevel: params.thinkingLevel ?? null,
 			...(params.handoff ? { handoff: { state: "preparing", ownerPid: process.pid, startedAt: new Date().toISOString() } } : {}),
 		};
@@ -208,7 +221,7 @@ async function startHarnessChat(params: AddChat, project: Project, picked: AddCh
 	if (existing) return { chatId: existing, existing: true };
 	const chat = chatOf(task, id);
 	if (!params.handoff) recordAgentLaunch(DEV3_AGENT_ID, "person");
-	void recordFavoriteUsages([{ agentId: DEV3_AGENT_ID, configId: chat.configId, harnessThinkingLevel: params.thinkingLevel, accountId: picked ?? account.id }]);
+	void recordFavoriteUsages([{ agentId: DEV3_AGENT_ID, configId: chat.configId, harnessThinkingLevel: params.thinkingLevel, accountId: params.accountId }]);
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	if (params.handoff) {
 		const key = harnessConversationKey(task.id, chat.id);

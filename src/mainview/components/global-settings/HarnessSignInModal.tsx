@@ -374,6 +374,12 @@ export default function HarnessSignInModal({
 									</a>
 								</div>
 							) : null}
+							{state.replacesKey && state.prompt?.type === "secret" ? (
+								<div className="rounded-xl bg-accent/10 px-3.5 py-3" data-testid="harness-sign-in-replaces-key">
+									<p className="text-fg text-sm font-medium">{t("harnessSignIn.replacesKey")}</p>
+									<p className="text-fg-2 text-xs mt-0.5 text-pretty">{t("harnessSignIn.replacesKeyBody")}</p>
+								</div>
+							) : null}
 							{state.prompt?.kind === "aws-profile" ? (
 								<AwsProfileForm
 									key={state.prompt.id}

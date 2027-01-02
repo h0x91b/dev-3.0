@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SubagentAccountQuestion, SubagentProvider, SubagentRoleChoice, SubagentRoleView, SubagentSetupItem } from "../../../shared/harness-subagent-roles";
+import type { SubagentAccountQuestion, SubagentProvider, SubagentRoleView, SubagentSetupItem } from "../../../shared/harness-subagent-roles";
 import { I18nProvider } from "../../i18n";
 import { SubagentRoleList } from "../SubagentRoleList";
 import { SubagentSetupCard } from "../SubagentSetupCard";
@@ -12,7 +12,6 @@ const request = vi.hoisted(() => ({
 	listHarnessModels: vi.fn(),
 	getHarnessSubagentRoles: vi.fn(),
 	setHarnessSubagentRole: vi.fn(),
-	setHarnessSubagentAccount: vi.fn(),
 	getHarnessSubagentSetup: vi.fn(),
 	answerHarnessSubagentSetup: vi.fn(),
 	getHarnessSubagentKinds: vi.fn(),
@@ -27,7 +26,6 @@ vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 const account = (id: string, label: string, provider: string) => ({ id, label, email: null, signIns: [{ provider, type: "oauth" }] });
 const model = (provider: string, id: string, name: string, images = true) => ({ provider, id, name, thinkingLevels: ["low", "high"], isDefault: true, images });
 const OPUS = { model: { provider: "anthropic", id: "opus" }, thinkingLevel: null };
-const terra: SubagentRoleChoice = { accountId: "a3", accountLabel: "Work", model: { provider: "openai", id: "terra" }, modelLabel: "Terra", thinkingLevel: "high", payment: "subscription" };
 const openai: SubagentProvider = { provider: "openai", chosen: null, options: [{ accountId: "a2", label: "Work", payment: "subscription" }, { accountId: "a3", label: "Work", payment: "subscription" }] };
 const view = (over: Partial<SubagentRoleView> = {}): SubagentRoleView => ({ shared: {}, chat: {}, providers: [], chatKeys: [], ...over });
 const accountItem = (question: Partial<SubagentAccountQuestion> = {}): SubagentSetupItem => ({
@@ -98,10 +96,10 @@ describe("SubagentSetupCard", () => {
 		for (const button of ["subagent-account-once", "subagent-account-use"]) expect(screen.getByTestId(button)).not.toHaveClass("primary");
 	});
 
-	it("keeps an account only when told to, and has nothing to choose while it can only wait", async () => {
+	it("gives a subscription to the whole chat, and has nothing to choose while it can only wait", async () => {
 		const { unmount } = card([accountItem()]);
-		await userEvent.click(screen.getByTestId("subagent-account-once"));
-		expect(request.answerHarnessSubagentSetup).toHaveBeenCalledExactlyOnceWith({ projectId: "p", taskId: "t", scope: "shared", answers: [{ key: "account:openai", accountId: "a2", once: true }] });
+		await userEvent.click(screen.getByTestId("subagent-account-use"));
+		expect(request.answerHarnessSubagentSetup).toHaveBeenCalledExactlyOnceWith({ projectId: "p", taskId: "t", scope: "shared", answers: [{ key: "account:openai", accountId: "a2" }] });
 		unmount();
 		card([accountItem({ options: [] })]);
 		expect(screen.queryByTestId("subagent-account-use")).not.toBeInTheDocument();
@@ -217,20 +215,6 @@ describe("useSubagentSetup", () => {
 		expect(screen.getByTestId("probe")).toHaveTextContent("");
 		push("t", items);
 		expect(screen.getByTestId("probe")).toHaveTextContent("role:vision,attempt:c9");
-	});
-});
-
-describe("SubagentRoleList", () => {
-	it("tells two accounts of one name apart, and saves the one picked for the provider", async () => {
-		request.getHarnessSubagentRoles.mockResolvedValue(view({ shared: { worker: terra }, providers: [{ ...openai, chosen: "a3" }] }));
-		request.setHarnessSubagentAccount.mockResolvedValue({ settings: view({ providers: [{ ...openai, chosen: "a2" }] }) });
-		roleList();
-		const field = await screen.findByTestId("subagent-account-openai");
-		await waitFor(() => expect(field).toHaveTextContent("(2)"));
-		await userEvent.click(within(field).getByRole("combobox"));
-		await userEvent.click(await screen.findByRole("option", { name: /\(1\)/ }));
-		expect(request.setHarnessSubagentAccount).toHaveBeenCalledExactlyOnceWith({ provider: "openai", accountId: "a2" });
-		await waitFor(() => expect(screen.getByTestId("subagent-account-openai")).toHaveTextContent("(1)"));
 	});
 });
 

@@ -59,6 +59,8 @@ export interface HarnessAccountsState {
 	accounts: HarnessAccountInfo[];
 	/** The account new harness tasks start on; null picks the first signed-in one. */
 	defaultId: string | null;
+	/** The setting of each provider for new tasks: `providerChoices`. */
+	providers?: import("./provider-subscriptions").ProviderChoices;
 }
 
 /** The one rule for the account a dev3 launch with no pick runs on, host and renderer alike: the default while it exists, else the first signed in. */
@@ -112,6 +114,8 @@ export interface HarnessSignInState {
 	error: string | null;
 	/** Set when the sign-in failed because its local callback port is taken. */
 	busyPort: number | null;
+	/** The account has an API key of this provider, and the one being entered takes its place. */
+	replacesKey: boolean;
 }
 
 /** Providers with a name a user recognises before the runtime's own `name`. */

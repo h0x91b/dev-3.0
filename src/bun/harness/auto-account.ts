@@ -160,4 +160,10 @@ export function harnessAccountOut(accountId: string, provider: string): { until:
 	return spent || refused ? { until: Math.max(spent ?? 0, refused ?? 0), spent: !!spent } : null;
 }
 
+/** Whether the user keeps this account's subscription out of Auto, everywhere or in this project. */
+export async function harnessAccountExcluded(accountId: string, provider: string, projectId?: string): Promise<boolean> {
+	const key = deps.subscription(accountId, provider);
+	return !!key && (await deps.excluded(kindOf(provider), projectId)).has(key);
+}
+
 export { releaseAutoReservation as releaseHarnessAutoReservation };

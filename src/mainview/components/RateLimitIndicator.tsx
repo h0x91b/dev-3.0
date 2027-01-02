@@ -5,6 +5,9 @@ import { useT } from "../i18n";
 import { useAgentRateLimitsReport } from "../hooks/useAgentRateLimitsReport";
 import { type OpenTaskUsage, useOpenTaskUsage } from "../hooks/useOpenTaskUsage";
 import { useHeaderFlyout } from "../hooks/useHeaderFlyout";
+import { useAgents } from "../hooks/useAgents";
+import { useHarnessAccounts } from "../harness/use-harness-accounts";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import BottomSheet from "./BottomSheet";
 import HeaderFlyoutPanel from "./HeaderFlyoutPanel";
@@ -86,6 +89,9 @@ function RateLimitIndicator({
 	// Same open/pin/position machinery as the memory-headroom readout: hover drops
 	// the panel below the pill, a click pins it — and pinned is what unlocks its rows.
 	const flyout = useHeaderFlyout({ variant: "bar", isNarrow, repositionKey: report });
+	// The agents list names dev3 only while it is on; its accounts are read once the panel shows them.
+	const dev3On = useAgents(flyout.open).some((agent) => agent.id === DEV3_AGENT_ID);
+	const dev3Accounts = useHarnessAccounts(flyout.open && dev3On);
 	// Re-read on every open: a project's pin lives in its config files, which
 	// change without any push.
 	const pinnedLogins = usePinnedClaudeLogins(flyout.open || !!task);
@@ -114,7 +120,8 @@ function RateLimitIndicator({
 	const scoped: AgentRateLimitsReport | null = report
 		? { ...report, snapshots: scopeRateLimitSnapshots(report.snapshots, scope) }
 		: null;
-	const latestSnapshot = open ? open.snap : scoped ? latestRateLimitSnapshot(scoped) : null;
+	// Where no terminal login has a figure, dev3's own agent's last used one does: without it nothing would open the panel.
+	const latestSnapshot = open ? open.snap : scoped ? (latestRateLimitSnapshot(scoped) ?? latestRateLimitSnapshot({ ...scoped, snapshots: scoped.dev3Agent ?? [] })) : null;
 	// The pill spells out only headerPillWindows, so its colour, percent and label follow the
 	// fullest of THOSE: a window it hides (agy's other models) must not colour what it shows.
 	const latestWindow = latestSnapshot ? worstSnapshotWindow({ ...latestSnapshot, windows: headerPillWindows(latestSnapshot) }) : null;
@@ -164,6 +171,7 @@ function RateLimitIndicator({
 		<AgentUsagePanel
 			report={scoped}
 			accounts={accounts}
+			dev3Accounts={dev3Accounts}
 			chat={open?.signIn && (!open.snap?.inTerminal || open.snap.assumed) ? open : null}
 			pinnedLogins={scope ? pinnedLogins.filter((login) => login.configDir === scope.configDir) : pinnedLogins}
 			projectPinned={!!scope?.configDir}

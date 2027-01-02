@@ -1,10 +1,10 @@
-import { isAutoAccountId } from "../shared/agent-accounts";
+import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../shared/agent-accounts";
 import { type CoordinatorDev3Block, coordinatorDev3Account, coordinatorDev3Block, coordinatorDev3Default, coordinatorPrefersDev3 } from "../shared/coordinator-launch";
 import { parseDev3ConfigId } from "../shared/dev3-agent";
-import { dev3FallbackAccount } from "../shared/harness-accounts";
 import type { HarnessModelOption } from "../shared/harness-conversation";
 import type { CodingAgent, GlobalSettings, Task } from "../shared/types";
-import { harnessComposerAccounts } from "./harness/accounts";
+import { choiceOf } from "../shared/provider-subscriptions";
+import { readProviderDefaults } from "./harness/provider-defaults";
 import { previewHarnessAutoAccount } from "./harness/auto-account";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 import { createLogger } from "./logger";
@@ -34,21 +34,24 @@ export async function accountModels(accountId: string): Promise<HarnessModelOpti
 /** Limits and missing readings pass, and the start says so itself; only a model no subscription runs is a block. */
 async function autoBlock(configId: string): Promise<CoordinatorDev3Block | null> {
 	const model = parseDev3ConfigId(configId)?.model;
-	const preview = model && await previewHarnessAutoAccount({ model });
-	return preview && (preview.ok || preview.why !== "no-account") ? null : "no-model";
+	// With no model it starts and asks for one.
+	if (!model) return null;
+	const preview = await previewHarnessAutoAccount({ model });
+	return preview.ok || preview.why !== "no-account" ? null : "no-model";
 }
 
 /** Why a coordinator cannot start on dev3 with `configId` now, or null. An unreadable registry says nothing: the first turn names the trouble. */
 export async function readCoordinatorDev3Block(configId: string, accountId?: string): Promise<CoordinatorDev3Block | null> {
 	try {
-		const { accounts, activeId } = harnessComposerAccounts();
+		const { accounts, choices } = readProviderDefaults();
+		const model = parseDev3ConfigId(configId)?.model;
+		const id = accountId ?? (model ? choiceOf(choices, model.provider).accountId : AUTO_ACCOUNT_ID);
 		if (!accounts.some((entry) => entry.signedIn)) return "no-account";
-		if (isAutoAccountId(accountId)) return await autoBlock(configId);
-		// A picked account that is gone is never replaced by the default one.
-		if (accountId && !accounts.some((entry) => entry.id === accountId)) return "signed-out";
-		const defaultId = accountId ?? activeId;
-		const account = dev3FallbackAccount(accounts, defaultId, (entry) => entry.signedIn);
-		return coordinatorDev3Block(configId, accounts, defaultId, account?.signedIn ? await accountModels(account.id) : null);
+		if (isAutoAccountId(id)) return await autoBlock(configId);
+		// A picked account that is gone is never replaced by another.
+		const account = accounts.find((entry) => entry.id === id);
+		if (!account?.signedIn) return "signed-out";
+		return coordinatorDev3Block(configId, accounts, id, await accountModels(id));
 	} catch (error) {
 		log.warn("Could not check a coordinator's dev3 account", { error: String(error) });
 		return null;

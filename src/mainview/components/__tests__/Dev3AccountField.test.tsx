@@ -336,7 +336,7 @@ describe("Dev3AccountField", () => {
 			serveAccounts([claude, codex], "claude");
 			const answers: (() => void)[] = [];
 			rpc.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => new Promise((resolve) => { answers.push(() => resolve(models[accountId])); }));
-			render(<Launch start={start()} favorites={[favorite("dev3-ask-changes|model=openai-codex/gpt-6.2")]} />);
+			render(<Launch start={start({ accountId: "claude" })} favorites={[favorite("dev3-ask-changes|model=openai-codex/gpt-6.2")]} />);
 			await waitFor(() => expect(answers).toHaveLength(2));
 			await user.click(screen.getByRole("button", { name: "Favorites" }));
 			await user.click(await screen.findByRole("menuitemradio", { name: /gpt-6\.2/i }));
@@ -398,7 +398,7 @@ describe("the account saved for new launches", () => {
 					configId={row.configId}
 					accountId={row.accountId}
 					onChange={(next) => setRow((prev) => ({ ...prev, ...next }))}
-					onDefaultAccountChange={(accountId) => { saved(accountId); setRow((prev) => ({ ...prev, accountId })); }}
+					onDefaultAccountChange={(accountId, pays) => { saved(accountId, pays); setRow((prev) => ({ ...prev, accountId })); }}
 				/>
 			</I18nProvider>
 		);
@@ -409,17 +409,17 @@ describe("the account saved for new launches", () => {
 		render(<Settings start={start({ accountId: "claude" })} />);
 		await settled();
 		await user.click(within(await openPanel(user)).getByText("other@example.test", { exact: false }));
-		expect(saved).toHaveBeenCalledWith("codex");
+		expect(saved).toHaveBeenCalledWith("codex", { provider: "openai-codex", key: false });
 		expect(variant.configId).toBe("dev3-ask-changes|model=openai-codex/gpt-6.2");
 	});
 
-	it("saves the account shown only as the fallback once it is picked, and leaves the model", async () => {
+	it("saves an account picked over Auto for its provider, with how it pays, and leaves the model", async () => {
 		const user = userEvent.setup();
 		serveAccounts([claude, codex], "claude");
 		render(<Settings start={start()} />);
 		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(2));
-		await user.click(within(await openPanel(user)).getByText("second@example.test", { exact: false }));
-		expect(saved).toHaveBeenCalledWith("claude");
+		await user.click(within(await openPanel(user)).getAllByTestId("dev3-account-row").find((row) => row.textContent?.includes("second@example.test"))!);
+		expect(saved).toHaveBeenCalledWith("claude", { provider: "anthropic", key: false });
 		expect(variant.configId).toBe(opusConfig);
 	});
 });

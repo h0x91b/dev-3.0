@@ -1,12 +1,14 @@
 import { formatTaskRefFor } from "../../shared/task-refs";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import PriorityBadge from "../components/PriorityBadge";
 import { AwayHistory } from "../harness/AwayList";
 import { useSteadyOrder } from "../harness/useSteadyOrder";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
-import type { HarnessComposerAccount, HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
+import type { HarnessComposerAccount, HarnessComposerChoice, HarnessComposerState, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
+import HarnessAccountName from "../harness/HarnessAccountName";
+import { accountOrdinal } from "../harness/model-routes";
 import { plainRefs } from "../../shared/task-refs";
 import { hasTextRefs, TaskRefText } from "../components/TaskRefText";
 import { DEV3_CONVERSATION_TAB } from "../components/TaskTabs";
@@ -115,7 +117,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				{conversation?.away && <AwayHistory list="news" away={conversation.away} projectId={task.projectId} taskId={taskId} topics={topics} />}
 				{conversation?.away && <AwayHistory list="decided" away={conversation.away} projectId={task.projectId} taskId={taskId} topics={topics} />}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
-				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} accounts={conversation.composer.accounts} />}
+				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} accounts={conversation.composer.accounts} mode={conversation.composer.subscription?.mode} />}
 			</div>
 		</div>
 	);
@@ -427,7 +429,7 @@ const CONTEXT_DANGER_PERCENT = 90;
 
 const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.output + usage.tokens.cacheRead + usage.tokens.cacheWrite;
 
-function UsageRow({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function UsageRow({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
 	return (
 		<div className="flex items-baseline justify-between gap-3 py-[3px]">
 			<dt className="flex-shrink-0 text-fg-2">{label}</dt>
@@ -443,7 +445,7 @@ function UsageRow({ label, value, hint }: { label: string; value: string; hint?:
  * What the session used, from the same live store as the composer's meter, so the two never disagree.
  * Absent until a reply has spent anything; a failed read with nothing to show says so, with Retry.
  */
-function UsageSection({ projectId, taskId, choice, budgets, accounts }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null; budgets: HarnessContextBudgets | undefined; accounts: HarnessComposerAccount[] | undefined }) {
+function UsageSection({ projectId, taskId, choice, budgets, accounts, mode }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null; budgets: HarnessContextBudgets | undefined; accounts: HarnessComposerAccount[] | undefined; mode: NonNullable<HarnessComposerState["subscription"]>["mode"] | undefined }) {
 	const t = useT();
 	const { usage, error } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
 	const model = useNextHarnessModel(choice, budgets, accounts);
@@ -456,6 +458,7 @@ function UsageSection({ projectId, taskId, choice, budgets, accounts }: { projec
 		);
 	}
 	if (usage.replies === 0) return null;
+	const payer = accounts?.find(({ id }) => id === choice?.accountId);
 	const percent = contextPercent(usage, model);
 	const cost = usage.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
 	const context = contextSummary(t, usage, model);
@@ -476,6 +479,8 @@ function UsageSection({ projectId, taskId, choice, budgets, accounts }: { projec
 				</div>
 			)}
 			<dl className="flex flex-col">
+				{payer && <UsageRow label={t("harness.account")} value={<HarnessAccountName account={payer} provider={model?.provider} ordinal={accountOrdinal(accounts ?? [], payer, model?.provider)} />} />}
+				{mode && payer && <UsageRow label={t("sessionPanel.usageChosen")} value={t(mode === "auto" ? "sessionPanel.usageByAuto" : mode === "key" ? "sessionPanel.usageByKey" : "sessionPanel.usageByHand")} />}
 				<UsageRow label={t("harness.sessionContext")} value={context} hint={liveContext(usage)?.estimated ? t("harness.sessionContextEstimated") : undefined} />
 				<UsageRow label={t("sessionPanel.usageTokens")} value={formatTokens(totalTokens(usage))} />
 				{/* A subscription with no priced call costs nothing to show: the row goes, as the composer's meter drops it. */}

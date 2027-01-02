@@ -1,6 +1,7 @@
 import { type AgentAccountKind, type AgentAccountsState, agentAccountKind, type PinnedClaudeLogin } from "../../shared/agent-accounts";
 import { DEV3_AGENT_ID, isDev3Variant } from "../../shared/dev3-agent";
 import { harnessSignInName } from "../../shared/harness-accounts";
+import type { TaskSubscription } from "../../shared/provider-subscriptions";
 import { harnessConversationKey } from "../../shared/harness-chats";
 import { type AgentRateLimitSnapshot, type AgentRateLimitsReport, findAgySnapshotByEmail, findDev3AgentLimits, findRateLimitSnapshot } from "../../shared/rate-limits";
 import type { CodingAgent, Task } from "../../shared/types";
@@ -19,6 +20,8 @@ export interface OpenTaskUsage {
 	payPerUse: boolean;
 	/** The sign-in of a dev3 Agent chat, by its provider's name; null for a terminal agent. */
 	signIn: string | null;
+	/** How a dev3 Agent chat came to that account. */
+	mode?: TaskSubscription["mode"] | null;
 }
 
 interface TerminalLogin {
@@ -77,6 +80,7 @@ export function useOpenTaskUsage(task: Task | undefined, report: AgentRateLimits
 			name: account?.name ?? agents.find((agent) => agent.id === DEV3_AGENT_ID)?.name ?? null,
 			snap: account && !account.payPerUse ? findDev3AgentLimits(report, account.accountId, account.provider) : null,
 			payPerUse: account?.payPerUse ?? false,
+			mode: account?.mode,
 			signIn: account && harnessSignInName({ provider: account.provider, type: account.payPerUse ? "api_key" : "oauth" }),
 		};
 	}

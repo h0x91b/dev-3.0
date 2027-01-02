@@ -4,13 +4,15 @@
  */
 import { randomUUID } from "node:crypto";
 import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../shared/agent-accounts";
-import { isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
-import { dev3FallbackAccount, paymentNow } from "../shared/harness-accounts";
+import { DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
+import { harnessProviderName, paymentNow, providerFamily } from "../shared/harness-accounts";
 import { pinnedDev3Account } from "../shared/launch-payment";
 import type { HarnessComposerAccount } from "../shared/harness-conversation";
 import type { LaunchVariant, Task } from "../shared/types";
 import { harnessComposerAccounts } from "./harness/accounts";
 import { pickHarnessAutoAccount, releaseHarnessAutoReservation } from "./harness/auto-account";
+import { readProviderDefaults } from "./harness/provider-defaults";
+import { choiceOf, modelFor, paysBy } from "../shared/provider-subscriptions";
 import { createLogger } from "./logger";
 
 const log = createLogger("dev3-launch");
@@ -57,21 +59,25 @@ export function rememberPayments<V extends LaunchVariant>(variants: readonly V[]
 	return variants.map((variant) => withPayment(variant, accounts));
 }
 
-/** `variants` as favorites are saved: a dev3 launch that named no account runs on the default one, whose name the favorite carries. */
-export function withDefaultAccounts<V extends LaunchVariant>(variants: readonly V[]): V[] {
-	if (!variants.some((variant) => isDev3Variant(variant) && !variant.accountId)) return [...variants];
-	try {
-		const { accounts, activeId } = harnessComposerAccounts();
-		const accountId = dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id;
-		return variants.map((variant) => (accountId && isDev3Variant(variant) && !variant.accountId ? { ...variant, accountId } : variant));
-	} catch (error) {
-		log.warn("Could not tell the default dev3 account of a launch", { error: String(error) });
-		return [...variants];
-	}
-}
-
 /** The task a launch is for, as far as it is known: its project can keep accounts out of Auto. */
 type LaunchFor = Pick<Task, "harnessThinkingLevel"> & Partial<Pick<Task, "projectId">>;
+
+/** One variant on what Settings say of its model's provider. Without a model it starts unsettled, and its chat waits for the user's pick. */
+function bySettings(variant: RoutedVariant): RoutedVariant {
+	const model = parseDev3ConfigId(variant.configId)?.model;
+	if (!model) return variant;
+	const { accounts, choices } = readProviderDefaults();
+	const { accountId, key } = choiceOf(choices, model.provider);
+	if (isAutoAccountId(accountId)) return { ...variant, accountId };
+	const family = providerFamily(model.provider);
+	const account = accounts.find(({ id }) => id === accountId);
+	if (!account) throw new Dev3LaunchAccountError(`The account chosen for ${harnessProviderName(model.provider)} was removed. Choose another one in Settings → Accounts.`);
+	// A subscription that is gone is never replaced by the key beside it, nor by another account.
+	if (!paysBy(account, family, !!key)) throw new Dev3LaunchAccountError(`The account chosen for ${harnessProviderName(model.provider)} has no ${key ? "API key" : "subscription"} there now. Sign in again or choose another one in Settings → Accounts.`);
+	const named = modelFor(model, account.signIns, !!key);
+	const mode = parseDev3ConfigId(variant.configId)?.mode ?? DEV3_MODE_NEVER_ASK;
+	return { ...variant, accountId, configId: dev3ConfigId(mode, named), harnessPayment: { accountId, provider: named.provider, kind: key ? "api" : "subscription", at: new Date().toISOString() } };
+}
 
 /** The effort a variant that names none keeps is the task's own. */
 export async function routeDev3Launch(variants: readonly RoutedVariant[], task: LaunchFor): Promise<RoutedLaunch> {
@@ -81,7 +87,8 @@ export async function routeDev3Launch(variants: readonly RoutedVariant[], task: 
 	try {
 		const routed: RoutedVariant[] = [];
 		// One after another: each choice counts what the one before it reserved.
-		for (const variant of variants) {
+		for (const asked of variants) {
+			const variant = isDev3Variant(asked) && typeof asked.accountId !== "string" ? bySettings(asked) : asked;
 			if (!isDev3Variant(variant) || typeof variant.accountId !== "string") {
 				routed.push(variant);
 				continue;
@@ -93,9 +100,17 @@ export async function routeDev3Launch(variants: readonly RoutedVariant[], task: 
 				continue;
 			}
 			const model = parseDev3ConfigId(variant.configId)?.model;
-			if (!model) throw new Dev3LaunchAccountError("Auto needs a model. Pick one for this launch.");
+			if (!model) {
+				routed.push({ ...variant, accountId: undefined });
+				continue;
+			}
 			const reservationKey = randomUUID();
 			const pick = await pickHarnessAutoAccount({ model, thinkingLevel: variant.harnessThinkingLevel === undefined ? task.harnessThinkingLevel : variant.harnessThinkingLevel, projectId: task.projectId, reservationKey });
+			// Every one at its limit: it starts, and its chat waits for the first that opens.
+			if (!pick.ok && pick.why === "limits") {
+				routed.push({ ...variant, accountId: undefined });
+				continue;
+			}
 			if (!pick.ok) throw new Dev3LaunchAccountError(pick.message);
 			keys.push(reservationKey);
 			log.info("Auto chose a dev3 account", { basis: pick.basis, reason: pick.reason.code });

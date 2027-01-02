@@ -5,7 +5,7 @@ import { I18nProvider } from "../../i18n";
 import type { CodingAgent, GlobalSettings, Project, Task } from "../../../shared/types";
 import type { TaskPaneState } from "../../../shared/task-panes";
 import { PANE_STATE_EVENT } from "../../pane-state-bus";
-import { DEV3_AGENT, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../shared/dev3-agent";
+import { DEV3_AGENT, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../../shared/dev3-agent";
 
 const claudeAgent: CodingAgent = {
 	id: "builtin-claude",
@@ -32,7 +32,9 @@ const codexAgent: CodingAgent = {
 
 const agents = [claudeAgent, codexAgent];
 
+const MODEL = { provider: "fake", id: "one" };
 const globalSettings: GlobalSettings = {
+	dev3DefaultModel: MODEL,
 	defaultAgentId: "builtin-claude",
 	defaultConfigId: "claude-default",
 	taskSortOrder: "oldest-first",
@@ -74,8 +76,9 @@ vi.mock("../../rpc", () => ({
 			addHarnessChat: vi.fn().mockResolvedValue({ chatId: "qa-chat" }),
 			setPrimaryChat: vi.fn().mockResolvedValue({}),
 			listHarnessAccounts: vi.fn().mockResolvedValue({
-				defaultId: "sample", accounts: [{ id: "sample", label: "Fixture", createdAt: 1, signIns: [{ type: "api_key", provider: "fake" }] }],
+				defaultId: "sample", providers: { fake: { accountId: "sample", key: true } }, accounts: [{ id: "sample", label: "Fixture", createdAt: 1, signIns: [{ type: "api_key", provider: "fake" }] }],
 			}),
+			listHarnessModels: vi.fn().mockResolvedValue([{ provider: "fake", id: "one", name: "One" }]),
 			getAgentLiveModels: vi.fn().mockResolvedValue({ status: "unknown" }),
 			spawnAgentInTask: vi.fn().mockResolvedValue({ handoff: null, main: false, closingSource: null }),
 			previewTaskHandoff: vi.fn().mockResolvedValue(null),
@@ -392,7 +395,7 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		await user.click(screen.getByRole("option", { name: "Ask before changes" }));
 		await user.click(screen.getByRole("button", { name: `Migrate to ${OWN_AGENT_NAME}` }));
 		await vi.waitFor(() => expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({
-			configId: DEV3_MODE_ASK_CHANGES, migrate: true,
+			configId: dev3ConfigId(DEV3_MODE_ASK_CHANGES, MODEL), migrate: true,
 		})));
 	});
 
@@ -410,7 +413,7 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
 		expect(mockedApi.request.addHarnessChat).toHaveBeenCalledOnce();
 		expect(mockedApi.request.addHarnessChat).toHaveBeenCalledWith(expect.objectContaining({
-			taskId: "t1", handoff: true, migrate: true, configId: DEV3_MODE_NEVER_ASK,
+			taskId: "t1", handoff: true, migrate: true, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, MODEL),
 		}));
 		expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
 	});

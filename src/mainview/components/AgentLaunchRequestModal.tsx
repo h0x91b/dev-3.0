@@ -39,7 +39,7 @@ function defaultVariant(agents: CodingAgent[], settings: GlobalSettings): Launch
 	// A dev3 default applies only where dev3 is offered (a task launch with Own harness on); a spawn gets the terminal one.
 	const fallback = agents.some((a) => a.id === DEV3_AGENT_ID)
 		? launchDefault(settings, true)
-		: { agentId: settings.defaultAgentId, configId: settings.defaultConfigId, accountId: undefined };
+		: { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
 	let agentId: string | null = fallback.agentId ?? null;
 	let agent = agentId ? agents.find((a) => a.id === agentId) : null;
 	if (!agent && agents.length > 0) {
@@ -53,7 +53,6 @@ function defaultVariant(agents: CodingAgent[], settings: GlobalSettings): Launch
 	return {
 		agentId,
 		configId: globalConfig ?? agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null,
-		...(agentId === DEV3_AGENT_ID && fallback.accountId ? { accountId: fallback.accountId } : {}),
 	};
 }
 

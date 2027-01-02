@@ -1,5 +1,4 @@
 import type { NamedAccount } from "../../shared/harness-account-label";
-import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { providerFamily } from "../../shared/harness-accounts";
 import type { SubagentAccountOption } from "../../shared/harness-subagent-roles";
 import Select from "../components/Select";
@@ -43,8 +42,8 @@ export function SubagentAccountFacts({ provider, option, among, compact = false 
 	);
 }
 
-/** Which of a provider's accounts does the work, and how each pays; with `auto`, Auto is the first row. Its parent must be a row: the basis is a width. */
-export function SubagentAccountSelect({ id, provider, options, value, onChange, ariaLabel, auto }: { auto?: true; id: string; provider: string; options: readonly SubagentAccountOption[]; value: string | null; onChange: (accountId: string) => void; ariaLabel: string }) {
+/** Which of a provider's accounts does the work, and how each pays. Its parent must be a row: the basis is a width. */
+export function SubagentAccountSelect({ id, provider, options, value, onChange, ariaLabel }: { id: string; provider: string; options: readonly SubagentAccountOption[]; value: string | null; onChange: (accountId: string) => void; ariaLabel: string }) {
 	const t = useT();
 	const accounts = useProviderAccounts(provider, options);
 	return (
@@ -54,13 +53,12 @@ export function SubagentAccountSelect({ id, provider, options, value, onChange, 
 				ariaLabel={ariaLabel}
 				value={value ?? ""}
 				placeholder={t("subagentRoles.accountChoose")}
-				options={[...(auto ? [{ value: AUTO_ACCOUNT_ID, label: t("subagentRoles.accountAuto") }] : []), ...options.map((option) => ({ value: option.accountId, label: harnessAccountText(t, accounts.find((each) => each.id === option.accountId) ?? option, provider) }))]}
+				options={options.map((option) => ({ value: option.accountId, label: harnessAccountText(t, accounts.find((each) => each.id === option.accountId) ?? option, provider) }))}
 				onChange={onChange}
 				growList
 				blockOptions
 				privateValues
-				renderOption={({ value: accountId, label }, where) => {
-					if (accountId === AUTO_ACCOUNT_ID) return <span className="flex flex-col gap-0.5"><span className="font-medium">{label}</span><span className="text-xs font-normal text-fg-2 text-pretty">{t(options.every((option) => option.payment === "api") ? "subagentRoles.accountChoose" : "subagentRoles.accountAutoDesc")}</span></span>;
+				renderOption={({ value: accountId }, where) => {
 					const option = options.find((each) => each.accountId === accountId);
 					return option && <SubagentAccountFacts provider={provider} option={option} among={options} compact={where === "trigger"} />;
 				}}

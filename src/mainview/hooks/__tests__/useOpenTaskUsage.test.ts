@@ -30,13 +30,13 @@ it("shows the account of the open task's agent, and never another's where nobody
 it("follows the chat's account as soon as it changes", () => {
 	const result = shown({ id: "chat", agentId: "builtin-dev3" });
 	expect(result.current?.snap).toBeNull();
-	act(() => noteChatAccount("chat", { accountId: "a", provider: "anthropic", team: "North", name: null, payPerUse: false }));
+	act(() => noteChatAccount("chat", { accountId: "a", provider: "anthropic", team: "North", name: null, payPerUse: false, mode: "auto" }));
 	expect(figures(result.current)).toEqual(["North", 99]);
-	act(() => noteChatAccount("chat", { accountId: "b", provider: "anthropic", team: "South", name: null, payPerUse: false }));
+	act(() => noteChatAccount("chat", { accountId: "b", provider: "anthropic", team: "South", name: null, payPerUse: false, mode: "auto" }));
 	expect(figures(result.current)).toEqual(["South", 7]);
-	act(() => noteChatAccount("chat", { accountId: "b", provider: "openai", team: "South", name: null, payPerUse: false }));
+	act(() => noteChatAccount("chat", { accountId: "b", provider: "openai", team: "South", name: null, payPerUse: false, mode: "auto" }));
 	expect(result.current?.snap).toBeNull();
 	// The same provider paid by a key: the subscription's figures are not what this chat spends.
-	act(() => noteChatAccount("chat", { accountId: "a", provider: "anthropic", team: null, name: null, payPerUse: true }));
-	expect(result.current).toMatchObject({ snap: null, payPerUse: true });
+	act(() => noteChatAccount("chat", { accountId: "a", provider: "anthropic", team: null, name: null, payPerUse: true, mode: "auto" }));
+	expect(result.current).toMatchObject({ snap: null, payPerUse: true, mode: "auto" });
 });

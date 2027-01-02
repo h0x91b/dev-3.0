@@ -1025,6 +1025,12 @@ export interface HarnessComposerState {
 	account: { id: string; label: string | null; named?: "auto" | "user"; signedIn: boolean; status: HarnessAccountStatus; signIns?: HarnessSignIn[] } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
+	/** How the account of the chat's provider was chosen: kept by Auto, picked by hand, or an API key picked by hand. */
+	subscription?: { mode: import("./provider-subscriptions").TaskSubscription["mode"] };
+	/** What was sent waits until one of Auto's subscriptions opens, at `until` when that is known. */
+	limitWait?: { until: number | null };
+	/** No model was picked or remembered: it waits for the user's choice. */
+	needsModel?: true;
 	/** The chat waits for the user: an API key would now pay for what they gave to a subscription. */
 	payment?: HarnessPaymentQuestion;
 	/** The user's own token limits: every chat's, and this chat's exception. */
@@ -1117,7 +1123,7 @@ export interface HarnessRecovery {
 	/** The failure passes by itself, and Retry goes on from the stored conversation without repeating what ran. */
 	goesOn?: true;
 	/** dev3 tries again by itself at `due` (epoch ms), or sooner once the network returns. */
-	wait?: { due: number; /** No network, or nothing answered at all; otherwise the service has trouble. */ offline: boolean };
+	wait?: { due: number; /** A spent subscription is why: `auto` takes another one that opens, `picked` waits for this one. */ limit?: "auto" | "picked"; /** No network, or nothing answered at all; otherwise the service has trouble. */ offline: boolean };
 }
 
 export interface HarnessConversation {

@@ -111,7 +111,7 @@ describe("AgentConfigPicker — dev3", () => {
 		expect(onAccountChange.mock.calls.map(([id]) => id)).toEqual(["acct-work"]);
 	});
 
-	it("saves a favorite on the default account the row shows, also beside one that names no account", async () => {
+	it("saves a favorite on what the row shows its provider set to, also beside one that names no account", async () => {
 		const user = userEvent.setup();
 		const onToggleFavorite = vi.fn();
 		const configId = "dev3-never-ask|model=anthropic/fable-5";
@@ -123,7 +123,7 @@ describe("AgentConfigPicker — dev3", () => {
 		expect(screen.queryByRole("menuitem", { name: /Save as favorite/ })).toBeNull();
 		await act(async () => read(accounts));
 		await user.click(screen.getByRole("menuitem", { name: /Save as favorite/ }));
-		expect(onToggleFavorite.mock.calls).toEqual([[DEV3_AGENT.id, configId, null, "acct-home"]]);
+		expect(onToggleFavorite.mock.calls).toEqual([[DEV3_AGENT.id, configId, null, "auto"]]);
 	});
 
 	it("keeps the sign-in a favorite's own account pays with, not the one of the account the dialog is on", async () => {

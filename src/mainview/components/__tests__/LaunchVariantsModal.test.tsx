@@ -404,15 +404,16 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 
 	it("launches a native coordinator in the mode explicitly picked by the user", async () => {
 		const user = userEvent.setup();
-		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "demo", name: "Demo model", isDefault: true, thinkingLevels: [] }] as never);
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "demo", name: "Demo model", isDefault: true, thinkingLevels: [] }] as never);
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
-		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT], task: coordinator });
-		await waitFor(() => expect(getSelectedText(getModelButtons()[0])).toMatch(/^Demo model/));
+		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ experimentalOwnHarness: true, dev3DefaultModel: { provider: "anthropic", id: "demo" } }), agents: [claudeAgent, DEV3_AGENT], task: coordinator });
+		await screen.findByTestId("dev3-account-trigger");
+		await waitFor(() => expect(getSelectedText(getModelButtons()[0])).toMatch(/^demo/i));
 		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
 		await selectOption(user, getModeButtons()[0], "Ask before changes");
 		await user.click(screen.getByRole("button", { name: "Launch" }));
 		expect(mockedApi.request.spawnVariants).toHaveBeenCalledWith(expect.objectContaining({
-			variants: [expect.objectContaining({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=fake/demo" })],
+			variants: [expect.objectContaining({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=anthropic/demo" })],
 		}));
 	});
 

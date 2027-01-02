@@ -100,8 +100,23 @@ describe("what an automation runs on", () => {
 	it("runs a new default on the user's real default agent, with its mode, model and account", async () => {
 		const launch = vi.fn(async (_variant: unknown) => "ok");
 		const started = await launchAutomation(DEFAULT, "p", launch);
-		expect(started).toMatchObject({ dev3: true, defaultAccountId: "sub" });
+		expect(started).toMatchObject({ dev3: true });
 		expect(launch.mock.calls[0][0]).toMatchObject({ agentId: "builtin-dev3", configId: MODEL, accountId: "sub", harnessPayment: { accountId: "sub", provider: "anthropic", kind: "subscription" } });
+	});
+});
+
+describe("a dev3 run with nobody there", () => {
+	it("is paid by a key the user picked for the provider, and asks for no second yes", async () => {
+		world.settings = { ...world.settings, dev3ProviderAccounts: { anthropic: { accountId: "key", key: true } } };
+		const launch = vi.fn(async (_variant: unknown) => "ok");
+		await launchAutomation(DEFAULT, "p", launch);
+		expect(launch.mock.calls[0][0]).toMatchObject({ accountId: "key", harnessPayment: { kind: "api" } });
+	});
+	it("starts without a model and waits for one, on no account dev3 guessed", async () => {
+		world.settings = { ...world.settings, defaultLaunchConfigId: undefined };
+		const launch = vi.fn(async (_variant: unknown) => "ok");
+		await launchAutomation(DEFAULT, "p", launch);
+		expect(launch.mock.calls[0][0]).toEqual({ agentId: "builtin-dev3", configId: "dev3-never-ask" });
 	});
 });
 
@@ -120,18 +135,20 @@ describe("a dev3 run that must not start", () => {
 	it("never spends an API key nobody allowed", async () => {
 		expect(await blockOf(pick("key"))).toEqual({ reason: "payment" });
 	});
-	it("never moves from a subscription to the key that replaced it", async () => {
+	it("never moves from the provider's subscription to the key that replaced it", async () => {
 		world.accounts = [account("sub", "api_key")];
-		expect(await blockOf(DEFAULT)).toEqual({ reason: "payment" });
+		world.settings = { ...world.settings, dev3ProviderAccounts: { anthropic: { accountId: "sub" } } };
+		expect(await blockOf(DEFAULT)).toEqual({ reason: "signed-out" });
 	});
-	it("does not carry a consent over to another account", async () => {
+	it("never reads an old default as the choice of its key", async () => {
 		world.activeId = "key";
-		expect(await blockOf({ ...DEFAULT, apiKeyAccountId: "sub" })).toEqual({ reason: "payment" });
+		world.auto = { ok: false, why: "limits", earliestResetAt: null, message: "spent" };
+		expect(await blockOf(DEFAULT)).toEqual({ reason: "limit" });
 	});
 	it("refuses when it cannot tell who would pay", async () => {
 		world.models = null;
 		world.accounts = [{ ...account("both", "oauth"), signIns: [{ provider: "anthropic", type: "oauth" }, { provider: "openai", type: "api_key" }] }];
-		expect(await blockOf({ agentId: "builtin-dev3", configId: "dev3-ask-changes" })).toEqual({ reason: "payment" });
+		expect(await blockOf({ agentId: "builtin-dev3", configId: "dev3-ask-changes", launch: { agentId: "builtin-dev3", configId: "dev3-ask-changes", accountId: "both" } })).toEqual({ reason: "payment" });
 	});
 });
 

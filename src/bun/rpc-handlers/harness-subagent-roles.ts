@@ -16,9 +16,10 @@ import {
 	type SubagentSetupProblem,
 	withRoleChoice,
 } from "../../shared/harness-subagent-roles";
-import { paymentOf } from "../../shared/harness-accounts";
+import { paymentOf, providerFamily } from "../../shared/harness-accounts";
 import { harnessTaskDataDir } from "../../shared/project-storage";
-import { harnessAccountOut, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../harness/auto-account";
+import { harnessAccountOut, noteHarnessAccountRefused, releaseHarnessAutoReservation } from "../harness/auto-account";
+import { harnessKeyStands } from "../harness/accounts";
 import { readChatImages } from "../harness/chat-images";
 import { harnessSessionId, latestRun, readLedger } from "../harness/ledger";
 import { runLockLive } from "../harness/lock";
@@ -30,7 +31,7 @@ import { setupReason } from "../harness/board";
 import type { SetupAsk } from "../harness/conversation";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { DEV3_HOME } from "../paths";
-import { chatComposer, harnessTask, roleAccounts, roleModels, roleWorker, saveChatRoles } from "./harness-conversation";
+import { chatComposer, chatSubscriptions, harnessTask, roleAccounts, roleModels, roleWorker, saveChatRoles } from "./harness-conversation";
 import { getPushMessage } from "./shared";
 import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
@@ -53,7 +54,6 @@ export const subagentRouting = new SubagentRouting({
 	limits: {
 		out: harnessAccountOut,
 		noteRefused: noteHarnessAccountRefused,
-		auto: (request, reserveAs) => (reserveAs === null ? previewHarnessAutoAccount(request) : pickHarnessAutoAccount({ ...request, reservationKey: reserveAs })),
 		release: releaseHarnessAutoReservation,
 	},
 });
@@ -64,7 +64,11 @@ export const subagentRoutesOf = (ids: ChatIds, extensionSet: string, asked: (ask
 	return {
 		named: (call) => subagentRouting.named(chat, call),
 		prepare: (spawn, signal, asks) => subagentRouting.prepare(chat, spawn, signal, asks),
-		open: (route, role, own) => subagentRouting.open(route, role, extensionSet, ids.taskId, own),
+		open: async (route, role, own) => {
+			const { accountId } = route.payment === "subscription" ? await chatSubscriptions.entry(ids, route.model.provider) : route;
+			return accountId && accountId !== route.accountId ? { ok: false, code: "moved" } : subagentRouting.open(route, role, extensionSet, ids.taskId, own, chat.helpersPaid);
+		},
+		spent: (route) => subagentRouting.spent(route),
 		check: (route, role) => subagentRouting.check(route, role),
 		failed: (route, end) => subagentRouting.failed(route, end),
 	};
@@ -74,7 +78,12 @@ export function routedChat(ids: ChatIds, asked: (asks: SetupAsk[]) => void = () 
 	return {
 		id: ids.taskId,
 		projectId: ids.projectId,
-		account: async () => (await harnessTask(ids)).task.accountId ?? null,
+		take: (request, reserveAs) => chatSubscriptions.take(ids, request, reserveAs),
+		bind: async (provider, { accountId, label, keeps }) => chatSubscriptions.bind(ids, provider, keeps ? await chatSubscriptions.entry(ids, provider) : { mode: "picked", accountId, label }),
+		helpersPaid: async (provider, accountId) => {
+			const { mode, accountId: kept, helpers } = await chatSubscriptions.entry(ids, provider);
+			return mode === "key" && kept === accountId && !!helpers && harnessKeyStands(accountId, providerFamily(provider), helpers);
+		},
 		runsOn: async () => {
 			const { project, task } = await harnessTask(ids);
 			const dir = harnessTaskDataDir(DEV3_HOME, project, ids.taskId);
@@ -120,7 +129,14 @@ const isScope = (value: unknown): value is SubagentRoleScope => value === "share
 
 async function settingsOf(ids: ChatIds | null): Promise<SubagentRoleView> {
 	const settings = await subagentRouting.settings(ids ? routedChat(ids) : { choices: async () => ({}) });
-	return ids ? settings : { ...settings, instructions: readRoleInstructions() };
+	if (ids) return { ...settings, chatKeys: await keysForHelpers(ids) };
+	return { ...settings, instructions: readRoleInstructions() };
+}
+
+/** The keys this one chat's subagents pay by unasked, as it started on them. */
+async function keysForHelpers(ids: ChatIds): Promise<SubagentRoleView["chatKeys"]> {
+	const kept = (await harnessTask(ids)).task.harnessSubscriptions ?? {};
+	return Object.entries(kept).flatMap(([provider, { mode, accountId, label = "", helpers }]) => (mode === "key" && accountId && helpers && harnessKeyStands(accountId, provider, helpers) ? [{ provider, accountId, label }] : []));
 }
 
 export const harnessSubagentRoleHandlers = {
@@ -162,18 +178,14 @@ export const harnessSubagentRoleHandlers = {
 		await subagentRouting.roleChosen(changed);
 		return { settings: await settingsOf(ids) };
 	},
-	async setHarnessSubagentAccount(params: Partial<ChatIds> & { provider: string; accountId: string }): Promise<{ settings: SubagentRoleView } | { problem: RouteProblem }> {
+	async forgetHarnessChatKey(params: Partial<ChatIds> & { provider: string; accountId: string }): Promise<{ settings: SubagentRoleView }> {
 		assertEnabled();
 		const { provider, accountId } = params;
 		if (typeof provider !== "string" || !provider || typeof accountId !== "string" || !accountId) throw new Error("Name a provider and an account");
-		return (await subagentRouting.setAccount(provider, accountId)) ?? { settings: await settingsOf(chatIds(params)) };
-	},
-	async forgetHarnessChatKey(params: { provider: string; accountId: string }): Promise<{ settings: SubagentRoleView }> {
-		assertEnabled();
-		const { provider, accountId } = params;
-		if (typeof provider !== "string" || !provider || typeof accountId !== "string" || !accountId) throw new Error("Name a provider and an account");
-		await subagentRouting.forgetChatKey(provider, accountId);
-		return { settings: await settingsOf(null) };
+		const ids = chatIds(params);
+		if (ids) await chatSubscriptions.askForHelpers(ids, provider);
+		else await subagentRouting.forgetChatKey(provider, accountId);
+		return { settings: await settingsOf(ids) };
 	},
 	async getHarnessSubagentSetup(params: ChatIds): Promise<SubagentSetupItem[]> {
 		assertEnabled();

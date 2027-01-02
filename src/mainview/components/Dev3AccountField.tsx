@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
+import { UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { signInOf } from "../../shared/harness-account-label";
 import type { HarnessComposerAccount } from "../../shared/harness-conversation";
 import type { HarnessAutoPreview } from "../../shared/harness-usage";
@@ -10,7 +10,7 @@ import { HarnessAccountIdentity, HarnessAccountLimits } from "../harness/Harness
 import HarnessAccountName from "../harness/HarnessAccountName";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ACCOUNT_SLOT, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "../harness/HarnessRoutes";
-import { autoOffered, type LaunchProblem } from "../harness/launch-routes";
+import { autoModel, type LaunchProblem } from "../harness/launch-routes";
 import { accountChoices, accountOrdinal, type ModelEntry, type ModelRoute, type ModelScope, rowAcrossRegions, sameScope, unroutedAccounts, servesModels, usableRoutes } from "../harness/model-routes";
 import { type Dev3Launch, dev3LaunchProblem } from "../harness/use-dev3-launch";
 import { useAgentRateLimitsReport } from "../hooks/useAgentRateLimitsReport";
@@ -53,6 +53,7 @@ function problemText(t: T, problem: LaunchProblem, model: string, preview: Harne
 		case "not-served": return t("launch.dev3AccountNotServed", { model });
 		case "other-payer": return t("launch.dev3AccountOtherPayer", { model });
 		case "nobody-serves": return t("launch.dev3NobodyServes", { model });
+		case "needs-model": return t("launch.dev3NeedsModel");
 		case "auto-model": return t("launch.dev3AutoNeedsModel");
 		case "auto": return preview && !preview.ok ? autoRefusalText(t, preview) : t("launch.dev3Checking");
 	}
@@ -98,10 +99,10 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 	}, [asking]);
 	const { accounts, current, entry, route } = launch;
 	if (!accounts) return null;
-	const auto = isAutoAccountId(current.stored);
+	const { auto } = current;
 	const found = dev3LaunchProblem(launch, preview);
 	// What Auto cannot tell right now is no fault of a saved default: every launch asks again.
-	const passing = forDefault && found === "auto" && !!preview && !preview.ok && preview.why !== "no-account";
+	const passing = forDefault && (found === "needs-model" || found === "auto") && (found === "needs-model" || !!preview && !preview.ok && preview.why !== "no-account");
 	const problem = passing ? null : found;
 	// Nobody signed in yet is the first step, not a fault.
 	const faulty = !!problem && problem !== "checking" && problem !== "no-account";
@@ -258,11 +259,11 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 
 	const accounts = launch.accounts ?? [];
 	const { entry, current, lists, scope } = launch;
-	const auto = !asked && isAutoAccountId(current.stored);
+	const auto = !asked && current.auto;
 	// Auto can answer for the launch's own model, which a favorite left open; a pick under All accounts asks for an account.
 	const offersAuto = asked
-		? current.stored === UNPICKED_ACCOUNT_ID && asked.key === entry?.key && autoOffered(entry)
-		: auto || launch.entries.some(autoOffered);
+		? current.stored === UNPICKED_ACCOUNT_ID && asked.key === entry?.key && !!autoModel(entry)
+		: auto || launch.entries.some(autoModel);
 	// An account whose models are not known is named below instead; the launch's own always has its row.
 	const known = (accountId: string) => accountId === scope?.accountId || lists.some((list) => list.account.id === accountId && list.status === "ready");
 	const choices = asked ? [] : accountChoices(accounts).filter(({ account, scope: own }) => known(account.id) && ((account.signIns?.length ?? 0) < 2 || sameScope(own, scope) || servesModels(lists, own)));
@@ -290,7 +291,7 @@ function AccountPanel({ anchor, triggerRef, launch, preview, report, forDefault,
 				<div role="radiogroup" aria-labelledby={titleId} onKeyDownCapture={moveRadioFocus} className="space-y-1">
 					{offersAuto && (
 						<AccountRow testId="dev3-account-row-auto" checked={auto} focusable={!!asked || focusAt === 0} autoFocus={!asked && focusAt === 0} identity={<AutoIdentity />} onPick={onAuto}>
-							{entry && autoOffered(entry) && <span className="block text-fg-3 text-pretty">{autoText(t, launch, preview)}</span>}
+							{entry && autoModel(entry) && <span className="block text-fg-3 text-pretty">{autoText(t, launch, preview)}</span>}
 						</AccountRow>
 					)}
 					{choices.map(({ account, signIn, scope: own }, index) => (

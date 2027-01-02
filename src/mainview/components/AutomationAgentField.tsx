@@ -17,8 +17,8 @@ import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 
 export function automationChoiceOf(automation: Automation | null): AutomationAgentChoice {
 	if (!automation) return { agentId: null, configId: null, defaultAgent: "launch" };
-	const { agentId, configId, defaultAgent, launch, apiKeyAccountId, defaultAccountId } = automation;
-	return { agentId, configId, defaultAgent, launch, apiKeyAccountId, defaultAccountId };
+	const { agentId, configId, defaultAgent, launch, apiKeyAccountId } = automation;
+	return { agentId, configId, defaultAgent, launch, apiKeyAccountId };
 }
 
 /** The account of a model nobody on the current account serves is still to be picked. */

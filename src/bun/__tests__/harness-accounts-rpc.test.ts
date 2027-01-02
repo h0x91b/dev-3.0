@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 const pushed = vi.hoisted(() => [] as string[]);
-vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => (name: string) => pushed.push(name) }));
+vi.mock("../rpc-handlers/shared", () => ({
+	getPushMessage: () => (name: string) => pushed.push(name),
+	setFocusMode: () => {},
+	log: { info: () => {}, warn: () => {}, error: () => {} },
+}));
 const runner = vi.hoisted(() => ({ signOut: null as null | (() => Promise<void>), terminated: 0, retired: [] as string[], onRetire: null as null | (() => void) }));
 vi.mock("../harness/runner", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../harness/runner")>()),
@@ -24,6 +28,8 @@ vi.mock("../rate-limit-monitor", () => ({ pushDev3AgentLimits: () => void monito
 
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { createHarnessAccountDir, registerHarnessAccount } from "../harness/accounts";
+import { loadSettings } from "../settings";
+import { settingsConfigHandlers } from "../rpc-handlers/settings-config";
 import { _setHarnessAccountsDeps, harnessAccountsHandlers } from "../rpc-handlers/harness-accounts";
 
 let root = "";
@@ -63,6 +69,37 @@ describe("dev3 harness accounts RPC", () => {
 		expect((await harnessAccountsHandlers.renameHarnessAccount({ accountId: id, label: "Work" })).accounts[0].label).toBe("Work");
 		expect((await harnessAccountsHandlers.removeHarnessAccount({ accountId: id })).accounts).toEqual([]);
 		await expect(harnessAccountsHandlers.signOutHarnessProvider({ accountId: id, providerId: "anthropic" })).rejects.toThrow("Unknown dev3 harness account");
+	});
+
+	it("keeps each provider's own choice, a key only when the key was named, and no older snapshot brings another back", async () => {
+		setOwnHarnessEnabled(true);
+		const write = vi.spyOn(Bun, "write").mockImplementation(async (target, data) => {
+			writeFileSync(String(target), String(data));
+			return 0;
+		});
+		const add = (auth: object) => {
+			const id = createHarnessAccountDir(root);
+			writeFileSync(join(root, id, "auth.json"), JSON.stringify(auth));
+			registerHarnessAccount(id, "Claude", root);
+			return id;
+		};
+		const key = { type: "api_key", key: "k" };
+		const paid = add({ anthropic: key });
+		const both = add({ anthropic: { type: "oauth", access: "a" }, openai: key });
+		const { setHarnessProviderAccount, listHarnessAccounts } = harnessAccountsHandlers;
+		// An earlier default that is a key is no choice of the key.
+		expect((await listHarnessAccounts()).providers).toEqual({ anthropic: { accountId: "auto" } });
+		const before = await loadSettings();
+		await setHarnessProviderAccount({ provider: "openai", accountId: both, key: true });
+		const { providers, defaultId } = await setHarnessProviderAccount({ provider: "anthropic", accountId: both });
+		expect([providers, defaultId]).toEqual([{ anthropic: { accountId: both }, openai: { accountId: both, key: true } }, paid]);
+		await settingsConfigHandlers.saveGlobalSettings(before);
+		expect((await listHarnessAccounts()).providers).toEqual(providers);
+
+		await expect(setHarnessProviderAccount({ provider: "anthropic", accountId: paid })).rejects.toThrow("subscription");
+		await expect(setHarnessProviderAccount({ provider: "anthropic", accountId: "auto", key: true })).rejects.toThrow("never");
+		await expect(setHarnessProviderAccount({ provider: "anthropic", accountId: "gone" })).rejects.toThrow();
+		write.mockRestore();
 	});
 
 	it("removing an account first closes a sign-in open on it", async () => {

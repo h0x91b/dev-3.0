@@ -5,7 +5,8 @@ import { followsChat, type HarnessSubagentRole, type StoredRole, type SubagentAc
 import type { HarnessAccountWorker } from "../account-worker";
 import { noteHarnessAccountRefused, _resetUsageReadings } from "../usage-readings";
 import type { HarnessUsageReading } from "../../../shared/harness-usage";
-import { _setHarnessAutoDeps, harnessAccountOut, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../auto-account";
+import { memorySubscriptions } from "./fixtures/chat-subscriptions";
+import { _setHarnessAutoDeps, harnessAccountOut, releaseHarnessAutoReservation } from "../auto-account";
 import { type RoutedChat, SubagentRouting } from "../subagent-routing";
 
 const OPUS = { provider: "anthropic", id: "opus" };
@@ -38,7 +39,6 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 		shared: options.shared ?? {},
 		chosen: {} as SubagentAccounts,
 		readings: {} as Record<string, HarnessUsageReading>,
-		chatAccount: null as string | null,
 		excluded: [] as string[],
 		runsOn: null as Awaited<ReturnType<RoutedChat["runsOn"]>>,
 		opened: [] as [string, string][],
@@ -63,14 +63,15 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 		recheckMs: options.recheckMs ?? 5,
 		limits: {
 			out: harnessAccountOut, noteRefused: noteHarnessAccountRefused, release: releaseHarnessAutoReservation,
-			auto: (request, reserveAs) => (reserveAs === null ? previewHarnessAutoAccount(request) : pickHarnessAutoAccount({ ...request, reservationKey: reserveAs })),
 		},
 	});
 	const chatOf = (id: string, choices: SubagentRoleChoices = {}) => {
-		const chat = { choices, seen: [] as SubagentSetupItem[][] };
+		const { kept, take, bind } = memorySubscriptions(id, () => state.accounts);
+		const chat = { choices, seen: [] as SubagentSetupItem[][], uses: kept };
 		const routed: RoutedChat = {
 			id,
-			account: async () => state.chatAccount,
+			take,
+			bind,
 			runsOn: async () => state.runsOn,
 			choices: async () => chat.choices,
 			saveChoices: async (change) => (chat.choices = { ...chat.choices, ...change }),
@@ -91,6 +92,8 @@ const spawn = (childId: string, role: HarnessSubagentRole, rest = {}) => ({ chil
 const claude = { accountId: "claude", model: OPUS, thinkingLevel: null, payment: "subscription" as const };
 const gpt = { accountId: "gpt", model: TERRA, thinkingLevel: "high" as const, payment: "subscription" as const };
 const modelOf = (role?: StoredRole) => (role && !followsChat(role) ? role.model : role);
+/** The account the chat uses at ChatGPT, as the user or Auto left it. */
+const uses = (made: ReturnType<typeof setup>, accountId: string, mode: "auto" | "picked" | "key" = "picked") => void (made.chat.uses.openai = { mode, accountId, label: `Account ${accountId}` });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 beforeEach(() => _resetUsageReadings());
 afterEach(() => _setHarnessAutoDeps({}));
@@ -100,14 +103,16 @@ describe("a role that follows its chat", () => {
 	const SOL = "gpt-6.2-sol";
 	const ASTRA = offer("openai", "gpt-6.3-astra", "gpt-6.1-sol", SOL, "gpt-6.3-sol-healthcare");
 
-	it("keeps a fork on the calling account and model even with a lighter default and a second subscription", async () => {
-		const { routing, routed, state, subscriptions } = setup();
+	it("keeps a fork on the chat's account and the calling model, and follows the chat when Auto has to leave that account", async () => {
+		const made = setup();
+		const { routing, routed, state, subscriptions } = made;
 		subscriptions("caller", "other");
+		uses(made, "caller", "auto");
 		state.models.caller = state.models.other = ASTRA;
 		const session = { ...gpt, accountId: "caller", model: { provider: "openai", id: ASTRA[0].id } };
 		expect(await routing.prepare(routed, spawn("1", "worker", { session, fork: true }))).toMatchObject({ ok: true, route: session });
 		state.accounts.shift();
-		expect(await routing.prepare(routed, spawn("2", "worker", { session, fork: true }))).toMatchObject({ ok: false });
+		expect(await routing.prepare(routed, spawn("2", "worker", { session, fork: true }))).toMatchObject({ ok: true, route: { ...session, accountId: "other" } });
 	});
 
 	it.each([
@@ -197,7 +202,9 @@ describe("a role that follows its chat", () => {
 	});
 
 	it("says that the account was removed or lost the lighter model, before the start and after", async () => {
-		const { routing, routed, state } = setup();
+		const made = setup();
+		const { routing, routed, state } = made;
+		uses(made, "gpt");
 		state.models.gpt = [...ASTRA];
 		const session = { ...gpt, model: { provider: "openai", id: "gpt-6.3-astra" } };
 		const prepared = await routing.prepare(routed, spawn("1", "scout", { session }));
@@ -233,11 +240,11 @@ describe("a role that follows its chat", () => {
 		expect(state.chosen[model.provider].accountId).toBe("east");
 	});
 
-	it("ignores a different OpenAI pin and refuses an alias or a key after queuing", async () => {
-		const { routing, routed, state, subscriptions } = setup({ shared: { worker: "inherit" } });
+	it("refuses an alias or a key after queuing", async () => {
+		const made = setup({ shared: { worker: "inherit" } });
+		const { routing, routed, state, subscriptions } = made;
 		subscriptions("other", "gpt");
-		state.chosen.openai = { accountId: "other", payment: "subscription", pinned: true };
-		state.chatAccount = "other";
+		uses(made, "gpt");
 		const prepared = await routing.prepare(routed, spawn("1", "worker", { session: gpt }));
 		expect(prepared).toMatchObject({ ok: true, route: { ...gpt, from: "inherit" } });
 		if (!prepared.ok) throw new Error(prepared.message);
@@ -262,6 +269,7 @@ describe("a role that follows its chat", () => {
 		const made = setup({ shared: all });
 		made.state.accounts = [account("gpt", "openai", "api_key"), account("room", "openai")];
 		made.state.models.room = [terraOption];
+		uses(made, "gpt", "key");
 		const work = made.routing.prepare(made.routed, spawn("1", "worker", { session: KEY }));
 		const paid = await asks(made);
 		expect(paid.account?.why).toMatchObject({ code: "key", session: true });
@@ -280,14 +288,9 @@ describe("a role that follows its chat", () => {
 		expect(await again).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "api" } });
 	});
 
-	it("starts at once when Settings keeps the provider to that key, or gives the role another model", async () => {
+	it("starts at once when Settings gives the role another model", async () => {
 		const made = setup({ shared: all, recheckMs: 60_000 });
 		made.state.accounts[1] = account("gpt", "openai", "api_key");
-		const kept = made.routing.prepare(made.routed, spawn("1", "worker", { session: KEY }));
-		await asks(made);
-		await made.routing.setAccount("openai", "gpt");
-		expect(await kept).toMatchObject({ ok: true, route: { accountId: "gpt" } });
-		made.state.chosen = {};
 		const changed = made.routing.prepare(made.routed, spawn("2", "worker", { session: KEY }));
 		await asks(made);
 		await made.routing.setSharedRole("worker", claude);
@@ -301,7 +304,9 @@ describe("a role that follows its chat", () => {
 	});
 
 	it("runs what the parent runs, though its list no longer offers the model", async () => {
-		const { routing, routed, state } = setup({ shared: all });
+		const made = setup({ shared: all });
+		const { routing, routed, state } = made;
+		uses(made, "gpt");
 		state.models.gpt = [{ ...terraOption, unlisted: true }];
 		expect(await routing.prepare(routed, spawn("1", "worker", { session: gpt }))).toMatchObject({ ok: true, route: gpt });
 	});
@@ -351,12 +356,17 @@ describe("a role that follows its chat", () => {
 		const { routing, routed, state } = made;
 		state.accounts = [account("gpt", "openai", "api_key"), account("sub", "openai")];
 		state.models.sub = [terraOption];
+		uses(made, "gpt", "key");
 		const work = routing.prepare(routed, spawn("1", "worker", { session: KEY }));
 		const { key } = await asks(made);
 		await routing.answer("chat-a", [{ key, accountId: "gpt" }], "shared");
 		expect(await work).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "api" } });
 		expect(await routing.prepare(routed, spawn("2", "worker", { session: KEY }))).toMatchObject({ ok: true, route: { accountId: "gpt" } });
-		expect(await routing.prepare(routed, spawn("3", "scout", { session: KEY }))).toMatchObject({ ok: true, route: { accountId: "sub", payment: "subscription" } });
+		const named = routing.prepare(routed, spawn("3", "scout", { session: KEY }));
+		const card = await asks(made);
+		expect(card.account).toMatchObject({ why: { code: "key", named: true }, options: [{ accountId: "gpt" }] });
+		await routing.answer("chat-a", [{ key: card.key, accountId: "gpt" }], "shared");
+		expect(await named).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "api" } });
 		expect((await routing.settings(routed)).chatKeys).toEqual([{ provider: "openai", accountId: "gpt", label: "Account gpt" }]);
 		await routing.forgetChatKey("openai", "gpt");
 		void routing.prepare(routed, spawn("4", "worker", { session: KEY }));
@@ -369,6 +379,7 @@ describe("a role that follows its chat", () => {
 		["model", (state: ReturnType<typeof setup>["state"]) => (state.models.gpt = [])],
 	])("ends the wait for a limit when its account is %s", async (code, change) => {
 		const made = setup();
+		uses(made, "gpt");
 		noteHarnessAccountRefused("gpt", "openai", Date.now() + HOUR);
 		const work = made.routing.prepare(made.routed, spawn("1", "worker", { session: gpt }));
 		await asks(made);
@@ -547,15 +558,6 @@ describe("a role that follows its chat", () => {
 });
 
 describe("a role with a choice", () => {
-	it("asks before the work of the subscription it keeps to is paid by API key", async () => {
-		const { routing, routed, state } = setup({ shared: { worker: gpt } });
-		state.chosen = { openai: { accountId: "gpt", payment: "subscription", pinned: true } };
-		state.accounts[1] = account("gpt", "openai", "api_key");
-		void routing.prepare(routed, spawn("1", "worker"));
-		await settle();
-		expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "api-key" }, options: [{ payment: "api" }] } }]);
-	});
-
 	it("tells the agent why, and never the account's name", async () => {
 		const { routing, routed, state } = setup({ shared: { worker: gpt } });
 		state.models.gpt = [];
@@ -581,12 +583,12 @@ describe("Auto", () => {
 		expect(await start(made)).toMatchObject({ ok: true, route: { accountId: "free", payment: "subscription", auto: true } });
 	});
 
-	it("does not put two that start together on one account", async () => {
+	it("puts two that start together on one account, the chat's", async () => {
 		const made = setup({ shared: { worker: gpt } });
 		made.subscriptions("one", "two");
 		made.state.readings = { one: used(10), two: used(10) };
 		const started = await Promise.all([start(made, "1"), start(made, "2")]);
-		expect(started.map((each) => each.ok && each.route.accountId).sort()).toEqual(["one", "two"]);
+		expect(started.map((each) => each.ok && each.route.accountId).sort()).toEqual([expect.any(String), started[0].ok && started[0].route.accountId]);
 	});
 
 	it("starts on readings of yesterday whose 5 hours have passed, and not on a week that is still full", async () => {
@@ -602,16 +604,6 @@ describe("Auto", () => {
 		for (const id of ["one", "two"]) made.state.models[id] = [{ ...terraOption, unconfirmed: true }];
 		made.state.readings = { one: used(42), two: used(12) };
 		expect(await start(made)).toMatchObject({ ok: true, route: { accountId: "two" } });
-	});
-
-	it("goes by the chat's own account when nothing was ever measured, and asks when that is no help", async () => {
-		const made = setup({ shared: { worker: gpt } });
-		made.subscriptions("one", "two");
-		made.state.chatAccount = "two";
-		expect(await start(made)).toMatchObject({ ok: true, route: { accountId: "two" } });
-		made.state.chatAccount = "claude";
-		void start(made, "2");
-		expect(await item(made)).toMatchObject({ account: { why: { code: "auto-no-data" }, options: [{ accountId: "one" }, { accountId: "two" }] } });
 	});
 
 	it("waits when every subscription is spent, never pays by key by itself, and starts once one opens", async () => {
@@ -645,25 +637,39 @@ describe("Auto", () => {
 		expect(await start(made, "3")).toMatchObject({ ok: true, route: { payment: "api" } });
 	});
 
+	it("asks once which of two accounts stays when one was picked for subagents before, and never again in that chat", async () => {
+		const made = setup({ shared: { worker: gpt } });
+		made.subscriptions("mine", "other");
+		made.state.chosen.openai = { accountId: "other", payment: "subscription", pinned: true };
+		uses(made, "mine");
+		const waiting = [start(made), start(made, "2")];
+		await vi.waitFor(() => expect(made.routing.setup("chat-a")).toMatchObject([{ jobs: [{ id: "1" }, { id: "2" }], account: { why: { code: "conflict", accountId: "mine" }, waits: false, options: [{ accountId: "mine" }, { accountId: "other" }] } }]));
+		await made.routing.answer("chat-a", [{ key: "account:openai", accountId: "other" }], "shared");
+		expect((await Promise.all(waiting)).map((each) => each.ok && each.route.accountId)).toEqual(["other", "other"]);
+		expect(made.chat.uses.openai).toMatchObject({ mode: "picked", accountId: "other", settled: true });
+		expect(await start(made, "3")).toMatchObject({ ok: true, route: { accountId: "other" } });
+	});
+
 	it("leaves the account the user keeps to only on their word", async () => {
 		const made = setup({ shared: { worker: gpt } });
 		made.subscriptions("mine", "other");
 		made.state.readings = { mine: used(80), other: used(5) };
-		await made.routing.setAccount("openai", "mine");
+		uses(made, "mine");
 		expect(await start(made)).toMatchObject({ ok: true, route: { accountId: "mine" } });
 		made.state.readings.mine = used(100);
 		const waiting = start(made, "2");
 		expect(await item(made)).toMatchObject({ account: { why: { code: "limit" }, options: [{ accountId: "other" }] } });
-		await made.routing.setAccount("openai", "auto");
+		uses(made, "mine", "auto");
 		expect(await waiting).toMatchObject({ ok: true, route: { accountId: "other", auto: true } });
 	});
 });
 
 describe("a wait for the account the user keeps to", () => {
 	it("says so and offers another once that account is signed out", async () => {
-		const { routing, routed, state, subscriptions } = setup({ shared: { worker: gpt } });
+		const made = setup({ shared: { worker: gpt } });
+		const { routing, routed, state, subscriptions } = made;
 		subscriptions("mine", "other");
-		await routing.setAccount("openai", "mine");
+		uses(made, "mine");
 		noteHarnessAccountRefused("mine", "openai", Date.now() + HOUR);
 		void routing.prepare(routed, spawn("1", "worker"));
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "refused" }, waits: true } }]));
@@ -684,11 +690,12 @@ describe("a wait for the account the user keeps to", () => {
 	});
 
 	it("never offers one job the key that only another job's model needs", async () => {
-		const { routing, routed, state, subscriptions } = setup({ shared: { worker: gpt, scout: { ...gpt, model: { provider: "openai", id: "pro" } } } });
+		const made = setup({ shared: { worker: gpt, scout: { ...gpt, model: { provider: "openai", id: "pro" } } } });
+		const { routing, routed, state, subscriptions } = made;
 		subscriptions("mine", "other");
 		state.accounts.push(account("paid", "openai", "api_key"));
 		state.models.paid = [terraOption, { ...terraOption, id: "pro", name: "Pro" }];
-		await routing.setAccount("openai", "mine");
+		uses(made, "mine");
 		noteHarnessAccountRefused("mine", "openai", Date.now() + HOUR);
 		const worker = routing.prepare(routed, spawn("1", "worker"));
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toHaveLength(1));
@@ -743,11 +750,12 @@ describe("a wait for the account the user keeps to", () => {
 		const own = (id: string) => ({ own: { id, name: id, choice: { model: { provider: "openai", id }, thinkingLevel: null } } });
 		const option = (id: string) => ({ ...terraOption, id, name: id });
 		for (const answer of [{ accountId: "paid", once: true as const }, {}]) {
-			const { routing, routed, state, subscriptions } = setup();
+			const made = setup();
+			const { routing, routed, state, subscriptions } = made;
 			subscriptions("mine");
 			state.accounts.push(account("paid", "openai", "api_key"));
 			state.models = { mine: [option("b"), option("c")], paid: [option("a"), option("b"), option("c")] };
-			await routing.setAccount("openai", "mine");
+			uses(made, "mine");
 			noteHarnessAccountRefused("mine", "openai", Date.now() + HOUR);
 			const ended: string[] = [];
 			for (const id of ["a", "b", "c"]) {
@@ -785,24 +793,6 @@ describe("a wait for the account the user keeps to", () => {
 			await routing.answer("chat-a", [{ key: "account:mistral", accountId: "key", once: true }], "shared");
 			expect(await job).toMatchObject({ ok: true, route: { accountId: "key" } });
 		}
-	});
-});
-
-describe("the accounts Settings offers", () => {
-	it("include a provider's only account when it is paid, which subagents then keep to until Auto is back", async () => {
-		const { routing, routed, state } = setup({ shared: { worker: { accountId: "unpicked", model: BEDROCK, thinkingLevel: null, payment: "api", byProvider: true } } });
-		state.accounts.push(account("aws", "amazon-bedrock", "api_key"));
-		state.models.aws = [bedrockOption];
-		const offered = async () => (await routing.settings(routed)).providers;
-		const aws = { provider: "amazon-bedrock", options: [{ accountId: "aws", label: "Account aws", payment: "api" }] };
-		expect(await offered()).toEqual([{ ...aws, chosen: null }]);
-		await routing.setAccount("amazon-bedrock", "aws");
-		expect(await offered()).toEqual([{ ...aws, chosen: "aws" }]);
-		expect(await routing.prepare(routed, spawn("1", "worker"))).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
-		await routing.setAccount("amazon-bedrock", "auto");
-		void routing.prepare(routed, spawn("2", "worker"));
-		await settle();
-		expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "key" } } }]);
 	});
 });
 
@@ -883,20 +873,6 @@ describe("a restarted subagent", () => {
 		expect(await routing.prepare(routed, spawn("3", "worker", { goesOn: paid }))).toMatchObject({ ok: true, route: { accountId: "aws" } });
 	});
 
-	it("asks to wait or pay again, and starts by itself, when the subscription the user keeps to is at its limit", async () => {
-		const { routing, routed, state } = setup({ shared: { worker: gpt } });
-		state.accounts.push(account("key", "openai", "api_key"));
-		state.models.key = [terraOption];
-		await routing.setAccount("openai", "gpt");
-		routing.failed(failed, { failure: refusal("usage-limit") });
-		const paidOnce: SubagentRoute = { ...failed, accountId: "key", accountLabel: "Account key", payment: "api", from: "attempt" };
-		const waiting = routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: paidOnce } }));
-		await settle();
-		expect(routing.setup("chat-a")).toMatchObject([{ key: "account:openai", account: { waits: true, options: [{ accountId: "key", payment: "api" }] } }]);
-		_resetUsageReadings();
-		expect(await waiting).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "subscription" } });
-	});
-
 	it("offers the other paid account when the one that paid was refused", async () => {
 		const { routing, routed, state } = setup({ shared: { worker: gpt } });
 		bedrock(state, "aws", "other");
@@ -974,17 +950,6 @@ describe("a subagent whose provider is at its limit", () => {
 		expect(await work).toMatchObject({ ok: false, code: "cancelled" });
 	});
 
-	it("says that keeping the model is what fails, when the account subagents keep to lacks it", async () => {
-		const { routing, state, work } = await limited();
-		state.accounts.push(account("other", "anthropic"));
-		state.chosen.anthropic = { accountId: "other", payment: "subscription", pinned: true };
-		const answer = { key: "account:openai", pick: opus, accountId: "claude", payment: "subscription" as const };
-		expect(await routing.answer("chat-a", [{ ...answer, keep: "shared" }], "shared")).toMatchObject({ problems: { "account:openai": { code: "model", accountId: "other", keeping: true } } });
-		expect(state.shared).toEqual({ worker: gpt });
-		await routing.answer("chat-a", [answer], "shared");
-		expect(await work).toMatchObject({ ok: true, route: { accountId: "claude" } });
-	});
-
 	it("keeps the pick for a restarted one's role only when told to", async () => {
 		const { routing, routed, state } = setup({ shared: { worker: gpt } });
 		const failed: SubagentRoute = { ...gpt, accountLabel: "Account gpt", modelLabel: "Terra", from: "shared" };
@@ -1035,7 +1000,8 @@ describe("a subagent whose provider is at its limit", () => {
 	});
 
 	it("asks before a kept key takes over from the subscription the user moved it to", async () => {
-		const { routing, routed, state, work } = await limited();
+		const made = await limited();
+		const { routing, routed, state, work } = made;
 		state.accounts.push(account("key", "anthropic", "api_key"));
 		state.models.key = [opusOption];
 		state.chosen.anthropic = { accountId: "key", payment: "api", pinned: true };
@@ -1045,12 +1011,10 @@ describe("a subagent whose provider is at its limit", () => {
 		noteHarnessAccountRefused("claude", "anthropic", Date.now() + HOUR);
 		const again = routing.prepare(routed, spawn("1", "worker", { queued: done.route }));
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ key: "account:anthropic", account: { options: [{ accountId: "key", payment: "api" }] } }]));
-		// Refused for a moment as the user says yes: it waits for that key, and nothing else is asked.
-		noteHarnessAccountRefused("key", "anthropic", Date.now() + 50);
 		await routing.answer("chat-a", [{ key: "account:anthropic", accountId: "key" }], "shared");
 		expect(await again).toMatchObject({ ok: true, route: { accountId: "key", payment: "api" } });
-		// A Restart is a new start: the key the user keeps to pays for it, as for any other.
-		expect(await routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: done.route } }))).toMatchObject({ ok: true, route: { accountId: "key" } });
+		// The chat itself stays on its subscription, and the yes was for this start alone.
+		expect([made.chat.uses.anthropic.accountId, state.chosen.anthropic.accountId]).toEqual(["claude", "key"]);
 	});
 
 	it("leaves a follow-up where it is when a new subagent on the same card moves", async () => {

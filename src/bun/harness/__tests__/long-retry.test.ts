@@ -8,7 +8,9 @@ import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import { harnessBoardMove, harnessIdleState, type HarnessTurnChange } from "../board";
-import { type ConversationDeps, HarnessConversations } from "../conversation";
+import type { TaskSubscriptions } from "../../../shared/provider-subscriptions";
+import { ChatSubscriptions } from "../chat-subscriptions";
+import { type ConversationDeps, type ConversationTask, HarnessConversations } from "../conversation";
 import { appendLedger, openRetryWait, readLedger, runStarts } from "../ledger";
 import { markDev3HostThread, runLockLive } from "../lock";
 import { passesByItself } from "../long-retry";
@@ -252,5 +254,122 @@ describe("a chat that failed on something that passes", () => {
 		expect(requests).toHaveLength(1);
 		expect(openRetryWait(readLedger(dir()))).toBeNull();
 		expect(harnessBoardMove(lastEnd(), "in-progress")).toMatchObject({ status: "user-questions" });
+	});
+});
+
+describe("a chat whose subscription is spent", () => {
+	const HOUR = 60 * MIN;
+	const ids = ["a", "b"];
+	let home: string;
+	let chat: ConversationTask;
+	let openAt: Record<string, number>;
+	/** Of the spent ones, those dev3 has heard of. */
+	let known: Set<string>;
+	let sent: { account: string; prompt: string; goesOn: boolean; at: number }[];
+	let zero: number;
+
+	/** Two subscriptions and a key of one provider, and what each request went to. */
+	function dev3(kept: TaskSubscriptions) {
+		chat = { id: "t1", worktreePath: "/wt/t1", accountId: kept.anthropic.accountId, accountLabel: kept.anthropic.accountId, configId: "dev3-never-ask|model=anthropic/opus", harnessSubscriptions: kept };
+		const accounts = [...ids.map((id) => ({ id, label: id, signedIn: true, signIns: [{ provider: "anthropic", type: "oauth" as const }] })), { id: "key", label: "key", signedIn: true, signIns: [{ provider: "anthropic", type: "api_key" as const }] }, { id: "gpt", label: "gpt", signedIn: true, signIns: [{ provider: "openai", type: "oauth" as const }] }];
+		const spentNow = (id: string) => (openAt[id] ?? 0) > Date.now();
+		const isOut = (id: string) => known.has(id) && spentNow(id);
+		const subscriptions = new ChatSubscriptions<ConversationTask>({
+			task: async () => chat, start: () => null, accounts: async () => accounts, excluded: async () => false,
+			out: (id) => (isOut(id) ? { until: openAt[id] } : null),
+			save: async (_ids, family, entry) => (chat = { ...chat, harnessSubscriptions: { ...chat.harnessSubscriptions, [family]: entry }, ...(entry.accountId && chat.configId?.includes(`=${family}/`) ? { accountId: entry.accountId, accountLabel: entry.label } : {}) }),
+			auto: async () => {
+				const free = ids.find((id) => !isOut(id));
+				return free ? { ok: true, accountId: free, label: free, reason: { code: "only", short: null }, basis: "only", accounts: [] } : { ok: false, why: "limits", earliestResetAt: Math.min(...ids.map((id) => openAt[id])), message: "spent", accounts: [] };
+			},
+		});
+		const workerOf = (account: string) => ({
+			piVersion: "1.7.0", abort: () => true, steer: () => true,
+			models: async () => [{ provider: "anthropic", id: "opus", name: "Opus" }],
+			runTurn: async (request: HarnessTurnRequest) => {
+				sent.push({ account, prompt: request.prompt, goesOn: !!request.goOn, at: Date.now() - zero });
+				const spent = spentNow(account);
+				const file = join(request.sessionDir, `s_${request.sessionId}.jsonl`);
+				mkdirSync(request.sessionDir, { recursive: true });
+				const line = (body: object) => `${JSON.stringify({ ...body, timestamp: new Date().toISOString() })}\n`;
+				const n = sent.length;
+				if (n === 1) writeFileSync(file, line({ type: "session", version: 3, id: request.sessionId, cwd: request.cwd }));
+				if (request.prompt) appendFileSync(file, line({ type: "message", id: `u${n}`, parentId: n === 1 ? null : `r${n - 1}`, message: { role: "user", content: [{ type: "text", text: request.prompt }] } }));
+				appendFileSync(file, line({ type: "message", id: `r${n}`, parentId: request.prompt ? `u${n}` : `r${n - 1}`, message: spent ? { role: "assistant", content: [], stopReason: "error", errorMessage: "usage limit" } : { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "done" }] } }));
+				const failure = { kind: "usage-limit", provider: "anthropic", credential: "oauth", phase: "before-reply", retryAt: new Date(openAt[account] ?? 0).toISOString() } as const;
+				return { runId: request.runId, piVersion: "1.7.0", extensionErrors: [], ...(spent ? { outcome: "error", error: "usage limit", failure } : { outcome: "settled" }) };
+			},
+		});
+		const host = new HarnessConversations({
+			dev3Home: home, subscriptions, noteLimit: (id) => known.add(id), harnessAccounts: async () => ({ accounts, activeId: "key" }), defaultModel: () => null,
+			account: async (id) => ({ id, agentDir: `/accounts/${id}` }), worker: ({ id }) => workerOf(id) as unknown as HarnessAccountWorker,
+			push: () => {}, bundledPiVersion: () => "1.7.0", turnStatus: async () => {}, reconcile: async () => {},
+			liveTask: async () => chat, reloadTask: async () => chat, saveAccount: async () => {}, networkAddresses: () => "10.0.0.2",
+			saveConfigId: async (_ids, configId) => (chat = { ...chat, configId: configId(chat) }),
+			saveChoice: async (_ids, choice, configId) => (chat = { ...chat, ...choice, configId: configId(chat) }),
+		});
+		return { host, send: (text: string) => host.sendOrQueue(project, chat, text) };
+	}
+	const used = () => sent.map(({ account }) => account);
+
+	beforeEach(() => {
+		home = mkdtempSync(join(tmpdir(), "spent-"));
+		sent = [];
+		openAt = {};
+		known = new Set(ids);
+		zero = Date.now();
+	});
+
+	it("goes on at once on Auto's next subscription, and asks nothing twice", async () => {
+		const { send } = dev3({ anthropic: { mode: "auto", accountId: "a" } });
+		openAt.a = zero + 2 * HOUR;
+		// Spent since the last reading: only its own refusal says so.
+		known = new Set();
+		await send("first");
+		await tick(MIN);
+		expect(sent.map(({ account, goesOn }) => [account, goesOn])).toEqual([["a", false], ["b", true]]);
+		await send("second");
+		await tick(MIN);
+		openAt.a = 0;
+		await send("third");
+		await tick(MIN);
+		expect([used(), sent.flatMap(({ prompt }) => (prompt ? [prompt] : []))]).toEqual([["a", "b", "b", "b"], ["first", "second", "third"]]);
+	});
+
+	it("waits for the one picked by hand, goes on there after its reset, and at once when the user moves it", async () => {
+		const { host, send } = dev3({ anthropic: { mode: "picked", accountId: "a" } });
+		openAt.a = zero + HOUR;
+		await send("work");
+		await tick(50 * MIN);
+		expect(used()).toEqual(["a"]);
+		await tick(15 * MIN);
+		expect(sent.map(({ account, goesOn }) => [account, goesOn])).toEqual([["a", false], ["a", true]]);
+		openAt.a = Date.now() + HOUR;
+		await send("more");
+		await tick(MIN);
+		await host.setAccount(project, chat, "b", { provider: "anthropic", id: "opus" }, null);
+		await tick(MIN);
+		expect(used().slice(2)).toEqual(["a", "b"]);
+		expect(sent[3].goesOn).toBe(true);
+	});
+
+	it("runs a model of another provider on the account the task keeps for that one", async () => {
+		const { host, send } = dev3({ anthropic: { mode: "auto", accountId: "a" }, openai: { mode: "picked", accountId: "gpt" } });
+		await host.setModel(project, chat, { provider: "openai", id: "sol" }, { bySettings: true });
+		await send("hello");
+		await tick(MIN);
+		expect(used()).toEqual(["gpt"]);
+	});
+
+	it("keeps a message while every subscription is spent, sends it to the first that opens, and never to the key", async () => {
+		const { host, send } = dev3({ anthropic: { mode: "auto" } });
+		openAt = { a: zero + 2 * HOUR, b: zero + HOUR };
+		expect(await send("hello")).toEqual({ queued: expect.any(String) });
+		expect(await host.composer(project, chat)).toMatchObject({ limitWait: { until: openAt.b } });
+		await tick(50 * MIN);
+		expect(sent).toEqual([]);
+		await tick(15 * MIN);
+		expect(sent.map(({ account, prompt }) => [account, prompt])).toEqual([["b", "hello"]]);
+		expect((await host.composer(project, chat)).limitWait).toBeUndefined();
 	});
 });

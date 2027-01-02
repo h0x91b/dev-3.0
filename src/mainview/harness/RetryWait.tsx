@@ -5,6 +5,7 @@ import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { HARNESS_MEASURE } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
+import { openAccountPicker } from "./open-composer-menu";
 import { providerFailureTitle } from "./provider-failure";
 import { TOUCH_TARGET } from "./touch-target";
 import { formatClock } from "./turn-figures";
@@ -64,14 +65,15 @@ export function RetryWait({ projectId, taskId, recovery, wait, blocked, refresh 
 			<div className="flex min-w-0 flex-[1_1_16rem] items-start gap-2">
 				<HarnessIcon name="timer" className="mt-0.5 size-4 shrink-0 text-fg-3" />
 				<div className="space-y-0.5 text-pretty">
-					<h3 className="font-semibold">{cause ? providerFailureTitle(t, cause) : t(wait.offline ? "harness.waitOffline" : "harness.waitService")}</h3>
-					<p className="text-fg-2">{t("harness.waitBody")}</p>
+					<h3 className="font-semibold">{wait.limit ? t(wait.limit === "auto" ? "harness.limitAllTitle" : "harness.limitTitle") : cause ? providerFailureTitle(t, cause) : t(wait.offline ? "harness.waitOffline" : "harness.waitService")}</h3>
+					<p className="text-fg-2">{t(wait.limit === "auto" ? "harness.limitAllBody" : wait.limit ? "harness.limitBody" : "harness.waitBody")}</p>
 					{/* It ticks every second: read on demand, never announced. */}
 					<p aria-live="off" className="tabular-nums text-fg-2">{when}</p>
 					{failure && <p>{failure}</p>}
 				</div>
 			</div>
 			<div className="dev3-ui flex flex-wrap items-center gap-2">
+				{wait.limit && <button type="button" className={`primary ${TOUCH_TARGET}`} disabled={blocked} onClick={() => openAccountPicker(taskId)}>{t("harness.limitSwitch")}</button>}
 				<button type="button" className={TOUCH_TARGET} disabled={blocked || busy} onClick={() => act(async () => (await api.request.retryHarnessTurn({ projectId, taskId, runId })).retried)}>{t("harness.waitTryNow")}</button>
 				<button type="button" className={`ghost ${TOUCH_TARGET}`} disabled={busy} onClick={() => act(async () => (await api.request.stopHarnessRetry({ projectId, taskId, runId })).stopped)}>{t("harness.waitStop")}</button>
 			</div>

@@ -72,8 +72,6 @@ export interface AutomationAgentChoice {
 	launch?: LaunchVariant;
 	/** The dev3 account whose API key the user let unattended runs spend. */
 	apiKeyAccountId?: string;
-	/** The dev3 account the default last meant here: once it is gone, another one never takes over by itself. */
-	defaultAccountId?: string;
 }
 
 /** What a run would start on right now, for the editor. */
@@ -137,7 +135,6 @@ export interface AutomationDraft {
 	defaultAgent?: "launch";
 	launch?: LaunchVariant;
 	apiKeyAccountId?: string;
-	defaultAccountId?: string;
 	enabled?: boolean;
 	catchUp?: AutomationCatchUpPolicy;
 	selfCompletion?: boolean;

@@ -71,14 +71,15 @@ describe("Auto, from a launch to the wire", () => {
 		const { old, reset, weekFull, untracked, pinnedUnmeasured } = auto().byAge;
 		expect(old).toEqual([["two"], [TWO]]);
 		expect([[["one"], [ONE]], [["two"], [TWO]]]).toContainEqual(reset);
-		expect(weekFull).toEqual([expect.stringMatching(/at its limit until/), []]);
+		// It starts without an account: its chat waits for the first subscription that opens.
+		expect(weekFull).toEqual([[null], []]);
 		expect(untracked).toEqual([expect.stringMatching(/never measured.*does not guess/), []]);
 		expect(pinnedUnmeasured).toEqual([["two"], [TWO]]);
 	});
 
-	it("leaves an account its provider refused, and refuses the launch rather than take the API key", () => {
+	it("leaves an account its provider refused, and with every one spent sends nothing rather than take the API key", () => {
 		expect(auto().spent).toEqual([["one"], [ONE]]);
-		expect(auto().none).toEqual([expect.stringMatching(/at its limit until/), []]);
+		expect(auto().none).toEqual([[null], []]);
 	});
 });
 
