@@ -10,9 +10,11 @@ const SCRIPT_NAME = /^[\w.-]+\.(?:m?js|css)(?::\d+){0,2}$/i;
 // a quote: the point is to remove the whole path, not to parse it.
 const ABSOLUTE_PATH_PATTERN =
 	/(?:\/(?:Users|home|var|tmp|private|opt|root|mnt|Volumes)\/[^\s'"`)]*)|(?:[A-Za-z]:\\[^\s'"`)]*)|(?:(?<![\w/])~[/\\][^\s'"`)]*)/gi;
-/** A quoted attribute value that starts like a path: it may hold spaces, which the pattern above stops at. */
-const QUOTED_PATH_PATTERN = /(?<==")(?:\/|~[/\\]|[A-Za-z]:[\\/]|\\\\)[^"\r\n]+(?=")/;
-const PATH_PARTS_PATTERN = new RegExp(`${QUOTED_PATH_PATTERN.source}|${ABSOLUTE_PATH_PATTERN.source}`, "gi");
+const QUOTED_PATH = /(?<=(["'`]))(?:\/|~[/\\]|[A-Za-z]:[\\/]|\\\\)(?:(?!\1)[^\r\n])+(?=\1)/;
+// For the screen: unlike the pattern above it stops at markup, leaves `src/home/a.ts` alone and knows `C:/`.
+const PLAIN_PATH =
+	/(?:(?<![\w.-])\/(?:Users|home|var|tmp|private|opt|root|mnt|Volumes)\/|(?<!\w)[A-Za-z]:(?:\\|\/(?!\/))|(?<![\w/])~[/\\])[^\s'"`)<>]*/;
+const SHOWN_PATH_PATTERN = new RegExp(`${QUOTED_PATH.source}|${PLAIN_PATH.source}`, "gi");
 /** A home folder alone: its last segment is the user's name. */
 const HOME_FOLDER = /^(?:\/(?:Users|home)|[A-Za-z]:\\Users)[/\\]+[^/\\]*[/\\]*$/i;
 
@@ -51,7 +53,7 @@ export function redactPaths(text: string): string {
 export function splitAbsolutePaths(text: string): { text: string; path: boolean }[] {
 	const parts: { text: string; path: boolean }[] = [];
 	let end = 0;
-	for (const match of text.matchAll(PATH_PARTS_PATTERN)) {
+	for (const match of text.matchAll(SHOWN_PATH_PATTERN)) {
 		if (match.index > end) parts.push({ text: text.slice(end, match.index), path: false });
 		parts.push({ text: match[0], path: true });
 		end = match.index + match[0].length;

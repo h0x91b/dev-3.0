@@ -699,12 +699,15 @@ function escapeAttribute(value: string): string {
 	return value.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
+/** One list for escaping a tag here and restoring it in the chat view. */
+export const REVIEW_TAG_NAMES = "reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply|history";
+
 /**
  * Text nodes carry file excerpts and terminal output, so they can hold this
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply|history)\b/gi;
+const CONTAINER_TAG = new RegExp(`<(/?)(${REVIEW_TAG_NAMES})\\b`, "gi");
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");

@@ -53,8 +53,8 @@ describe("redactPaths", () => {
 describe("splitAbsolutePaths", () => {
 	it.each([
 		['<image src="C:\\Users\\Jane Doe\\shot.png"/>', ["C:\\Users\\Jane Doe\\shot.png"]],
-		["open /Users/arseny/acme/run.log please", ["/Users/arseny/acme/run.log"]],
-		["see https://media.test/acme/clip.mp4 and src/app.ts", []],
+		['<reply>"/Users/Jane Doe/a.png" and /tmp/run.log</reply><reply>C:/Users/b/c.ts</reply>', ["/Users/Jane Doe/a.png", "/tmp/run.log", "C:/Users/b/c.ts"]],
+		["see https://media.test/acme/clip.mp4 and src/home/app.ts", []],
 	])("marks only the absolute paths: %s", (text, paths) => {
 		const parts = splitAbsolutePaths(text);
 		expect(parts.filter((part) => part.path).map((part) => part.text)).toEqual(paths);
