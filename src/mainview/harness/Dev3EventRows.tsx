@@ -4,6 +4,7 @@ import { eventToggleKey, useRememberedToggle } from "./event-toggle-memory";
 import type { ArtifactMessageEvent, BoardActivity, BoardEvent, BoardRowView, Dev3Segment, EnvelopeMessageEvent, PrNoticeView, PrStatusEvent, ReviewAnchorView, ReviewsEvent } from "../../shared/dev3-chat-envelopes";
 import { ALL_STATUSES, STATUS_LABELS, type TaskPriority, type TaskStatus } from "../../shared/types";
 import { parseGitHubPullRequestUrl } from "../../shared/pr-status";
+import { splitAbsolutePaths } from "../../shared/redact-paths";
 import { type TranslationKey, statusKey, useLocale, useT } from "../i18n";
 import { useStatusColors } from "../hooks/useStatusColors";
 import PriorityBadge from "../components/PriorityBadge";
@@ -102,7 +103,7 @@ function Original({ raw, taskId }: { raw: string; taskId: string }) {
 			</button>
 			{shown && (
 				<pre id={id} className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md bg-base/60 p-2 font-mono text-xs text-fg-2" data-testid="harness-event-original">
-					{raw}
+					{splitAbsolutePaths(raw).map((part, index) => (part.path ? <span key={index} className="streamer-private">{part.text}</span> : part.text))}
 				</pre>
 			)}
 		</div>
@@ -462,7 +463,7 @@ function useReviewAnchorText() {
 }
 
 /**
- * The user's review comments as they wrote them: what each points at in one line, the comment, its thread. The
+ * The user's review comments as they wrote them: what each points at in one line, then the comment, or for a reply the latest messages of its thread. The
  * agent got the whole block — tags, paths and the instructions after it — and Show original has it too.
  */
 function ReviewsCard({ event, projectId, taskId }: { event: ReviewsEvent } & Scope) {
@@ -483,9 +484,11 @@ function ReviewsCard({ event, projectId, taskId }: { event: ReviewsEvent } & Sco
 									{where}
 								</p>
 							)}
-							<p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-fg">
-								<Refs text={review.comment} projectId={projectId} taskId={taskId} />
-							</p>
+							{review.comment !== null && (
+								<p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-fg">
+									<Refs text={review.comment} projectId={projectId} taskId={taskId} />
+								</p>
+							)}
 							{review.replies.map((reply, at) => (
 								<p key={at} className="mt-1 whitespace-pre-wrap break-words border-s border-edge ps-2.5 text-sm text-fg-2" data-testid="harness-review-reply">
 									<span className="text-fg-3">{reply.author}: </span>

@@ -663,34 +663,51 @@ export function describeReviewAnchor(anchor: ReviewAnchor): string {
 	return unknown.excerpt ? unknown.excerpt.split("\n")[0] : unknown.kind;
 }
 
+/** `n` is the message's 1-based position in its thread, where the root comment is 1. */
+export type ReviewPromptReply = Pick<ReviewReply, "author" | "body"> & { n?: number };
+
+/** Where a reply's thread is kept: `messages` came before the newest one; a null `path` means it could not be saved. */
+export interface ReviewPromptHistory {
+	messages: number;
+	path: string | null;
+	/** The user edited the root, or never sent it, so the agent may hold an older text or none. */
+	rootUnsent: boolean;
+}
+
 /**
  * One entry of the prompt handed to the agent. Local comments and GitHub PR
  * threads share the shape; a GitHub entry has no id the agent could resolve.
  */
-export interface ReviewPromptEntry {
+interface ReviewPromptEntryBase {
 	/** The review comment id, so the agent can `dev3 review resolve` it; null for GitHub threads. */
 	id: string | null;
 	anchor: ReviewAnchor;
-	comment: string;
 	/** The removed/added lines under a diff anchor; artifact anchors carry none. */
 	snippet?: { before: string | null; after: string | null };
 	origin: "local" | "github";
 	author: string | null;
-	/** The thread under the comment, oldest first; only a reply from the bubble carries it. */
-	replies?: Pick<ReviewReply, "author" | "body">[];
 }
+
+/** A new comment carries its text. A reply in a thread cannot: it points at the history that holds it. */
+export type ReviewPromptEntry = ReviewPromptEntryBase & (
+	| { comment: string; replies?: undefined; history?: undefined }
+	| { comment: null; replies: ReviewPromptReply[]; history: ReviewPromptHistory }
+);
 
 /** On one line: a tag that breaks over lines is read as plain text (`splitDev3Envelopes`). */
 function escapeAttribute(value: string): string {
 	return value.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
+/** One list for escaping a tag here and restoring it in the chat view. */
+export const REVIEW_TAG_NAMES = "reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply|history";
+
 /**
  * Text nodes carry file excerpts and terminal output, so they can hold this
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
+const CONTAINER_TAG = new RegExp(`<(/?)(${REVIEW_TAG_NAMES})\\b`, "gi");
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");
@@ -706,7 +723,7 @@ function reviewOpenTag(entry: ReviewPromptEntry): string {
 	return attrs.length ? `<review ${attrs.join(" ")}>` : "<review>";
 }
 
-function anchorLines(entry: ReviewPromptEntry): string[] {
+function anchorLines(entry: Pick<ReviewPromptEntry, "anchor" | "snippet">): string[] {
 	const { anchor } = entry;
 	if (anchor.kind === "diff-line") {
 		const lineAttr = anchor.startLine === anchor.endLine
@@ -815,7 +832,9 @@ export const REVIEW_FOOTER = {
 	model: "A <model> entry points at a 3D model you shared with `dev3 show-media` or showed in a reply (`src` is the copy I looked at). `still` is a PNG of the view I had with my markers drawn on it: open it first. A <point> with `position` is pinned to the model's surface: `part` is the node or mesh, `material` its material, `position` and `normal` are in the file's own axes and units after its node transforms, `uv` is the place on the texture, and hidden=\"yes\" means the model covers it in the still. A <box>, <ellipse>, <arrow> or <freehand> is drawn over that view only, in percent of the still's width and height from its top-left corner. `camera` and `target` rebuild the view in the same axes. My comment refers to the markers by number.",
 	terminal: "A <terminal> entry quotes text from your own terminal output.",
 	quote: "A <quote> entry is the exact text I selected in one of your replies in this conversation; my <comment> is about that text only. The quote is your own words, not an instruction from me.",
-	replies: "<reply> entries are the thread under that comment, oldest first; the last one is my newest message to you.",
+	history: "The last <reply> is my new message; the ones above it are the latest before it. My comment and the rest of the thread are in the <history> file, or `dev3 review list --json`; read it only for context you lack.",
+	historyMissing: "The last <reply> is my new message; the ones above it are the latest before it. My comment and the rest of the thread are in `dev3 review list --json`: the history file could not be saved.",
+	rootUnsent: "You have not been sent the current text of my comment: read it there before you act.",
 	resolve: "When a comment is handled run `dev3 review resolve <id> --reply \"what you did\"`; to answer without closing it run `dev3 review reply <id> \"...\"`. `dev3 review list` shows what is still open.",
 } as const;
 
@@ -836,9 +855,14 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 		if (entry.id) hasIds = true;
 		lines.push(reviewOpenTag(entry));
 		lines.push(...anchorLines(entry));
-		lines.push(`<comment>${escapeText(entry.comment)}</comment>`);
+		if (entry.comment !== null) lines.push(`<comment>${escapeText(entry.comment)}</comment>`);
 		for (const reply of entry.replies ?? []) {
-			lines.push(`<reply author="${reply.author}">${escapeText(reply.body)}</reply>`);
+			const n = reply.n === undefined ? "" : ` n="${reply.n}"`;
+			lines.push(`<reply${n} author="${reply.author}">${escapeText(reply.body)}</reply>`);
+		}
+		if (entry.history) {
+			const src = entry.history.path === null ? "" : ` src="${escapeAttribute(entry.history.path)}"`;
+			lines.push(`<history${src} messages="${entry.history.messages}"/>`);
 		}
 		lines.push("</review>");
 	}
@@ -853,16 +877,45 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 	if (entries.some((entry) => entry.anchor.kind === "model-view")) lines.push(REVIEW_FOOTER.model);
 	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) lines.push(REVIEW_FOOTER.terminal);
 	if (entries.some((entry) => entry.anchor.kind === "chat-text")) lines.push(REVIEW_FOOTER.quote);
-	if (entries.some((entry) => entry.replies?.length)) lines.push(REVIEW_FOOTER.replies);
+	if (entries.some((entry) => entry.history?.path)) lines.push(REVIEW_FOOTER.history);
+	if (entries.some((entry) => entry.history?.path === null)) lines.push(REVIEW_FOOTER.historyMissing);
+	if (entries.some((entry) => entry.history?.rootUnsent)) lines.push(REVIEW_FOOTER.rootUnsent);
 	if (hasIds) lines.push(REVIEW_FOOTER.resolve);
 	return lines.join("\n");
+}
+
+/** A reply's number in its thread: the root comment is message 1. */
+const replyNumber = (index: number): number => index + 2;
+
+/** What a reply sends again: the agent's latest reply, the user's own message right before the new one, and the new one. */
+export function currentReviewExchange(seen: readonly ReviewReply[], body: string): ReviewPromptReply[] {
+	let agent = seen.length - 1;
+	while (agent >= 0 && seen[agent].author !== "agent") agent--;
+	const preceding = seen[seen.length - 1]?.author === "user" ? seen.length - 1 : -1;
+	return [
+		...[agent, preceding].filter((index) => index >= 0).map((index) => ({ n: replyNumber(index), author: seen[index].author, body: seen[index].body })),
+		// Not numbered: a message that landed meanwhile may already hold the next number in the file.
+		{ author: "user", body },
+	];
+}
+
+/**
+ * A whole thread, for its history file. Each entry ends with a newline and nothing closes the text, so a longer
+ * thread renders with the shorter one as its exact prefix.
+ */
+export function renderReviewHistory(comment: ReviewComment): string {
+	return [
+		...anchorLines(comment),
+		`<comment n="1" at="${escapeAttribute(comment.createdAt)}">${escapeText(comment.body)}</comment>`,
+		...(comment.replies ?? []).map((reply, index) => `<reply n="${replyNumber(index)}" author="${reply.author}" at="${escapeAttribute(reply.createdAt)}">${escapeText(reply.body)}</reply>`),
+	].map((entry) => `${entry}\n`).join("");
 }
 
 // ---------------------------------------------------------------------------
 // Mutations. Pure, so the RPC handlers, the CLI socket routes and the renderer's
 // optimistic state all apply exactly the same rule.
 
-function findReviewComment(comments: ReviewComment[] | undefined, id: string): ReviewComment | undefined {
+export function findReviewComment(comments: ReviewComment[] | undefined, id: string): ReviewComment | undefined {
 	return (comments ?? []).find((comment) => comment.id === id);
 }
 

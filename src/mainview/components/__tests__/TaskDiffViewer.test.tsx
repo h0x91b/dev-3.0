@@ -13,6 +13,7 @@ vi.mock("../../rpc", () => ({
 			getGlobalSettings: vi.fn(),
 			getTaskPrComments: vi.fn(),
 			sendAgentMessageNow: vi.fn(),
+			sendReviewReply: vi.fn(),
 			addReviewComment: vi.fn().mockResolvedValue(undefined),
 			updateReviewComment: vi.fn().mockResolvedValue(undefined),
 			deleteReviewComment: vi.fn().mockResolvedValue(undefined),
@@ -968,26 +969,19 @@ describe("TaskDiffViewer", () => {
 			</I18nProvider>,
 		);
 
-		it("sends the whole thread to this task's agent, then stores the reply — without resolving or re-marking", async () => {
+		it("sends the reply to this task's agent, then stores it — without resolving or re-marking", async () => {
 			const user = userEvent.setup();
 			let release: (value: { spilledPath: null }) => void = () => {};
-			vi.mocked(api.request.sendAgentMessageNow).mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }) as never);
+			vi.mocked(api.request.sendReviewReply).mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }) as never);
 			renderViewer(awaitingTask());
 			await screen.findAllByTestId("mock-diff");
 
 			await fillText(user,screen.getByRole("textbox", { name: "Reply to the agent…" }), "ok, go");
 			await user.click(screen.getByTestId("inline-comment-reply-send"));
 			await user.click(screen.getByTestId("inline-comment-reply-send"));
-			expect(api.request.sendAgentMessageNow).toHaveBeenCalledTimes(1);
+			expect(api.request.sendReviewReply).toHaveBeenCalledTimes(1);
+			expect(api.request.sendReviewReply).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", commentId: "ask", body: "ok, go", seenReplies: 1 });
 			expect(api.request.replyReviewComment).not.toHaveBeenCalled();
-
-			const { text, taskId, projectId } = vi.mocked(api.request.sendAgentMessageNow).mock.calls[0][0];
-			expect({ taskId, projectId }).toEqual({ taskId: "t1", projectId: "p1" });
-			expect(text).toContain('<review id="ask">');
-			expect(text).toContain('<file src="src/app.ts" line=1>');
-			expect(text).toContain("<comment>Is get_redis_connection dead?</comment>");
-			expect(text).toContain('<reply author="agent">Agreed. Details in chat, waiting for OK.</reply>');
-			expect(text).toContain('<reply author="user">ok, go</reply>');
 
 			await act(async () => release({ spilledPath: null }));
 			await waitFor(() => {
@@ -1005,7 +999,7 @@ describe("TaskDiffViewer", () => {
 
 		it("keeps the draft and stores nothing when delivery is refused", async () => {
 			const user = userEvent.setup();
-			vi.mocked(api.request.sendAgentMessageNow).mockRejectedValueOnce(new Error("no live agent"));
+			vi.mocked(api.request.sendReviewReply).mockRejectedValueOnce(new Error("no live agent"));
 			renderViewer(awaitingTask());
 			await screen.findAllByTestId("mock-diff");
 
@@ -1013,7 +1007,7 @@ describe("TaskDiffViewer", () => {
 			await fillText(user,field, "ok");
 			await user.click(screen.getByTestId("inline-comment-reply-send"));
 			await waitFor(() => {
-				expect(api.request.sendAgentMessageNow).toHaveBeenCalledTimes(1);
+				expect(api.request.sendReviewReply).toHaveBeenCalledTimes(1);
 			});
 			await waitFor(() => {
 				expect(field).not.toBeDisabled();

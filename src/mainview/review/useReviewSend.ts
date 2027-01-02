@@ -74,7 +74,7 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 	const replyingIds = useRef(new Set<string>());
 
 	/**
-	 * Answers the agent inside a thread: the whole thread goes to the agent first,
+	 * Answers the agent inside a thread: the current exchange goes to the agent first,
 	 * and the reply is stored only once delivery is not refused — a failed send
 	 * keeps the draft and leaves no reply the agent never saw. Never resolves,
 	 * never touches `sentAt`. Resolves to whether the text left dev3.
@@ -84,18 +84,10 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 		if (!projectId || !trimmed || replyingIds.current.has(comment.id)) return false;
 		replyingIds.current.add(comment.id);
 		try {
-			const text = buildReviewPrompt([{
-				id: comment.id,
-				anchor: comment.anchor,
-				comment: comment.body,
-				origin: "local",
-				author: null,
-				replies: [...(comment.replies ?? []), { author: "user", body: trimmed }],
-			}]);
 			let spilledPath: string | null = null;
 			let held = false;
 			try {
-				const result = await api.request.sendAgentMessageNow({ taskId, projectId, text, ...(comment.conversation && { conversation: comment.conversation }) });
+				const result = await api.request.sendReviewReply({ taskId, projectId, commentId: comment.id, body: trimmed, seenReplies: comment.replies?.length ?? 0 });
 				spilledPath = result?.spilledPath ?? null;
 				held = heldBehindPrompt(result);
 			} catch (err) {

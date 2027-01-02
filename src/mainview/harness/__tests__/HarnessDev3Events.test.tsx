@@ -127,7 +127,9 @@ describe("dev3 events in a user-role turn", () => {
 		clean();
 		const stored = screen.getByTestId("harness-reviews");
 		await user.click(within(stored).getByTestId("harness-event-original-toggle"));
-		expect(within(stored).getByTestId("harness-event-original").textContent).toBe(reviews);
+		const original = within(stored).getByTestId("harness-event-original");
+		expect(original.textContent).toBe(reviews);
+		expect(Array.from(original.querySelectorAll(".streamer-private"), (node) => node.textContent)).toEqual(["/private/tmp/qa/shot.png"]);
 	});
 
 	it("keeps dev3's guidance and the original block behind the details, with the PR URL as a plain link", async () => {

@@ -2458,6 +2458,15 @@ export type AppRPCSchema = {
 				response: SentAgentMessage;
 			};
 			/**
+			 * Send the user's reply inside a review thread, delivered like `sendAgentMessageNow`. The agent gets the
+			 * current exchange and the path of the thread's history file, not the root comment. `seenReplies` is how
+			 * many replies the user's view held. Does not store the reply. Throws when the comment is gone.
+			 */
+			sendReviewReply: {
+				params: { taskId: string; projectId: string; commentId: string; body: string; seenReplies: number };
+				response: SentAgentMessage;
+			};
+			/**
 			 * An artifact message: text a human submitted from inside an artifact,
 			 * typed into that task's live agent pane wrapped in the
 			 * `<dev3-artifact-message>` envelope. The viewer knows only the task, so

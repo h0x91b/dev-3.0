@@ -5,7 +5,7 @@
  * never leaves the machine.
  */
 import { describe, it, expect } from "vitest";
-import { redactPaths } from "../../shared/redact-paths";
+import { redactPaths, splitAbsolutePaths } from "../../shared/redact-paths";
 
 describe("redactPaths", () => {
 	it("keeps the basename and drops the directory tree above it", () => {
@@ -47,5 +47,17 @@ describe("redactPaths", () => {
 		expect(redacted).not.toContain("other-client");
 		expect(redacted).toContain("x.ts");
 		expect(redacted).toContain("y.ts");
+	});
+});
+
+describe("splitAbsolutePaths", () => {
+	it.each([
+		['<image src="C:\\Users\\Jane Doe\\shot.png"/>', ["C:\\Users\\Jane Doe\\shot.png"]],
+		['<reply>"/Users/Jane Doe/a.png" and /tmp/run.log</reply><reply>C:/Users/b/c.ts -I"/Users/J D/e"</reply>', ["/Users/Jane Doe/a.png", "/tmp/run.log", "C:/Users/b/c.ts", "/Users/J D/e"]],
+		['see https://media.test/acme/clip.mp4, src/app.ts and <A b="c"/> <D e="f"/>', []],
+	])("marks only the absolute paths: %s", (text, paths) => {
+		const parts = splitAbsolutePaths(text);
+		expect(parts.filter((part) => part.path).map((part) => part.text)).toEqual(paths);
+		expect(parts.map((part) => part.text).join("")).toBe(text);
 	});
 });

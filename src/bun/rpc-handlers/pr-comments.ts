@@ -4,9 +4,11 @@ import { chatAgentHandle } from "../../shared/agent-handle";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { harnessChatId, harnessOwnerTaskId } from "../../shared/harness-chats";
 import type { ScheduledMessageTarget } from "../../shared/types";
+import { buildReviewPrompt, currentReviewExchange, findReviewComment } from "../../shared/review";
 import * as data from "../data";
 import { hasChat } from "../harness-sender";
 import { runGitHubRead } from "../github-reader";
+import { saveReviewHistory } from "../review-history";
 import { sendMessageImmediately } from "../scheduled-message-scheduler";
 import { createLogger } from "../logger";
 import { parseGitHubPullRequestUrl } from "../../shared/pr-status";
@@ -234,6 +236,15 @@ function addressedChat(task: Task, conversation: string | undefined): { to: Task
 }
 
 /**
+ * Deliver what a click in the app sends. `origin: "user"` is provable here and only here-and-alike: the callers
+ * exist solely to serve that click. Nothing infers it from the null sender, which dev3 hand-offs also have.
+ */
+async function sendFromClick(task: Task, text: string, conversation: string | undefined, composed?: true): Promise<SentAgentMessage> {
+	const { to, target } = addressedChat(task, conversation);
+	return sentAgentMessage(await sendMessageImmediately(to, text, target, null, { hold: false, origin: "user", ...(composed === true ? { composed: true } : {}) }));
+}
+
+/**
  * Type text into the task's live agent pane right now. A review too large to be
  * typed is spilled to a file by `sendMessageImmediately` itself, which reports the
  * path back so the toast can name it.
@@ -246,14 +257,44 @@ function addressedChat(task: Task, conversation: string | undefined): { to: Task
 async function sendAgentMessageNow(params: { taskId: string; projectId: string; text: string; conversation?: string; composed?: true }): Promise<SentAgentMessage> {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
-	const { to, target } = addressedChat(task, params.conversation);
-	// `origin: "user"` is provable here and only here-and-alike: this handler exists
-	// solely to serve a click in the app's own UI. Nothing infers it from the null
-	// sender, which dev3 hand-offs also have.
-	return sentAgentMessage(await sendMessageImmediately(to, params.text, target, null, { hold: false, origin: "user", ...(params.composed === true ? { composed: true } : {}) }));
+	return sendFromClick(task, params.text, params.conversation, params.composed);
+}
+
+/**
+ * Send a reply inside a review thread: the current exchange and a pointer to the thread's history, never the root
+ * comment. `seenReplies` is what the user's view held, so a reply that landed later is not presented as answered.
+ * The renderer stores the reply once this succeeds.
+ */
+async function sendReviewReply(params: { taskId: string; projectId: string; commentId: string; body: string; seenReplies: number }): Promise<SentAgentMessage> {
+	const project = await data.getProject(params.projectId);
+	const task = await data.getTask(project, params.taskId);
+	const comment = findReviewComment(task.review, params.commentId);
+	if (!comment) throw new Error(`Review comment not found: ${params.commentId}`);
+	const body = params.body.trim();
+	if (!body) throw new Error("A reply cannot be empty");
+	// Before the history: a closed task gets no new file.
+	if (task.status === "completed" || task.status === "cancelled") throw new Error("Cannot send a message to a completed or cancelled task");
+	const seen = (comment.replies ?? []).slice(0, params.seenReplies);
+	let path: string | null = null;
+	try {
+		path = await saveReviewHistory(project, task, comment);
+	} catch (err) {
+		log.warn("A review thread's history could not be saved", { taskId: task.id.slice(0, 8), code: (err as NodeJS.ErrnoException).code ?? "unknown" });
+	}
+	const text = buildReviewPrompt([{
+		id: comment.id,
+		anchor: comment.anchor,
+		comment: null,
+		origin: "local",
+		author: null,
+		replies: currentReviewExchange(seen, body),
+		history: { messages: seen.length + 1, path, rootUnsent: !comment.sentAt },
+	}]);
+	return sendFromClick(task, text, comment.conversation);
 }
 
 export const prCommentsHandlers = {
 	getTaskPrComments,
 	sendAgentMessageNow,
+	sendReviewReply,
 };

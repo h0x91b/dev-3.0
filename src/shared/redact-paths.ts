@@ -10,6 +10,14 @@ const SCRIPT_NAME = /^[\w.-]+\.(?:m?js|css)(?::\d+){0,2}$/i;
 // a quote: the point is to remove the whole path, not to parse it.
 const ABSOLUTE_PATH_PATTERN =
 	/(?:\/(?:Users|home|var|tmp|private|opt|root|mnt|Volumes)\/[^\s'"`)]*)|(?:[A-Za-z]:\\[^\s'"`)]*)|(?:(?<![\w/])~[/\\][^\s'"`)]*)/gi;
+/** In quotes a path may hold spaces. An unknown root needs an opening quote: the one in `"$HOME"/work` closes. */
+const QUOTED_PATH =
+	/(?<=(["'`]))(?:\/(?:Users|home|var|tmp|private|opt|root|mnt|Volumes)\/|(?<=(?:^|[\s=([{:,>*\\])["'`])\/|~[/\\]|[A-Za-z]:[\\/]|\\\\)(?:(?!\1)[^\r\n])+(?=\1)/;
+// For the screen: stops at markup and knows `C:/`. It blurs the tail of `src/home/a.ts` too: a stricter start
+// would show `/c/Users/…` and `-I/Users/…`, and blurring too much costs less than a name on a stream.
+const PLAIN_PATH =
+	/(?:\/(?:Users|home|var|tmp|private|opt|root|mnt|Volumes)\/|[A-Za-z]:(?:\\|\/(?!\/))|(?<![\w/])~[/\\])[^\s'"`)<>]*/;
+const SHOWN_PATH_PATTERN = new RegExp(`${QUOTED_PATH.source}|${PLAIN_PATH.source}`, "gi");
 /** A home folder alone: its last segment is the user's name. */
 const HOME_FOLDER = /^(?:\/(?:Users|home)|[A-Za-z]:\\Users)[/\\]+[^/\\]*[/\\]*$/i;
 
@@ -42,4 +50,17 @@ export function redactPaths(text: string): string {
 		const name = lastSegment(match);
 		return name ? `…/${name}` : "…";
 	});
+}
+
+/** Cut a text shown on screen around its absolute paths, so they can be blurred; the parts join back into it. */
+export function splitAbsolutePaths(text: string): { text: string; path: boolean }[] {
+	const parts: { text: string; path: boolean }[] = [];
+	let end = 0;
+	for (const match of text.matchAll(SHOWN_PATH_PATTERN)) {
+		if (match.index > end) parts.push({ text: text.slice(end, match.index), path: false });
+		parts.push({ text: match[0], path: true });
+		end = match.index + match[0].length;
+	}
+	if (end < text.length) parts.push({ text: text.slice(end), path: false });
+	return parts;
 }
