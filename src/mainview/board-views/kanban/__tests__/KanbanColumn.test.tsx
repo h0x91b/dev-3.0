@@ -329,3 +329,77 @@ describe("KanbanColumn — draft drop targets", () => {
 	});
 });
 
+describe("KanbanColumn — collapsed drag and column resize", () => {
+	it("dragging a column over a collapsed column does not trigger task auto-expand", () => {
+		const onDragEnter = vi.fn();
+		const { container } = render(
+			<I18nProvider>
+				<KanbanColumn
+					status="cancelled"
+					label="Cancelled"
+					tasks={[]}
+					TaskCard={StubCard}
+					onAddTask={vi.fn()}
+					onTaskDrop={vi.fn()}
+					dragFromStatus={null}
+					dragFromCustomColumnId={null}
+					onDragStart={vi.fn()}
+					movingTaskIds={new Set()}
+					onSetMoving={vi.fn()}
+					collapsed
+					onCollapseToggle={vi.fn()}
+					onColumnDragStart={vi.fn()}
+					onColumnDragEnd={vi.fn()}
+					onColumnDrop={vi.fn()}
+					collapseDragHandlers={{ onDragEnter, onDragLeave: vi.fn(), onDragEnd: vi.fn() }}
+				/>
+			</I18nProvider>,
+		);
+		// Start dragging another column
+		const { container: srcContainer, unmount: unmountSrc } = renderColumn({ label: "Source", customColumnId: "col-src" });
+		startColumnDrag(srcContainer.querySelector("[title='Drag to reorder']") as Element);
+		unmountSrc();
+
+		const collapsedEl = container.querySelector("[data-collapsed-column]") as HTMLElement;
+		dispatch(collapsedEl, "dragenter");
+		expect(onDragEnter).not.toHaveBeenCalled();
+	});
+
+	it("commits resized column width on pointer drag and resets on double-click", async () => {
+		const onWidthCommit = vi.fn();
+		const { container } = render(
+			<I18nProvider>
+				<KanbanColumn
+					status="todo"
+					label="To Do"
+					tasks={[]}
+					TaskCard={StubCard}
+					onAddTask={vi.fn()}
+					onTaskDrop={vi.fn()}
+					dragFromStatus={null}
+					dragFromCustomColumnId={null}
+					onDragStart={vi.fn()}
+					movingTaskIds={new Set()}
+					onSetMoving={vi.fn()}
+					width={304}
+					onWidthCommit={onWidthCommit}
+				/>
+			</I18nProvider>,
+		);
+		const handle = container.querySelector("[data-column-resize-handle]") as HTMLElement;
+		act(() => {
+			handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 300 }));
+		});
+		act(() => {
+			window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 380 }));
+		});
+		act(() => {
+			window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 380 }));
+		});
+		expect(onWidthCommit).toHaveBeenCalledWith(384);
+
+		await userEvent.dblClick(handle);
+		expect(onWidthCommit).toHaveBeenLastCalledWith(null);
+	});
+});
+

@@ -142,24 +142,15 @@ async function moveTaskToCustomColumn(params: { taskId: string; projectId: strin
 
 async function reorderColumns(params: { projectId: string; columnOrder: string[] }): Promise<Project> {
 	log.info("→ reorderColumns", { projectId: params.projectId, columnOrder: params.columnOrder });
-	const { project: updated, result: reorderedCount } = await data.updateProjectWith(params.projectId, async (project) => {
-		const existing = project.customColumns ?? [];
-		const reordered = params.columnOrder
-			.map((id) => existing.find((column) => column.id === id))
-			.filter((column): column is CustomColumn => column !== undefined);
-		for (const column of existing) {
-			if (!reordered.find((candidate) => candidate.id === column.id)) reordered.push(column);
-		}
-		return {
-			updates: {
-				customColumns: reordered,
-				columnOrder: params.columnOrder,
-			},
-			result: reordered.length,
-		};
-	});
+	// Leave customColumns in creation order so resetting columnOrder restores the original order.
+	const { project: updated } = await data.updateProjectWith(params.projectId, async () => ({
+		updates: {
+			columnOrder: params.columnOrder,
+		},
+		result: undefined,
+	}));
 	getPushMessage()?.("projectUpdated", { project: updated });
-	log.info("← reorderColumns done", { count: reorderedCount });
+	log.info("← reorderColumns done", { count: params.columnOrder.length });
 	return updated;
 }
 

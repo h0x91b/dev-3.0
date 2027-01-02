@@ -9,6 +9,13 @@ import HelpSpot from "../../components/HelpSpot";
 import { statusHelpTopicId } from "../../help";
 import type { Tip } from "../../tips/registry";
 import type { BoardTaskCardProps } from "../board-service";
+import {
+	COLUMN_WIDTH_STEP,
+	DEFAULT_COLUMN_WIDTH,
+	MAX_COLUMN_WIDTH,
+	MIN_COLUMN_WIDTH,
+	clampColumnWidth,
+} from "./kanban-layout";
 
 const COLUMN_TASK_LIMIT = 15;
 
@@ -64,6 +71,9 @@ interface KanbanColumnProps {
 	collapsed?: boolean;
 	onCollapseToggle?: () => void;
 	collapseDragHandlers?: { onDragEnter: () => void; onDragLeave: () => void; onDragEnd: () => void };
+	// Per-column desktop width override in px (null resets to board default)
+	width?: number;
+	onWidthCommit?: (width: number | null) => void;
 	// Rename support for built-in columns
 	onRenameColumn?: (newName: string | null) => void;
 	// Delete support for custom columns (the caller confirms first)
@@ -108,6 +118,8 @@ function KanbanColumn({
 	collapsed,
 	onCollapseToggle,
 	collapseDragHandlers,
+	width,
+	onWidthCommit,
 	onRenameColumn,
 	onDeleteColumn,
 	autoStartEditing,
@@ -117,6 +129,8 @@ function KanbanColumn({
 }: KanbanColumnProps) {
 	const t = useT();
 	const statusColors = useStatusColors();
+	// Self-ID for drag and resize: custom columns use customColumnId, built-in columns use status.
+	const myDragId = customColumnId ?? status;
 	// The New Task button below the list is To Do's alone (see its two render
 	// sites) — the empty-state copy has to agree with that.
 	const ownsAddTask = !isCustomColumn && status === "todo";
@@ -127,16 +141,22 @@ function KanbanColumn({
 	const inkColor = colorOverride ?? statusColorsInk[status];
 	const [dragOver, setDragOver] = useState(false);
 	const [columnDragSide, setColumnDragSide] = useState<"before" | "after" | null>(null);
+	const columnDragSideRef = useRef<"before" | "after" | null>(null);
 	const [expanded, setExpanded] = useState(false);
 	const [editing, setEditing] = useState(false);
 	const [editValue, setEditValue] = useState("");
 	const [compactExpanded, setCompactExpanded] = useState(false);
+	const [resizingWidth, setResizingWidth] = useState<number | null>(null);
 	// A card clipped by the scroll edge sits flush against the pinned footer (tip
 	// card / + New Task) and reads as the footer lying on top of it.
 	const [listClipped, setListClipped] = useState(false);
 	const renameInputRef = useRef<HTMLInputElement>(null);
 	const taskListRef = useRef<HTMLDivElement>(null);
 	const compactDwellTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const resizeCleanupRef = useRef<(() => void) | null>(null);
+	const isResizingRef = useRef(false);
+	const onWidthCommitRef = useRef(onWidthCommit);
+	onWidthCommitRef.current = onWidthCommit;
 
 	const isNarrowViewport = useNarrowViewport(COMPACT_VIEWPORT_PX);
 	const isAnyDragActive =
@@ -146,6 +166,7 @@ function KanbanColumn({
 	const isCompact =
 		!fullWidth && isNarrowViewport && tasks.length === 0 && !collapsed && status !== "todo";
 	const isCompactNarrow = isCompact && !compactExpanded;
+	const effectiveWidth = resizingWidth ?? width ?? DEFAULT_COLUMN_WIDTH;
 
 	// Auto-collapse when column identity changes (e.g. project switch)
 	const columnKey = `${status}:${customColumnId ?? ""}`;
@@ -153,9 +174,12 @@ function KanbanColumn({
 		setExpanded(false);
 	}, [columnKey]);
 
-	// Cleanup compact dwell timer on unmount
+	// Cleanup timers and any active resize listener on unmount
 	useEffect(() => {
-		return () => { if (compactDwellTimer.current) clearTimeout(compactDwellTimer.current); };
+		return () => {
+			if (compactDwellTimer.current) clearTimeout(compactDwellTimer.current);
+			resizeCleanupRef.current?.();
+		};
 	}, []);
 
 	// Cancel compact-expand mid-flight when a drag starts, and force-collapse
@@ -191,6 +215,7 @@ function KanbanColumn({
 	}
 
 	function handleCompactPointerLeave() {
+		if (isResizingRef.current || isDraggedColumn || _activeDragColumnId === myDragId) return;
 		if (compactDwellTimer.current) {
 			clearTimeout(compactDwellTimer.current);
 			compactDwellTimer.current = null;
@@ -240,15 +265,31 @@ function KanbanColumn({
 
 	useEffect(() => {
 		function handleDragEnd() {
+			_activeDragColumnId = null;
+			columnDragSideRef.current = null;
 			setColumnDragSide(null);
 		}
 		window.addEventListener("dragend", handleDragEnd);
 		return () => window.removeEventListener("dragend", handleDragEnd);
 	}, []);
 
+	function beginColumnDrag(e: React.DragEvent) {
+		if (!onColumnDragStart) return;
+		e.stopPropagation();
+		_activeDragColumnId = myDragId;
+		e.dataTransfer.setData("text/plain", `col:${myDragId}`);
+		e.dataTransfer.effectAllowed = "move";
+		onColumnDragStart();
+	}
+
+	function finishColumnDrag() {
+		if (!onColumnDragStart) return;
+		// Let dragend bubble to window so sibling columns clear drop indicators on cancelled drags.
+		_activeDragColumnId = null;
+		onColumnDragEnd?.();
+	}
+
 	function handleDragOver(e: React.DragEvent) {
-		// Self-ID for drag: custom columns use customColumnId, built-in columns use status
-		const myDragId = customColumnId ?? status;
 		// Column reorder: use module-level variable set synchronously on dragstart.
 		// dataTransfer.types is NOT used because WKWebView may reject custom MIME types.
 		// Any column (built-in or custom) with onColumnDrop accepts a column reorder drop.
@@ -257,6 +298,7 @@ function KanbanColumn({
 			e.dataTransfer.dropEffect = "move";
 			const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
 			const side = e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+			columnDragSideRef.current = side;
 			setColumnDragSide(side);
 			return;
 		}
@@ -267,7 +309,6 @@ function KanbanColumn({
 	}
 
 	function handleDragEnter(e: React.DragEvent) {
-		const myDragId = customColumnId ?? status;
 		// Column reorder: must also preventDefault on dragenter for drop to fire
 		if (onColumnDrop && _activeDragColumnId !== null && _activeDragColumnId !== myDragId) {
 			e.preventDefault();
@@ -281,6 +322,7 @@ function KanbanColumn({
 	function handleDragLeave(e: React.DragEvent) {
 		if (e.currentTarget.contains(e.relatedTarget as Node)) return;
 		setDragOver(false);
+		columnDragSideRef.current = null;
 		setColumnDragSide(null);
 	}
 
@@ -288,13 +330,16 @@ function KanbanColumn({
 		e.preventDefault();
 		setDragOver(false);
 
-		// Column reorder drop (use module var; dataTransfer.getData won't have "dev3/column" in WKWebView)
-		const myDragId = customColumnId ?? status;
-		if (_activeDragColumnId && _activeDragColumnId !== myDragId && onColumnDrop && columnDragSide) {
+		// Column reorder drop (use module var + ref so fast drops never race React state)
+		const dropSide = columnDragSideRef.current ?? columnDragSide;
+		if (_activeDragColumnId && _activeDragColumnId !== myDragId && onColumnDrop && dropSide) {
+			_activeDragColumnId = null;
+			columnDragSideRef.current = null;
 			setColumnDragSide(null);
-			onColumnDrop(columnDragSide);
+			onColumnDrop(dropSide);
 			return;
 		}
+		columnDragSideRef.current = null;
 		setColumnDragSide(null);
 
 		const taskId = e.dataTransfer.getData("text/plain");
@@ -307,6 +352,70 @@ function KanbanColumn({
 		} else if (isCrossColumnTarget) {
 			onTaskDrop(taskId, status);
 		}
+	}
+
+	function handleResizePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+		if (!onWidthCommitRef.current || e.button !== 0) return;
+		e.preventDefault();
+		e.stopPropagation();
+		resizeCleanupRef.current?.();
+
+		const handleEl = e.currentTarget;
+		const pointerId = e.pointerId;
+		const startX = e.clientX;
+		const startWidth = effectiveWidth;
+		let latestWidth = startWidth;
+		isResizingRef.current = true;
+		setResizingWidth(startWidth);
+
+		try {
+			handleEl.setPointerCapture?.(pointerId);
+		} catch {
+			// Synthetic PointerEvents in tests or detached nodes may refuse capture.
+		}
+
+		const prevCursor = document.body.style.cursor;
+		const prevUserSelect = document.body.style.userSelect;
+		document.body.style.cursor = "col-resize";
+		document.body.style.userSelect = "none";
+
+		const onPointerMove = (moveEvent: PointerEvent) => {
+			if (moveEvent.pointerId !== pointerId) return;
+			latestWidth = clampColumnWidth(startWidth + (moveEvent.clientX - startX));
+			setResizingWidth(latestWidth);
+		};
+		const finish = (commit: boolean) => {
+			window.removeEventListener("pointermove", onPointerMove);
+			window.removeEventListener("pointerup", onPointerUp);
+			window.removeEventListener("pointercancel", onPointerCancel);
+			window.removeEventListener("blur", onWindowBlur);
+			try {
+				handleEl.releasePointerCapture?.(pointerId);
+			} catch {
+				// Ignore if capture was already released.
+			}
+			document.body.style.cursor = prevCursor;
+			document.body.style.userSelect = prevUserSelect;
+			isResizingRef.current = false;
+			resizeCleanupRef.current = null;
+			setResizingWidth(null);
+			if (commit && latestWidth !== startWidth) onWidthCommitRef.current?.(latestWidth);
+		};
+		const onPointerUp = (upEvent: PointerEvent) => {
+			if (upEvent.pointerId !== pointerId) return;
+			finish(true);
+		};
+		const onPointerCancel = (cancelEvent: PointerEvent) => {
+			if (cancelEvent.pointerId !== pointerId) return;
+			finish(false);
+		};
+		const onWindowBlur = () => finish(false);
+
+		resizeCleanupRef.current = () => finish(false);
+		window.addEventListener("pointermove", onPointerMove);
+		window.addEventListener("pointerup", onPointerUp);
+		window.addEventListener("pointercancel", onPointerCancel);
+		window.addEventListener("blur", onWindowBlur);
 	}
 
 	const showDropHighlight = dragOver && isCrossColumnTarget;
@@ -325,6 +434,13 @@ function KanbanColumn({
 		return () => observer.disconnect();
 	}, []);
 
+	const hasResizeWrapper = !fullWidth && Boolean(onWidthCommit);
+	const showResizeHandle = !collapsed && hasResizeWrapper && !isCompactNarrow;
+
+	useEffect(() => {
+		if (!showResizeHandle) resizeCleanupRef.current?.();
+	}, [showResizeHandle]);
+
 	// Pinned footers (tip card, + New Task) sit directly under the scroll area;
 	// the hairline only appears while a card is actually clipped beneath them.
 	const footerSeam = `border-t pt-2.5 transition-colors duration-150 ${listClipped ? "border-edge" : "border-transparent"}`;
@@ -332,7 +448,6 @@ function KanbanColumn({
 	// Collapsed column rendering
 	if (collapsed) {
 		return (
-			<>
 			<div
 				className={`group/col relative flex flex-col flex-shrink-0 w-12 glass-column column-glow rounded-2xl border cursor-pointer select-none transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out ${
 					showDropHighlight
@@ -346,56 +461,91 @@ function KanbanColumn({
 					...(columnDragSide === "before" && { boxShadow: "-4px 0 0 0 rgb(var(--accent))" }),
 					...(columnDragSide === "after" && { boxShadow: "4px 0 0 0 rgb(var(--accent))" }),
 				} as React.CSSProperties}
+				draggable={Boolean(onColumnDragStart)}
+				onDragStart={beginColumnDrag}
+				onDragEnd={finishColumnDrag}
 				onClick={onCollapseToggle}
+				title={t("kanban.expandColumn")}
 				onDragOver={handleDragOver}
 				onDragEnter={(e) => {
 					handleDragEnter(e);
-					collapseDragHandlers?.onDragEnter();
+					// Only auto-expand a collapsed column when dragging a task, never when reordering columns.
+					if (_activeDragColumnId === null) collapseDragHandlers?.onDragEnter();
 				}}
 				onDragLeave={(e) => {
 					handleDragLeave(e);
-					collapseDragHandlers?.onDragLeave();
+					if (_activeDragColumnId === null) collapseDragHandlers?.onDragLeave();
 				}}
 				onDrop={(e) => {
+					const wasColumnDrag = _activeDragColumnId !== null;
 					handleDrop(e);
-					collapseDragHandlers?.onDragEnd();
+					if (!wasColumnDrag) collapseDragHandlers?.onDragEnd();
 				}}
 				data-collapsed-column
+				data-column-id={myDragId}
 			>
-				{/* Color dot */}
-				<div className="flex justify-center pt-4 pb-2">
+				{/* Reorder grip on collapsed column */}
+				{onColumnDragStart && (
 					<div
-						className="w-3 h-3 rounded-full flex-shrink-0"
-						style={{ background: color }}
-					/>
-				</div>
-
-				{/* Task count badge — uses ink colour for text contrast */}
-				{tasks.length > 0 && (
-					<div className="flex justify-center pb-2">
-						<span
-							className="text-xs font-bold px-1.5 py-0.5 rounded-full"
-							style={{ color: inkColor, background: `${color}18` }}
-						>
-							{tasks.length}
-						</span>
+						className="flex justify-center pt-2.5 pb-0.5 text-fg-muted/50 group-hover/col:text-fg-3 transition-colors cursor-grab active:cursor-grabbing"
+						title={t("kanban.dragToReorder")}
+						data-column-drag-handle
+					>
+						<svg aria-hidden width="12" height="8" viewBox="0 0 12 8" fill="currentColor">
+							<circle cx="3" cy="2" r="1.1" />
+							<circle cx="6" cy="2" r="1.1" />
+							<circle cx="9" cy="2" r="1.1" />
+							<circle cx="3" cy="6" r="1.1" />
+							<circle cx="6" cy="6" r="1.1" />
+							<circle cx="9" cy="6" r="1.1" />
+						</svg>
 					</div>
 				)}
 
-				{/* Vertical label */}
-				<div className="flex-1 flex justify-center items-start pt-1 overflow-hidden">
-					<span
-						className="kanban-col-vertical-label text-fg-3 text-xs font-semibold whitespace-nowrap"
-					>
-						{label}
+				{/* Keyboard-accessible expand trigger covering the dot, count, and vertical label */}
+				<button
+					type="button"
+					onClick={(e) => { e.stopPropagation(); onCollapseToggle?.(); }}
+					aria-label={`${label} — ${t("kanban.expandColumn")}`}
+					className="flex-1 flex flex-col items-center w-full min-h-0 rounded-2xl bg-transparent border-0 p-0 cursor-pointer focus-visible:outline-offset-[-2px]"
+				>
+					{/* Color dot */}
+					<span className={`flex justify-center pb-2 ${onColumnDragStart ? "pt-2" : "pt-4"}`}>
+						<span
+							className="block w-3 h-3 rounded-full flex-shrink-0"
+							style={{ background: color }}
+						/>
 					</span>
-				</div>
+
+					{/* Task count badge — uses ink colour for text contrast */}
+					{tasks.length > 0 && (
+						<span className="flex justify-center pb-2">
+							<span
+								className="text-xs font-bold px-1.5 py-0.5 rounded-full"
+								style={{ color: inkColor, background: `${color}18` }}
+							>
+								{tasks.length}
+							</span>
+						</span>
+					)}
+
+					{/* Vertical label */}
+					<span className="flex-1 flex justify-center items-start pt-1 overflow-hidden">
+						<span
+							className="kanban-col-vertical-label text-fg-3 text-xs font-semibold whitespace-nowrap"
+						>
+							{label}
+						</span>
+					</span>
+				</button>
 
 				{/* New Task button (Todo column only) */}
 				{ownsAddTask && (
 					<div className="flex justify-center pb-3">
 						<button
 							data-tour-anchor="board.new-task"
+							draggable={false}
+							onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
 							onClick={(e) => { e.stopPropagation(); onAddTask(); }}
 							className="text-fg-3 hover:text-accent transition-[color,background-color,border-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] w-7 h-7 flex items-center justify-center rounded-lg hover:bg-accent/10 border border-dashed border-edge hover:border-accent/30 text-base leading-none"
 							aria-label={t("kanban.newTask")}
@@ -406,15 +556,17 @@ function KanbanColumn({
 					</div>
 				)}
 			</div>
-			</>
 		);
 	}
 
-	return (
-		<>
+	const transitionClass = resizingWidth !== null
+		? "transition-[background-color,border-color,box-shadow,opacity]"
+		: "transition-[background-color,border-color,box-shadow,opacity,width]";
+
+	const columnBody = (
 		<div
-			className={`group/col relative flex flex-col flex-shrink-0 glass-column column-glow rounded-2xl border transition-[background-color,border-color,box-shadow,opacity,width] duration-150 ease-out ${
-				fullWidth ? "w-full" : isCompactNarrow ? "w-[6.125rem]" : "w-[19rem]"
+			className={`group/col relative flex flex-col flex-shrink-0 h-full min-h-0 glass-column column-glow rounded-2xl border ${transitionClass} duration-150 ease-out ${
+				fullWidth ? "w-full" : isCompactNarrow ? "w-[6.125rem]" : ""
 			} ${
 				showDropHighlight
 					? "border-accent bg-accent/5 shadow-lg shadow-accent/10"
@@ -424,25 +576,28 @@ function KanbanColumn({
 			} ${isDraggedColumn ? "opacity-40" : ""} ${laneRefusesDrag ? "opacity-40 saturate-50" : ""}`}
 			style={{
 				"--col-rgb": hexToRgb(color),
+				...(!fullWidth && !isCompactNarrow ? { width: `${effectiveWidth}px` } : {}),
 				// Column reorder indicator via box-shadow avoids dragleave false-fires
 				// from pointer-events:none children extending outside element bounds.
 				...(columnDragSide === "before" && { boxShadow: "-4px 0 0 0 rgb(var(--accent))" }),
 				...(columnDragSide === "after" && { boxShadow: "4px 0 0 0 rgb(var(--accent))" }),
 			} as React.CSSProperties}
-			onPointerEnter={handleCompactPointerEnter}
-			onPointerLeave={handleCompactPointerLeave}
+			data-column-id={myDragId}
+			onPointerEnter={hasResizeWrapper ? undefined : handleCompactPointerEnter}
+			onPointerLeave={hasResizeWrapper ? undefined : handleCompactPointerLeave}
 			onDragOver={handleDragOver}
 			onDragEnter={(e) => {
 				handleDragEnter(e);
-				collapseDragHandlers?.onDragEnter();
+				if (_activeDragColumnId === null) collapseDragHandlers?.onDragEnter();
 			}}
 			onDragLeave={(e) => {
 				handleDragLeave(e);
-				collapseDragHandlers?.onDragLeave();
+				if (_activeDragColumnId === null) collapseDragHandlers?.onDragLeave();
 			}}
 			onDrop={(e) => {
+				const wasColumnDrag = _activeDragColumnId !== null;
 				handleDrop(e);
-				collapseDragHandlers?.onDragEnd();
+				if (!wasColumnDrag) collapseDragHandlers?.onDragEnd();
 			}}
 		>
 			{/* Column header */}
@@ -451,25 +606,16 @@ function KanbanColumn({
 				style={{ borderBottom: `2px solid ${color}30` }}
 			>
 				<div className="flex items-center gap-1.5">
-					{isCustomColumn && !isCompactNarrow && (
+					{onColumnDragStart && !isCompactNarrow && (
 						<div
-							className="cursor-grab active:cursor-grabbing text-fg-muted hover:text-fg-3 flex-shrink-0 select-none"
+							className="cursor-grab active:cursor-grabbing text-fg-muted/50 group-hover/col:text-fg-3 hover:text-fg transition-colors flex-shrink-0 select-none"
 							draggable
-							onDragStart={(e) => {
-								e.stopPropagation();
-								_activeDragColumnId = customColumnId ?? null;
-								e.dataTransfer.setData("text/plain", `col:${customColumnId ?? ""}`);
-								e.dataTransfer.effectAllowed = "move";
-								onColumnDragStart?.();
-							}}
-							onDragEnd={(e) => {
-								e.stopPropagation();
-								_activeDragColumnId = null;
-								onColumnDragEnd?.();
-							}}
-							title="Drag to reorder"
+							onDragStart={beginColumnDrag}
+							onDragEnd={finishColumnDrag}
+							title={t("kanban.dragToReorder")}
+							data-column-drag-handle
 						>
-							<svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor">
+							<svg aria-hidden width="10" height="10" viewBox="0 0 12 12" fill="currentColor">
 								<circle cx="4" cy="3" r="1.2" />
 								<circle cx="8" cy="3" r="1.2" />
 								<circle cx="4" cy="6" r="1.2" />
@@ -560,13 +706,16 @@ function KanbanColumn({
 					)}
 					{onCollapseToggle && !isCompactNarrow && (
 						<button
+							type="button"
 							onClick={(e) => { e.stopPropagation(); onCollapseToggle(); }}
-							className="text-fg-muted hover:text-fg-3 transition-[color,opacity] duration-150 ease-out w-4 h-4 flex items-center justify-center text-sm leading-none flex-shrink-0 opacity-0 group-hover/col:opacity-100 focus:opacity-100"
-							style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}
+							className="text-fg-muted hover:text-fg hover:bg-raised-hover rounded transition-[color,background-color,opacity,transform] duration-150 ease-out motion-safe:active:scale-[0.96] w-5 h-5 flex items-center justify-center flex-shrink-0 opacity-60 group-hover/col:opacity-100 focus-visible:opacity-100"
 							aria-label={t("kanban.collapseColumn")}
 							title={t("kanban.collapseColumn")}
 						>
-							{"\u{F0403}"}
+							<svg aria-hidden className="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+								<path d="M1.5 8h5M4.25 5.5 6.75 8l-2.5 2.5" />
+								<path d="M14.5 8h-5M11.75 5.5 9.25 8l2.5 2.5" />
+							</svg>
 						</button>
 					)}
 				</div>
@@ -635,8 +784,7 @@ function KanbanColumn({
 						)}
 					</div>
 				)}
-
-				</div>
+			</div>
 
 			{/* Tip card — pinned to bottom, above the add-task button */}
 			{tip && tipState && onTipChanged && (
@@ -658,7 +806,61 @@ function KanbanColumn({
 				</div>
 			)}
 		</div>
-		</>
+	);
+
+	if (!hasResizeWrapper) return columnBody;
+
+	// Outer wrapper stays stable across compact-empty hover-expand so columnBody never
+	// remounts, keeps pointer leave/enter spanning the resize handle, and keeps the
+	// handle outside `.column-glow`'s `overflow: hidden` and `> *` relative rule.
+	return (
+		<div
+			className="relative flex flex-shrink-0 h-full min-h-0"
+			onPointerEnter={handleCompactPointerEnter}
+			onPointerLeave={handleCompactPointerLeave}
+		>
+			{columnBody}
+			{showResizeHandle && (
+				<div
+					role="separator"
+					aria-orientation="vertical"
+					aria-label={t("kanban.resizeColumn", { name: label })}
+					aria-valuemin={MIN_COLUMN_WIDTH}
+					aria-valuemax={MAX_COLUMN_WIDTH}
+					aria-valuenow={effectiveWidth}
+					tabIndex={0}
+					draggable={false}
+					data-column-resize-handle
+					title={t("kanban.resizeColumnHint")}
+					onDragStart={(e) => e.preventDefault()}
+					onPointerDown={handleResizePointerDown}
+					onDoubleClick={(e) => { e.stopPropagation(); onWidthCommit?.(null); }}
+					onKeyDown={(e) => {
+						if (e.altKey || e.ctrlKey || e.metaKey) return;
+						if (e.key === "ArrowLeft") {
+							e.preventDefault();
+							onWidthCommit?.(clampColumnWidth(effectiveWidth - COLUMN_WIDTH_STEP));
+						} else if (e.key === "ArrowRight") {
+							e.preventDefault();
+							onWidthCommit?.(clampColumnWidth(effectiveWidth + COLUMN_WIDTH_STEP));
+						} else if (e.key === "Home") {
+							e.preventDefault();
+							onWidthCommit?.(null);
+						}
+					}}
+					className="group/resize absolute top-3 bottom-3 -right-3 w-3.5 cursor-col-resize z-10 flex items-center justify-center touch-none"
+				>
+					<span
+						aria-hidden
+						className={`w-0.5 rounded-full transition-[height,background-color,opacity] duration-150 ${
+							resizingWidth !== null
+								? "h-full bg-accent opacity-100"
+								: "h-10 bg-accent/70 opacity-0 group-hover/resize:opacity-100 group-focus-visible/resize:opacity-100"
+						}`}
+					/>
+				</div>
+			)}
+		</div>
 	);
 }
 

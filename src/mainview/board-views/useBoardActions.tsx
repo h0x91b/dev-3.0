@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type Dispatch, type ReactNode } from "react";
-import type { CustomColumn, Label, Project, Task, TaskPriority } from "../../shared/types";
+import type { Label, Project, Task, TaskPriority } from "../../shared/types";
 import { ACTIVE_STATUSES, getTaskTitle } from "../../shared/types";
 import { getTaskOpenMode, taskOpenRoute, type AppAction, type Route } from "../state";
 import { api } from "../rpc";
@@ -198,11 +198,9 @@ export function useBoardActions({ tasks, projects, projectOf, dispatch, navigate
 				}
 			},
 			async reorderColumns(order) {
-				const { project, customColumns, dispatch, t } = owner();
-				const reorderedCustom = order
-					.map((id) => customColumns.find((c) => c.id === id))
-					.filter((c): c is CustomColumn => c !== undefined);
-				dispatch({ type: "updateProject", project: { ...project, customColumns: reorderedCustom, columnOrder: order } });
+				const { project, dispatch, t } = owner();
+				// Keep customColumns in creation order so Reset order always has a stable baseline.
+				dispatch({ type: "updateProject", project: { ...project, columnOrder: order } });
 				try {
 					await api.request.reorderColumns({ projectId: project.id, columnOrder: order });
 				} catch (err) {

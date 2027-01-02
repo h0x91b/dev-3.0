@@ -6706,6 +6706,24 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 		expect(result.status).toBe("in-progress");
 		expect(result.customColumnId).toBe("col-aaa");
 	});
+
+	it("reorderColumns persists columnOrder without rewriting customColumns creation order", async () => {
+		const design = { id: "col-design", name: "Design", color: "#ff0000", llmInstruction: "" };
+		const research = { id: "col-research", name: "Research", color: "#00ff00", llmInstruction: "" };
+		const project = makeProject({ customColumns: [design, research] });
+		vi.mocked(data.updateProjectWith).mockImplementationOnce(async (_id, updater) => {
+			const { updates, result } = await updater(project);
+			return { project: { ...project, ...updates }, result };
+		});
+
+		const updated = await handlers.reorderColumns({
+			projectId: project.id,
+			columnOrder: ["todo", research.id, design.id, "completed"],
+		});
+
+		expect(updated.columnOrder).toEqual(["todo", research.id, design.id, "completed"]);
+		expect(updated.customColumns?.map((c) => c.id)).toEqual([design.id, research.id]);
+	});
 });
 
 describe("reopening a completed task whose agent pane was moved to another tmux session", () => {

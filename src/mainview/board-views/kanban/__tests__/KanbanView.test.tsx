@@ -200,6 +200,36 @@ describe("column ordering", () => {
 		const todoIdx = newOrder.indexOf("todo");
 		expect(alphaIdx).toBeLessThan(todoIdx);
 	});
+
+	it("dragging a collapsed built-in column reorders columnOrder", async () => {
+		const dispatch = vi.fn();
+		await renderBoardWith({ dispatch });
+		// Cancelled starts collapsed by default; drag it before To Do
+		const cancelledCol = getColumnEl("Cancelled");
+		expect(cancelledCol).toHaveAttribute("data-collapsed-column");
+		startColumnDrag(cancelledCol);
+		const todoCol = getColumnEl("To Do");
+		dispatchDrag(todoCol, "dragover", { clientX: -1 });
+		dispatchDrag(todoCol, "drop");
+		dispatchDrag(cancelledCol, "dragend");
+
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		const updateProjectCalls = dispatch.mock.calls.filter((call: any[]) => call[0]?.type === "updateProject");
+		expect(updateProjectCalls.length).toBeGreaterThan(0);
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		const newOrder = (updateProjectCalls[updateProjectCalls.length - 1] as any[])[0].project.columnOrder as string[];
+		expect(newOrder.indexOf("cancelled")).toBeLessThan(newOrder.indexOf("todo"));
+	});
+
+	it("collapses and re-expands a custom column", async () => {
+		await renderBoardWith({ project: { ...project, customColumns: [customColA] } });
+		const alphaCol = getColumnEl("Alpha");
+		await userEvent.click(within(alphaCol).getByLabelText("Collapse column"));
+		expect(getColumnEl("Alpha")).toHaveAttribute("data-collapsed-column");
+
+		await userEvent.click(getColumnEl("Alpha"));
+		expect(getColumnEl("Alpha")).not.toHaveAttribute("data-collapsed-column");
+	});
 });
 
 describe("dangling customColumnId render fallback", () => {
@@ -450,5 +480,46 @@ describe("KanbanBoard filter memory", () => {
 		expect(searchInput().value).toBe("label:Bug");
 		await act(async () => rerender(boardFor(projectB)));
 		expect(searchInput().value).toBe("is:attention");
+	});
+});
+
+describe("mobile carousel fallback", () => {
+	const originalMatchMedia = window.matchMedia;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		localStorage.clear();
+		window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+			matches: query.includes("max-width"),
+			media: query,
+			onchange: null,
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			addListener: vi.fn(),
+			removeListener: vi.fn(),
+			dispatchEvent: vi.fn(),
+		}));
+	});
+
+	afterEach(() => {
+		window.matchMedia = originalMatchMedia;
+	});
+
+	it("keeps the board reachable when switching to Active hides the only checked column", async () => {
+		// Only Completed is left unchecked-collapsed; all active columns are user-collapsed.
+		localStorage.setItem(
+			`dev3-kanban-user-collapsed-${project.id}`,
+			JSON.stringify(["todo", "in-progress", "user-questions", "review-by-ai", "review-by-user", "review-by-colleague", "cancelled"]),
+		);
+
+		await renderBoardWith({ project, tasks: [] });
+		expect(screen.getByText("1 / 1")).toBeTruthy();
+		expect(screen.getByText("Completed")).toBeTruthy();
+
+		// Switching to Active hides the empty Completed lane, leaving zero eligible checked lanes;
+		// the carousel falls back to eligible lanes instead of disappearing.
+		await userEvent.click(screen.getByRole("radio", { name: "Active" }));
+		await waitFor(() => expect(screen.getByText("1 / 6")).toBeTruthy());
+		expect(screen.getByText("To Do")).toBeTruthy();
 	});
 });

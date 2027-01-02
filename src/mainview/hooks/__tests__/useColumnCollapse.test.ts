@@ -24,4 +24,25 @@ describe("useColumnCollapse", () => {
 		const { result: r2 } = renderHook(() => useColumnCollapse("proj-2"));
 		expect(r2.current.isCollapsed("todo")).toBe(false); // proj-2 has defaults (expanded)
 	});
+
+	it("records user-collapse on default-collapsed columns and syncs sibling hooks", () => {
+		const { result: board } = renderHook(() => useColumnCollapse("proj-1"));
+		const { result: options } = renderHook(() => useColumnCollapse("proj-1"));
+		expect(board.current.isCollapsed("cancelled")).toBe(true);
+		expect(board.current.isUserCollapsed("cancelled")).toBe(false);
+
+		act(() => options.current.setCollapsed("cancelled", true));
+		expect(board.current.isUserCollapsed("cancelled")).toBe(true);
+
+		act(() => options.current.setCollapsed("cancelled", false));
+		expect(board.current.isCollapsed("cancelled")).toBe(false);
+		expect(board.current.isUserCollapsed("cancelled")).toBe(false);
+
+		act(() => {
+			options.current.setCollapsed("todo", true);
+			options.current.setCollapsed("in-progress", true);
+		});
+		expect(board.current.isCollapsed("todo")).toBe(true);
+		expect(board.current.isCollapsed("in-progress")).toBe(true);
+	});
 });

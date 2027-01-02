@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Context } from "cordis";
 import type { Task, TaskStatus } from "../../../shared/types";
-import { ALL_STATUSES, TERMINAL_STATUSES, laneAcceptsProject, laneColumnIdForProject, laneKey } from "../../../shared/types";
+import { ALL_STATUSES, laneAcceptsProject, laneColumnIdForProject, laneKey } from "../../../shared/types";
 import { statusDescKey, statusKey, useT } from "../../i18n";
 import { toast } from "../../toast";
 import { sortTasksForColumn } from "../../components/sortTasks";
@@ -16,6 +16,8 @@ import type { BoardColumn } from "../board-service";
 import { useBoard } from "../react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import KanbanColumn from "./KanbanColumn";
+import { selectCarouselLanes } from "./carousel-lanes";
+import { effectiveColumnWidth, useKanbanLayout, withColumnWidth } from "./kanban-layout";
 
 /** Which column a dragged card left, so columns can refuse or dim before the drop. */
 interface DragOrigin {
@@ -47,6 +49,7 @@ export function KanbanView(_props: { ctx: Context }) {
 	const currentTip = !isSpaceBoard && board.projects()[0]?.gitWorkflow === false ? null : tip;
 	// Keyed by the board subject: a space board keeps its own collapse memory.
 	const collapseState = useColumnCollapse(isSpaceBoard ? `space-${board.scope.id}` : board.scope.id);
+	const [layout, setLayout] = useKanbanLayout(board);
 
 	const [dragOrigin, setDragOrigin] = useState<DragOrigin | null>(null);
 	const [movingTaskIds, setMovingTaskIds] = useState<Set<string>>(new Set());
@@ -66,7 +69,11 @@ export function KanbanView(_props: { ctx: Context }) {
 	}, []);
 
 	useEffect(() => {
-		const clear = () => setDragOrigin(null);
+		const clear = () => {
+			setDragOrigin(null);
+			draggedColumnIdRef.current = null;
+			setDraggedColumnId(null);
+		};
 		window.addEventListener("dragend", clear);
 		return () => window.removeEventListener("dragend", clear);
 	}, []);
@@ -234,11 +241,16 @@ export function KanbanView(_props: { ctx: Context }) {
 					label={customStatusLabels[slot.status] || t(statusKey(slot.status))}
 					description={t(statusDescKey(slot.status))}
 					tasks={tasksByStatus.get(slot.status) || []}
-					onColumnDrop={isSpaceBoard ? undefined : (side) => handleColumnDrop(slot.status, side)}
+					isDraggedColumn={draggedColumnId === colId}
+					onColumnDragStart={full || isSpaceBoard ? undefined : () => handleColumnDragStart(colId)}
+					onColumnDragEnd={full || isSpaceBoard ? undefined : handleColumnDragEnd}
+					onColumnDrop={full || isSpaceBoard ? undefined : (side) => handleColumnDrop(slot.status, side)}
 					tip={tipColumnId === slot.status ? currentTip : undefined}
 					collapsed={full ? false : collapseState.isCollapsed(colId)}
 					onCollapseToggle={full ? undefined : () => collapseState.toggle(colId)}
 					collapseDragHandlers={full ? undefined : collapseState.dragExpandHandlers(colId)}
+					width={full ? undefined : effectiveColumnWidth(layout, colId)}
+					onWidthCommit={full ? undefined : (nextWidth) => setLayout((current) => withColumnWidth(current, colId, nextWidth))}
 					onRenameColumn={isSpaceBoard ? undefined : (name) => void board.renameColumn(slot.status, name)}
 					fullWidth={full}
 					{...commonProps}
@@ -263,9 +275,14 @@ export function KanbanView(_props: { ctx: Context }) {
 				customColumnId={laneId}
 				colorOverride={col.color}
 				isDraggedColumn={draggedColumnId === laneId}
-				onColumnDragStart={laneIsMerged ? undefined : () => handleColumnDragStart(laneId)}
-				onColumnDragEnd={laneIsMerged ? undefined : handleColumnDragEnd}
-				onColumnDrop={laneIsMerged ? undefined : (side) => handleColumnDrop(laneId, side)}
+				onColumnDragStart={full || laneIsMerged ? undefined : () => handleColumnDragStart(laneId)}
+				onColumnDragEnd={full || laneIsMerged ? undefined : handleColumnDragEnd}
+				onColumnDrop={full || laneIsMerged ? undefined : (side) => handleColumnDrop(laneId, side)}
+				collapsed={full ? false : collapseState.isCollapsed(laneId)}
+				onCollapseToggle={full ? undefined : () => collapseState.toggle(laneId)}
+				collapseDragHandlers={full ? undefined : collapseState.dragExpandHandlers(laneId)}
+				width={full ? undefined : effectiveColumnWidth(layout, laneId)}
+				onWidthCommit={full ? undefined : (nextWidth) => setLayout((current) => withColumnWidth(current, laneId, nextWidth))}
 				onRenameColumn={laneIsMerged ? undefined : (name) => void board.renameCustomColumn(laneId, name ?? "")}
 				onDeleteColumn={laneIsMerged ? undefined : () => void board.deleteCustomColumn(laneId)}
 				autoStartEditing={autoEditColumnId === laneId}
@@ -279,20 +296,20 @@ export function KanbanView(_props: { ctx: Context }) {
 
 	if (isCarousel) {
 		// One column per screen. Built-in collapsed defaults stay reachable; only
-		// columns the user collapsed leave the rotation. Empty columns stay, so
-		// positions are stable.
-		// Under Active an empty finished column is a dead page; a `status:` query that fills it keeps it.
-		const hidesFinished = board.visibility() === "active";
-		const carouselColumns: CarouselColumn[] = lanes
-			.filter((slot) => !collapseState.isUserCollapsed(laneKey(slot)))
-			.filter((slot) => !(hidesFinished && slot.type === "builtin" && TERMINAL_STATUSES.includes(slot.status) && laneCount(slot) === 0))
-			.map((slot) => ({
-				id: laneKey(slot),
-				label: slot.type === "builtin" ? customStatusLabels[slot.status] || t(statusKey(slot.status)) : slot.col.name,
-				color: slot.type === "builtin" ? statusColors[slot.status] : slot.col.color ?? statusColors.todo,
-				count: laneCount(slot),
-				element: renderColumnElement(slot, true),
-			}));
+		// columns the user collapsed leave the rotation, with a fallback if a
+		// filter change leaves zero eligible checked lanes.
+		const carouselColumns: CarouselColumn[] = selectCarouselLanes(
+			lanes,
+			displayTasks,
+			board.visibility(),
+			collapseState.isUserCollapsed,
+		).map((slot) => ({
+			id: laneKey(slot),
+			label: slot.type === "builtin" ? customStatusLabels[slot.status] || t(statusKey(slot.status)) : slot.col.name,
+			color: slot.type === "builtin" ? statusColors[slot.status] : slot.col.color ?? statusColors.todo,
+			count: laneCount(slot),
+			element: renderColumnElement(slot, true),
+		}));
 		const initialColumnId = carouselColumns.find((column) => column.id === "user-questions" && column.count > 0)?.id
 			?? carouselColumns.find((column) => column.id === "review-by-user" && column.count > 0)?.id;
 		return <MobileBoardCarousel columns={carouselColumns} initialColumnId={initialColumnId} />;
