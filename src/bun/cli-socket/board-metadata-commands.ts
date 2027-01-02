@@ -371,7 +371,11 @@ export const boardMetadataHandlers: Record<string, Handler> = {
 		if (!Array.isArray(sessionIds) || sessionIds.some((id) => typeof id !== "string")) {
 			throw new Error("sessionIds must be an array of session ids");
 		}
-		return (await conversationImport()).importConversations({ projectId, sessionIds: sessionIds as string[] });
+		return (await conversationImport()).importConversations({
+			projectId,
+			sessionIds: sessionIds as string[],
+			...(params.requestedByAgent === true ? { actor: "agent" as const } : {}),
+		});
 	},
 
 	"board.export": async (params) => {

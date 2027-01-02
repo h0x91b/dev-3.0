@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
 	freeHarnessMcpName,
 	harnessMcpNameClash,
@@ -94,7 +94,8 @@ export class McpStore {
 	 */
 	async overview({ others }: { others: boolean }): Promise<HarnessMcpOverview> {
 		const [file, foreign] = await Promise.all([this.read(), others ? readForeign(this.sources()) : NO_FOREIGN]);
-		return { servers: catalog(file, foreign.entries).map((row) => row.view), baseEnv: mcpBaseEnvNames(), ...(foreign.unreadable.length ? { unreadable: foreign.unreadable } : {}) };
+		const files = [...new Map(foreign.entries.map(({ app, path }) => [path, { app, path: shortenHome(path, this.home) }])).values()];
+		return { servers: catalog(file, foreign.entries, (app) => others && !foreign.unreadable.includes(app)).map((row) => row.view), baseEnv: mcpBaseEnvNames(), ...(files.length ? { files } : {}), ...(foreign.unreadable.length ? { unreadable: foreign.unreadable } : {}) };
 	}
 
 	/** Adds or edits a server. An edit keeps the user's earlier approval only when the definition is byte-identical. */
@@ -209,6 +210,8 @@ export class McpStore {
 	}
 }
 
+const shortenHome = (path: string, home: string): string => (path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path);
+
 function stateOf(server: StoredMcpServer): HarnessMcpServerView["state"] {
 	if (!server.enabled) return "off";
 	return approvalOf(server) ? "on" : "changed";
@@ -237,7 +240,7 @@ interface CatalogRow {
 }
 
 /** dev3's list with the other apps' servers in it: one that two apps have, or that dev3 has already, shows once. */
-function catalog(file: McpServersFile, foreign: readonly ForeignEntry[]): CatalogRow[] {
+function catalog(file: McpServersFile, foreign: readonly ForeignEntry[], wasRead: (app: HarnessMcpImportApp) => boolean = () => false): CatalogRow[] {
 	const claimed = new Set<ForeignEntry>();
 	const alike = (def: HarnessMcpServerDef) => foreign.filter((entry) => entry.def && bodyHash(entry.def) === bodyHash(def));
 	const appsOf = (entries: readonly ForeignEntry[]) => [...new Set(entries.map((entry) => entry.app))];
@@ -255,12 +258,16 @@ function catalog(file: McpServersFile, foreign: readonly ForeignEntry[]): Catalo
 		const twins = [...alike(stored.def), ...alike(def)];
 		for (const entry of twins) claimed.add(entry);
 		const newer = follows && !replaced && !same ? theirs : undefined;
-		const apps = source.kind === "import" ? [...new Set([source.app, ...appsOf(alike(def))])] : [];
+		// Gone from its app: no entry of that name is left there, wherever its file is now. An older dev3 did not store the name, so there only an app with no servers left proves it.
+		const kept = source.kind === "import" && wasRead(source.app) && !foreign.some((entry) => entry.app === source.app && (source.name === undefined || source.edited || entry.name === source.name));
+		const suppliers = alike(def);
+		const apps = source.kind === "import" ? [...new Set([...(kept ? [] : [source.app]), ...appsOf(suppliers)])] : [];
+		const sourcePath = source.kind === "import" ? suppliers.find((entry) => entry.app === source.app)?.path : undefined;
 		return {
 			stored,
 			def,
 			...(newer ? { newer } : {}),
-			view: { ...viewOf(stored), ...(replaced ? { ...serverView(def), hash: definitionHash(def) } : {}), apps, ...(follows ? { trusted: true as const } : {}), ...(newer ? { newer: { target: shownTarget(newer), hash: definitionHash(newer) } } : {}) },
+			view: { ...viewOf(stored), ...(replaced ? { ...serverView(def), hash: definitionHash(def) } : {}), apps, ...(sourcePath ? { sourcePath } : {}), ...(follows ? { trusted: true as const } : {}), ...(newer ? { newer: { target: shownTarget(newer), hash: definitionHash(newer) } } : {}) },
 		};
 	});
 	const taken = file.servers.map((server) => server.def.name);
@@ -270,7 +277,7 @@ function catalog(file: McpServersFile, foreign: readonly ForeignEntry[]): Catalo
 		for (const twin of twins) claimed.add(twin);
 		const name = freeHarnessMcpName(entry.name, taken);
 		taken.push(name);
-		const base = { state: "off" as const, source: { kind: "import" as const, app: entry.app, path: entry.path, name: entry.name }, apps: appsOf(twins), found: `${entry.app}:${entry.name}` };
+		const base = { state: "off" as const, source: { kind: "import" as const, app: entry.app, path: entry.path, name: entry.name }, apps: appsOf(twins), sourcePath: entry.path, found: `${entry.app}:${entry.name}` };
 		if (entry.def) {
 			const def = { ...entry.def, name };
 			rows.push({ def, view: { ...serverView(def), hash: definitionHash(def), ...base, trusted: true } });

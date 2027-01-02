@@ -12,7 +12,7 @@ import type { HarnessProviderFailure } from "./harness-provider-failure";
 import type { HarnessContextManifest } from "./harness-context";
 import type { HarnessContextChoicesState } from "./harness-context-choices";
 import type { HarnessContextBudgets, ModelContext } from "./harness-context-budget";
-import { type HarnessSignIn, type HarnessSignInKind, hasSubscription, providerFamily } from "./harness-accounts";
+import { type BorrowedSignIn, type HarnessSignIn, type HarnessSignInKind, hasSubscription, providerFamily } from "./harness-accounts";
 
 /**
  * What the renderer sees of a harness task's conversation (design D4, H2b, H3a): user messages,
@@ -97,6 +97,8 @@ export interface HarnessSubagentStart {
 	label: string;
 	role: HarnessSubagentRole;
 	own?: OwnSubagentRef;
+	/** It started with a copy of the parent's conversation. */
+	fork?: boolean;
 	/** From 2 on: it goes on with what it did before, on a new message of its parent's. */
 	run?: number;
 	/** What the call did when it started none: wrote to one that had not ended, or stopped it. */
@@ -150,6 +152,16 @@ export interface HarnessActiveCommand {
 	elsewhere?: true;
 	/** Silent or running for so long that dev3 no longer waits for its end: it may hang. */
 	stuck?: true;
+	/** A server or a watcher, as the agent said: it need not end. */
+	service?: true;
+}
+
+/** A look at a running background command. */
+export interface HarnessCommandOutput {
+	/** The end of its output so far; null once it has ended, or when this dev3 does not run it. */
+	output: string | null;
+	/** Since its last output; null when it printed nothing yet, absent when dev3 cannot tell. */
+	quietMs?: number | null;
 }
 
 /** A background command that ended badly while others run on: the views name it until the user has seen it or written. */
@@ -266,6 +278,8 @@ export interface HarnessSubagentSummary {
 	label: string;
 	role: HarnessSubagentRole;
 	own?: OwnSubagentRef;
+	/** It started with a copy of the parent's conversation. */
+	fork?: boolean;
 	model: string | null;
 	/** The model's display name, when the account knew it. */
 	modelLabel: string | null;
@@ -790,6 +804,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 	contextWindow?: number;
 	/** The effort levels pi offers for it, `off` first; absent for a model without reasoning. */
 	thinkingLevels?: HarnessThinkingLevel[];
+	/** Resolved for this account's model list only, never a user pick. */
+	defaultEffort?: HarnessThinkingLevel;
 	/** The model reads images; absent: pi swaps an attached image for a note that it was left out. */
 	images?: true;
 	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */
@@ -934,6 +950,7 @@ export interface HarnessComposerAccount {
 	signedIn: boolean;
 	/** What it is signed in with, each with its own owner: one account can hold two people's sign-ins. */
 	signIns?: HarnessSignIn[];
+	borrowed?: BorrowedSignIn;
 }
 
 /** The account a run was sent on, and the provider that served it. `label` names it once it is removed. */

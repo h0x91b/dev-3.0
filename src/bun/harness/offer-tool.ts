@@ -87,7 +87,7 @@ export function offerExtension(call: HarnessOfferHost["call"]): ExtensionFactory
 			exposure: "model-only",
 			description:
 				"Show the user the permission requests that other tasks' Claude Code and Codex terminal agents are stopped on, with buttons to allow one once or to deny it, so they need not open those tasks. " +
-				"dev3 reads each request itself and shows it in full. Only the user's click answers: you cannot answer, and you will not hear what they chose. Name every waiting task in one call; do not send the user to those terminals and do not restate the command.",
+				"dev3 reads each request itself and shows it in full. Only the user's click answers: you cannot answer, and you will not hear what they chose. Name every waiting task in one call. Do not restate the command. For requests shown here, do not send the user to the terminal. For a terminal-only request (including when another permission hook is configured), tell the user to answer it in that task's terminal.",
 			promptSnippet: "Show the user other tasks' waiting permission requests, answered with one click",
 			executionMode: "sequential",
 			parameters: PERMISSION_PARAMETERS as never,

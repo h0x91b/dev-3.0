@@ -58,7 +58,7 @@ import { modelKey } from "../harness/model-routes";
 import { RetryWait } from "../harness/RetryWait";
 import { TurnRecovery } from "../harness/TurnRecovery";
 import { failureText } from "../harness/provider-failure";
-import { PILL_HIT_TARGET, TOUCH_TARGET } from "../harness/touch-target";
+import { TOUCH_TARGET } from "../harness/touch-target";
 import type { HarnessEdit } from "../harness/HarnessComposer";
 import { formatTokens } from "../harness/composer-commands";
 import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/composer-images";
@@ -68,7 +68,6 @@ import { MessageAttachments } from "../harness/MessageAttachments";
 import { IMAGE_GEN_TOOL } from "../../shared/image-gen";
 import { closeAttachmentPreviewOf } from "../harness/AttachmentPreview";
 import { closeExpandedChartOf } from "../harness/inline-charts/ExpandedChart";
-import { ChatStack } from "../harness/ChatStack";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
 import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
@@ -110,6 +109,7 @@ import { useSettingsReturn } from "../harness/settings-return";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { answering, answerKey, answerWords, forgetClosedQuestions, type HarnessAnswerChoice, useAnswerWords, useQuestionActions } from "../harness/question-answer";
+import { goOnAfterSignIn } from "../harness/BorrowedSignIn";
 import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import { JobCard, useCoordinatorJobs } from "../harness/JobCard";
 import { WorkQuestion } from "../harness/WorkQuestion";
@@ -239,7 +239,7 @@ function QuestionNoticeCard({ part, projectId, taskId }: { part: HarnessQuestion
 				{t(yours ? "harness.questionYourAnswer" : answered ? "harness.questionCoordinatorAnswer" : part.event === "timeout" ? "harness.questionNoticeTimeout" : "harness.questionNoticeDismissed")}
 			</h3>
 			<p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-xs text-fg-2 text-pretty">{ref(part.question)}</p>
-			{answered && <UserText text={answerWithoutNote(part.answer ?? "")} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} className="mt-1.5 whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_SEARCH_ATTR]: "" }} />}
+			{answered && <UserText data-jump-text="" text={answerWithoutNote(part.answer ?? "")} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} className="mt-1.5 whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_SEARCH_ATTR]: "" }} />}
 			{part.by && <TaskRefScopeContext.Provider value={{ projectId, taskId: harnessOwnerTaskId(taskId) }}><div className="mt-1"><AnsweredBy by={part.by} /></div></TaskRefScopeContext.Provider>}
 		</article>
 	);
@@ -407,6 +407,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 								{(part.text || editedHere(index)) && (
 									<UserText
 										text={part.text}
+										data-jump-text=""
 										contextProjectId={projectId}
 										taskId={taskId}
 										className="whitespace-pre-wrap break-words font-mono text-chat text-fg"
@@ -632,7 +633,7 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 						>
 							{index === chosen && <HarnessIcon name="square-check" className="size-3.5 shrink-0 text-accent-emphasis" />}
 							<span className="min-w-0">
-								<TaskRefText text={option} pathLinks={false} />
+								<span data-jump-text={index === chosen ? "" : undefined}><TaskRefText text={option} pathLinks={false} /></span>
 								{index === chosen && !settled?.fromChat && !settled?.by && <span className="sr-only"> ({t("harness.questionChosen")})</span>}
 							</span>
 						</li>
@@ -648,7 +649,7 @@ export function QuestionRecord({ question, settled, yours = false, projectId, ta
 			{answer !== null && (chosen < 0 || settled?.option !== undefined) && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-accent bg-accent/[0.08] px-2.5 py-1.5" data-testid="harness-question-answer">
 					{!settled?.fromChat && !settled?.by && <span className="shrink-0 whitespace-nowrap text-micro font-bold text-accent-emphasis">{t("harness.questionYourAnswer")}</span>}
-					<UserText text={answer} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />
+					<UserText data-jump-text="" text={answer} className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg" />
 				</div>
 			)}
 			{settled?.by && <AnsweredBy by={settled.by} />}
@@ -1145,8 +1146,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	// `stuck` renews it: a run that waited while the reader was in the history rolls once they are back at the end.
 	const storyPlace = useMemo<StoryPlace>(() => ({ following: isFollowing, shown: shownSteps }), [isFollowing, shownSteps, stuck]);
 	view.current ??= { isFollowing, centre, landOn, room, jumpToLatest, scroller: () => scrollRef.current, stream: () => scrollRef.current?.querySelector<HTMLElement>('[data-testid="harness-stream"]') ?? null };
-	const showLatest = useCallback(() => paging.toLatest(), [paging.toLatest]);
-	const { onMove: onJumpMove, ...userJump } = useUserJump({
+	const { onMove: onJumpMove, toLatest: showLatest, ...userJump } = useUserJump({
 		projectId, taskId, paging, view, atEnd: (stuck || nearEnd) && !hasNewer,
 		onFailed: (side) => toast.error(t(side === "previous" ? "harness.olderFailed" : "harness.newerFailed")),
 		onLanded: (place) => setAnnouncement(`${t("harness.you")}: ${(place.querySelector("p") ?? place).textContent?.trim().slice(0, 120) ?? ""}`),
@@ -1788,10 +1788,14 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 	// Before the row, wherever its message shows; a folded row's loss is said by the row it is in.
 	const gapRows = messageRows.map((row, index) => (row && messages[index].gap ? <Fragment key={`gap:${messages[index].id}`}><HistoryGap />{row}</Fragment> : row));
 	/** Mends the very sign-in the job failed on, without leaving its card. An account that is gone is a matter for Settings. */
-	const mendAccount = ({ accountId, failure }: CoordinatorJob) => {
+	const mendAccount = ({ accountId, failure, projectId: jobProject, taskId: jobTask, retryRunId }: CoordinatorJob) => {
 		const account = composer.accounts?.find((entry) => entry.id === accountId);
 		if (!account || !failure) return navigate({ screen: "settings", section: "accounts" });
-		jobSignIn.open(account, { startWith: { provider: failure.provider, method: failure.credential }, onSucceeded: () => {} });
+		jobSignIn.open(account, { startWith: { provider: failure.provider, method: failure.credential }, onSucceeded: async () => {
+			if (!failure.borrowed) return;
+			const went = await goOnAfterSignIn({ projectId: jobProject, taskId: jobTask, retryRunId, goOn: t("harness.goOn") }).catch(() => false);
+			if (!went) toast.error(t("harness.retryUnavailable"));
+		} });
 	};
 	const jobCard = (job: CoordinatorJob) => (
 		<JobCard key={`job:${job.taskId}`} job={job} projectId={projectId} coordinatorId={taskId} onAsk={focusComposer} onAccounts={() => mendAccount(job)} />
@@ -1957,21 +1961,25 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				<div className={`${HARNESS_COLUMN} pointer-events-none absolute inset-x-0 bottom-0 z-[5]`}>{completion}</div>
 			</div>
 			{replyComments.dock}
-			<ChatStack apart={!!readyConversation?.extensionFaults?.length}>{(row) => <>
+			<div className="contents" data-chat-stack="">
 			<DecisionDock
 				taskId={taskId}
 				decisions={decisions}
 				away={awayCards.length > 0 ? { count: awayCards.length, urgent: awayCards[0].kind === "permission", line: <WaitingLine key="away" cards={awayCards} newest={newestCard} projectId={projectId} taskId={taskId} onShow={showWaitingCard} onGone={focusComposer} /> } : null}
 				asides={asides}
 				lead={topicsWait > 0 && <TopicsWaiting taskId={taskId} count={topicsWait} />}
-				sharedRow={row}
+				jumps={!empty && !handoffAlone && (
+					<UserJump viewRef={viewRef} clickedInside={clickedInside} {...userJump}
+						onLatest={(!stuck && !nearEnd && !markerInView) || hasNewer ? showLatest : undefined} />
+				)}
 				onEmpty={focusComposer}
 			/>
 			{/* Between what waits for the user and what merely runs. */}
 			<ExtensionFaults projectId={projectId} taskId={taskId} faults={readyConversation?.extensionFaults ?? NO_FAULTS} onGone={focusComposer} />
-			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} failed={commands?.failed} projectId={projectId} taskId={taskId} tight={decisions.length > 0} sharedRow={row} onEmpty={focusComposer} />
-			</>}</ChatStack>
+			<SubagentStrip active={subagents?.active ?? NO_SUBAGENTS} commands={commands?.active} failed={commands?.failed} projectId={projectId} taskId={taskId} tight={decisions.length > 0} onEmpty={focusComposer} />
+			</div>
 			<HarnessComposer
+				recovering={!!recovery?.failure?.borrowed}
 				handoffPending={handoff?.state === "preparing"}
 				handoffFailed={handoff?.state === "failed" || !!chat?.continuationError}
 				inputRef={composerInput}
@@ -2010,17 +2018,6 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 				findRef={openSearch}
 				history={history}
 			/>
-			{!empty && !handoffAlone && (
-				// In the composer's own bottom padding, always there: nothing shifts when the pill shows.
-				<div className={`${HARNESS_COLUMN} dev3-ui -mt-5 flex shrink-0 items-center justify-end gap-3 py-1 max-sm:-mt-3 [@media(pointer:coarse)]:-mt-3`} data-testid="harness-jump-row">
-					{((!stuck && !nearEnd && !markerInView) || hasNewer) && (
-						<button type="button" onClick={showLatest} className={`h-6 rounded-full px-2.5 !py-0 text-xs ${PILL_HIT_TARGET}`} data-testid="harness-jump-latest">
-							{t("harness.jumpToLatest")}
-						</button>
-					)}
-					<UserJump viewRef={viewRef} clickedInside={clickedInside} {...userJump} />
-				</div>
-			)}
 			{jobSignIn.modal}
 		</section>
 		</HarnessAccountsContext.Provider>

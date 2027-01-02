@@ -17,7 +17,7 @@ import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import type { AppAction } from "../state";
 import { api } from "../rpc";
 import { useT } from "../i18n";
-import { trackAgentLaunched, trackEvent } from "../analytics";
+import { trackEvent } from "../analytics";
 import posthog from "../posthog";
 import { useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { startErrorMessage } from "../utils/preparationFailureMessage";
@@ -168,6 +168,8 @@ function LaunchVariantsModal({
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [coordinatorBlock]);
 	const [launching, setLaunching] = useState(false);
+	// A double click lands before the disabled state renders; held after success, the dialog closes.
+	const launchingRef = useRef(false);
 	const [error, setError] = useState<string | null>(null);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 	const [agentCheckState, setAgentCheckState] = useState<AgentCheckState>("checking");
@@ -318,7 +320,8 @@ function LaunchVariantsModal({
 	}
 
 	async function handleLaunch() {
-		if (missingAgent || dev3Blocked) return;
+		if (missingAgent || dev3Blocked || launchingRef.current) return;
+		launchingRef.current = true;
 		setLaunching(true);
 		setError(null);
 		try {
@@ -334,9 +337,6 @@ function LaunchVariantsModal({
 				dispatch({ type: "addAttempts", sourceTaskId: task.id, newAttempts, updatedSource });
 				trackEvent("task_add_attempts", { attempt_count: newAttempts.length });
 				posthog.capture("task_add_attempts", { attempt_count: newAttempts.length });
-				for (const variant of variants) {
-					trackAgentLaunched(agents, variant.agentId, variant.configId);
-				}
 			} else {
 				const resultTasks = await api.request.spawnVariants({
 					taskId: task.id,
@@ -347,12 +347,10 @@ function LaunchVariantsModal({
 				dispatch({ type: "spawnVariants", sourceTaskId: task.id, variants: resultTasks });
 				trackEvent("task_spawned", { variant_count: resultTasks.length });
 				posthog.capture("task_spawned", { variant_count: resultTasks.length, target_status: targetStatus });
-				for (const variant of variants) {
-					trackAgentLaunched(agents, variant.agentId, variant.configId);
-				}
 			}
 			onClose();
 		} catch (err) {
+			launchingRef.current = false;
 			setError(startErrorMessage(err, t));
 			// The host refused: the picker's view was stale, so refresh it.
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
@@ -365,7 +363,8 @@ function LaunchVariantsModal({
 	// variants captured here when the moment arrives. The in/at picker + its pure
 	// time resolution live in the shared SchedulePicker (also used by "Send later").
 	async function handleSchedule() {
-		if (!scheduleTarget || missingAgent || dev3Blocked) return;
+		if (!scheduleTarget || missingAgent || dev3Blocked || launchingRef.current) return;
+		launchingRef.current = true;
 		const delayMs = scheduleTarget.getTime() - Date.now();
 		setLaunching(true);
 		setError(null);
@@ -392,6 +391,7 @@ function LaunchVariantsModal({
 			});
 			onClose();
 		} catch (err) {
+			launchingRef.current = false;
 			setError(startErrorMessage(err, t));
 			// The host refused: the picker's view was stale, so refresh it.
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
@@ -403,7 +403,8 @@ function LaunchVariantsModal({
 	// "Starts after #N" chip; the scheduler starts it with this one variant once the
 	// prerequisite completes or its PR merges.
 	async function handleScheduleAfter() {
-		if (!afterChoice.prerequisiteId || variants.length !== 1 || missingAgent || dev3Blocked) return;
+		if (!afterChoice.prerequisiteId || variants.length !== 1 || missingAgent || dev3Blocked || launchingRef.current) return;
+		launchingRef.current = true;
 		setLaunching(true);
 		setError(null);
 		try {
@@ -418,6 +419,7 @@ function LaunchVariantsModal({
 			dispatch({ type: "updateTask", task: updated });
 			onClose();
 		} catch (err) {
+			launchingRef.current = false;
 			setError(startErrorMessage(err, t));
 			if (isAgentNotInstalledError(String(err))) recheckAgents();
 		}

@@ -1,3 +1,4 @@
+import { recordAgentLaunch } from "../work-events";
 import { paymentNow } from "../../shared/harness-accounts";
 import { randomUUID } from "node:crypto";
 import { agentPromptMayHaveLanded } from "../../shared/agent-prompt-delivery";
@@ -115,6 +116,7 @@ async function finishHandoff(project: Project, task: Task, chat: HarnessChat, pa
 		const ids = { projectId: project.id, taskId: key };
 		getPushMessage()?.("harnessConversationEvent", { ...ids, runId: "", kind: "restarted" });
 		if (signal.aborted || !isOwnHarnessEnabled()) return;
+		if (handoff.state !== "failed") recordAgentLaunch(DEV3_AGENT_ID, "person");
 		if (closeTarget && handoff.state !== "failed") {
 			const closing = await closeHandoffSource(project, task.id, closeTarget)
 				.catch((error) => { log.warn("Could not close the handoff source", { error: String(error) }); return null; });
@@ -205,6 +207,7 @@ async function startHarnessChat(params: AddChat, project: Project, picked: AddCh
 	});
 	if (existing) return { chatId: existing, existing: true };
 	const chat = chatOf(task, id);
+	if (!params.handoff) recordAgentLaunch(DEV3_AGENT_ID, "person");
 	void recordFavoriteUsages([{ agentId: DEV3_AGENT_ID, configId: chat.configId, harnessThinkingLevel: params.thinkingLevel, accountId: picked ?? account.id }]);
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	if (params.handoff) {

@@ -1,7 +1,7 @@
 import { getAgentAdapter } from "../shared/agent-adapters";
 import { DEV3_SETUP_TIMEOUT_MS, isDev3Variant } from "../shared/dev3-agent";
 import { formatTaskRefFor } from "../shared/task-refs";
-import { ACTIVE_STATUSES, type AgentMessageSource, getTaskTitle, type Project, type ScheduledMessageTarget, type Task } from "../shared/types";
+import { ACTIVE_STATUSES, type AgentMessageSource, getTaskTitle, type Project, type ScheduledMessageTarget, type Task, taskCompletesManually } from "../shared/types";
 import { type AgentSessionRecord, latestAgentLaunch } from "./agent-session-receipts";
 import * as data from "./data";
 import { taskDir } from "./git";
@@ -47,7 +47,12 @@ export function handoffReportsDir(project: Parameters<typeof taskDir>[0], task: 
  * `launcherNote` is the launcher's own standing text (`--handoff-file`), appended
  * verbatim — it never replaces the default above it.
  */
-export function buildHandoffMessage(reportsDir: string, launcherNote?: string | null, launcherReadsWhole = false): string {
+export function buildHandoffMessage(
+	task: Pick<Task, "selfCompletion" | "manualCompletion" | "taskType">,
+	reportsDir: string,
+	launcherNote?: string | null,
+	launcherReadsWhole = false,
+): string {
 	const why = launcherReadsWhole
 		? "the file outlives this session and can be read again."
 		: "a short message always arrives whole, a long one can lose its head.";
@@ -57,8 +62,18 @@ export function buildHandoffMessage(reportsDir: string, launcherNote?: string | 
 		`Report progress and your final result as a FILE under ${reportsDir}/ , then message back ` +
 		`only its absolute path plus one line saying what it is — ${why} Questions and one-line status ` +
 		"still go straight in a message, with the envelope's reply command when it carries one.",
-		"Once it is reported and preserved, request completion yourself per your dev3 protocol, unless the user holds it.",
 	];
+	if (taskCompletesManually(task)) {
+		parts.push("Leave completion to the user.");
+	} else if (task.selfCompletion === true) {
+		parts.push(
+			"Once all work is verified, reported back and preserved at the required destination, recheck `dev3 task show --json`. " +
+			"If selfCompletion is still true and manualCompletion false, finish only your own task with `dev3 task move --status completed --force` instead of asking for approval. " +
+			"Never do this on a hold, with pending follow-ups or unsaved work, or if unsure.",
+		);
+	} else {
+		parts.push("Once it is reported and preserved, request completion yourself per your dev3 protocol, unless the user holds it.");
+	}
 	const note = launcherNote?.trim();
 	if (note) parts.push(`Standing instructions from your launcher:\n${note}`);
 	return parts.join("\n\n");
@@ -271,7 +286,7 @@ async function sendHandoff(
 	// Not held: this is the first thing a just-booted agent hears, into a pane
 	// nobody has typed into yet. Waiting for it to "go quiet" would leave the
 	// child sitting idle for the whole window with the launcher watching.
-	const body = buildHandoffMessage(handoffReportsDir(project, task), opts.launcherNote, await launcherReadsWhole(opts.source));
+	const body = buildHandoffMessage(task, handoffReportsDir(project, task), opts.launcherNote, await launcherReadsWhole(opts.source));
 	await sendMessageImmediately(task, body, target, opts.source, {
 		hold: false,
 		subject: HANDOFF_SUBJECT,

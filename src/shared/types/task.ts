@@ -353,6 +353,8 @@ export interface Task {
 	 * description or title converts it into a normal task and clears this flag.
 	 */
 	scratch?: boolean;
+	/** New Task retries share this id, even across a lost RPC reply. */
+	createIntentId?: string;
 	/**
 	 * True while the task is an unfinished draft parked in To Do by "Save as
 	 * draft". A draft is explicitly not ready: every activation path refuses it

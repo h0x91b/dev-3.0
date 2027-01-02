@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chatgptTeam } from "../../shared/harness-accounts";
 import type { HarnessImageGenAccount } from "../../shared/image-gen";
+import { borrowedCredential } from "./borrowed-codex";
 import { harnessAccountDir, listHarnessAccounts } from "./accounts";
 import { chatgptAccountId, CODEX_PROVIDER, OPENAI_PROVIDER } from "./chatgpt-catalog";
 import type { ImageGenSignIn } from "./image-gen-api";
@@ -18,6 +19,8 @@ interface Credential {
 }
 
 function credentials(root: string, accountId: string): Record<string, Credential | undefined> {
+	const borrowed = borrowedCredential(harnessAccountDir(root, accountId));
+	if (borrowed) return { [CODEX_PROVIDER]: borrowed };
 	try {
 		return (JSON.parse(readFileSync(join(harnessAccountDir(root, accountId), "auth.json"), "utf8")) ?? {}) as Record<string, Credential | undefined>;
 	} catch {

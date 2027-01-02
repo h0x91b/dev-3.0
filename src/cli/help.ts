@@ -645,7 +645,7 @@ const COMMANDS: CommandHelp[] = [
 				usage: "dev3 approvals list [--project <id>] [--json]",
 				summary: "List pending approval dialogs, oldest first. Read only — it never answers one.",
 				details: [
-					"Requests live in the running app's memory: an app restart drops them, and the requester re-asks.",
+					"An app restart keeps only completion requests; it drops the others, and the requester re-asks.",
 					"--json prints { schemaVersion: 1, projectId, requests: [...] }; times are ISO, and a launch names its requester by task id and seq, or by sender id.",
 				],
 			},
@@ -1221,7 +1221,7 @@ const COMMANDS: CommandHelp[] = [
 	},
 	{
 		name: "subagent",
-		summary: `The user's own subagents for ${OWN_AGENT_FULL_NAME.en}, beside Worker, Scout and Vision.`,
+		summary: `The user's own subagents for ${OWN_AGENT_FULL_NAME.en}, beside Worker, Scout, Vision and Reviewer.`,
 		subcommands: [
 			{
 				name: "propose",

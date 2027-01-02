@@ -1,21 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-// Polyfill PromiseRejectionEvent for happy-dom (not natively available)
-if (typeof globalThis.PromiseRejectionEvent === "undefined") {
-	(globalThis as any).PromiseRejectionEvent = class PromiseRejectionEvent extends Event {
-		reason: unknown;
-		promise: Promise<unknown>;
-		constructor(type: string, init: { reason: unknown; promise: Promise<unknown> }) {
-			super(type, { cancelable: true });
-			this.reason = init.reason;
-			this.promise = init.promise;
-		}
-	};
-}
-
 vi.mock("../rpc", () => ({
+	isElectrobun: true,
 	api: {
 		request: {
+			takeWorkEvents: vi.fn().mockResolvedValue([]),
 			logRendererError: vi.fn().mockResolvedValue(undefined),
 		},
 	},
@@ -44,18 +33,14 @@ Object.defineProperty(globalThis, "screen", {
 	writable: true,
 });
 
-// Stub crypto
-Object.defineProperty(globalThis, "crypto", {
-	value: { randomUUID: () => "test-uuid-1234" },
-	writable: true,
-});
-
 // Stub fetch
 globalThis.fetch = vi.fn().mockResolvedValue(undefined) as unknown as typeof fetch;
 
-import { initAnalytics, destroyAnalytics, trackAgentLaunched, trackEvent, trackPageView, trackDiffView, analyticsLocationForRoute } from "../analytics";
+import { api } from "../rpc";
+import { initAnalytics, destroyAnalytics, trackEvent, trackPageView, trackDiffView, analyticsLocationForRoute } from "../analytics";
 import { setRuntimeTelemetryOptOut, _resetTelemetryRuntimeStateForTests } from "../telemetry";
 
+const identity = { clientId: "desktop-id", firstRun: false };
 const flushMicrotasks = () => new Promise((r) => setTimeout(r, 0));
 
 /** Parsed bodies of every GA4 hit (the mp/collect POSTs), oldest first. */
@@ -83,8 +68,32 @@ describe("what never leaves the machine", () => {
 		fetchMock.mockResolvedValue(undefined);
 	});
 
+	it("keeps an existing desktop id and never replays a first run after an upgrade", () => {
+		store["dev3-ga-client-id"] = identity.clientId;
+		store["dev3-ga-last-version"] = "0.9.0";
+		initAnalytics("1.0.0", identity);
+		const [hit] = gaHits(fetchMock);
+		expect(hit.client_id).toBe(identity.clientId);
+		expect(hit.events.map((e: { name: string }) => e.name)).toEqual(["dev3_update", "dev3_session"]);
+		expect(hit.events[1].params.visit_type).toBe("returning");
+	});
+
+	it("counts a fresh install once, not again on reload, and starts a return session after a gap", () => {
+		initAnalytics("1.0.0", { ...identity, firstRun: true });
+		destroyAnalytics();
+		initAnalytics("1.0.0", identity);
+		destroyAnalytics();
+		store["dev3-ga-session-ts"] = String(Date.now() - 31 * 60_000);
+		initAnalytics("1.0.0", identity);
+		const events = gaHits(fetchMock).flatMap((hit) => hit.events);
+		expect(events.map((e) => [e.name, e.params.visit_type])).toEqual([
+			["dev3_first_run", undefined], ["dev3_session", "new"], ["dev3_session", "returning"],
+		]);
+		expect(events.every((e) => e.params.page_location === "https://dev3.local/app/dashboard")).toBe(true);
+	});
+
 	it("never requests the public IP from a third-party lookup service", async () => {
-		initAnalytics("1.0.0");
+		initAnalytics("1.0.0", identity);
 		await flushMicrotasks();
 		trackEvent("ping");
 
@@ -92,19 +101,27 @@ describe("what never leaves the machine", () => {
 		expect(hosts.every((url) => url.startsWith("https://www.google-analytics.com/"))).toBe(true);
 	});
 
-	it("sends an agent as its built-in id or `custom`, never by a name the user typed", () => {
-		initAnalytics("1.0.0");
-		fetchMock.mockClear();
-		const agent = (id: string) => ({ id, name: "SECRET project bot", baseCommand: "x", configurations: [] });
-		const agents = [agent("SECRET-id"), agent("builtin-claude")];
-		for (const { id } of agents) trackAgentLaunched(agents, id, null);
-		const bodies = gaHits(fetchMock);
-		expect(bodies.map((body) => body.events[0].params.agent_name)).toEqual(["custom", "builtin-claude"]);
-		expect(JSON.stringify(bodies)).not.toContain("SECRET");
+	it("sends queued starts but drops a claim in flight when consent changes", async () => {
+		const launch = { name: "agent_launched", params: { agent_name: "builtin-dev3", permission_mode: "default", launch_source: "agent" } } as const;
+		const take = vi.mocked(api.request.takeWorkEvents).mockResolvedValueOnce([launch]);
+		initAnalytics("1.0.0", identity);
+		window.dispatchEvent(new CustomEvent("rpc:globalSettingsUpdated", { detail: { defaultLaunchAgentId: "builtin-dev3", defaultAgentId: "SECRET" } }));
+		await flushMicrotasks();
+		expect(gaHits(fetchMock).pop().user_properties.default_agent.value).toBe("builtin-dev3");
+		take.mockResolvedValueOnce([launch]);
+		window.dispatchEvent(new Event("rpc:workEventsAvailable"));
+		setRuntimeTelemetryOptOut(true);
+		try {
+			await flushMicrotasks();
+			const events = gaHits(fetchMock).flatMap(hit => hit.events).filter(event => event.name === "agent_launched");
+			expect(events).toEqual([{ name: "agent_launched", params: expect.objectContaining(launch.params) }]);
+		} finally {
+			_resetTelemetryRuntimeStateForTests();
+		}
 	});
 
 	it("sends no ip_override field to GA", async () => {
-		initAnalytics("1.0.0");
+		initAnalytics("1.0.0", identity);
 		await flushMicrotasks();
 		fetchMock.mockClear();
 
@@ -120,7 +137,7 @@ describe("what never leaves the machine", () => {
 		setRuntimeTelemetryOptOut(true);
 
 		try {
-			initAnalytics("1.0.0");
+			initAnalytics("1.0.0", identity);
 			await flushMicrotasks();
 		} finally {
 			_resetTelemetryRuntimeStateForTests();
@@ -129,29 +146,6 @@ describe("what never leaves the machine", () => {
 		expect(store["dev3-ga-ip"]).toBeUndefined();
 		expect(store["dev3-ga-ip-ts"]).toBeUndefined();
 		expect(fetchMock).not.toHaveBeenCalled();
-	});
-});
-
-describe("country without an IP", () => {
-	let fetchMock: ReturnType<typeof vi.fn>;
-
-	beforeEach(() => {
-		vi.useRealTimers();
-		for (const key of Object.keys(store)) delete store[key];
-		destroyAnalytics();
-		fetchMock = fetch as unknown as ReturnType<typeof vi.fn>;
-		fetchMock.mockReset();
-		fetchMock.mockResolvedValue(undefined);
-	});
-
-	afterEach(() => destroyAnalytics());
-
-	// The whole reason ip_override went away: no request, no third party, no IP.
-	it("costs no network request and never mentions an IP", () => {
-		initAnalytics("1.0.0");
-		const hosts = fetchMock.mock.calls.map((c) => String(c[0]));
-		expect(hosts.every((url) => url.startsWith("https://www.google-analytics.com/"))).toBe(true);
-		expect(fetchMock.mock.calls[0][1].body as string).not.toContain("ip_override");
 	});
 });
 
@@ -173,7 +167,7 @@ describe("trackPageView / trackDiffView", () => {
 		vi.useRealTimers();
 		for (const key of Object.keys(store)) delete store[key];
 		destroyAnalytics();
-		initAnalytics("1.0.0");
+		initAnalytics("1.0.0", identity);
 		fetchMock = fetch as unknown as ReturnType<typeof vi.fn>;
 		fetchMock.mockClear();
 	});
@@ -184,7 +178,9 @@ describe("trackPageView / trackDiffView", () => {
 
 	it("emits a page_view whose location holds no identifier at all", () => {
 		trackPageView({ screen: "task", projectId: "p1", taskId: "hash-xyz" });
-		const hit = gaHits(fetchMock)[0];
+		trackEvent("task_created", { page_location: "https://secret.invalid/t9" });
+		const [hit, custom] = gaHits(fetchMock);
+		expect(custom.events[0].params.page_location).toBe("https://dev3.local/app/project/task");
 		expect(hit.events[0].name).toBe("page_view");
 		expect(hit.events[0].params.page_location).toBe("https://dev3.local/app/project/task");
 		expect(hit.events[0].params.page_title).toBe("Task");
@@ -220,16 +216,16 @@ describe("VITE_TELEMETRY=off", () => {
 	});
 
 	it("makes no request at all on init — neither the GA hit nor the public-IP lookup", () => {
-		initAnalytics("1.0.0");
+		initAnalytics("1.0.0", identity);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("drops every explicit track call", () => {
-		initAnalytics("1.0.0");
+		initAnalytics("1.0.0", identity);
 		trackEvent("ping");
 		trackPageView({ screen: "dashboard" });
 		trackDiffView();
-		trackAgentLaunched([], null, null);
+		window.dispatchEvent(new Event("rpc:workEventsAvailable"));
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -237,7 +233,7 @@ describe("VITE_TELEMETRY=off", () => {
 		"treats %j as off",
 		(value) => {
 			vi.stubEnv("VITE_TELEMETRY", value);
-			initAnalytics("1.0.0");
+			initAnalytics("1.0.0", identity);
 			expect(fetchMock).not.toHaveBeenCalled();
 		},
 	);

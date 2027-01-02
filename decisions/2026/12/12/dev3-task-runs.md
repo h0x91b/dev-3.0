@@ -1,5 +1,7 @@
 # dev3 task dev servers and scripts run headless, read in an Output tab
 
+Superseded on 2026-12-31 by `decisions/2026/12/31/windows-bobr-dev-server-job.md` for Windows dev servers only: they run in an app-owned Job Object.
+
 ## Context
 
 A dev3 task has no terminal and must never start a tmux server (`dev3-task-ordinary-parity.md`). Its dev server and the Scripts menu were hidden, because both opened a tmux window or a native pane. The coordinator's call was design B: keep dev3 tasks terminal-free, with tmux optional as the end goal.

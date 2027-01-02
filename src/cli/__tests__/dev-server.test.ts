@@ -146,7 +146,7 @@ describe("dev-server status", () => {
 			expect(mockSend, action).toHaveBeenCalledWith(SOCKET, method, {
 				taskId: "bbbbbbbb",
 				projectId: CTX.projectId,
-			}, { retryEmptyResponse: true });
+			}, expect.objectContaining({ retryEmptyResponse: true }));
 		}
 	});
 });
@@ -159,7 +159,7 @@ describe("dev-server start/stop/restart", () => {
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "devServer.start", {
 			taskId: CTX.taskId,
 			projectId: CTX.projectId,
-		}, { retryEmptyResponse: true });
+		}, { retryEmptyResponse: true, timeoutMs: 120_000 });
 		expect(stdoutOutput).toContain("Started dev server");
 		expect(stdoutOutput).not.toContain("Waiting for the dev server");
 
@@ -168,7 +168,7 @@ describe("dev-server start/stop/restart", () => {
 		expect(mockSend).toHaveBeenLastCalledWith(SOCKET, "devServer.restart", {
 			taskId: CTX.taskId,
 			projectId: CTX.projectId,
-		}, { retryEmptyResponse: true });
+		}, { retryEmptyResponse: true, timeoutMs: 120_000 });
 		expect(stdoutOutput).toContain("Restarted dev server");
 
 		stdoutOutput = "";
@@ -280,6 +280,19 @@ describe("dev-server instance failover", () => {
 		return err;
 	}
 
+	it("keeps a long restart timeout across instance loss before polling the survivor", async () => {
+		mockDiscoverExcluding.mockReturnValue(FALLBACK_SOCKET);
+		mockSend.mockRejectedValueOnce(appNotRunningError())
+			.mockResolvedValue(okResp({ ...STATUS, assignedPorts: [] }));
+
+		await handleDevServer("restart", parseArgs(["--wait", "--timeout", "180"]), SOCKET, CTX);
+
+		const options = { retryEmptyResponse: true, timeoutMs: 180_000 };
+		expect(mockSend).toHaveBeenNthCalledWith(1, SOCKET, "devServer.restart", expect.anything(), options);
+		expect(mockSend).toHaveBeenNthCalledWith(2, FALLBACK_SOCKET, "devServer.restart", expect.anything(), options);
+		expect(mockSend).toHaveBeenNthCalledWith(3, FALLBACK_SOCKET, "devServer.status", expect.anything(), { retryEmptyResponse: true });
+	});
+
 	it("replays stop against a surviving instance when the serving instance dies (refused)", async () => {
 		mockSend
 			.mockRejectedValueOnce(appNotRunningError())
@@ -326,12 +339,12 @@ describe("dev-server --env", () => {
 			taskId: CTX.taskId,
 			projectId: CTX.projectId,
 			env: { DEV3_QA_SCOPE: "seeded", DEBUG: "1" },
-		}, { retryEmptyResponse: true });
+		}, expect.objectContaining({ retryEmptyResponse: true }));
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "devServer.restart", {
 			taskId: CTX.taskId,
 			projectId: CTX.projectId,
 			env: { DEV3_QA_SCOPE: "virgin" },
-		}, { retryEmptyResponse: true });
+		}, expect.objectContaining({ retryEmptyResponse: true }));
 	});
 
 	// Names only: a value can be a token, and this output lands in transcripts.
@@ -387,7 +400,7 @@ describe("dev-server with several declared servers", () => {
 				taskId: CTX.taskId,
 				projectId: CTX.projectId,
 				server,
-			}, { retryEmptyResponse: true });
+			}, expect.objectContaining({ retryEmptyResponse: true }));
 		}
 	});
 });
@@ -425,7 +438,7 @@ describe("dev-server script args after --", () => {
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "devServer.start", {
 			...startParams,
 			args: ["--own-db", "a b"],
-		}, { retryEmptyResponse: true });
+		}, expect.objectContaining({ retryEmptyResponse: true }));
 
 		mockSend.mockResolvedValue(okResp(withServer({ name: "api", isDefault: false, scriptArgs: ["--verbose"] })));
 		await handleDevServer("start", parseArgs(["api", "--", "--verbose"]), SOCKET, CTX);

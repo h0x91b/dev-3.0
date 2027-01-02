@@ -6,7 +6,7 @@ import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
 import { ContextMarker } from "./ContextMarker";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
-import { useLocale, useT } from "../i18n";
+import { useLocale, useT, type TFunction } from "../i18n";
 import { commandName } from "../../shared/background-command";
 import { visibleApprovalText, visibleBidi } from "../../shared/visible-text";
 import { copyTextToClipboard } from "../utils/clipboard";
@@ -339,6 +339,13 @@ function argValue(value: unknown): string {
 	return typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
 }
 
+function failureReason(name: string, output: string, exitCode: number | undefined, t: TFunction): string | undefined {
+	const failure = failureExcerpt(output, exitCode, name);
+	if (failure?.kind === "missingBash") return t("harness.missingBash");
+	// The exit code is already in the heading.
+	return failure?.kind === "line" ? failure.text : undefined;
+}
+
 /** What a tool call did in full: its path, command or arguments, what failed, then its diff or output, each framed. */
 export function ToolDetail({ name, args, result, tail, state, shortened = false, dropped = false, projectId, taskId, fill = false }: Omit<ToolCardProps, "id"> & { fill?: boolean }) {
 	const t = useT();
@@ -348,9 +355,7 @@ export function ToolDetail({ name, args, result, tail, state, shortened = false,
 	const output = result?.text ?? tail ?? "";
 	const copy = toolCopyText(name, args, result, tail);
 	const path = PATH_TOOLS.has(name) ? str(args.path) : "";
-	// An exit code alone is already in the heading's meta: the strip only adds a line that names the failure.
-	const failure = state === "failed" ? failureExcerpt(output, result?.exitCode) : null;
-	const failureLine = failure?.kind === "line" ? failure.text : undefined;
+	const failureLine = state === "failed" ? failureReason(name, output, result?.exitCode, t) : undefined;
 	const command = name === "bash" ? str(args.command) : "";
 	const background = inBackgroundCall(name, args, result);
 	const argRows = !PATH_TOOLS.has(name) && name !== "bash" ? Object.entries(args) : [];
@@ -471,9 +476,7 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
 	}, [tabOpen, panelId, itemId, name, args, result, tail, state, shortened, dropped, projectId, taskId]);
 	const output = result?.text ?? tail ?? "";
 	// A folded row is one line whatever happens to its call: running, then done, or failed with the reason beside it.
-	const failure = state === "failed" && !open ? failureExcerpt(output, result?.exitCode) : null;
-	// An exit code alone is in the row's outcome already.
-	const failureLine = failure?.kind === "line" ? failure.text : undefined;
+	const failureLine = state === "failed" && !open ? failureReason(name, output, result?.exitCode, t) : undefined;
 
 	const chevron = (
 		<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">

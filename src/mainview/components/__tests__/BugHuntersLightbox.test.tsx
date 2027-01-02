@@ -17,7 +17,6 @@ vi.mock("../../rpc", () => ({
 }));
 
 vi.mock("../../analytics", () => ({
-	trackAgentLaunched: vi.fn(),
 	trackEvent: vi.fn(),
 }));
 

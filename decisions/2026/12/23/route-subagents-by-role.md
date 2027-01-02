@@ -13,6 +13,7 @@
 
 > **Superseded in part** by [subagents-take-auto-by-default](../26/subagents-take-auto-by-default.md): Auto is back as the
 > default, for all roles of a provider. An account that refuses before any work hands over to the next subscription.
+> A one-attempt replacement is saved for its role when the user ticks "Keep this model".
 
 ## Context
 

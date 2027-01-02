@@ -898,7 +898,7 @@ describe("task.create", () => {
 			makeRequest("task.create", { projectId: "proj-1", title: "New task" }),
 		);
 		expect(resp.ok).toBe(true);
-		expect(createTask).toHaveBeenCalledWith({ projectId: "proj-1", description: "New task" });
+		expect(createTask).toHaveBeenCalledWith({ projectId: "proj-1", description: "New task", createSource: "cli" });
 		expect(pushFn).toHaveBeenCalledWith("taskUpdated", { projectId: "proj-1", task });
 
 		// No window to push to is not an error.

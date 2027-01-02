@@ -2,7 +2,6 @@ import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 /** On a part that is there only beside a name: folded, it keeps its width and is out of the flow. */
-export const FOLDS_ATTR = "data-folds";
 export const FOLDED = "pointer-events-none absolute end-0 opacity-0 [clip-path:inset(50%)]";
 /** On a tab's own text, which the row may cut short. */
 export const TAB_TEXT_ATTR = "data-tab-text";
@@ -18,15 +17,18 @@ function tabWidth(tab: HTMLElement): number {
 	return Math.min(full, px(getComputedStyle(tab).maxWidth) || full);
 }
 
-/** With its name, folded or not. */
+/** Folded labels still have their natural width, but take no space. */
 function buttonWidth(button: HTMLElement): number {
-	const folded = [...button.querySelectorAll<HTMLElement>(`[${FOLDS_ATTR}="folded"]`)];
-	return button.offsetWidth + folded.reduce((total, part) => total + part.offsetWidth + gapOf(button), 0);
+	const style = getComputedStyle(button);
+	const edges = px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth);
+	const parts = [...button.children];
+	const content = sum(parts.map((part) => part.getBoundingClientRect().width), gapOf(button));
+	return Math.max(px(style.minWidth), edges + content);
 }
 
-/** What `row` takes with every name and tab in full: folding the names never changes the answer. */
-export function fullWidth(row: HTMLElement): number {
-	const parts = [...row.querySelectorAll<HTMLElement>(":scope > [data-row-part]")].filter((part) => part.offsetParent !== null).map((part) => {
+/** Width with full tabs and named buttons. */
+function rowWidth(row: HTMLElement): number {
+	const parts = [...row.querySelectorAll<HTMLElement>("[data-row-part]")].filter((part) => part.offsetParent !== null).map((part) => {
 		// It gives way first: only the gap before it counts.
 		if (part.dataset.rowPart === "rest") return 0;
 		const inside = [...part.querySelectorAll<HTMLElement>("button")];
@@ -36,7 +38,7 @@ export function fullWidth(row: HTMLElement): number {
 	return sum(parts, gapOf(row));
 }
 
-const namesFit = (row: HTMLElement): boolean => fullWidth(row) <= row.clientWidth;
+const namesFit = (row: HTMLElement): boolean => rowWidth(row) <= row.clientWidth;
 
 /**
  * Whether the names in `row` fit beside its tabs with their text in full. Asked before paint, when `content` changes

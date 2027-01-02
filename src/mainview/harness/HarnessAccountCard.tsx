@@ -1,5 +1,5 @@
 import { accountOwnName, type NamedAccount } from "../../shared/harness-account-label";
-import { type HarnessSignIn, harnessProviderName, isSubscriptionSignIn } from "../../shared/harness-accounts";
+import { borrowMinutesLeft, type HarnessSignIn, harnessProviderName, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { type AgentRateLimitsReport, findDev3AgentLimits, hasReportedLimits, isUnlimitedRateLimitSnapshot } from "../../shared/rate-limits";
 import { type AgentIcon, ClaudeIcon, CodexIcon, CopilotIcon, GeminiIcon } from "../components/agent-launcher-icons";
 import { AccountIdentityLine, type AccountLineWrap, AccountLimitsCompact, type AccountNamePart, AccountQuotaLines, CapturedAgeSuffix, LimitsNotReported } from "../components/rate-limit-ui";
@@ -66,6 +66,7 @@ export function HarnessAccountIdentity({ account, signIns, provider, ordinal = n
 				const { name, organization } = signInOwner(t, signIn);
 				const subscription = isSubscriptionSignIn(signIn.provider, signIn.type);
 				// Another sign-in of the same family says nothing of who pays for this one.
+				const minutes = borrowMinutesLeft(signIn.borrowed);
 				const pays = !provider || signIn.provider === provider;
 				return (
 					<AccountIdentityLine
@@ -79,6 +80,7 @@ export function HarnessAccountIdentity({ account, signIns, provider, ordinal = n
 						organization={organization}
 						planLabel={pays && subscription ? signIn.planLabel : null}
 						chip={!pays || (subscription && signIn.planLabel) ? null : subscription ? t("harness.routeSubscription") : "API"}
+						trailing={signIn.borrowed && <span className={`text-xs ${minutes === null ? "text-fg-3" : "text-warning-strong"}`}>{t("harness.borrowedFrom")}{minutes !== null && ` · ${t("harness.borrowedMinutes", { minutes })}`}</span>}
 					/>
 				);
 			})}

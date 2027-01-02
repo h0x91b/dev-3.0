@@ -41,6 +41,7 @@ import { LOG_RETENTION_CHANGED_MESSAGE, type LogRetentionChoice } from "../../sh
 import type { SettingsPresetTarget } from "../state";
 import type { SettingsCategoryId, SettingsEntryAnchor } from "../settings-registry";
 import { useAgentAvailability } from "../components/global-settings/useAgentAvailability";
+import type { WindowsGitChoice, WindowsGitStatus } from "../components/global-settings/WindowsGitSetting";
 import type { CoordinatorQuestions } from "../../shared/coordinator-questions";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { applySimplifyViewPreset, unapplySimplifyViewPreset } from "../hidden-controls";
@@ -60,6 +61,8 @@ type GlobalSettingsUpdater = (
 
 interface PersistOptions {
 	onLocalUpdate?: (next: GlobalSettingsType) => void;
+	/** Runs once the host has written the settings. */
+	onSaved?: () => void;
 }
 
 interface SettingChangeOptions extends PersistOptions {
@@ -135,6 +138,8 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 	// Null until the host answers — the shell picker hides rather than claiming a
 	// machine has no zsh before anyone has looked.
 	const [shellAvailability, setShellAvailability] = useState<ShellAvailability | null>(null);
+	// Null on a host that is not Windows, and until it answers: the Git row hides.
+	const [windowsGit, setWindowsGit] = useState<WindowsGitStatus | null>(null);
 
 	const resetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const globalSettingsRef = useRef<GlobalSettingsType>(DEFAULT_GLOBAL_SETTINGS);
@@ -183,7 +188,7 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 			whenHostSettingsLoaded(() => {
 				const next = applyGlobalSettingsLocally(updater);
 				options.onLocalUpdate?.(next);
-				api.request.saveGlobalSettings(next).catch(() => {});
+				api.request.saveGlobalSettings(next).then(options.onSaved).catch(() => {});
 			});
 		},
 		[applyGlobalSettingsLocally, whenHostSettingsLoaded],
@@ -283,6 +288,16 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 			.then(setShellAvailability)
 			.catch(() => {});
 	}, []);
+
+	const refreshWindowsGit = useCallback(() => {
+		api.request.getWindowsGit({})
+			.then(setWindowsGit)
+			.catch(() => {});
+	}, []);
+
+	useEffect(() => {
+		refreshWindowsGit();
+	}, [refreshWindowsGit]);
 
 	useEffect(() => {
 		api.request.checkCaffeinateAvailable()
@@ -728,6 +743,19 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		[persistSettingChange],
 	);
 
+	const handleWindowsGitChange = useCallback(
+		(choice: WindowsGitChoice) => {
+			persistSettingChange(
+				{ windowsGit: choice },
+				{
+					// Asked only once the save landed, or the host could still answer for the old choice.
+					onSaved: refreshWindowsGit,
+				},
+			);
+		},
+		[persistSettingChange, refreshWindowsGit],
+	);
+
 	const handleRemoteTunnelChange = useCallback(
 		(tunnel: RemoteTunnelSettings | undefined) => {
 			persistSettingChange(
@@ -874,6 +902,13 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 	const handleRateLimitTrackingToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange({ agentRateLimitTracking: enabled });
+		},
+		[persistSettingChange],
+	);
+
+	const handleCodexChatWithPermissionHooksToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ codexChatWithPermissionHooks: enabled });
 		},
 		[persistSettingChange],
 	);
@@ -1258,6 +1293,7 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		handlePxpipeProxyToggle,
 		handleQuestionsSoundToggle,
 		handleRateLimitTrackingToggle,
+		handleCodexChatWithPermissionHooksToggle,
 		handleStatusLineShowAccountToggle,
 		handleStatusLineHideUsageToggle,
 		handleRemotePortChange,
@@ -1287,6 +1323,8 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		handleUpdateChannelChange,
 		handleUpdateExternalApp,
 		handleWatchByDefaultToggle,
+		handleWindowsGitChange,
+		windowsGit,
 	};
 }
 

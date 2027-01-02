@@ -3,7 +3,8 @@
  * `edit` and `write` rules repeat those tools' descriptions) or what cannot apply. pi writes a section whether dev3 wants
  * it or not, so one of the same name replaces it. The same bytes on every turn: a change here re-sends the section.
  */
-import { relative, sep } from "node:path";
+import { statSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import type { NormalizedBuildSystemPromptOptions } from "@earendil-works/pi-coding-agent";
 import { OWN_AGENT_FULL_NAME } from "../../shared/own-agent-name";
 import { isInsideDir } from "./instruction-files";
@@ -32,7 +33,7 @@ export function cacheSharedPrefix(payload: unknown, model?: Provider) {
 	const block = body.system[body.system.length - 1];
 	if (block?.type !== "text" || !block.cache_control || typeof block.text !== "string") return;
 	const boundary = block.text.lastIndexOf("\n\n<cwd>\n");
-	if (boundary <= 0 || !block.text.includes("\n\n<dev3_pi_readme>\n", boundary)) return;
+	if (boundary <= 0 || !block.text.includes("\n</cwd>", boundary)) return;
 	return { ...body, system: [
 		...body.system.slice(0, -1),
 		{ ...block, text: block.text.slice(0, boundary) },
@@ -40,14 +41,29 @@ export function cacheSharedPrefix(payload: unknown, model?: Provider) {
 	] };
 }
 
+function hasEngineDocs(readme: string): boolean {
+	try {
+		return statSync(readme, { throwIfNoEntry: false })?.isFile() === true
+			&& ["docs", "examples"].every((dir) => statSync(join(dirname(readme), dir)).isDirectory());
+	} catch {
+		return false;
+	}
+}
+
 /** The same edits on normal startup and on a batch resumed without before_agent_start. */
 export function applyBasePrompt(engine: PromptEngine, options: NormalizedBuildSystemPromptOptions): void {
 	const { cwd, sections, toolGuidelines, selectedTools, skills } = options;
 	const repeated = new Set([...(engine.createEditToolDefinition(cwd).promptGuidelines ?? []), ...(engine.createWriteToolDefinition(cwd).promptGuidelines ?? [])]);
 	sections.tools = "They are described in the request's own tool list.";
-	sections.docs = `You are ${OWN_AGENT_FULL_NAME.en}. Only when asked about pi, your engine (SDK, extensions, themes, models), read the README at <dev3_pi_readme> and the docs/ and examples/ beside it.`;
-	// pi appends custom sections after cwd. Keep checkout-specific paths out of the shared prefix.
-	sections.dev3_pi_readme = engine.getReadmePath();
+	sections.docs = `You are ${OWN_AGENT_FULL_NAME.en}.`;
+	const readme = engine.getReadmePath();
+	if (hasEngineDocs(readme)) {
+		sections.docs += " Only when asked about pi, your engine (SDK, extensions, themes, models), read the README at <dev3_pi_readme> and the docs/ and examples/ beside it.";
+		// pi appends custom sections after cwd. Keep checkout-specific paths out of the shared prefix.
+		sections.dev3_pi_readme = readme;
+	} else {
+		delete sections.dev3_pi_readme;
+	}
 	options.contextFiles = options.contextFiles.map((file) => isInsideDir(file.path, cwd) ? { ...file, path: relative(cwd, file.path).split(sep).join("/") } : file);
 	for (const [name, rules] of Object.entries(toolGuidelines)) toolGuidelines[name] = rules.filter((rule) => !repeated.has(rule));
 	if (toolGuidelines.bash) toolGuidelines.bash = toolGuidelines.bash.map((rule) => (rule === PI_ENV_RULE ? "PI_* environment variables name the current model and session." : rule));

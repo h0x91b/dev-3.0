@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { getTabbableOverlayLayerElements } from "../utils/overlay-layers";
 import { isTouchPrimary } from "../utils/platform";
+import { registerPopupReturn, selectingElsewhere } from "../utils/popup-focus";
 
 /** A chat mounted this soon after the user's own click or key is the user opening it. */
 export const ENTRY_GESTURE_MS = 1500;
@@ -58,26 +59,26 @@ function overlayOpen(): boolean {
 	return getTabbableOverlayLayerElements().length > 0 || !!document.querySelector("[aria-modal='true'], [role='alertdialog'], [role='menu']");
 }
 
-export function selectingElsewhere(box: HTMLElement): boolean {
-	const selection = document.getSelection();
-	return !!selection && !selection.isCollapsed && !box.contains(selection.anchorNode);
-}
+// Settings replaces the workspace. Only an otherwise eligible entry to the same chat uses its saved range.
+let lastRange: { key: string; start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"]; length: number } | null = null;
 
 type Attempt = "focused" | "wait" | "drop";
 
-function attempt(box: HTMLTextAreaElement | null, from: Element | null): Attempt {
+function attempt(box: HTMLTextAreaElement | null, from: Element | null, key: string): Attempt {
 	if (!box || !box.isConnected || box.disabled || box.closest("[inert]") || box.getClientRects().length === 0) return "wait";
 	const active = document.activeElement;
 	if (active === box) return "focused";
 	const untouched = !active || active === document.body || (active === from && !keepsKeyboard(active));
 	if (!untouched || overlayOpen() || selectingElsewhere(box)) return "drop";
 	// A question or an approval waiting in the dock is the user's to pick: typing there would answer nothing.
-	if (box.closest("[data-task-workspace]")?.querySelector("[data-decision-panel]")) return "drop";
+	if (box.closest("[data-task-workspace]")?.querySelector("[data-decision-panel]:not([hidden])")) return "drop";
 	// A draft read back into a fresh box has its caret at the start; typing goes on after it. A selection made stays.
 	const untouchedCaret = box.value.length > 0 && box.selectionStart === 0 && box.selectionEnd === 0;
 	box.focus({ preventScroll: true });
 	if (document.activeElement !== box) return "wait";
-	if (untouchedCaret) box.setSelectionRange(box.value.length, box.value.length);
+	if (lastRange?.key === key && lastRange.length === box.value.length) box.setSelectionRange(lastRange.start, lastRange.end, lastRange.direction);
+	else if (untouchedCaret) box.setSelectionRange(box.value.length, box.value.length);
+	lastRange = null;
 	return "focused";
 }
 
@@ -89,6 +90,16 @@ function attempt(box: HTMLTextAreaElement | null, from: Element | null): Attempt
 export function useComposerEntryFocus(conversationKey: string, input: RefObject<HTMLTextAreaElement | null>, ready: boolean, shown = true): void {
 	const entry = useRef<{ from: Element | null; until: number; settle: () => void } | null>(null);
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useLayoutEffect(() => {
+		const box = input.current;
+		if (!ready || !shown || !box) return;
+		const unregister = registerPopupReturn(box);
+		return () => {
+			lastRange = { key: conversationKey, start: box.selectionStart, end: box.selectionEnd, direction: box.selectionDirection, length: box.value.length };
+			unregister();
+		};
+	}, [conversationKey, input, ready, shown]);
 
 	useLayoutEffect(() => {
 		if (!shown) return;
@@ -128,7 +139,7 @@ export function useComposerEntryFocus(conversationKey: string, input: RefObject<
 			timer.current = null;
 			const pending = entry.current;
 			if (!pending) return;
-			const result = performance.now() > pending.until ? "drop" : attempt(input.current, pending.from);
+			const result = performance.now() > pending.until ? "drop" : attempt(input.current, pending.from, conversationKey);
 			if (result === "wait") timer.current = setTimeout(run, RETRY_MS);
 			else pending.settle();
 		};

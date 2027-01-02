@@ -3,13 +3,14 @@ import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, 
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchTimes, coordinatorJobLaunchTimes, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, inUsersFolder, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
+import { formatTaskRefFor } from "../../shared/task-refs";
 import { coordinatorDev3Default, coordinatorStartDefault, dev3Start } from "../../shared/coordinator-launch";
 import { withoutHiddenLogin } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { noticeLaunchLimitPassed } from "../launch-limit-notice";
-import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
+import { agentLaunchDialog, completionRequestsRestored, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, markAgentRequestParked, outdatedCompletionRequest, recordCompletionCalledOff, resolveAgentRequest, restoredSettlement, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest, type AgentRequestDecision, type AgentRequestDialog } from "../agent-requests";
 import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
 import { harnessConversationKey } from "../../shared/harness-chats";
@@ -25,7 +26,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import { deliverLaunchHandoff } from "../agent-launch-handoff";
 import { settleHandoff } from "../cut-off-start-outcome";
 import type { StartRest } from "../../shared/pending-start";
-import { getPushMessage, launchTaskWithAgentChoice, moveTask, resetTaskToTodo } from "../rpc-handlers";
+import { getPushMessage, launchTaskWithAgentChoice, moveTask, moveTaskIf, noticeRefusedApproval, resetTaskToTodo } from "../rpc-handlers";
 import { loadSettings } from "../settings";
 import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "../worktree-leftover";
 import { loadBoardTasks, resolveAgentMessageSource, resolveTaskAcrossProjects, resolveTaskFromParams } from "./task-resolution";
@@ -51,15 +52,20 @@ export function approvalStatusOf(kind: DestructiveApprovalKind, task: Task): Age
 }
 
 /**
- * The task's status straight from disk: `null` when the task no longer exists,
+ * The task straight from disk: `null` when it no longer exists,
  * `undefined` when the board could not be read (then nothing is concluded).
  */
-async function liveTaskStatus(project: Project, taskId: string): Promise<TaskStatus | null | undefined> {
+async function liveTask(project: Project, taskId: string): Promise<Task | null | undefined> {
 	try {
-		return (await data.loadTasks(project)).find((t) => t.id === taskId)?.status ?? null;
+		return (await data.loadTasks(project)).find((t) => t.id === taskId) ?? null;
 	} catch {
 		return undefined;
 	}
+}
+
+async function liveTaskStatus(project: Project, taskId: string): Promise<TaskStatus | null | undefined> {
+	const live = await liveTask(project, taskId);
+	return live && live.status;
 }
 
 function runEnded(status: TaskStatus | null | undefined): boolean {
@@ -89,14 +95,11 @@ async function voidIfRunEndedMeanwhile(
  * Guarded moves, so a status someone else set in the meantime is never overwritten.
  * No badge: the ask itself is the cue, and it ends when the user answers.
  */
-async function parkWhileAsking(project: Project, task: Task): Promise<boolean> {
-	if (task.status !== "in-progress") return false;
+async function parkWhileAsking(project: Project, task: Task): Promise<void> {
 	try {
-		const moved = await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: "in-progress", skipQuestionsBadge: true });
-		return moved?.status === "user-questions";
+		await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: "in-progress", skipQuestionsBadge: true });
 	} catch (err) {
 		log.warn("Could not park the asking task in Has Questions", { taskId: task.id.slice(0, 8), error: String(err) });
-		return false;
 	}
 }
 
@@ -121,6 +124,9 @@ async function dev3TurnRuns(project: Project, task: Task): Promise<boolean> {
 	return runLockLive(harnessTaskDataDir(DEV3_HOME, project, harnessConversationKey(task.id, primaryChat(task) ?? null)));
 }
 
+/** An agent's request stays the agent's after the user approves it; without a source task a person typed it. */
+const completionActor = (params: Record<string, unknown>) => (params.sourceTaskId ? { launchSource: "agent" as const } : {});
+
 /** Declines whose merge check already started: every waiter of one request runs this path. */
 const declineChecksStarted = new Set<string>();
 
@@ -143,6 +149,9 @@ function settleDeclinedMergeInBackground(project: Project, task: Task, requestId
 		});
 }
 
+/** Approved completions called off, by the decision every waiter shares: final for all of them, and told to the user once. */
+const calledOffCompletions = new WeakSet<Promise<AgentRequestDecision>>();
+
 /** Connections of every CLI waiting on a request: the original ask, retries, re-attaches. */
 const waiterSignalsByRequestId = new Map<string, Set<AbortSignal | undefined>>();
 
@@ -151,8 +160,8 @@ function addWaiter(requestId: string, decision: Promise<unknown>, signal: AbortS
 	if (!waiters) {
 		waiters = new Set();
 		waiterSignalsByRequestId.set(requestId, waiters);
-		// After every waiter's continuation has read the set.
-		void decision.finally(() => setTimeout(() => waiterSignalsByRequestId.delete(requestId), 0));
+		// Kept past the answer: a card still moving to Has Questions, or a called-off completion, reads the set later.
+		void decision.finally(() => setTimeout(() => waiterSignalsByRequestId.delete(requestId), 60_000));
 	}
 	waiters.add(signal);
 }
@@ -175,8 +184,8 @@ function isPendingRequest(kind: "complete" | "cancel" | "reset" | "launch", task
  * client and settled by the first answer.
  *
  * `attachOnly` is the re-attach a CLI makes after its socket dropped mid-wait.
- * It joins the live request or reports how it ended, and never creates one: a
- * restarted app has no request left, and opening a fresh dialog then would be a
+ * It joins the live request or reports how it ended, and never creates one: only
+ * completion requests outlive a restart, and opening a fresh dialog then would be a
  * second ask the agent never made.
  */
 /** What each pending reset request asked to destroy, fixed when its dialog opened. */
@@ -199,6 +208,8 @@ export async function requestDestructiveApproval(
 	params: Record<string, unknown>,
 	signal?: AbortSignal,
 ): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; plainMove?: boolean; keptBranches?: ResetKeptBranch[] } | AgentApprovalNotAttached | AgentApprovalPending> {
+	// Before the task is read: no ask joins or pushes a request not yet checked against the board.
+	if (kind === "complete") await completionRequestsRestored();
 	const { project, task } = await resolveTaskFromParams(params);
 	// A clean To Do card, a draft, a completed/cancelled task: moving it to To Do
 	// destroys nothing, so it stays the ordinary move it always was — no dialog.
@@ -215,7 +226,7 @@ export async function requestDestructiveApproval(
 		if (task.selfCompletion !== true) {
 			throw new Error(SELF_COMPLETION_NOT_ALLOWED);
 		}
-		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, ...soundBatchField(params) });
+		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, ...soundBatchField(params), ...completionActor(params) });
 		await announceClosedWithoutDialog(params, forced);
 		return { approved: true, task: forced };
 	}
@@ -225,7 +236,7 @@ export async function requestDestructiveApproval(
 	}
 	const userAsked = kind === "complete" ? normalizeApprovalReason(params.userAsked) : null;
 	if (kind === "complete" && params.attachOnly !== true && params.sourceTaskId === task.id && !runEnded(task.status)
-		&& getAgentRequestState("complete", task.id).state !== "pending") {
+		&& (getAgentRequestState("complete", task.id).state !== "pending" || outdatedCompletionRequest(task))) {
 		await assertCompletionNotTooEarly(project, task, !!userAsked);
 	}
 	const push = getPushMessage();
@@ -253,7 +264,7 @@ export async function requestDestructiveApproval(
 		...approvalBatchField(params),
 	};
 
-	let request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; newWork?: boolean; attachedRepo?: string | null }> };
+	let request: { requestId: string; decision: Promise<AgentRequestDecision>; dialog?: AgentRequestDialog };
 	if (params.attachOnly === true) {
 		const joined = joinAgentRequest(kind, task.id);
 		if (!joined) return { attached: false, status: approvalStatusOf(kind, task) };
@@ -265,53 +276,83 @@ export async function requestDestructiveApproval(
 		if (!push) {
 			throw new Error("No app window is connected — cannot ask the user for approval");
 		}
+		if (kind === "complete") {
+			// Judged on the task as it is now: it may have been rewritten, or asked about by another caller, during the lookups above.
+			const live = await liveTask(project, task.id);
+			if (live && live.description !== task.description) return { approved: false, stale: true, newWork: true };
+			const outdated = live && outdatedCompletionRequest(live);
+			if (outdated) resolveAgentRequest(outdated, { approved: false, stale: true, newWork: true });
+		}
 		// Kept ON the request, not just pushed: the push is a one-shot event, so a
 		// renderer that reloads before answering can be handed it again on connect.
-		request = createAgentRequest(kind, task.id, project.id, { dialog });
+		request = createAgentRequest(kind, task.id, project.id, {
+			dialog,
+			...(kind === "complete" ? { persist: { run: taskResetConsent(task), description: task.description, ...(typeof params.sourceTaskId === "string" ? { sourceTaskId: params.sourceTaskId } : {}) } } : {}),
+		});
 		if (kind === "reset" && !resetConsentByRequestId.has(request.requestId)) {
 			resetConsentByRequestId.set(request.requestId, taskResetConsent(task));
 		}
 		await voidIfRunEndedMeanwhile(kind, project, task);
 	}
+	const provenAsker = params.attachOnly !== true ? await detachedAsker(params) : null;
+	// Read after the last await: the answer or new work can end a joined request meanwhile.
 	const stillAsking = isPendingRequest(kind, task.id, request.requestId);
-	const asker = stillAsking && params.attachOnly !== true ? await detachedAsker(params) : null;
+	const asker = stillAsking ? provenAsker : null;
 	if (stillAsking && !asker) addWaiter(request.requestId, request.decision, signal);
 
 	// Pushed on EVERY attempt, joined retries and re-attaches included. A retry
 	// used to push nothing, so once a client lost the original dialog the request
 	// became unreachable from the CLI side (h0x91b/dev-3.0#1669). Clients dedup by
-	// `requestId`, so a dialog already on screen is untouched.
+	// `requestId`, so a dialog already on screen is untouched. A completion shows the
+	// request's own dialog, never this caller's: the answer is bound to the text it was asked with.
 	if (stillAsking) {
 		push?.(kind === "complete" ? "agentCompletionRequested" : kind === "reset" ? "agentResetRequested" : "agentCancellationRequested", {
-			requestId: request.requestId, taskId: task.id, projectId: project.id, ...dialog,
+			requestId: request.requestId, taskId: task.id, projectId: project.id, ...(kind === "complete" && request.dialog ? request.dialog : dialog),
 		});
 	}
 
 	// Only the task's own agent is blocked by its ask; a peer's ask leaves it working.
 	const ownAgentAsks = params.sourceTaskId === task.id;
-	const parked = stillAsking && ownAgentAsks && params.attachOnly !== true && await parkWhileAsking(project, task);
+	if (stillAsking && ownAgentAsks && params.attachOnly !== true && task.status === "in-progress") {
+		// Marked first: an answer during the move still moves the card back, since one task's moves run in order.
+		markAgentRequestParked(request.requestId);
+		await parkWhileAsking(project, task);
+	}
 
-	const settle = () => settleDestructiveRequest({ kind, params, project, task, request, parked });
+	// A restored request is already being settled: joining it must not carry the answer out again.
+	const settle = () => restoredSettlement(request.requestId) ?? settleDestructiveRequest({ kind, params, project, task, request });
 	if (!asker) return settle();
-	await answerLater({ asker, kind, target: { project, task }, requestId: request.requestId, ...approvalBatchField(params), settle });
+	const ref = formatTaskRefFor(task.seq, project.id, asker.project.id);
+	await answerLater({ asker, kind, ref, own: asker.task.id === task.id, requestId: request.requestId, ...approvalBatchField(params), settle });
 	return { pending: true };
 }
 
+/** A completion request that outlived a restart is answered like any other. */
+export function settleRestoredCompletion(
+	project: Project,
+	task: Task,
+	request: { requestId: string; decision: Promise<AgentRequestDecision> },
+) {
+	return settleDestructiveRequest({ kind: "complete", params: {}, project, task, request });
+}
+
 /** Waits for the user's answer and carries it out. */
-async function settleDestructiveRequest({ kind, params, project, task, request, parked }: {
+async function settleDestructiveRequest({ kind, params, project, task, request }: {
 	kind: DestructiveApprovalKind;
 	params: Record<string, unknown>;
 	project: Project;
 	task: Task;
-	request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; newWork?: boolean; attachedRepo?: string | null }> };
-	parked: boolean;
+	request: { requestId: string; decision: Promise<AgentRequestDecision> };
 }): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; keptBranches?: ResetKeptBranch[] }> {
 	const targetStatus = DESTRUCTIVE_APPROVAL_TARGET[kind];
-	const { approved, stale, newWork, attachedRepo } = await request.decision;
+	const { approved, stale, newWork, attachedRepo, parked, description, sourceTaskId } = await request.decision;
+	const unpark = async () => {
+		if (parked) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
+	};
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
 		if (kind === "complete" && !stale) settleDeclinedMergeInBackground(project, task, request.requestId);
-		if (parked && (!stale || newWork)) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId) || await dev3TurnRuns(project, task));
+		if (!stale || newWork) await unpark();
 		if (!stale) return { approved: false };
 		if (newWork) return { approved: false, stale: true, newWork: true };
 		// Voided: the task finished or vanished by another path. Its live status lets
@@ -342,9 +383,23 @@ async function settleDestructiveRequest({ kind, params, project, task, request, 
 	// Every caller joined to this request lands here; a repeat move to the same
 	// status is a no-op in the lifecycle machine.
 	try {
-		// Rows of one bulk call are answered together: they share one chime.
-		const updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null, ...soundBatchField(params) });
-		return { approved: true, task: updated };
+		// Rows of one bulk call are answered together: they share one chime. A completion counts as its first asker's.
+		const move = { taskId: task.id, projectId: project.id, newStatus: targetStatus, approvedAttachedRepo: attachedRepo ?? null, ...soundBatchField(params), ...completionActor(kind === "complete" ? { sourceTaskId } : params) };
+		let calledOff = false;
+		// A description rewritten since the ask is work the yes never saw. A finished task has nothing left to protect.
+		const updated = kind === "complete"
+			? await moveTaskIf(move, (fresh) => !(calledOff = calledOffCompletions.has(request.decision)
+				|| (fresh.status !== "completed" && description !== undefined && fresh.description !== description)))
+			: await moveTask(move);
+		if (!calledOff) return { approved: true, task: updated };
+		recordCompletionCalledOff(task.id, request.requestId);
+		if (!calledOffCompletions.has(request.decision)) {
+			calledOffCompletions.add(request.decision);
+			await noticeRefusedApproval({ taskId: task.id, projectId: project.id })
+				.catch((err) => log.warn("notice not shown", { error: String(err) }));
+		}
+		await unpark();
+		return { approved: false, stale: true, newWork: true };
 	} catch (err) {
 		// The lifecycle hands back only the message, so the leftover is read off disk.
 		if (task.worktreePath && taskUsesWorktree(project, task) && isHalfRemovedWorktree(task.worktreePath)) {
@@ -534,7 +589,7 @@ async function closeJobInUsersFolder(project: Project, task: Task, params: Recor
 	const own = params.sourceTaskId === task.id;
 	if (!task.coordinatorJob || !inUsersFolder(project, task) || (!own && task.status !== "review-by-user")) return null;
 	if (own && isDev3Variant(task)) throw new Error(JOB_CLOSES_ITSELF);
-	return moveTask({ taskId: task.id, projectId: project.id, newStatus: "completed", ...soundBatchField(params) });
+	return moveTask({ taskId: task.id, projectId: project.id, newStatus: "completed", ...soundBatchField(params), ...completionActor(params) });
 }
 
 /** Show the launch dialog and wait for the user's answer (or the unwatched auto-approval). */

@@ -19,7 +19,7 @@ import TaskPreparingView from "./TaskPreparingView";
 import BackToKanbanEmptyState from "./BackToKanbanEmptyState";
 import TaskShutdownOverlay from "./TaskShutdownOverlay";
 import ExtraKeyBar from "./ExtraKeyBar";
-import TerminalComposer, { type TerminalComposerApi } from "./TerminalComposer";
+import TerminalComposer, { insertTerminalPaths, type TerminalComposerApi } from "./TerminalComposer";
 import MobilePaneCarousel from "./MobilePaneCarousel";
 import ScrollToLatestButton from "./ScrollToLatestButton";
 
@@ -1104,12 +1104,6 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		});
 	}
 
-	function handleAttachPaths(paths: string[]) {
-		const escaped = paths.map((p) => p.replace(/ /g, "\\ "));
-		if (!rawMode && composerApiRef.current) composerApiRef.current.appendPaths(escaped);
-		else termHandle?.paste(`${escaped.join(" ")} `);
-	}
-
 	// The backend looked and found no session — the host was killed, died, or was
 	// never started. A dead terminal has to LOOK dead: the spinner it replaces
 	// could never resolve, because nothing is coming.
@@ -1326,7 +1320,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 							onToggleRaw={toggleRawMode}
 							attachProjectId={projectId}
 							attachTaskId={taskId}
-							onAttachPaths={handleAttachPaths}
+							onAttachPaths={(paths) => insertTerminalPaths(paths, focusedPaneHandle, rawMode ? null : composerApiRef.current, t, taskId)}
 						/>
 					)}
 				</div>
@@ -1437,7 +1431,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 						onToggleRaw={toggleRawMode}
 						attachProjectId={projectId}
 						attachTaskId={taskId}
-						onAttachPaths={handleAttachPaths}
+						onAttachPaths={(paths) => insertTerminalPaths(paths, focusedPaneHandle, rawMode ? null : composerApiRef.current, t, taskId)}
 					/>
 				)}
 			</div>
@@ -1539,7 +1533,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 					onToggleRaw={toggleRawMode}
 					attachProjectId={projectId}
 					attachTaskId={taskId}
-					onAttachPaths={handleAttachPaths}
+					onAttachPaths={(paths) => insertTerminalPaths(paths, termHandle, rawMode ? null : composerApiRef.current, t, taskId)}
 				/>
 			)}
 		</div>

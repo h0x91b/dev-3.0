@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { KIND_ACCESS_ROLE, type SubagentKindAccess, type SubagentKindChoice } from "../../shared/harness-subagent-kinds";
-import { roleChoice, type SubagentRoleView } from "../../shared/harness-subagent-roles";
+import { followsChat, roleChoice, type SubagentRoleView } from "../../shared/harness-subagent-roles";
 import { useT } from "../i18n";
 import { modelKey } from "./model-routes";
 import type { SubagentKindForm } from "./SubagentKindForm";
@@ -36,7 +36,8 @@ export function SubagentKindModel({ access, choice, onChange, idPrefix, launch, 
 				idPrefix={idPrefix}
 				value={choice}
 				none={sameAsRole(t, access, followed ? roleModelName(t, followed) : undefined)}
-				providers={settings?.providers ?? []}
+				noneFollowsChat={followsChat(followed)}
+				providers={settings?.providers}
 				onChange={(pick) => {
 					const label = pick && launch.entries.find((each) => each.key === modelKey(pick.model))?.label;
 					onChange(pick && { ...pick, ...(label ? { modelLabel: label } : {}) });

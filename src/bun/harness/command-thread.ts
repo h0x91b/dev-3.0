@@ -15,8 +15,11 @@ export type CommandThreadReply =
 	| { type: "started"; id: string; pid: number }
 	| { type: "failed"; id: string; error: string }
 	| { type: "ended"; id: string; end: CommandEnd }
-	| { type: "output"; request: number; output: CommandOutput | null }
+	| { type: "output"; request: number; output: CommandRead | null }
 	| { type: "pulse"; request: number; pulse: CommandPulse | null };
+
+/** The output so far, with its pulse when the runner can tell. */
+export type CommandRead = CommandOutput & Partial<CommandPulse>;
 
 /** What runs commands for the desk: the thread, or a stand-in in tests. */
 export interface CommandRunner {
@@ -24,7 +27,7 @@ export interface CommandRunner {
 	start(spec: CommandSpec, onEnd: (end: CommandEnd) => void): Promise<void>;
 	stop(id: string): void;
 	/** Null once it has ended. */
-	read(id: string): Promise<CommandOutput | null>;
+	read(id: string): Promise<CommandRead | null>;
 	/** Null once it has ended: its end was told, or comes. */
 	check(id: string): Promise<CommandPulse | null>;
 	/** Turns a command a call waits for into a background one. `moved` runs before anything of its end is told, and never when it had ended. */
@@ -49,7 +52,7 @@ export class CommandThread implements CommandRunner {
 	private worker: Worker | null = null;
 	private inline: CommandEngine | null = null;
 	private readonly commands = new Map<string, Watched>();
-	private readonly reads = new Map<number, (output: CommandOutput | null) => void>();
+	private readonly reads = new Map<number, (output: CommandRead | null) => void>();
 	private readonly checks = new Map<number, (pulse: CommandPulse | null) => void>();
 	private nextRead = 0;
 
@@ -136,7 +139,7 @@ export class CommandThread implements CommandRunner {
 		if (this.commands.has(id)) this.post({ op: "stop", id });
 	}
 
-	read(id: string): Promise<CommandOutput | null> {
+	read(id: string): Promise<CommandRead | null> {
 		if (!this.commands.has(id)) return Promise.resolve(null);
 		const request = ++this.nextRead;
 		return new Promise((resolve) => {

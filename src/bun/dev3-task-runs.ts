@@ -1,7 +1,8 @@
 /**
  * A dev3 task's dev servers and scripts, run without a terminal: a dev3 task has no pane to run them in, and must not
  * start a tmux server. Each run is a process group with its output in a log file (stripped and capped by the same
- * sink the tmux dev server's pipe uses), its state in `<task folder>/runs/`. The run outlives the app, as a tmux dev
+ * sink the tmux dev server's pipe uses), its state in `<task folder>/runs/`. A Windows dev server belongs to an
+ * app-owned Job Object. On POSIX the run outlives the app, as a tmux dev
  * server does, and is found again by its pid and working directory. See decisions/2026/12/12/dev3-task-runs.md.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -13,6 +14,7 @@ import { readDevServerLogFrom, resetDevServerLog } from "./dev-server-log";
 import { createLogger } from "./logger";
 import { getPidCwd, isPidAlive, ownProcessGroup, terminateProcessGroup } from "./process-reaper";
 import { spawn } from "./spawn";
+import { prepareWindowsDevServer } from "./windows-dev-server";
 import { dev3CliExecutable } from "./task-pane-runs";
 
 const log = createLogger("dev3-task-runs");
@@ -36,7 +38,7 @@ export interface Dev3RunStart {
 	taskRoot: string;
 	kind: Dev3RunKind;
 	name: string;
-	/** One shell command line, run by bash with stdin closed. */
+	/** One bash command line on POSIX; the generated PowerShell script path on Windows. */
 	command: string;
 	cwd: string;
 	env: Record<string, string>;
@@ -46,7 +48,7 @@ export interface Dev3RunStart {
 }
 
 /** Processes this app started, by run key: authoritative while it runs; a run from an earlier app is checked by pid. */
-const children = new Map<string, { pid: number; exited: boolean }>();
+const children = new Map<string, { pid: number; exited: boolean; stop?: () => Promise<void> }>();
 /** Runs of an earlier app whose pid was checked against their folder once. */
 const adopted = new Map<string, boolean>();
 /** One start or stop at a time per run: two starts at once would both spawn, and the first group could never be stopped. */
@@ -125,12 +127,18 @@ function readExitCode(path: string): number | null {
 	}
 }
 
+/** Status shows failures only; Output also reports successful completion. */
+export function dev3ServerFailure(taskRoot: string, name: string): number | null {
+	return readExitCode(exitPath(taskRoot, "dev-server", name)) || null;
+}
+
 async function isRunning(taskRoot: string, record: RunRecord): Promise<boolean> {
 	if (record.stoppedAt) return false;
 	const key = `${taskRoot}\0${runFileKey(record.kind, record.name)}`;
 	const child = children.get(key);
 	if (child && child.pid === record.pid) return !child.exited;
-	if (!isPidAlive(record.pid)) return false;
+	// The Windows job dies with its owner. A pid on disk alone never authorizes a stop.
+	if (process.platform === "win32" || !isPidAlive(record.pid)) return false;
 	// A pid from an earlier app may have been reused: it is ours only while it still works in the run's folder.
 	const cached = adopted.get(`${key}\0${record.pid}`);
 	if (cached !== undefined) return cached && isPidAlive(record.pid);
@@ -183,7 +191,7 @@ function logSink(logPath: string, colourLogPath: string): string {
 
 /** Starts a run, stopping the one of the same kind and name first: one run's log is that run's output. */
 export function startDev3Run(start: Dev3RunStart): Promise<Dev3RunView> {
-	assertDev3RunsAvailable(start.kind === "dev-server" ? "The dev server" : "Running a script");
+	if (start.kind === "script") assertDev3RunsAvailable("Running a script");
 	return withRunLock(start.taskRoot, start.kind, start.name, () => startUnlocked(start));
 }
 
@@ -195,6 +203,31 @@ async function startUnlocked(start: Dev3RunStart): Promise<Dev3RunView> {
 	rmSync(exitFile, { force: true });
 	const colourLogPath = `${runsDir(start.taskRoot)}/${runFileKey(start.kind, start.name)}.colour.log`;
 	resetDevServerLog(colourLogPath);
+	const proc = process.platform === "win32"
+		? await prepareWindowsDevServer(start, colourLogPath, exitFile)
+		: startPosixRun(start, colourLogPath, exitFile);
+	const record: RunRecord = { kind: start.kind, name: start.name, pid: proc.pid, cwd: start.cwd, startedAt: new Date().toISOString(), logPath: start.logPath, colourLogPath, restarted: replaced || start.restarted === true };
+	const key = `${start.taskRoot}\0${runFileKey(start.kind, start.name)}`;
+	const child = { pid: proc.pid, exited: false, stop: proc.stop };
+	try {
+		writeFileSync(recordPath(start.taskRoot, start.kind, start.name), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+		children.set(key, child);
+		await proc.start?.();
+	} catch (error) {
+		await proc.stop?.();
+		children.delete(key);
+		throw error;
+	}
+	const finished = () => {
+		child.exited = true;
+		if (child.stop && children.get(key) === child) children.delete(key);
+	};
+	void proc.exited.then(finished, finished);
+	log.info("Started a dev3 task run", { kind: start.kind, name: start.name, pid: proc.pid });
+	return viewOf(start.taskRoot, record);
+}
+
+function startPosixRun(start: Dev3RunStart, colourLogPath: string, exitFile: string) {
 	const sink = logSink(start.logPath, colourLogPath);
 	// bash for PIPESTATUS: the command's own exit code, not the sink's.
 	const pipeline = `{ ${start.command}\n} 2>&1 </dev/null | ${sink}; printf '%s' "\${PIPESTATUS[0]}" > ${posixQuote(exitFile)}`;
@@ -206,20 +239,10 @@ async function startUnlocked(start: Dev3RunStart): Promise<Dev3RunView> {
 		stderr: "ignore",
 		...ownProcessGroup(),
 	});
-	const record: RunRecord = { kind: start.kind, name: start.name, pid: proc.pid, cwd: start.cwd, startedAt: new Date().toISOString(), logPath: start.logPath, colourLogPath, restarted: replaced || start.restarted === true };
-	writeFileSync(recordPath(start.taskRoot, start.kind, start.name), `${JSON.stringify(record)}\n`, { mode: 0o600 });
-	const key = `${start.taskRoot}\0${runFileKey(start.kind, start.name)}`;
-	const child = { pid: proc.pid, exited: false };
-	children.set(key, child);
-	void proc.exited.then(
-		() => (child.exited = true),
-		() => (child.exited = true),
-	);
-	log.info("Started a dev3 task run", { kind: start.kind, name: start.name, pid: proc.pid });
-	return viewOf(start.taskRoot, record);
+	return { pid: proc.pid, exited: proc.exited, start: undefined, stop: undefined };
 }
 
-/** Stops the run's whole process group, SIGTERM first; false when nothing of that kind and name was running. */
+/** Stops the Windows job or POSIX group; false when nothing of that kind and name was running. */
 export function stopDev3Run(taskRoot: string, kind: Dev3RunKind, name: string): Promise<boolean> {
 	return withRunLock(taskRoot, kind, name, () => stopUnlocked(taskRoot, kind, name));
 }
@@ -231,7 +254,8 @@ async function stopUnlocked(taskRoot: string, kind: Dev3RunKind, name: string): 
 	const child = children.get(`${taskRoot}\0${runFileKey(kind, name)}`);
 	// A run from an earlier app is checked again right before the signal: its pid may have been reused since.
 	if ((!child || child.pid !== record.pid) && !(await worksIn(record))) return false;
-	await terminateProcessGroup(record.pid, DEV3_RUN_STOP_GRACE_MS);
+	if (child?.stop) await child.stop();
+	else await terminateProcessGroup(record.pid, DEV3_RUN_STOP_GRACE_MS);
 	writeFileSync(path, `${JSON.stringify({ ...record, stoppedAt: new Date().toISOString() })}\n`, { mode: 0o600 });
 	log.info("Stopped a dev3 task run", { kind, name, pid: record.pid });
 	return true;

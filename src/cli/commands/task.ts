@@ -461,7 +461,10 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 	Object.assign(params, epic);
 	Object.assign(params, startAfter, dependencyParams(args));
 
-	const resp = await sendRequest(socketPath, "task.create", params);
+	// Keep the socket open through PR lookup (20s), fetch (30s), and failure diagnosis (10s).
+	const resp = prFlag
+		? await sendRequest(socketPath, "task.create", params, { timeoutMs: 90_000 })
+		: await sendRequest(socketPath, "task.create", params);
 	if (!resp.ok) {
 		// An unresolvable --pr/--branch created NOTHING, and it is not the same
 		// failure as "the task could not be written".
@@ -1077,11 +1080,11 @@ const KEPT_BRANCH_REASON: Record<string, string> = {
 
 const STALE_APPROVAL = "The request was voided before anyone answered it";
 
-/** New work for the task withdrew the request: the agent does it first, then asks again. */
+/** New work or a changed description withdrew the request: the agent does it first, then asks again. */
 function reportWithdrawnApproval(spec: DestructiveApprovalSpec): never {
 	exitError(
-		"New work arrived for this task, so your completion request was withdrawn",
-		"Nobody answered it and nothing changed. Read the new message, do what it asks, and request completion again only when that is done.",
+		"This task got new work or a changed description, so your completion request was withdrawn",
+		"The task was not completed. Read any new message and the current description (`dev3 current`), do what they ask, and request completion again only when that is done.",
 		spec.declinedCode,
 	);
 }

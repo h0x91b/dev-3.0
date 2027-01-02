@@ -31,9 +31,11 @@ async function sendWithInstanceFailover(
 	socketRef: { current: string },
 	method: string,
 	params: Record<string, unknown>,
+	timeoutMs?: number,
 ): Promise<CliResponse> {
+	const options = { retryEmptyResponse: true, timeoutMs };
 	try {
-		return await sendRequest(socketRef.current, method, params, { retryEmptyResponse: true });
+		return await sendRequest(socketRef.current, method, params, options);
 	} catch (err) {
 		if (!isInstanceLossError(err)) throw err;
 		const fallback = discoverSocketExcluding([socketRef.current]);
@@ -42,7 +44,7 @@ async function sendWithInstanceFailover(
 			`note: the app instance serving this command went away mid-request; retrying via ${fallback}\n`,
 		);
 		socketRef.current = fallback;
-		return await sendRequest(fallback, method, params, { retryEmptyResponse: true });
+		return await sendRequest(fallback, method, params, options);
 	}
 }
 
@@ -185,9 +187,9 @@ function formatPortInfos(ports: DevServerStatus["ports"]): string {
 	return ports.map((port) => `${port.port} (${port.processName} pid ${port.pid})`).join(", ");
 }
 
-/** The script failed but its pane is still open waiting for a key. */
+/** A failed pane waits for a key; a failed headless server has already stopped. */
 function hasExited(entry: DevServerEntry): boolean {
-	return entry.running && entry.exitCode !== null;
+	return entry.exitCode !== null;
 }
 
 function formatState(entry: DevServerEntry): string {
@@ -356,15 +358,15 @@ async function waitForDevServerReady(
 			exitError(status.tmuxError);
 		}
 		const watched = status.servers.filter((entry) => watch.includes(entry.name));
-		if (!watched.some((entry) => entry.running)) {
-			exitError("Dev server exited before opening a port — check the dev server pane for errors");
-		}
 		const crashed = watched.find(hasExited);
 		if (crashed) {
 			exitError(
 				`Dev server "${crashed.name}" exited with code ${crashed.exitCode} before opening a port`
 				+ " — check the dev server pane or `dev3 dev-server logs`",
 			);
+		}
+		if (!watched.some((entry) => entry.running)) {
+			exitError("Dev server exited before opening a port — check the dev server pane for errors");
 		}
 		const ready = readyPorts(watched);
 		const assigned = waitedPorts(status, watched);
@@ -409,10 +411,12 @@ async function waitForDevServerReady(
 	}
 }
 
-function parseWaitTimeout(args: ParsedArgs): number {
+function parseStartTimeout(args: ParsedArgs): number {
 	const raw = args.flags.timeout;
 	if (raw === undefined) return WAIT_DEFAULT_TIMEOUT_S;
 	const parsed = parseInt(raw, 10);
+	// Larger socket timers overflow to a near-immediate timeout.
+	if (parsed * 1000 > 2_147_483_647) exitUsage("--timeout cannot exceed 2147483 seconds");
 	if (isNaN(parsed) || parsed <= 0) {
 		exitUsage(`Invalid --timeout value: ${raw} (expected a positive number of seconds)`);
 	}
@@ -450,7 +454,8 @@ async function runAction(
 	if (all && action !== "status") params.all = true;
 
 	const clearEnv = args.flags["clear-env"] !== undefined;
-	if (action === "start" || action === "restart") {
+	const startsServer = action === "start" || action === "restart";
+	if (startsServer) {
 		const env = collectEnvFlag(args, action);
 		if (env && clearEnv) {
 			exitUsage(`--env already replaces the remembered env; drop --clear-env, or drop --env to run with none`);
@@ -470,7 +475,10 @@ async function runAction(
 	// server the caller must recover by hand. When the serving instance itself
 	// dies, sendWithInstanceFailover replays through a surviving instance.
 	const socketRef = { current: socketPath };
-	const resp = await sendWithInstanceFailover(socketRef, `devServer.${action}`, params);
+	// Teardown and launch precede readiness polling. A short port wait must not cut them off.
+	const timeoutSec = startsServer ? parseStartTimeout(args) : undefined;
+	const requestMs = timeoutSec === undefined ? undefined : Math.max(WAIT_DEFAULT_TIMEOUT_S, timeoutSec) * 1000;
+	const resp = await sendWithInstanceFailover(socketRef, `devServer.${action}`, params, requestMs);
 	if (!resp.ok) failAction(action, resp.error);
 
 	const status = asStatus(resp.data);
@@ -478,14 +486,14 @@ async function runAction(
 	printStatusLine(action, status, server, all);
 	printStatusDetails(status);
 
-	if ((action === "start" || action === "restart") && args.flags.wait !== undefined) {
+	if (timeoutSec !== undefined && args.flags.wait !== undefined) {
 		// Poll without `env` and `args`: they are already delivered, and re-sending a
 		// possibly-secret value on every 500ms status read buys nothing.
 		const { env: _env, args: _args, server: _server, all: _all, ...statusParams } = params;
 		const watch = all
 			? status.servers.map((entry) => entry.name)
 			: [actedOn(status, server, false)];
-		await waitForDevServerReady(socketRef, statusParams, parseWaitTimeout(args), watch);
+		await waitForDevServerReady(socketRef, statusParams, timeoutSec, watch);
 	}
 }
 

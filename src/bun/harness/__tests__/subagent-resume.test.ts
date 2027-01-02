@@ -39,6 +39,14 @@ it("asks the model nothing more once the answer is stored, and hands on the word
 	expect(await resume({ again: "cmd-1 was interrupted" })).toMatchObject({ how: "done" });
 });
 
+it("never takes a copied grant or reply for the child's own task or answer after a crash", async () => {
+	const inherited = [{ ...task, content: "yes, merge it", dev3Fork: true }, { ...answer, dev3Fork: true }];
+	session([...inherited, task]);
+	expect(await resume()).toMatchObject({ how: "goes-on", more: { resumeEntryId: "e2" } });
+	session(inherited);
+	expect(await resume()).toMatchObject({ how: "goes-on", more: {} });
+});
+
 it("starts a task from the beginning only when its session holds no message at all", async () => {
 	session([]);
 	expect(await resume()).toMatchObject({ how: "goes-on", more: {} });

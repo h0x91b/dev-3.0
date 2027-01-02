@@ -303,6 +303,9 @@ async function main(): Promise<void> {
 	}
 
 	const command = rawArgs[0];
+	if (process.env.DEV3_FORK === "1" && !["current", "peek", "vents", "help"].includes(command)) {
+		exitUsage("A conversation copy cannot act for its parent. Return the result to the parent instead.");
+	}
 	const subcommand = rawArgs[1] && !rawArgs[1].startsWith("--") ? rawArgs[1] : undefined;
 	if (command === "hook" && subcommand === "cursor-usage") {
 		try { handleCursorUsage(await Bun.stdin.text()); }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +49,19 @@ const start = (it: CommandDesk, command: string, runId?: string) => run(it, comm
 const state = () => commandState(readLedger(dir));
 
 describe("CommandDesk", () => {
+	it("never hands over a stopped, already ended or unapproved wait at quit", async () => {
+		const first = desk();
+		for (const command of ["user", "agent", "ended", "ask"]) {
+			await first.run(chat, "run", { action: "run", id: `12345678-${command}`, toolCallId: command, command, background: true, restartable: true, cwd: dir, env: {}, shell: { shell: "sh", args: ["-c"] }, feed: { channel: "c", unread: new Int32Array(1) } }, false, command === "ask" ? undefined : "account");
+			first.known(chat.key, command);
+		}
+		first.stop(chat.key, "user", { id: "12345678-user" });
+		first.stop(chat.key, "agent", { id: "12345678-agent" });
+		ends.get("ended")!({});
+		first.parkForQuit(dir);
+		expect(existsSync(join(dir, "command-restarts"))).toBe(false);
+	});
+
 	it("names a failed command beside those that run, until the user writes", async () => {
 		let now = 1_000_000;
 		const it = desk({ now: () => now });

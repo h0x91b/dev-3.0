@@ -1,6 +1,7 @@
+import { recordAgentLaunch } from "../../work-events";
 import { isSetupPending } from "../../setup-failure-watch";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
-import type { AgentFamily, Project, Task } from "../../../shared/types";
+import type { AgentFamily, PermissionMode, Project, Task } from "../../../shared/types";
 import { getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";
 import * as data from "../../data";
 import * as git from "../../git";
@@ -89,7 +90,7 @@ async function spawnSingleBugHunterPane(opts: {
 	accountId?: string | null;
 	bedrockProfile?: string | null;
 	split: { placement: AuxPanePlacement; size: string; tmuxTarget?: string; nativeAnchor?: string };
-}): Promise<{ handle: AuxPaneHandle; baseCmd: string; agentFamily: AgentFamily | undefined }> {
+}): Promise<{ handle: AuxPaneHandle; baseCmd: string; agentFamily: AgentFamily | undefined; recordLaunch: () => void }> {
 	assertTaskWorkspacePresent(opts.project, opts.worktreePath, opts.task);
 	const ctx: agents.TemplateContext = {
 		taskTitle: "",
@@ -122,11 +123,13 @@ async function spawnSingleBugHunterPane(opts: {
 	let resolvedAgentFamily: AgentFamily | undefined;
 	let openCodeLaunch: agents.ResolvedAgentCommand["openCodeLaunch"];
 	let openCodeSessionId: string | null = null;
+	let permissionMode: PermissionMode | undefined;
 	let launchedAgentId = opts.agentId;
 	let launchedConfigId = opts.configId;
 	if (opts.agentId) {
 		const resolved = await agents.resolveCommandForAgent(opts.agentId, opts.configId, ctx, cmdOptions);
 		tmuxCmd = resolved.command;
+		permissionMode = resolved.config?.permissionMode;
 		extraEnv = resolved.extraEnv;
 		resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
 		resolvedAgentFamily = resolved.agentFamily;
@@ -146,6 +149,7 @@ async function spawnSingleBugHunterPane(opts: {
 			cmdOptions,
 		);
 		tmuxCmd = resolved.command;
+		permissionMode = resolved.config?.permissionMode;
 		extraEnv = resolved.extraEnv;
 		resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
 		resolvedAgentFamily = resolved.agentFamily;
@@ -253,7 +257,7 @@ async function spawnSingleBugHunterPane(opts: {
 		throw error;
 	}
 
-	return { handle, baseCmd: resolvedBaseCmd, agentFamily: resolvedAgentFamily };
+	return { handle, baseCmd: resolvedBaseCmd, agentFamily: resolvedAgentFamily, recordLaunch: () => recordAgentLaunch(launchedAgentId, "person", permissionMode) };
 }
 
 /**
@@ -365,6 +369,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 		split: { placement: "right", size: "50%" },
 	});
 	if (first.handle.paneId) handles.push(first.handle);
+	const launches = first.handle.paneId ? [first.recordLaunch] : [];
 	const resolvedBaseCmd = first.baseCmd;
 	const resolvedHunterFamily = first.agentFamily;
 
@@ -377,7 +382,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 		const remaining = requestedCount - i;
 		const percent = Math.round((remaining / (remaining + 1)) * 100);
 		try {
-			const { handle } = await spawnSingleBugHunterPane({
+			const { handle, recordLaunch } = await spawnSingleBugHunterPane({
 				project,
 				task,
 				socket,
@@ -391,6 +396,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 			if (handle.paneId) {
 				nativeAnchors.push(previous.paneId);
 				handles.push(handle);
+				launches.push(recordLaunch);
 			}
 		} catch (err) {
 			if (!native) {
@@ -477,6 +483,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 		);
 	}
 
+	for (const record of launches) record();
 	// Bump favorite usage — one per hunter actually spawned (all share the combo). Best-effort.
 	void recordFavoriteUsages(
 		Array.from({ length: handles.length }, () => ({ agentId: params.agentId, configId: params.configId, bedrockProfile: params.bedrockProfile !== undefined ? params.bedrockProfile : task.bedrockProfile })),

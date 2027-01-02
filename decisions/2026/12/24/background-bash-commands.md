@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-31 by `decisions/2026/12/31/restartable-background-waits.md`: explicit services and restartable waits normally skip the restart wait; see `decisions/2026/12/31/account-switch-restart-waits.md` for the account exception.
+
 # dev3 Agent's background commands belong to dev3, not to the turn
 
 > Superseded in part on 2026-12-29 by [short-background-commands-cost-no-call](../29/short-background-commands-cost-no-call.md): `background: true` waits 10 s before it answers with a handle, and ends that come close together wake an idle agent once.

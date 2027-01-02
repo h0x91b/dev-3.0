@@ -58,6 +58,8 @@ interface TooltipProps {
 	 *  (z-[10000], e.g. the account switcher) that outrank the default tier. */
 	layer?: "default" | "popover";
 	placement?: PopoverPlacement;
+	/** Live preview above a typing area: never flip down or skip hover intent. */
+	aboveOnly?: boolean;
 	/** Render children without any tooltip (conditional escape hatch). */
 	disabled?: boolean;
 	children: ReactElement;
@@ -90,11 +92,12 @@ export default function Tooltip({
 	wide,
 	layer = "default",
 	placement = "top",
+	aboveOnly = false,
 	disabled,
 	children,
 }: TooltipProps) {
 	const [open, setOpen] = useState(false);
-	const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+	const [pos, setPos] = useState<React.CSSProperties | null>(null);
 	const anchorRef = useRef<HTMLElement | null>(null);
 	const popRef = useRef<HTMLDivElement | null>(null);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -123,7 +126,7 @@ export default function Tooltip({
 
 	const scheduleShow = useCallback(() => {
 		cancelTimer();
-		if (Date.now() - lastHiddenAt < GRACE_MS) {
+		if (!aboveOnly && Date.now() - lastHiddenAt < GRACE_MS) {
 			setOpen(true);
 			return;
 		}
@@ -131,9 +134,10 @@ export default function Tooltip({
 			timerRef.current = null;
 			setOpen(true);
 		}, SHOW_DELAY_MS);
-	}, [cancelTimer]);
+	}, [cancelTimer, aboveOnly]);
 
 	useEffect(() => cancelTimer, [cancelTimer]);
+	useEffect(() => { if (disabled && aboveOnly) hide(); }, [disabled, aboveOnly, hide]);
 
 	// Position once the popup has a size.
 	useLayoutEffect(() => {
@@ -145,23 +149,42 @@ export default function Tooltip({
 			{ width: popRect.width, height: popRect.height },
 			{ placement, align: "center" },
 		);
-		setPos({ top, left });
-	}, [open, placement]);
+		// Anchor by the bottom edge: a newly arrived line of output grows upward.
+		setPos(aboveOnly ? { bottom: window.innerHeight - anchor.top + 6, maxHeight: Math.max(0, anchor.top - 14), left } : { top, left });
+	}, [open, placement, aboveOnly]);
 
 	// Any scroll or Escape dismisses (the anchor may move under the tooltip).
 	useEffect(() => {
 		if (!open) return;
-		const onScroll = () => hide();
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") hide();
+		const onScroll = (event: Event) => {
+			if (aboveOnly && event.target instanceof Element && !event.target.contains(anchorRef.current)) return;
+			hide();
 		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key !== "Escape" || (aboveOnly && (e.isComposing || e.keyCode === 229))) return;
+			if (aboveOnly) {
+				// This Escape dismisses the preview, not the running turn.
+				e.preventDefault();
+				e.stopPropagation();
+			}
+			hide();
+		};
+		if (aboveOnly) {
+			// An expanding draft can move the anchor without a scroll or a window resize.
+			window.addEventListener("input", hide, true);
+			window.addEventListener("resize", hide);
+		}
 		window.addEventListener("scroll", onScroll, true);
 		window.addEventListener("keydown", onKey, true);
 		return () => {
+			if (aboveOnly) {
+				window.removeEventListener("input", hide, true);
+				window.removeEventListener("resize", hide);
+			}
 			window.removeEventListener("scroll", onScroll, true);
 			window.removeEventListener("keydown", onKey, true);
 		};
-	}, [open, hide]);
+	}, [open, hide, aboveOnly]);
 
 	if (!isValidElement(children)) return children;
 	if (disabled) return children;
@@ -178,11 +201,13 @@ export default function Tooltip({
 		),
 		onMouseEnter: (e: React.MouseEvent) => {
 			childProps.onMouseEnter?.(e);
-			scheduleShow();
+			if (!aboveOnly || window.matchMedia("(any-hover: hover)").matches) scheduleShow();
 		},
 		onMouseLeave: (e: React.MouseEvent) => {
 			childProps.onMouseLeave?.(e);
-			hide();
+			cancelTimer();
+			if (aboveOnly && open) timerRef.current = setTimeout(hide, 120);
+			else hide();
 		},
 		onMouseDown: (e: React.MouseEvent) => {
 			childProps.onMouseDown?.(e);
@@ -211,19 +236,22 @@ export default function Tooltip({
 							ref={popRef}
 							id={tooltipId}
 							role="tooltip"
-							className={`fixed ${layer === "popover" ? "z-[10100]" : "z-[1200]"} pointer-events-none glass-float border border-edge-active rounded-lg shadow-popover text-xs ${
-								detail
+							onMouseEnter={aboveOnly ? cancelTimer : undefined}
+							onMouseLeave={aboveOnly ? hide : undefined}
+							onMouseDown={aboveOnly ? (event) => event.preventDefault() : undefined}
+							className={`fixed ${layer === "popover" ? "z-[10100]" : "z-[1200]"} glass-float border border-edge-active rounded-lg shadow-popover text-xs ${
+								aboveOnly ? "w-[min(36rem,calc(100vw-1rem))] overflow-y-auto overscroll-contain px-3 py-2 [overflow-wrap:anywhere]" : detail
 									? `px-3 py-2 ${wide ? "max-w-[30rem]" : "max-w-[22rem]"}`
 									: "px-2.5 py-1.5 max-w-[18rem]"
 							}`}
 							style={{
-								top: pos?.top ?? 0,
-								left: pos?.left ?? 0,
+								pointerEvents: aboveOnly ? undefined : "none",
+								...pos,
 								visibility: pos ? "visible" : "hidden",
 							}}
 						>
 							<div className="flex items-center gap-2">
-								<span className={`min-w-0 ${detail ? "font-medium text-fg" : "text-fg-2"}`}>{content}</span>
+								<span className={`min-w-0 ${aboveOnly ? "w-full text-fg" : detail ? "font-medium text-fg" : "text-fg-2"}`}>{content}</span>
 								{kbd ? (
 									<kbd className="flex-shrink-0 font-mono text-dense text-fg-3 bg-raised border border-edge rounded px-1 py-px">
 										{kbd}

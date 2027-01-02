@@ -195,8 +195,8 @@ export function AwayCard({ list, opened, never, ...chat }: Chat & { list: AwayLi
 	const left = earlier.length - shown;
 	const rows = (entries: readonly HarnessAwayEntry[]): ReactNode => <ul>{entries.map((entry) => <AwayRow key={entry.id} entry={entry} chat={chat} />)}</ul>;
 	return (
-		<section className="rounded-[16px] border border-edge bg-raised px-4 py-2.5" aria-label={t(AWAY_TITLES[list])} data-testid="away-card">
-			<h3 className="mb-1 text-xs font-semibold text-fg-2">{t(AWAY_TITLES[list])}</h3>
+		<section className="rounded-[16px] border border-accent/60 bg-raised px-4 py-2.5" aria-label={t(AWAY_TITLES[list])} data-testid="away-card">
+			<h3 className="mb-1 text-xs font-semibold text-accent-emphasis">{t(AWAY_TITLES[list])}</h3>
 			{fresh.length > 0
 				? rows(list === "news" ? AWAY_KINDS.flatMap((kind) => fresh.filter((entry) => entry.kind === kind)) : fresh)
 				: <p className="py-1 text-sm text-fg-2 text-pretty" data-testid="away-none">{t(never ? EMPTY[list] : "away.none")}</p>}

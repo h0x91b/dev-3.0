@@ -7,7 +7,7 @@ import { useT } from "../i18n";
  * Upload picked/pasted files into the project's worktree uploads dir
  * (`uploadDroppedFile`). Failed uploads surface an error toast and are
  * dropped from the result. Returns raw absolute paths — callers that inject
- * into a shell/PTY line must escape spaces themselves.
+ * into a shell/PTY line must quote them for the receiving pane.
  */
 export function useAttachUpload(
 	projectId: string | undefined,

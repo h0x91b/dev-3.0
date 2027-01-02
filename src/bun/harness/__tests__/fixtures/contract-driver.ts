@@ -2296,7 +2296,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const reopened = await turn('terminal {"tab":"9"}', true);
 		const gated = await turn('terminal {"lines":5}', true, { approvals: true, sessionId: "terminal-gated" });
 		const child = async (role: "worker" | "scout") => (await turn("child", true, { sessionId: `terminal-${role}`, subagent: { role } as never })).tools.includes("read_terminal");
-		return { none, read, closed, reopened, gated, worker: await child("worker"), scout: await child("scout"), calls };
+		const reviewer = await turn("child", true, { sessionId: "terminal-reviewer", subagent: { role: "reviewer" } });
+		return { none, read, closed, reopened, gated, reviewer: reviewer.tools, worker: await child("worker"), scout: await child("scout"), calls };
 	},
 
 	/**

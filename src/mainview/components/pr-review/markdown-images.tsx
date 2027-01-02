@@ -52,8 +52,10 @@ export function resolveDiskImagePath(src: string, baseDir: string, rootDir?: str
 	const rootRelative = target.startsWith("/");
 	const base = rootRelative ? rootDir : baseDir;
 	if (!base) return null;
-	const segments = base.split("/").filter((part, index) => part || index === 0);
-	for (const part of target.split("/")) {
+	const drive = /^[a-z]:[\\/]/i.test(base);
+	const separator = drive ? /[\\/]/ : "/";
+	const segments = base.split(separator).filter((part, index) => part || index === 0);
+	for (const part of target.split(separator)) {
 		if (!part || part === ".") continue;
 		if (part === "..") {
 			if (segments.length > 1) segments.pop();
@@ -62,7 +64,7 @@ export function resolveDiskImagePath(src: string, baseDir: string, rootDir?: str
 		segments.push(part);
 	}
 	const abs = segments.join("/");
-	return abs.startsWith("/") ? abs : null;
+	return drive || abs.startsWith("/") ? abs : null;
 }
 
 function readImage(absPath: string): Promise<string | null> {

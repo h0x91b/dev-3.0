@@ -184,7 +184,7 @@ export function JobCard({ job, projectId, coordinatorId, onAsk, onAccounts }: { 
 				{error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
 				<div className="mt-3 flex flex-wrap gap-2">
 					{job.state !== "working" && job.state !== "waits" && job.files.slice(0, MOST_FILES).map((file, index) => <OpenFileButton key={file} file={file} job={job} primary={index === 0 && job.state === "done"} />)}
-					{aboutAccount && <button type="button" className={`primary ${button}`} onClick={onAccounts}>{t(job.failure?.credential === "api_key" ? "jobCard.fixKey" : "jobCard.signIn")}</button>}
+					{aboutAccount && <button type="button" className={`primary ${button}`} onClick={onAccounts}>{t(job.failure?.credential === "api_key" ? "jobCard.fixKey" : job.failure?.borrowed ? "harness.borrowedSignIn" : "jobCard.signIn")}</button>}
 					{job.retryRunId && <button type="button" disabled={busy} className={aboutAccount ? button : `primary ${button}`} onClick={() => void act(() => api.request.retryHarnessTurn({ ...ids, runId: job.retryRunId! }).then(({ retried }) => { if (!retried) throw new Error(t("harness.retryUnavailable")); }))}>{t("jobCard.tryAgain")}</button>}
 					{job.startable && <button type="button" disabled={busy} className={job.state === "queued" ? button : `primary ${button}`} onClick={() => void act(() => api.request.startCoordinatorJob(ids))}>{t(job.state === "failed" ? "jobCard.startAgain" : job.state === "queued" ? "jobCard.startNow" : "jobCard.start")}</button>}
 					{job.state === "done" && <button type="button" className={button} onClick={onAsk}>{t("jobCard.ask")}</button>}

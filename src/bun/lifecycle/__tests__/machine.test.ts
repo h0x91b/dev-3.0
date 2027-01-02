@@ -451,12 +451,12 @@ describe("task lifecycle transition table", () => {
 			runId: "teardown-run",
 		});
 		expect(result.effects.map((effect) => effect.type)).toEqual([
-			// The chime leads: teardown takes seconds and aborts the chain when it
-			// fails, so a sound at the tail arrives late or never.
+			// The write that can still call the move off leads, so a refusal costs the live task nothing.
+			"persistRuntime",
+			// The chime comes before the slow teardown, which aborts the chain when it fails.
 			"emitTaskSound",
 			"clearTaskRuntime",
 			"releasePorts",
-			"persistRuntime",
 			"push",
 			"gracefulAgentExit",
 			"destroyTaskPty",
@@ -684,17 +684,20 @@ describe("boot runtime reconciliation", () => {
 				expect(result.next.column.status, label).toBe("cancelled");
 				expect(result.next.runtime.phase, label).toBe("idle");
 				expect(result.effects.some((effect) => effect.type === "persistTerminalTask"), label).toBe(true);
+				expect(result.effects.some((effect) => effect.type === "releasePorts"), label).toBe(true);
 			}
 		}
 
 		const alreadyGone = transition(state("in-progress", {
 			runtime: { phase: "tearing-down", targetStatus: "cancelled", runId: "teardown-crash" },
 		}), { type: "bootObserved", reality: { worktreeExists: false, terminalAlive: false } });
-		expect(alreadyGone.effects.map((effect) => effect.type)).toEqual(["persistTerminalTask", "push"]);
+		expect(alreadyGone.effects.map((effect) => effect.type)).toEqual(["releasePorts", "persistTerminalTask", "push"]);
 
 		const worktreeLeft = transition(state("in-progress", {
 			runtime: { phase: "tearing-down", targetStatus: "cancelled", runId: "teardown-crash" },
 		}), { type: "bootObserved", reality: { worktreeExists: true, terminalAlive: false } });
+		const leftTypes = worktreeLeft.effects.map((effect) => effect.type);
+		expect(leftTypes.filter((type) => type === "killDevServer" || type === "releasePorts")).toEqual(["killDevServer", "releasePorts"]);
 		expect(worktreeLeft.effects.find((candidate) => candidate.type === "removeWorktree")).toMatchObject({
 			type: "removeWorktree",
 			onError: "abort",

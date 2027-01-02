@@ -29,6 +29,9 @@ export interface CommandSpec {
 	env: Record<string, string>;
 	shell: CommandShell;
 	log: string;
+	/** Shared with the host: an exit beats a planned quit even while the thread still drains output. */
+	endedFlag?: Int32Array;
+	resume?: true;
 	timeoutMs?: number;
 	/** A call waits for it and reads its output here, until `detach` makes it a background command. */
 	feed?: CommandFeed;
@@ -155,6 +158,26 @@ class OutputLog {
 
 	constructor(private readonly path: string, private readonly limits: CommandEngineLimits) {
 		this.recent = Buffer.alloc(limits.tailBytes * 2);
+	}
+
+	resume(): void {
+		try {
+			this.file = openSync(this.path, "r+");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			this.open();
+		}
+		if (typeof this.file === "number") {
+			try {
+				this.bytes = this.size = fstatSync(this.file).size;
+				const tail = Math.min(this.size, this.limits.tailBytes);
+				this.recentEnd = readSync(this.file, this.recent, 0, tail, this.size - tail);
+			} catch (error) {
+				this.close();
+				throw error;
+			}
+		}
+		this.append(Buffer.from("\n[dev3] Restarted this command from the beginning.\n"));
 	}
 
 	/** Writes the file from here on, with all output so far: until then the tail holds it whole. */
@@ -302,6 +325,14 @@ async function launch(spec: CommandSpec, platform: NodeJS.Platform) {
 	}
 	// Loaded first: what the command starts before it is in the job escapes it.
 	const { createWindowsJobFor } = await import("../native-terminal-registry/windows-job");
+	// The Git Bash launcher may inherit MSYSTEM from the worker and skip its PATH setup. Scope MSYS utilities
+	// to this command: adding them to dev3 itself would replace Windows find.exe and sort.exe.
+	if (/[\\/]bin[\\/]bash\.exe$/i.test(shell)) {
+		const root = dirname(dirname(shell));
+		const path = spec.env.PATH ?? spec.env.Path ?? "";
+		for (const key of Object.keys(env)) if (key.toLowerCase() === "path" && key !== "PATH") env[key] = ENV_UNSET;
+		env.PATH = [join(root, "cmd"), join(root, "usr/bin"), path].filter(Boolean).join(";");
+	}
 	const viaStdin = commandTransport === "stdin";
 	const child = spawn([shell, ...args, ...(viaStdin ? [] : [spec.command])], { cwd: spec.cwd, env, stdin: viaStdin ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
 	if (viaStdin) {
@@ -347,7 +378,8 @@ export class CommandEngine {
 	async start(spec: CommandSpec): Promise<{ pid: number }> {
 		if (!(await stat(spec.cwd).catch(() => null))?.isDirectory()) throw new Error(`Working directory does not exist: ${spec.cwd}`);
 		const log = new OutputLog(spec.log, this.limits);
-		if (!spec.feed) log.open();
+		if (spec.resume) log.resume();
+		else if (!spec.feed) log.open();
 		const began = performance.now();
 		const { child, end, kill, own, ended } = await launch(spec, this.platform).catch((error) => {
 			log.close();
@@ -368,6 +400,7 @@ export class CommandEngine {
 		const over = async (code: number | null) => {
 			if (command.exited) return;
 			command.exited = true;
+			if (spec.endedFlag) Atomics.store(spec.endedFlag, 0, 1);
 			const durationMs = Math.round(performance.now() - began);
 			for (const timer of command.timers) clearTimeout(timer);
 			const { feed } = command;
@@ -433,8 +466,13 @@ export class CommandEngine {
 		return command.log.read();
 	}
 
-	read(id: string): CommandOutput | null {
-		return this.running.get(id)?.log.read() ?? null;
+	read(id: string): (CommandOutput & CommandPulse) | null {
+		const command = this.running.get(id);
+		return command ? { ...command.log.read(), ...this.pulse(command) } : null;
+	}
+
+	private pulse({ log, wroteAt }: Running): CommandPulse {
+		return { quietMs: log.total ? Math.round(performance.now() - wroteAt) : null };
 	}
 
 	/** Null once it is over, also when its process is gone and its exit was missed: then its end comes now. */
@@ -447,7 +485,7 @@ export class CommandEngine {
 			command.missed();
 			return null;
 		}
-		return { quietMs: command.log.total ? Math.round(performance.now() - command.wroteAt) : null };
+		return this.pulse(command);
 	}
 
 	/** Finished logs past the folder's size, the oldest first. */

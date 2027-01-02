@@ -7,6 +7,19 @@ beforeAll(async () => {
 }, IN_MEMORY_LIMIT_MS);
 
 describe("bash with background: true", () => {
+	it("restarts only the live wait once, without waking the agent until its end", () => {
+		expect(out.restartable).toMatchObject({ started: ["wait"], runs: 1, same: true, told: ["wait: exit code 0"] });
+		expect(out.restartable.left).toBeLessThan(90_000);
+	});
+
+	it("lists a wait after switching accounts and defers the update until it exits", () => {
+		expect(out.changedAccount).toMatchObject({ before: [], after: ["wait"], decision: { commands: 1 }, ended: 1 });
+	});
+
+	it("reports an interruption instead of repeating under Ask", () => {
+		expect(out.changedPermission).toEqual({ started: 0, told: [expect.stringContaining("dev3 closed or restarted")] });
+	});
+
 	it("goes on after the turn, keeps the card working until its result is read, and wakes the agent with its exit code and output", () => {
 		const { after } = out;
 		expect(after.handed).toMatch(/^Running in the background as cmd-\w{8}\. /);

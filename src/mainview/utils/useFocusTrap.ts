@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { getOverlayLayerElements, getTabbableOverlayLayerElements } from "./overlay-layers";
+import { managesPopupFocus } from "./popup-focus";
 
 /**
  * Selector for natively-focusable / tabbable elements. Mirrors the common
@@ -154,7 +155,7 @@ function focusTakenByAnotherTrap(container: HTMLElement): boolean {
  * Works identically in the Electrobun desktop shell and the browser remote mode.
  */
 export function useFocusTrap<T extends HTMLElement = HTMLElement>(
-	options?: { shouldRestoreFocus?: () => boolean },
+	options?: { shouldRestoreFocus?: () => boolean; enabled?: boolean },
 ): RefObject<T | null> {
 	const ref = useRef<T>(null);
 	const shouldRestore = useRef(options?.shouldRestoreFocus);
@@ -163,27 +164,31 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 	// Capture the trigger element at first render — before the dialog mounts and
 	// before any `autoFocus` child runs — so focus can be restored on close.
 	const previouslyFocused = useRef<Element | null>(null);
-	if (previouslyFocused.current === null) {
+	const enabled = options?.enabled ?? true;
+	if (!enabled) previouslyFocused.current = null;
+	else if (previouslyFocused.current === null) {
 		previouslyFocused.current = document.activeElement;
 	}
 	const stamp = useRef(0);
-	if (stamp.current === 0) stamp.current = ++lastTrapStamp;
+	if (!enabled) stamp.current = 0;
+	else if (stamp.current === 0) stamp.current = ++lastTrapStamp;
 
 	// Layout phase, so a dialog that replaces another in one commit is registered
 	// before the replaced dialog's passive cleanup decides whether to restore focus.
 	useLayoutEffect(() => {
 		const container = ref.current;
-		if (!container) return;
+		if (!enabled || !container) return;
 		liveContainers.set(container, stamp.current);
 		restoreTargets.set(container, previouslyFocused.current);
 		return () => {
 			liveContainers.delete(container);
 		};
-	}, []);
+	}, [enabled]);
 
 	useEffect(() => {
 		const container = ref.current;
-		if (!container) return;
+		if (!enabled || !container) return;
+		const previous = previouslyFocused.current;
 
 		// Pull focus into the dialog so the very first Tab is already trapped —
 		// but don't steal it from an element inside that's already focused (an
@@ -306,9 +311,12 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
 			// dialog that replaced this one already took it.
 			if (shouldRestore.current?.() === false) return;
 			if (focusTakenByAnotherTrap(container)) return;
-			(resolveRestoreTarget(previouslyFocused.current) as HTMLElement | null)?.focus?.();
+			const active = document.activeElement;
+			if (active && active !== document.body && !container.contains(active)) return;
+			const target = resolveRestoreTarget(previous) as HTMLElement | null;
+			if (!managesPopupFocus(target)) target?.focus?.();
 		};
-	}, []);
+	}, [enabled]);
 
 	return ref;
 }

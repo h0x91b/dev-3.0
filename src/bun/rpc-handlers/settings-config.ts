@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync } from "node:
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PATHS } from "../electrobun-platform";
-import type { AgentCheckResult, AgentModelAvailability, BedrockProfile, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TelemetryProfile, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
+import type { AgentCheckResult, AgentModelAvailability, BedrockProfile, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
 import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { SHELL_FALLBACK_ORDER, type ShellFlavor, shellCandidatePaths } from "../../shared/posix-shell";
 import { getUserShell, resolveUserShell, setShellPreference } from "../shell-env";
@@ -44,8 +44,10 @@ import { spawn } from "../spawn";
 import { getRuntimeVersions } from "../runtime-versions";
 import { getCurrentUiTheme, setCurrentUiTheme } from "../theme-state";
 import { getAllFeatureFlags, setFeatureFlags as cacheFeatureFlags } from "../feature-flags";
-import { resolveAnalyticsDistinctId as resolveDistinctId } from "../analytics-identity";
+import { resolveAnalyticsDistinctId as resolveDistinctId, resolveGaIdentity } from "../analytics-identity";
 import { collectTelemetryProfile } from "../telemetry-profile";
+import { onWorkAvailable, takeWorkEvents } from "../work-events";
+import { initWorkHistory } from "../work-history";
 import { takeAttentionEvents } from "../attention-counts";
 import { runBoardCopy } from "../board-copy";
 import { ensureInProjectStorageDirs } from "../in-project-storage";
@@ -66,6 +68,7 @@ import { harnessReadinessFrom, settledStockDefault, withDev3Readiness } from "..
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { validateEnvMap } from "../../shared/env-text";
 import { gitInstalled } from "../git-binary";
+import { configureWindowsGit, windowsGit, workingSystemGit } from "../windows-git";
 import { readFirstStart } from "../first-start";
 import type { FirstStart } from "../../shared/first-start";
 import { livesOnGitHub } from "../github-project";
@@ -333,6 +336,15 @@ async function getGlobalSettings(): Promise<GlobalSettings> {
 	return settings;
 }
 
+async function getWindowsGit() {
+	if (process.platform !== "win32") return null;
+	return serializeSettingsWrite(async () => {
+		await configureWindowsGit(await loadSettings());
+		const git = windowsGit();
+		return { source: git?.source ?? null, path: git?.path ?? null };
+	});
+}
+
 async function getGitHubCliStatus(): Promise<GitHubCliStatus> {
 	log.info("→ getGitHubCliStatus");
 	const status = await github.getGitHubCliStatus();
@@ -457,6 +469,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 	}
 	const next: GlobalSettings = {
 		...params,
+		windowsGit: params.windowsGit ?? stored.windowsGit,
 		...normalizeSimplifiedInterface({
 			...params,
 			simplifiedMode: params.simplifiedMode ?? stored.simplifiedMode,
@@ -487,12 +500,20 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		experimentalOwnHarness: typeof params.experimentalOwnHarness === "boolean"
 			? params.experimentalOwnHarness
 			: stored.experimentalOwnHarness,
+		codexChatWithPermissionHooks: typeof params.codexChatWithPermissionHooks === "boolean"
+			? params.codexChatWithPermissionHooks
+			: stored.codexChatWithPermissionHooks,
 		// Same reason: a page older than the switch must not put the app back on the network.
 		localNetworkAccess: typeof params.localNetworkAccess === "boolean"
 			? params.localNetworkAccess
 			: stored.localNetworkAccess,
 	};
 	await saveSettings(next);
+	if (stored.windowsGit !== next.windowsGit) await configureWindowsGit(next);
+	if (next.telemetryDisabled) {
+		takeWorkEvents();
+		initWorkHistory();
+	}
 	await applyOwnHarnessSetting(ownHarnessOn(next), getPushMessage());
 	await noteInterfaceModeChange(stored.simplifiedMode === true, next.simplifiedMode === true, stored.simplifiedModeSource === "fresh");
 	// Turning the artifact popup off after a freeze recovery turned it on is the
@@ -810,6 +831,8 @@ function cancelPendingRestart(): { cancelled: boolean } {
 	return { cancelled: restartGate.cancel() };
 }
 
+onWorkAvailable(() => getPushMessage()?.("workEventsAvailable", {}));
+
 // Every window follows the gate: the update chip says what the restart waits for, and a failed one is shown.
 restartGate.subscribe((state) => getPushMessage()?.("restartWaitChanged", state));
 // A restart that waited, or that nobody clicked for, also waits until no window or remote tab has typed for 30 s,
@@ -884,8 +907,10 @@ async function getAppVersion(): Promise<{ version: string; channel: string; buil
 	return result;
 }
 
-async function getTelemetryProfile(): Promise<TelemetryProfile> {
-	return collectTelemetryProfile();
+async function getTelemetryProfile(params: { desktopClientId?: string }) {
+	const profile = await collectTelemetryProfile();
+	const identity = resolveGaIdentity(params?.desktopClientId);
+	return identity ? { profile, identity } : null;
 }
 
 /**
@@ -936,13 +961,16 @@ async function checkSystemRequirements(): Promise<RequirementCheckResult[]> {
 	log.info("-> checkSystemRequirements", { PATH: process.env.PATH });
 	const settings = await loadSettings();
 	const gitNeeded = await someProjectUsesGit();
+	if (process.platform === "win32" && !gitInstalled()) await getWindowsGit();
 	const results = getSystemRequirements(process.platform, gitNeeded).map((req) => {
 		const customPath = settings.customBinaryPaths?.[req.id];
 		// tmux ≥ 3.7 has a client busy-spin regression — prefer the bundled
 		// self-contained tmux, then the vendored tmux@3.6 keg, over PATH
 		// (see tmuxSearchPaths in shared-pure.ts and decisions/2026/07/16/bundle-tmux-macos.md).
 		const vendored = req.id === "tmux" ? tmuxSearchPaths() : undefined;
-		const { resolvedPath, customPathError } = req.id === "git" ? resolveGitPath(customPath) : resolveBinaryPath(req.id, customPath, vendored);
+		const { resolvedPath, customPathError } = req.id !== "git" ? resolveBinaryPath(req.id, customPath, vendored)
+			: process.platform === "win32" ? { resolvedPath: windowsGit()?.path, customPathError: !!customPath && !gitInstalled() }
+			: resolveGitPath(customPath);
 
 		if (resolvedPath) {
 			log.info(`  ${req.id}: found`, { path: resolvedPath });
@@ -1140,11 +1168,19 @@ async function setCustomBinaryPath(params: { requirementId: string; path: string
 		log.warn("<- setCustomBinaryPath rejected path that is not tmux", { path });
 		return { ok: false };
 	}
-	const settings = await loadSettings();
-	const paths = { ...(settings.customBinaryPaths ?? {}), [params.requirementId]: path };
-	await saveSettings({ ...settings, customBinaryPaths: paths });
-	log.info("<- setCustomBinaryPath saved");
-	return { ok: true };
+	return serializeSettingsWrite(async () => {
+		const settings = await loadSettings();
+		const paths = { ...(settings.customBinaryPaths ?? {}), [params.requirementId]: path };
+		const next = { ...settings, customBinaryPaths: paths };
+		if (process.platform === "win32" && params.requirementId === "git") {
+			if (!await workingSystemGit(path)) return { ok: false };
+			next.windowsGit = "system";
+		}
+		await saveSettings(next);
+		if (params.requirementId === "git") await configureWindowsGit(next);
+		log.info("<- setCustomBinaryPath saved");
+		return { ok: true };
+	});
 }
 
 async function checkAgentAvailability(): Promise<AgentCheckResult[]> {
@@ -1364,6 +1400,7 @@ export const settingsConfigHandlers = {
 	saveLocalConfig,
 	getRepoConfigSources,
 	getGlobalSettings,
+	getWindowsGit,
 	getGitHubCliStatus,
 	getShellAvailability,
 	previewShellPrompt: (params: { source: string; columns?: number }) => previewShellPrompt(params.source, params.columns),
@@ -1391,6 +1428,7 @@ export const settingsConfigHandlers = {
 	getAppVersion,
 	getRuntimeVersions,
 	getTelemetryProfile,
+	takeWorkEvents,
 	takeAttentionEvents: () => takeAttentionEvents(),
 	checkSystemRequirements,
 	getRosettaWarning,

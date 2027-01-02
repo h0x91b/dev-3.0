@@ -3,6 +3,7 @@ import { claimEscape } from "../escape-claims";
 import { dismissTopOverlayLayer, hasOverlayLayerSince, overlayLayerClock } from "./overlay-layers";
 // Evaluated before this module's body, so the input tracker still sees the keys swallowed below.
 import { noteWorkInput } from "../user-input-activity";
+import { keepInterruptedTyping } from "./popup-focus";
 
 /**
  * Keeps keystrokes that were meant for something else from answering a dialog.
@@ -96,6 +97,15 @@ function blockStray(e: KeyboardEvent, top: GuardEntry): void {
 
 function onKey(e: KeyboardEvent): void {
 	const top = stack[stack.length - 1];
+	if (e.type === "keydown" && keepInterruptedTyping(e, UNSOLICITED_DIALOG_QUIET_MS)) {
+		if (top) {
+			top.lastKeyAt = now();
+			top.onKeyActivity?.();
+			top.armed = false;
+			blockStray(e, top);
+		} else block(e);
+		return;
+	}
 	if (!top) return;
 	const t = now();
 

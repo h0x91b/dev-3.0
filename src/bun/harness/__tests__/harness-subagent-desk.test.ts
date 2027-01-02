@@ -9,7 +9,7 @@ import { appendLedger, readLedger, type LedgerRecord } from "../ledger";
 import { STEER_DELIVERED, type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult } from "../protocol";
 import type { SubagentKind } from "../../../shared/harness-subagent-kinds";
 import type { SubagentRoute } from "../../../shared/harness-subagent-roles";
-import type { PreparedSubagent } from "../subagent-routing";
+import { type PreparedSubagent, SubagentRouting } from "../subagent-routing";
 import { FIXED_ROUTE, fixedRoutes } from "./fixtures/fixed-routes";
 import { type FinishedSubagent, type SubagentChat, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "../subagent-desk";
 import { isSubagentHeld } from "../subagent-held";
@@ -333,6 +333,81 @@ describe("SubagentDesk routes", () => {
 		expect(queued).toEqual([undefined, "inherit"]);
 		host.turns[1].finish(refused);
 		await vi.waitFor(() => expect(host.ends()).toHaveLength(1));
+	});
+
+	it("brings the card back each time the subscription the user moved it to is at its limit on the first request, and never takes a kept key or work that has begun", async () => {
+		const host = setup();
+		const [sol, opus] = [{ provider: "openai", id: "sol" }, { provider: "anthropic", id: "opus" }];
+		const option = { contextWindow: 200_000, thinkingLevels: [], images: false };
+		const spent = new Set<string>();
+		const routing = new SubagentRouting({
+			accounts: async () => [
+				// One account signed in to both: a limit on one provider says nothing of the other.
+				{ id: "both", label: "Both", signedIn: true, signIns: [{ provider: "openai", type: "oauth" }, { provider: "anthropic", type: "oauth" }] },
+				{ id: "key", label: "Key", signedIn: true, signIns: [{ provider: "anthropic", type: "api_key" }] },
+			],
+			models: async (id: string) => (id === "both" ? [{ ...option, ...sol, name: "Sol" }, { ...option, ...opus, name: "Opus" }] : [{ ...option, ...opus, name: "Opus" }]),
+			worker: async () => host.worker,
+			shared: () => ({}), saveShared: async () => {}, saveAccounts: async () => {},
+			chosenAccounts: () => ({ anthropic: { accountId: "key", payment: "api", pinned: true } }),
+			limits: { out: (id: string, provider: string) => (spent.has(`${id} ${provider}`) ? { until: null, spent: true } : null), noteRefused: (id: string, provider: string) => void spent.add(`${id} ${provider}`), release: () => {}, auto: async () => ({ ok: false, why: "no-account" }) },
+		} as unknown as ConstructorParameters<typeof SubagentRouting>[0]);
+		const chat = { id: "chat", account: async () => "both", choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
+		const session = { accountId: "both", model: sol, thinkingLevel: null, payment: "subscription" as const };
+		host.launch("a", {}, { routes: {
+			prepare: (spawn, signal, asks) => routing.prepare(chat, { ...spawn, session }, signal, asks),
+			open: (route, role) => routing.open(route, role, "", "chat"),
+			failed: (route, end) => routing.failed(route, end),
+		} });
+		const refuse = async (turn: number, provider: string) => {
+			await vi.waitFor(() => expect(host.turns).toHaveLength(turn));
+			host.turns[turn - 1].finish({ outcome: "error", error: "usage limit", failure: { kind: "usage-limit", provider, credential: "oauth", phase: "before-reply" } });
+		};
+		const card = async (provider: string) => {
+			await vi.waitFor(() => expect(routing.setup("chat")).toMatchObject([{ account: { provider }, moves: { jobs: ["run-1:sub:1"] } }]));
+			return routing.setup("chat")[0].key;
+		};
+		const move = async (key: string, model: typeof sol) => {
+			spent.delete(`both ${model.provider}`);
+			expect(await routing.answer("chat", [{ key, pick: { model, thinkingLevel: null }, accountId: "both", payment: "subscription" }], "shared")).toEqual({ problems: {} });
+		};
+		await refuse(1, "openai");
+		await move(await card("openai"), opus);
+		await refuse(2, "anthropic");
+		await move(await card("anthropic"), sol);
+		await refuse(3, "openai");
+		await move(await card("openai"), opus);
+		await vi.waitFor(() => expect(host.turns).toHaveLength(4));
+		host.turns[3].emit({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: {} });
+		await refuse(4, "anthropic");
+		await vi.waitFor(() => expect(host.ends()).toMatchObject([{ details: { outcome: "error" } }]));
+		expect([host.turns.map(({ request }) => request.model), routing.setup("chat")]).toEqual([[sol, opus, sol, opus], []]);
+	});
+
+	it("asks again when Auto takes over from the user's pick on an account that refused the job before that pick", async () => {
+		const host = setup();
+		const picked: SubagentRoute = { ...FIXED_ROUTE, payment: "subscription", from: "attempt" };
+		const routes: SubagentRoute[] = [{ ...picked, accountId: "first", from: "inherit" }, { ...picked, accountId: "second" }, { ...picked, accountId: "first", auto: true }];
+		const asked = vi.fn();
+		host.launch("a", {}, { routes: { prepare: async () => {
+			const route = routes.shift();
+			return route ? { ok: true, route, images: [] } : (asked(), new Promise(() => {}));
+		} } });
+		for (const turn of [1, 2, 3]) {
+			await vi.waitFor(() => expect(host.turns).toHaveLength(turn));
+			host.turns[turn - 1].finish({ outcome: "error", error: "usage limit", failure: { kind: "usage-limit", provider: "fake", credential: "oauth", phase: "before-reply" } });
+		}
+		await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce());
+		expect(host.ends()).toEqual([]);
+	});
+
+	it("looks for no other account when the key the user picked for this start is at its limit", async () => {
+		const host = setup();
+		host.launch("a", {}, { routes: { prepare: async () => ({ ok: true, route: { ...FIXED_ROUTE, from: "attempt" }, images: [] }) } });
+		await host.tick();
+		host.turns[0].finish({ outcome: "error", error: "usage limit", failure: { kind: "usage-limit", provider: "anthropic", credential: "api_key", phase: "before-reply" } });
+		await vi.waitFor(() => expect(host.ends()).toMatchObject([{ details: { outcome: "error" } }]));
+		expect(host.turns).toHaveLength(1);
 	});
 
 	it("ends only the child whose route the user cancelled, and tells its parent why", async () => {

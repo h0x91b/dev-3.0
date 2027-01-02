@@ -5,7 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parseRoleChoices, parseSubagentAccounts, type SubagentAccounts, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
+import { KIND_INSTRUCTIONS_MAX } from "../../shared/harness-subagent-kinds";
+import { SUBAGENT_ROLES, type RoleInstructions, parseRoleChoices, parseSubagentAccounts, type SubagentAccounts, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import { withFileLock } from "../file-lock";
 import { DEV3_HOME } from "../paths";
 
@@ -47,3 +48,13 @@ function keyedFile<T>(name: string, field: string, parse: (value: unknown) => T)
 
 export const { read: readSharedRoles, save: saveSharedRoles } = keyedFile<SubagentRoleChoices>(SUBAGENT_ROLES_FILE, "roles", parseRoleChoices);
 export const { read: readSubagentAccounts, save: saveSubagentAccounts } = keyedFile<SubagentAccounts>(SUBAGENT_ACCOUNTS_FILE, "accounts", parseSubagentAccounts);
+
+export const SUBAGENT_INSTRUCTIONS_FILE = "harness-subagent-instructions.json";
+export const { read: readRoleInstructions, save: saveRoleInstructions } = keyedFile<RoleInstructions>(SUBAGENT_INSTRUCTIONS_FILE, "instructions", (value) => {
+	const result: RoleInstructions = {};
+	for (const role of SUBAGENT_ROLES) {
+		const text = (value as Record<string, unknown>)[role];
+		if (typeof text === "string" && text.length <= KIND_INSTRUCTIONS_MAX) result[role] = text;
+	}
+	return result;
+});

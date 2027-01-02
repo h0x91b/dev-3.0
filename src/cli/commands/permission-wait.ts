@@ -8,6 +8,7 @@ const ORPHAN_CHECK_MS = 1_000;
 
 export interface PermissionWait {
 	harness: PermissionHarness;
+	otherHooks: boolean;
 	/** The session, tool, call, subagent and pane the hook payload names. */
 	fields: Record<string, string>;
 	toolInput: object;
@@ -44,6 +45,11 @@ export async function waitForPermission(socketPath: string, { taskId, projectId 
 		inputDigest: wait.inputDigest,
 		since: new Date().toISOString(),
 	};
+	// A separate, short request: an old or offline app must not accidentally hold another hook's decision.
+	if (wait.otherHooks) {
+		const check = await sendRequest(socketPath, "task.permissionWithHooks", request, { timeoutMs: 1000, connectAttempts: 1 }).catch(() => null);
+		if (wait.harness !== "codex" || !check?.ok || (check.data as { wait?: unknown })?.wait !== true) return;
+	}
 	const stopWatching = exitWithParent();
 	try {
 		const decision = await waitForAnswer(socketPath, request, Date.now() + (wait.menuHidden ? HIDDEN_MENU_WAIT_MS : VISIBLE_MENU_WAIT_MS), wait.menuHidden ? PERMISSION_RECONNECT_MS : VISIBLE_MENU_RECONNECT_MS);

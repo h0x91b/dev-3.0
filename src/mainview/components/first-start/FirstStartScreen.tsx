@@ -1,10 +1,12 @@
 import { type Dispatch, type ReactNode, useEffect, useRef, useState } from "react";
 import type { FirstStart, FirstStartAi, PickedFolder } from "../../../shared/first-start";
-import { harnessProviderName } from "../../../shared/harness-accounts";
+import { borrowMinutesLeft, harnessProviderName } from "../../../shared/harness-accounts";
 import { trackEvent } from "../../analytics";
 import { openFolderPicker } from "../../folder-picker";
 import { HarnessIcon } from "../../harness/HarnessIcon";
+import { ownChatgptSignIn } from "../../harness/BorrowedSignIn";
 import { useHarnessSignIn } from "../../harness/use-harness-sign-in";
+import { useNow } from "../../hooks/useNow";
 import { useT, type TFunction, type TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
 import { type AppAction, getTaskOpenMode, type Route, taskOpenRoute } from "../../state";
@@ -71,7 +73,10 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 	const t = useT();
 	const { ai } = start;
 	const signIn = useHarnessSignIn();
-	const [changingAi, setChangingAi] = useState(false);
+	// A Codex found in a terminal gives way to its sign-in here: the first job then runs in this window.
+	const [changingAi, setChangingAi] = useState(!!start.codexSignIn && ai?.kind === "cli" && !!ai.codex);
+	const [borrowing, setBorrowing] = useState(false);
+	const [borrowFailed, setBorrowFailed] = useState(false);
 	const [needsOpen, setNeedsOpen] = useState(false);
 	const [exampleOpen, setExampleOpen] = useState(false);
 	const [folder, setFolder] = useState<Folder | null>(null);
@@ -91,7 +96,10 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 		return () => setFirstStartOpen(false);
 	}, []);
 
+	const codexInTerminal = !!start.codexSignIn && ai?.kind === "cli" && !!ai.codex;
 	const connected = !!ai && !changingAi;
+	const borrowed = ai?.kind === "dev3" ? ai.borrowed : undefined;
+	const minutesLeft = borrowMinutesLeft(borrowed, useNow(30_000));
 	const now = !connected ? 1 : !folder ? 2 : 3;
 	const missing: TranslationKey | null = !connected ? "firstStart.missingAi" : !folder ? "firstStart.missingFolder" : !ask.trim() ? "firstStart.missingAsk" : null;
 
@@ -116,6 +124,22 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 				(folder ? askField : folderButton).current?.focus();
 			},
 		});
+
+	/** Codex's sign-in is used from this click on, never before it. */
+	async function borrow() {
+		setBorrowing(true);
+		const done = await api.request.borrowCodexSignIn().then(({ borrowed: ok }) => ok, () => false);
+		await refresh();
+		setBorrowing(false);
+		setBorrowFailed(!done);
+		if (!done) return;
+		track("ai");
+		setChangingAi(false);
+		(folder ? askField : folderButton).current?.focus();
+	}
+
+	/** dev3's own ChatGPT sign-in, on the very account that borrows Codex's. */
+	const replaceBorrowed = () => ai?.kind === "dev3" && signIn.open({ id: ai.accountId, label: "ChatGPT" }, ownChatgptSignIn(refresh));
 
 	async function chooseFolder() {
 		const path = await openFolderPicker({ title: t("firstStart.folderTitle"), allowCreateFolder: true });
@@ -182,11 +206,23 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 						state={connected ? "done" : "now"}
 						title={connected ? (ai.kind === "cli" ? ai.name : t("firstStart.connected", { name: aiName(ai) })) : t("firstStart.aiTitle")}
 						action={connected ? <button type="button" className={LINK} aria-label={t("firstStart.changeAi")} onClick={() => setChangingAi(true)}>{t("firstStart.change")}</button>
-							: ai ? <button type="button" className={LINK} onClick={() => setChangingAi(false)}>{t("firstStart.keepAi", { name: aiName(ai) })}</button> : undefined}
+							: ai && !codexInTerminal ? <button type="button" className={LINK} onClick={() => setChangingAi(false)}>{t("firstStart.keepAi", { name: aiName(ai) })}</button> : undefined}
 					>
-						{connected ? (ai.kind === "cli" ? <p className="text-fg-2 text-sm">{t("firstStart.cliFound")}</p> : null) : (
+						{connected ? (ai.kind === "cli" ? <p className="text-fg-2 text-sm">{t("firstStart.cliFound")}</p> : borrowed ? (
+							<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+								<p className="flex-1 min-w-[14rem] text-fg-2 text-sm text-pretty">{minutesLeft === null ? t("firstStart.codexUsed") : t("harness.borrowedSoon", { minutes: minutesLeft })}</p>
+								{minutesLeft === null ? null : <button type="button" className={`${SECONDARY} max-sm:w-full`} onClick={replaceBorrowed}>{t("harness.borrowedSignIn")}</button>}
+							</div>
+						) : null) : (
 							<>
-								<p className="text-fg-2 text-sm text-pretty">{t("firstStart.aiBody")}</p>
+								{start.codexSignIn ? (
+									<div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3" data-testid="first-start-codex">
+										<p className="flex-1 min-w-[14rem] text-fg text-sm text-pretty">{t("firstStart.codexFound")}</p>
+										<button type="button" className={`${PRIMARY} max-sm:w-full`} disabled={borrowing} onClick={() => void borrow()} data-testid="first-start-codex-use">{t("firstStart.codexUse")}</button>
+									</div>
+								) : null}
+								{borrowFailed ? <p role="alert" className="text-danger text-sm mb-2 text-pretty">{t("firstStart.codexGone")}</p> : null}
+								<p className="text-fg-2 text-sm text-pretty">{t(start.codexSignIn ? "firstStart.codexOr" : "firstStart.aiBody")}</p>
 								<div className="dev3-ui grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2.5">
 									<SignInChoiceButton testId="first-start-chatgpt" icon={<SignInProviderMark providerId="openai" />} label="ChatGPT" detail={t("firstStart.chatgptDetail")} onClick={() => connect("openai")} />
 									<SignInChoiceButton testId="first-start-claude" icon={<SignInProviderMark providerId="anthropic" />} label="Claude" detail={t("firstStart.claudeDetail")} onClick={() => connect("anthropic")} />
@@ -196,6 +232,7 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 								<p className="text-fg-2 text-sm mt-1.5 flex flex-wrap items-center gap-x-2">
 									{t("firstStart.noPlan")}
 									<button type="button" className={LINK} onClick={() => setNeedsOpen(true)} data-testid="first-start-needs">{t("firstStart.seeNeeds")}</button>
+									{codexInTerminal ? <button type="button" className={`${LINK} sm:ml-auto`} onClick={() => setChangingAi(false)}>{t("firstStart.codexTerminal")}</button> : null}
 								</p>
 							</>
 						)}

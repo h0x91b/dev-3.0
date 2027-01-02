@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, type Stats, statSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { SKILLS_EXTENSION } from "./approvals";
@@ -286,15 +287,10 @@ function groupBy(reads: readonly PathReads[], key: (reads: PathReads) => string 
 	return groups;
 }
 
-function indexOf(view: SkillView): ViewIndex {
-	const known = viewIndexes.get(view);
-	if (known) return known;
-	const projected = new Map(view.projection.map((entry) => [entry.sourceEntry.id, entry.messages as readonly SkillMessage[]]));
-	const edited = new Set<string>();
+function branchReads(branch: readonly SkillEntry[], cwd: string) {
 	const byPath = new Map<string, PathReads>();
 	const readIds = new Set<string>();
-	for (const entry of view.branch) {
-		if (entry.type === "context_edit" && entry.targetId) edited.add(entry.targetId);
+	for (const entry of branch) {
 		if (entry.message?.role !== "assistant" || !Array.isArray(entry.message.content)) continue;
 		for (const block of entry.message.content as { type?: string; id?: string; name?: string; arguments?: ReadArguments }[]) {
 			const path = block?.type === "toolCall" && block.name === "read" ? block.arguments?.path : undefined;
@@ -302,14 +298,24 @@ function indexOf(view: SkillView): ViewIndex {
 			let reads = byPath.get(path);
 			if (!reads) {
 				const given = path.replace(/^@/, "").replace(/^~(?=[\\/]|$)/, process.env.HOME || homedir());
-				byPath.set(path, (reads = { full: resolve(view.cwd, given), calls: [] }));
+				byPath.set(path, (reads = { full: resolve(cwd, given), calls: [] }));
 			}
 			reads.calls.push([block.id, block.arguments ?? {}]);
 			readIds.add(block.id);
 		}
 	}
+	return { byPath, readIds };
+}
+
+function indexOf(view: SkillView): ViewIndex {
+	const known = viewIndexes.get(view);
+	if (known) return known;
+	const projected = new Map(view.projection.map((entry) => [entry.sourceEntry.id, entry.messages as readonly SkillMessage[]]));
+	const edited = new Set<string>();
+	const { byPath, readIds } = branchReads(view.branch, view.cwd);
 	const steps: SkillStep[] = [];
 	for (const entry of view.branch) {
+		if (entry.type === "context_edit" && entry.targetId) edited.add(entry.targetId);
 		const message = (entry.type === "message" ? entry.message : undefined) as SkillMessage | undefined;
 		const choice = choiceOf(entry);
 		const custom = entry.type === "custom_message";
@@ -322,28 +328,26 @@ function indexOf(view: SkillView): ViewIndex {
 		if (!choice && !record && !restore && !shown && invoked === undefined && !(message?.role === "toolResult" && readIds.has(String(message.toolCallId)))) continue;
 		steps.push({ entry, message, choice, record, restore, invoked, shown, raw, now: once(() => (shown ?? []).map((each) => textOf(each.content)).join("\n")) });
 	}
+	const resolved = new Map(view.paths);
+	const real = (path: string) => {
+		let found = resolved.get(path);
+		if (found === undefined) resolved.set(path, (found = realPath(path)));
+		return found;
+	};
 	const isMarkdown = (path: string) => /\.md$/i.test(path);
 	const tier = (markdown: boolean) => {
 		const reads = [...byPath].flatMap(([path, each]) => (isMarkdown(path) === markdown ? [each] : []));
-		const realOf = new Map(reads.map((each) => [each.full, undefined as string | null | undefined]));
-		const real = (full: string) => {
-			let found = realOf.get(full);
-			if (found === undefined) realOf.set(full, (found = realPath(full)));
-			return found;
-		};
 		return { byFull: groupBy(reads, (each) => each.full), byReal: once(() => groupBy(reads, (each) => real(each.full))) };
 	};
 	const tiers = [tier(true), tier(false)];
-	const realSkills = new Map<string, string | null>();
 	const index: ViewIndex = {
 		steps,
 		edited,
 		readsOf: (filePath, markdown = false) => {
 			if (byPath.size === 0) return [];
-			let real = realSkills.get(filePath);
-			if (real === undefined) realSkills.set(filePath, (real = realPath(filePath)));
+			const target = real(filePath);
 			const full = resolve(filePath);
-			return (markdown ? tiers.slice(0, 1) : tiers).flatMap(({ byFull, byReal }) => [...new Set([...(byFull.get(full) ?? []), ...(real === null ? [] : (byReal().get(real) ?? []))])]);
+			return (markdown ? tiers.slice(0, 1) : tiers).flatMap(({ byFull, byReal }) => [...new Set([...(byFull.get(full) ?? []), ...(target === null ? [] : (byReal().get(target) ?? []))])]);
 		},
 	};
 	viewIndexes.set(view, index);
@@ -357,6 +361,7 @@ export function readsOf(view: SkillView, skill: CatalogSkill): Map<string, ReadA
 
 /** The chat as the lifecycle reads it: the whole branch, and what of it the next request carries. */
 export interface SkillView {
+	paths?: ReadonlyMap<string, string | null>;
 	branch: readonly SkillEntry[];
 	projection: readonly ContextProjectedEntry[];
 	cwd: string;
@@ -593,6 +598,7 @@ export interface SkillListing {
 
 export interface SkillLifecycle {
 	factory: ExtensionFactory;
+	preparePaths: (ctx: ToolContext, signal?: AbortSignal) => Promise<void>;
 	/**
 	 * Carries out the user's clicks this branch has not recorded yet, between turns: a text taken out is out of the very
 	 * next request. Returns whether the session changed, so the caller builds pi's context from it again.
@@ -618,6 +624,29 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 	/** A restore on its way into a running turn: not appended twice before pi delivers it. */
 	let restoring = false;
 
+	// Share only the opening replay (cleanup, restore and manifest), never across runs or tool calls.
+	let paths: Map<string, string | null> | undefined;
+	const preparePaths: SkillLifecycle["preparePaths"] = async (ctx, signal) => {
+		paths = undefined;
+		const { byPath } = branchReads(ctx.sessionManager.getBranch() as readonly SkillEntry[], cwd);
+		if (!byPath.size) return;
+		const names = new Set([...byPath.values()].map(({ full }) => full));
+		for (const skill of options.catalog()) if (skill.filePath) names.add(skill.filePath);
+		const resolved = new Map<string, string | null>();
+		const pending = [...names];
+		const batch = 16;
+		for (let at = 0; at < pending.length; at += batch) {
+			if (signal?.aborted) return;
+			await Promise.all(pending.slice(at, at + batch).map(async (path) => {
+				try {
+					resolved.set(path, await realpath(path));
+				} catch {
+					resolved.set(path, null);
+				}
+			}));
+		}
+		paths = resolved;
+	};
 	const viewOf = (ctx: ToolContext, projection = ctx.sessionManager.buildSessionProjection().entries): SkillView => {
 		const branch = ctx.sessionManager.getBranch() as readonly SkillEntry[];
 		const stored = new Set(branch.flatMap((entry) => (entry.message?.role === "toolResult" ? [String(entry.message.toolCallId)] : [])));
@@ -625,7 +654,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 			const message = { role: "toolResult", toolName: each.name, toolCallId: each.toolCallId, content: [{ type: "text", text: each.text }], details: { skill: each.record } };
 			return { sourceEntry: { id: `step:${each.toolCallId}`, type: "message", message }, messages: [message] };
 		});
-		return { branch: [...branch, ...waiting.map((each) => each.sourceEntry as SkillEntry)], projection: [...(projection as readonly ContextProjectedEntry[]), ...waiting], cwd };
+		return { paths, branch: [...branch, ...waiting.map((each) => each.sourceEntry as SkillEntry)], projection: [...(projection as readonly ContextProjectedEntry[]), ...waiting], cwd };
 	};
 	const find = (view: SkillView, name: unknown): CatalogSkill => {
 		const skill = skillNamed(view, options.catalog(), String(name));
@@ -713,6 +742,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 	};
 
 	const factory: ExtensionFactory = (pi) => {
+		pi.on("tool_call", () => { paths = undefined; });
 		pi.on("agent_start", () => {
 			step = [];
 		});
@@ -870,6 +900,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 
 	const list: SkillLifecycle["list"] = (ctx) => {
 		const view = viewOf(ctx);
+		paths = undefined;
 		const catalog = options.catalog().filter((skill) => !skill.aliasOf);
 		const recorded = recordedNames(view);
 		const listed = new Set(catalog.map((skill) => skill.name));
@@ -916,7 +947,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 			return [{ name: each.name, filePath: each.filePath, description: each.description ?? "", listed: !gone && !each.disableModelInvocation, state }];
 		});
 	};
-	return { factory, held, inForce, applyChoices, list };
+	return { factory, preparePaths, held, inForce, applyChoices, list };
 }
 
 /** Long enough that a line of a skill's text elsewhere is that skill's text. */

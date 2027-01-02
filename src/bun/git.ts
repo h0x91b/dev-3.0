@@ -2678,10 +2678,10 @@ function drainFetchQueue(projectPath: string, queue: RepoFetchQueue): void {
 	next.start();
 }
 
-async function runGitFetch(projectPath: string, remote: string, args: string[], timeoutMs: number) {
+async function runGitFetch(projectPath: string, remote: string, args: string[], timeoutMs: number, env?: Record<string, string>) {
 	return run(["git", "fetch", remote, ...args], projectPath, {
 		timeoutMs,
-		env: { GIT_TERMINAL_PROMPT: "0", ...await fetchSshEnv(projectPath, remote) },
+		env: { GIT_TERMINAL_PROMPT: "0", ...await fetchSshEnv(projectPath, remote), ...env },
 	});
 }
 
@@ -3079,10 +3079,11 @@ export async function fetchFork(
 	const remoteTrackingRef = `refs/remotes/${forkOwner}/${branchName}`;
 	const fetchRefspec = `+refs/heads/${branchName}:${remoteTrackingRef}`;
 	log.info("Fetching fork branch", { forkOwner, branchName, remoteTrackingRef });
-	const fetchResult = await run(
-		["git", "fetch", forkOwner, fetchRefspec, "--quiet"],
-		projectPath,
-	);
+	// Terminal prompts are already off; suppress graphical credential prompts too.
+	const fetchResult = await runGitFetch(projectPath, forkOwner, [fetchRefspec, "--quiet"], DEFAULT_FETCH_TIMEOUT_MS, {
+		GIT_ASKPASS: "",
+		GCM_INTERACTIVE: "Never",
+	});
 	if (!fetchResult.ok) {
 		log.warn("fetchFork: failed to fetch branch", { forkOwner, branchName, stderr: fetchResult.stderr });
 		return false;

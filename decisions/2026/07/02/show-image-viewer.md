@@ -1,5 +1,7 @@
 # 097 — `dev3 show-image` + task-bound image viewer
 
+Superseded in part on 2026-12-31 by `decisions/2026/12/31/image-fit-and-fill.md`: panoramas now fill height and scroll horizontally.
+
 ## Context
 
 Agents constantly produce visual artifacts the human should see (agent-browser

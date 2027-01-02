@@ -105,7 +105,15 @@ restart after the chats stood paused for 15 minutes, they work on and it tries a
 Update popover makes it yours. The Update button and `dev3 update` wait for the
 background commands of the chats without that limit and pause the chats after them. The button first names
 the commands and offers to cut them off instead (**Restart Now**); so does `dev3 update --now`. Servers and
-watchers are never waited for. Unsent text is saved and comes back after the restart. Only text dev3
+watchers marked as services are neither listed nor waited for. They stop and stay stopped.
+
+Bobr can mark a read-only background wait `restartable: true`. It normally holds up neither updates nor quitting.
+If you switch the chat to another account, a wait bound to the previous account appears in the ordinary command list. Choose **Restart When Done** to let it finish or **Restart Now** to interrupt it.
+After a clean shutdown, dev3 starts it from the beginning in the same task folder with the remaining timeout,
+keeping its handle and log. This requires the same account and Never Ask mode on your own code. A stopped command, a crash,
+a closed or hibernated task, or a changed folder does not qualify. An interrupted command is reported to Bobr.
+
+Unsent text is saved and comes back after the restart. Only text dev3
 could not save holds it: the Update chip then says "Waiting for unsaved text", its popover lists the
 chats of that window, and **Restart Anyway…** restarts after you confirm the text is lost. Turn the whole thing off in
 **Settings → System → "Update a remote box on its own"** to hold a box on one build while

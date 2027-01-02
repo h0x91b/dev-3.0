@@ -91,7 +91,7 @@ const keymap = {
 	"keymap.shortcut.mediaSeekEnd": "Media viewer: go to the end of a video",
 	"keymap.shortcut.mediaZoomIn": "Media viewer: zoom in",
 	"keymap.shortcut.mediaZoomOut": "Media viewer: zoom out",
-	"keymap.shortcut.mediaZoomReset": "Media viewer: reset zoom",
+	"keymap.shortcut.mediaZoomFit": "Media viewer: reset zoom or toggle fit and fill",
 	"keymap.shortcut.modelViewFront": "Media viewer, 3D model, front view",
 	"keymap.shortcut.modelViewBack": "Media viewer, 3D model, back view",
 	"keymap.shortcut.modelViewLeft": "Media viewer, 3D model, left view",

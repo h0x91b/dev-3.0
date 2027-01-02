@@ -7,6 +7,17 @@ import type { CliContext } from "../context";
 
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
 vi.mock("../context", () => ({ resolveSocketPath: vi.fn(() => "/tmp/new.sock") }));
+/** The process list and Codex's `hooks/list`, as they look from inside a hook. */
+const codex = vi.hoisted(() => ({ hooks: [] as object[] }));
+vi.mock("../../bun/spawn", () => ({
+	spawnSync: (cmd: string[]) => ({ exitCode: 0, stdout: cmd.includes("ppid=,comm=") ? "1 /bin/codex\n" : "C:\\bin\\codex.exe\ncodex -p dev3-dark -a on-request\n" }),
+	spawn: () => ({
+		stdin: { write: () => {}, flush: () => {} },
+		stdout: (async function* () { yield new TextEncoder().encode(`${JSON.stringify({ id: 2, result: { data: [{ errors: [], hooks: codex.hooks }] } })}\n`); })(),
+		kill: () => {},
+	}),
+}));
+import { codexPermissionWaitCommand } from "../../shared/agent-hooks";
 import { handleCodexPermissionWait } from "../commands/codex-permission-wait";
 import { sendRequest } from "../socket-client";
 
@@ -27,13 +38,15 @@ const rollout = (text: string) => {
 };
 const ASKS = () => rollout(meta("codex-tui") + context_("auto_review") + context_("user") + noise);
 const payload = (over: Record<string, unknown> = {}) => JSON.stringify({
-	hook_event_name: "PermissionRequest", session_id: "s1", transcript_path: "transcript_path" in over ? null : ASKS(), tool_name: "Bash", tool_input: { command: "touch x", description: "Need it" }, ...over,
+	hook_event_name: "PermissionRequest", cwd: dir, session_id: "s1", transcript_path: "transcript_path" in over ? null : ASKS(), tool_name: "Bash", tool_input: { command: "touch x", description: "Need it" }, ...over,
 });
-const run = (raw = payload()) => handleCodexPermissionWait(raw, context.socketPath, context, { TMUX_PANE: "%2" });
+const run = (raw = payload()) => handleCodexPermissionWait(raw, context.socketPath, context, { TMUX_PANE: "%2", CODEX_HOME: dir });
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "codex-wait-"));
 	stdout = "";
+	writeFileSync(join(dir, "dev3-dark.config.toml"), 'model = "test"\n');
+	codex.hooks = [{ eventName: "permissionRequest", command: codexPermissionWaitCommand(), enabled: true }];
 	vi.useFakeTimers();
 	vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown, done?: () => void) => { stdout += String(chunk); done?.(); return true; }) as never);
 	vi.mocked(sendRequest).mockReset();
@@ -54,6 +67,21 @@ describe("the Codex hook that waits for the user's click", () => {
 		await run(payload({ agent_id: "a1" }));
 		expect(vi.mocked(sendRequest).mock.calls[0]).toMatchObject([context.socketPath, "task.permissionWait", { harness: "codex", taskId: "t1", sessionId: "s1", agentId: "a1", toolName: "Bash", paneId: "%2", toolInput: { command: "touch x", description: "Need it" } }, {}]);
 		expect(JSON.parse(stdout)).toEqual({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: printed } });
+	});
+
+	it("holds nothing while another PermissionRequest handler is configured", async () => {
+		vi.mocked(sendRequest).mockResolvedValue(reply({ released: true }));
+		const own = codex.hooks;
+		codex.hooks = [...own, { eventName: "permissionRequest", command: "guard.sh", enabled: true }];
+		await run();
+		// `hooks/list` never sees the profile the TUI was started with.
+		codex.hooks = own;
+		writeFileSync(join(dir, "dev3-dark.config.toml"), '[[hooks.PermissionRequest]]\n[[hooks.PermissionRequest.hooks]]\ntype = "command"\ncommand = "guard.sh"\n');
+		await run();
+		expect(vi.mocked(sendRequest).mock.calls.map((call) => call[1])).toEqual(["task.permissionWithHooks", "task.permissionWithHooks"]);
+		vi.mocked(sendRequest).mockResolvedValueOnce(reply({ wait: true })).mockResolvedValueOnce(reply({ decision: "allow" }));
+		await run();
+		expect(JSON.parse(stdout).hookSpecificOutput.decision.behavior).toBe("allow");
 	});
 
 	it("leaves by itself before Codex stops it, and soon after dev3 is gone", async () => {

@@ -12,6 +12,9 @@ import { type CommandChat, CommandDesk, type CommandDeskDeps } from "../command-
 import { commandState, readCommandOutput } from "../command-state";
 import { CommandThread } from "../command-thread";
 import { readLedger } from "../ledger";
+import { configureWindowsGit } from "../../windows-git";
+
+if (process.platform === "win32") await configureWindowsGit({});
 
 const [phase, givenDir] = process.argv.slice(2);
 const dir = givenDir ?? mkdtempSync(join(tmpdir(), "agent-commands-"));

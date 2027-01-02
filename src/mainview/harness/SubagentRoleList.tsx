@@ -3,13 +3,14 @@ import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { harnessProviderName } from "../../shared/harness-accounts";
 import type { HarnessModelOption } from "../../shared/harness-conversation";
 import { lowerClassModel } from "../../shared/lower-class-model";
-import { type RouteProblem, type SubagentRoleSelection, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
+import { defaultRoleChoice, followsChat, type RouteProblem, type SubagentRoleSelection, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { HarnessAccountsContext, StoredAccountName } from "./HarnessAccountName";
 import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 import { ROLE_BUTTON } from "./role-buttons";
 import { OwnSubagents } from "./OwnSubagents";
+import { RoleInstructionsField } from "./RoleInstructionsField";
 import { SubagentAccountSelect } from "./SubagentAccountSelect";
 import { type ChatIds, ROLE_DESCRIPTION, ROLE_NAME, roleModelName, RouteProblemText, useSubagentRoles } from "./subagent-roles";
 import { canDo, SubagentRolePicker } from "./SubagentRolePicker";
@@ -70,9 +71,9 @@ export function SubagentRoleList({ ids, chatModel, chatModels = [] }: { ids: Cha
 				{SUBAGENT_ROLES.map((role) => {
 					const choice = (ids ? chat : shared)[role] ?? null;
 					const forAll = ids ? shared[role] : undefined;
-					const value = choice ?? (forAll ? null : "lower");
+					const value = choice ?? (forAll ? null : defaultRoleChoice(role));
 					const choose = (pick: SubagentRoleSelection | null) => void save(`role-${role}`, () => api.request.setHarnessSubagentRole({ ...(ids ?? {}), scope: ids ? "chat" : "shared", role, pick }));
-					const inForce = choice ?? forAll ?? "lower";
+					const inForce = choice ?? forAll ?? defaultRoleChoice(role);
 					const runs = chatModel && (inForce === "lower" ? lowerClassModel(chatModel, chatModels) ?? chatModel : inForce === "inherit" ? chatModel : null);
 					const blind = role === "vision" && runs && !runs.images ? runs.name : null;
 					return (
@@ -88,6 +89,7 @@ export function SubagentRoleList({ ids, chatModel, chatModels = [] }: { ids: Cha
 									idPrefix={`${id}-${role}`}
 									value={value}
 									none={forAll && t("subagentRoles.inherit", { model: roleModelName(t, forAll) })}
+									noneFollowsChat={followsChat(forAll)}
 									providers={settings.providers}
 									onChange={choose}
 									onFollow={choose}
@@ -95,6 +97,7 @@ export function SubagentRoleList({ ids, chatModel, chatModels = [] }: { ids: Cha
 							</div>
 							{blind && launch.settled && <p className="text-xs text-warning-strong text-pretty" data-testid="subagent-vision-blind">{t(launch.entries.some((entry) => canDo(role, entry)) ? "subagentRoles.sessionBlind" : "subagentRoles.sessionBlindNone", { model: blind })}</p>}
 							{problem(`role-${role}`)}
+							{!ids && <RoleInstructionsField role={role} saved={settings.instructions?.[role] ?? ""} />}
 						</li>
 					);
 				})}

@@ -55,6 +55,7 @@ vi.mock("../../rpc", () => ({
 				resolved: { path: "/bin/zsh", flavor: "zsh", requested: "auto", fellBack: false },
 				installed: { zsh: "/bin/zsh", bash: "/bin/bash", sh: "/bin/sh" },
 			}),
+			getWindowsGit: vi.fn().mockResolvedValue(null),
 			setNewTaskTerminalBackend: vi.fn().mockResolvedValue({ backend: "native" }),
 			listAgentAccounts: vi.fn().mockResolvedValue({
 				claude: { accounts: [], activeId: null, systemConfigDir: "/home/me/.claude", systemIdentity: null },
@@ -83,6 +84,7 @@ vi.mock("../../rpc", () => ({
 }));
 
 import { api } from "../../rpc";
+import en from "../../i18n/translations/en";
 
 const mockedApi = vi.mocked(api, true);
 
@@ -226,6 +228,20 @@ describe("GlobalSettings", () => {
 			const savedSettings = saveCalls[saveCalls.length - 1]?.[0];
 			expect(savedSettings?.externalApps).toBeUndefined();
 		});
+	});
+
+	it("saves a Windows Git choice, then reports that the chosen one cannot run", async () => {
+		setupMocks();
+		mockedApi.request.getWindowsGit
+			.mockResolvedValueOnce({ source: "builtin", path: "C:\\dev3\\git.exe" })
+			.mockResolvedValueOnce({ source: null, path: null });
+		const user = userEvent.setup();
+		renderGlobalSettings("workspace");
+
+		await user.click(await screen.findByTestId("windows-git-system"));
+
+		expect(mockedApi.request.saveGlobalSettings).toHaveBeenCalledWith(expect.objectContaining({ windowsGit: "system" }));
+		expect(await screen.findByText(en["settings.windowsGitSystemBroken"])).toBeInTheDocument();
 	});
 
 	describe("task sort order", () => {

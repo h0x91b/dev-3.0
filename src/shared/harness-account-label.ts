@@ -24,6 +24,8 @@ export interface AccountLabelWords {
 	unknown: string;
 	/** The same, where signing in again would tell. */
 	signInAgain: string;
+	/** Said of a sign-in that is another program's. */
+	borrowed: string;
 	ownName: (name: string) => string;
 }
 
@@ -72,7 +74,7 @@ export function signInFacts(words: AccountLabelWords, signIn: HarnessSignIn): Ac
 		...(awsProfile ? [{ text: words.awsProfile(awsProfile), private: true as const }] : []),
 		...(team ? [team.kind === "personal" ? { text: words.personal } : team.name ? { text: words.team(team.name), private: true as const } : { text: words.unnamedTeam }] : []),
 	];
-	return [{ text: signIn.type === "api_key" && !awsProfile ? words.apiKey(name) : name }, ...(whose.length ? whose : [{ text: signIn.signInAgain ? words.signInAgain : words.unknown }])];
+	return [{ text: signIn.type === "api_key" && !awsProfile ? words.apiKey(name) : name }, ...(whose.length ? whose : [{ text: signIn.signInAgain ? words.signInAgain : words.unknown }]), ...(signIn.borrowed && words.borrowed ? [{ text: words.borrowed }] : [])];
 }
 
 /** The account as it serves `provider`; without one, everything it is signed in with. */

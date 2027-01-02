@@ -127,6 +127,7 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 	const takenOver = change.error?.startsWith(HARNESS_LOCK_TAKEN_OVER) === true;
 	if (change.outcome === "error" || (change.error && (change.outcome !== "aborted" || takenOver))) {
 		if (change.failure?.session === "aws-sso") return "Your AWS session has expired: sign in to AWS from the chat";
+		if (change.failure?.borrowed) return "The ChatGPT sign-in from Codex has ended. Sign in to ChatGPT in the chat and the work goes on";
 		if (change.failure) return FAILURE_REASONS[change.failure.kind](failedProviderName(change.failure));
 		const clipped = clipReason(change.error ?? "");
 		return clipped ? `The harness turn failed: ${clipped}` : "The harness turn failed";
