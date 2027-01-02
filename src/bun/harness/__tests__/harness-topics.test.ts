@@ -239,6 +239,7 @@ describe("whose turn a topic is", () => {
 		["on its way", typed, running, { turn: "agent" }],
 		["held for approval", [...typed, takenBy, end("r1", { parked: { calls: [], head: null, worktree: "/wt" } })], idle, { turn: "agent" }],
 		["a run has taken it", [...typed, takenBy], running, { turn: "agent", work: "message" }],
+		["its failed run waits to go on by itself", [...typed, takenBy, end("r1", { outcome: "error" }), { type: "retry-wait", at: at(60), runId: "r1", attempt: 1, due: 1 } as LedgerRecord], idle, { turn: "agent" }],
 	])("says the agent is on a message only while a run is: %s", (_row, records, live, expected) => {
 		const [thread] = shownDiscussions(records, live, true).discussions;
 		expect({ turn: thread.turn, ...(thread.work ? { work: thread.work } : {}) }).toEqual(expected);
@@ -372,6 +373,15 @@ describe("dev3's close of a topic whose task is closed", () => {
 		expect(closedAt([...records, asked("q-1", 2, "d-1"), answered])).toBeUndefined();
 		// The agent went on without reading the answer: dev3 does not even try.
 		expect(claimedTopics([...records, asked("q-1", 2, "d-1"), answered, post("d-1", 4)], idle)).toEqual([]);
+	});
+
+	it("counts Ask again in an open topic as the user's latest word", () => {
+		const records = [
+			openedByAgent("d-1", 1, { taskSeq: 7, text: "News" }), wrote("d-1", 2, "And?"), start("r1", 3, [], { inbox: ["n-2"] }), end("r1", { outcome: "error" }),
+			{ type: "discussion-notice", at: at(4), id: "d-1", messageId: "n-2", notice: "n-4" } as LedgerRecord, start("r2", 5, [], { inbox: ["n-4"] }),
+			{ type: "discussion-replied", at: at(6), id: "d-1", runId: "r2", toolCallId: "t", text: "On it.", answers: ["n-2"], next: "agent" } as LedgerRecord, end("r2"),
+		];
+		expect(claimedTopics(records, idle)).toMatchObject([{ topicId: "d-1", userAt: at(4) }]);
 	});
 
 	const done = (statusEnteredAt: string, status: "completed" | "cancelled" = "completed", seq = 7) => ({ seq, status, statusEnteredAt });

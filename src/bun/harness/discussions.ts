@@ -515,8 +515,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				if (message && own(message) && !message.answered) {
 					message.notice = record.notice;
 					delete message.lostAnswer;
-					// Ask again on a closed topic writes the reopening just before, at this time.
-					if (thread.moved === record.at) thread.reopenedAt = record.at;
+					thread.reopenedAt = record.at;
 				}
 			} else if (record.type === "discussion-replied") {
 				const id = discussionAnswerId(record.runId, record.toolCallId);
@@ -812,8 +811,8 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 			const taken = own(said) ? (context.runs.get(said.notice) ?? starts[starts.length - 1]?.runId) : (said as ChatMessage).run;
 			const run = taken && lastRun(taken);
 			const agents = state === "sending" || state === "approval" || state === "answering";
-			// On its way or held for approval, no run is on it yet.
-			return { turn: agents ? "agent" : "user", ...(state === "answering" ? { work: "message" as const } : {}), ...(run && state !== "sending" ? { ended: ends.get(run)?.at } : {}) };
+			// On its way, held for approval or waiting for a retry, no run is on it.
+			return { turn: agents ? "agent" : "user", ...(state === "answering" && run === context.live.runId ? { work: "message" as const } : {}), ...(run && state !== "sending" ? { ended: ends.get(run)?.at } : {}) };
 		}
 	}
 	if (open.length) return { turn: "user" };
