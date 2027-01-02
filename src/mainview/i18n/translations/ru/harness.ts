@@ -1208,6 +1208,8 @@ const harness = {
 	"harnessSignIn.close": "Закрыть",
 	"harnessSignIn.done": "Готово",
 	"harnessSignIn.tryAgain": "Попробовать снова",
+	"harnessSignIn.replacesKey": "Этот ключ заменит текущий ключ аккаунта",
+	"harnessSignIn.replacesKeyBody": "Уже работающие чаты на этом аккаунте перейдут на новый ключ со следующего сообщения. Сабагенты, которым вы уже разрешили ключ, тоже продолжат на нём без нового вопроса.",
 	"harnessSignIn.succeeded": "Вход выполнен: {name}",
 	"harnessSignIn.succeededBody": `Теперь задачи ${OWN_AGENT_NAME} могут пользоваться этим аккаунтом.`,
 	"harnessSignIn.failed": "Вход не завершился",

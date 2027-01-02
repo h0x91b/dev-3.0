@@ -114,6 +114,8 @@ export interface HarnessSignInState {
 	error: string | null;
 	/** Set when the sign-in failed because its local callback port is taken. */
 	busyPort: number | null;
+	/** The account has an API key of this provider, and the one being entered takes its place. */
+	replacesKey: boolean;
 }
 
 /** Providers with a name a user recognises before the runtime's own `name`. */

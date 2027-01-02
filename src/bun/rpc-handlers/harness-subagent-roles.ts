@@ -19,7 +19,7 @@ import {
 import { paymentOf, providerFamily } from "../../shared/harness-accounts";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { harnessAccountOut, noteHarnessAccountRefused, releaseHarnessAutoReservation } from "../harness/auto-account";
-import { harnessKeyPrint } from "../harness/accounts";
+import { harnessKeyStands } from "../harness/accounts";
 import { readChatImages } from "../harness/chat-images";
 import { harnessSessionId, latestRun, readLedger } from "../harness/ledger";
 import { runLockLive } from "../harness/lock";
@@ -82,7 +82,7 @@ export function routedChat(ids: ChatIds, asked: (asks: SetupAsk[]) => void = () 
 		bind: async (provider, { accountId, label, keeps }) => chatSubscriptions.bind(ids, provider, keeps ? await chatSubscriptions.entry(ids, provider) : { mode: "picked", accountId, label }),
 		helpersPaid: async (provider, accountId) => {
 			const { mode, accountId: kept, helpers } = await chatSubscriptions.entry(ids, provider);
-			return mode === "key" && kept === accountId && !!helpers && helpers === harnessKeyPrint(accountId, providerFamily(provider));
+			return mode === "key" && kept === accountId && !!helpers && harnessKeyStands(accountId, providerFamily(provider), helpers);
 		},
 		runsOn: async () => {
 			const { project, task } = await harnessTask(ids);
@@ -136,7 +136,7 @@ async function settingsOf(ids: ChatIds | null): Promise<SubagentRoleView> {
 /** The keys this one chat's subagents pay by unasked, as it started on them. */
 async function keysForHelpers(ids: ChatIds): Promise<SubagentRoleView["chatKeys"]> {
 	const kept = (await harnessTask(ids)).task.harnessSubscriptions ?? {};
-	return Object.entries(kept).flatMap(([provider, { mode, accountId, label = "", helpers }]) => (mode === "key" && accountId && helpers === harnessKeyPrint(accountId, provider) && helpers ? [{ provider, accountId, label }] : []));
+	return Object.entries(kept).flatMap(([provider, { mode, accountId, label = "", helpers }]) => (mode === "key" && accountId && helpers && harnessKeyStands(accountId, provider, helpers) ? [{ provider, accountId, label }] : []));
 }
 
 export const harnessSubagentRoleHandlers = {

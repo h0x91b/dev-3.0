@@ -28,7 +28,7 @@ export interface TaskSubscription {
 	label?: string;
 	/** An account once picked for subagents counts no more: the user chose this provider's account since. */
 	settled?: true;
-	/** This key was set for its provider when the task started, so it pays for every subagent there unasked. Names that very key (`harnessKeyPrint`): another one in its place asks. */
+	/** This key was set for its provider when the task started, so it pays for every subagent there unasked. Names that very key (`harnessKeyPrint`): another one asks, unless the user put it there in dev3 (`harnessKeyStands`). */
 	helpers?: string;
 }
 export type TaskSubscriptions = Record<string, TaskSubscription>;

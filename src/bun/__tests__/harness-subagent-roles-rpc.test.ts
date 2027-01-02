@@ -15,7 +15,8 @@ vi.mock("../harness-turn-status", () => ({ applyHarnessTurnChange: vi.fn(async (
 import * as data from "../data";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
-import { defaultHarnessAccountsRoot, harnessAccountDir, harnessKeyPrint } from "../harness/accounts";
+import { _setHarnessAccountsDeps, harnessAccountsHandlers } from "../rpc-handlers/harness-accounts";
+import { defaultHarnessAccountsRoot, harnessAccountDir, harnessKeyPrint, registerHarnessAccount } from "../harness/accounts";
 import { _setHarnessAutoDeps } from "../harness/auto-account";
 import { subagentRequest } from "../harness/subagents";
 import { appendLedger } from "../harness/ledger";
@@ -167,7 +168,10 @@ describe("who does a subagent role", () => {
 			});
 			await saveSharedRoles({ worker: auto });
 		}
-		afterEach(() => _setHarnessAutoDeps({}));
+		afterEach(() => {
+			_setHarnessAutoDeps({});
+			_setHarnessAccountsDeps({});
+		});
 
 		it("asks once the account its chat was given is spent, and offers no key beside a subscription", async () => {
 			await withUsage({ busy: 100, free: 10 });
@@ -178,10 +182,11 @@ describe("who does a subagent role", () => {
 			expect(await waiting).toMatchObject({ ok: false, code: "cancelled" });
 		});
 
-		it("pays for every subagent by the key the task started on, and asks for another key in its place or once that is taken back", async () => {
+		it("pays for every subagent by the key the task started on, also once the user replaced it in dev3, and asks for a key put there past dev3 or once that is taken back", async () => {
 			await withUsage({});
 			const dir = harnessAccountDir(defaultHarnessAccountsRoot(), "metered");
 			mkdirSync(dir, { recursive: true });
+			registerHarnessAccount("metered", "Metered");
 			const store = (key: string) => writeFileSync(join(dir, "auth.json"), JSON.stringify({ openai: { type: "api_key", key } }));
 			store("synthetic-one");
 			await data.updateTask(project, task.id, { accountId: "metered", configId: dev3ConfigId(DEV3_MODE_ASK_CHANGES, pick.model), harnessSubscriptions: { openai: { mode: "key", accountId: "metered", helpers: harnessKeyPrint("metered", "openai") ?? "" } } });
@@ -195,11 +200,31 @@ describe("who does a subagent role", () => {
 				expect(await waiting).toMatchObject({ ok: false });
 				subagentRouting.userSpoke(task.id);
 			};
-			store("synthetic-two");
+			_setHarnessAccountsDeps({
+				worker: () => ({ signInProviders: async () => [{ id: "openai", name: "OpenAI", apiKey: { name: "OpenAI API key" } }], signIn: async () => (store("synthetic-two"), { ok: true }), answerSignIn: () => {}, cancelSignIn: () => {}, terminate: async () => {} }),
+				accountsChanged: () => {},
+			});
+			const replace = async () => {
+				const { sessionId } = await harnessAccountsHandlers.openHarnessSignIn({ accountId: "metered" });
+				await vi.waitFor(async () => expect(await harnessAccountsHandlers.getHarnessSignIn({ sessionId })).toMatchObject({ phase: "choose" }));
+				expect(await harnessAccountsHandlers.startHarnessSignIn({ sessionId, providerId: "openai", method: "api_key" })).toMatchObject({ replacesKey: true });
+				await vi.waitFor(async () => expect(await harnessAccountsHandlers.getHarnessSignIn({ sessionId })).toMatchObject({ phase: "succeeded" }));
+				await harnessAccountsHandlers.closeHarnessSignIn({ sessionId });
+			};
+			store("synthetic-outside");
+			await asks();
+			store("synthetic-one");
+			await replace();
+			for (const asked of [{}, { asked: { model: pick.model } }]) expect(await start(asked)).toMatchObject({ ok: true });
+			store("synthetic-outside");
+			await asks();
+			await replace();
 			await asks();
 			store("synthetic-one");
 			expect(await start()).toMatchObject({ ok: true });
 			expect((await rpc.forgetHarnessChatKey({ ...main, provider: "openai", accountId: "metered" })).settings.chatKeys).toEqual([]);
+			await asks();
+			await replace();
 			await asks();
 		});
 	});

@@ -66,6 +66,7 @@ const SESSION: HarnessSignInState = {
 	prompt: null,
 	error: null,
 	busyPort: null,
+	replacesKey: false,
 };
 
 function Block() {

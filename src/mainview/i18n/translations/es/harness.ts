@@ -1140,6 +1140,8 @@ const harness = {
 	"harnessSignIn.close": "Cerrar",
 	"harnessSignIn.done": "Listo",
 	"harnessSignIn.tryAgain": "Reintentar",
+	"harnessSignIn.replacesKey": "Esta clave sustituye a la de esta cuenta",
+	"harnessSignIn.replacesKeyBody": "Los chats que ya funcionan con esta cuenta pasan a la clave nueva con su próximo mensaje. Los subagentes que ya permitiste también siguen con ella, sin volver a preguntar.",
 	"harnessSignIn.succeeded": "Sesión iniciada: {name}",
 	"harnessSignIn.succeededBody": `Las tareas de ${OWN_AGENT_NAME} ya pueden usar esta cuenta.`,
 	"harnessSignIn.failed": "El inicio de sesión no terminó",
