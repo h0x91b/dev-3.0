@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { NEW_TASK_OWNER, parseUnsentKey } from "../../shared/unsent-text";
-import { onUnsentTextChanged, unsavedKeys } from "../unsent-text";
+import { hasUnsentText, onUnsentTextChanged, unsavedKeys } from "../unsent-text";
 
 /**
  * What this page would lose if dev3 quit now: text the disk could not take, and files still on their way into a chat.
@@ -68,6 +68,8 @@ export function unsavedSpots(): UnsavedSpot[] {
 }
 
 export const hasUnsavedInput = (): boolean => unsavedSpots().length > 0;
+/** What goes with this chat if it closes: text in any of its boxes, and files still on their way in or open in an editor. */
+export const holdsUnsentInput = (chatKey: string): boolean => hasUnsentText(chatKey) || unsavedSpots().some((spot) => spot.chatKey === chatKey);
 /** Whether a spot is a chat; the New Task form is none. */
 export const isChatSpot = ({ chatKey }: UnsavedSpot): boolean => chatKey !== NEW_TASK_OWNER;
 

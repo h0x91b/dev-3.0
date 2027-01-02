@@ -298,7 +298,8 @@ export interface PaneRunListing {
 	readonly screenReadableDetail: string;
 	readonly selfPaneId: string | null;
 	readonly panes: readonly PaneRunPaneLine[];
-	readonly chats?: readonly { agentHandle: string; main: boolean }[];
+	/** `number`: as its tab shows it; an app older than this CLI sends none. */
+	readonly chats?: readonly { agentHandle: string; main: boolean; number?: number }[];
 	readonly runs: readonly PaneRunView[];
 }
 
@@ -327,7 +328,7 @@ export function renderPaneRunListing(listing: PaneRunListing): string {
 	if (listing.chats?.length) {
 		lines.push("", "dev3 chats:");
 		for (const [index, chat] of listing.chats.entries()) {
-			lines.push(`  dev3 ${index + 1} [${chat.main ? "main agent" : "extra agent"}]`, `     message it: --agent ${chat.agentHandle}`);
+			lines.push(`  dev3 ${chat.number ?? index + 1} [${chat.main ? "main agent" : "extra agent"}]`, `     message it: --agent ${chat.agentHandle}`);
 		}
 	}
 	lines.push("", "runs:");

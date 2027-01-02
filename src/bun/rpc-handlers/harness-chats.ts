@@ -23,7 +23,7 @@ import { isPidAlive } from "../process-reaper";
 import { loadSettingsSync, recordFavoriteUsages } from "../settings";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { assertTaskWorkspacePresent } from "../task-workspace-guard";
-import { closeHarnessConversation, drainHarnessInbox, enqueueHarnessPrompt, harnessChatHoldsWork, requireChatAccount, stopHarnessTaskTurn, wakeHarnessTask } from "./harness-conversation";
+import { closeHarnessConversation, drainHarnessInbox, enqueueHarnessPrompt, requireChatAccount } from "./harness-conversation";
 import { pushCliToast } from "./shared";
 import { getPushMessage, log } from "./shared-pure";
 import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
@@ -282,44 +282,43 @@ const PRIMARY_STAYS = "This chat is the task's primary agent. Make another agent
 /**
  * Close an added chat's tab: what it runs ends and the task forgets the chat, so every reader of `harnessChats`, in any
  * dev3 version, stops seeing it. Its conversation stays in the task's folder until the task itself is deleted.
+ * It shares the task's queue with promotion and a handoff's end, so neither can land halfway.
  */
-async function closeHarnessChat({ projectId, taskId, chatId, force }: Ids & { chatId: string; force?: boolean }): Promise<{ closed: true; task: Task } | { closed: false }> {
+async function closeHarnessChat({ projectId, taskId, chatId, force = false }: Ids & { chatId: string; force?: boolean }): Promise<{ closed: true; task: Task } | { closed: false }> {
 	if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_OFF}`);
 	const project = await data.getProject(projectId);
-	const owner = await data.getTask(project, taskId);
-	const chat = owner.harnessChats?.find((entry) => entry.id === chatId);
-	// Another window closed it first.
-	if (!chat) return { closed: true, task: owner };
-	if (owner.primaryChatId === chatId) throw new Error(PRIMARY_STAYS);
-	const key = harnessConversationKey(taskId, chatId);
-	const ids = { projectId, taskId: key };
-	const summarizing = chat.handoff?.state === "preparing" ? chat.handoff.ownerPid : undefined;
-	if (summarizing && summarizing !== process.pid && isPidAlive(summarizing)) throw new Error("Another dev3 is still preparing this chat: close it there.");
-	if (!force && (preparing.has(key) || await harnessChatHoldsWork(ids))) return { closed: false };
-	cancelChatHandoff(key);
-	await closeHarnessConversation(ids);
-	let closed: Task;
-	try {
-		({ task: closed } = await data.updateTaskWith(project, taskId, (current) => {
-			// It may have been made primary while its turn was stopping.
-			if (current.primaryChatId === chatId) throw new Error(PRIMARY_STAYS);
-			const watches = current.prWatches?.filter((watch) => watch.chatId !== chatId);
-			return {
-				updates: {
-					harnessChats: withoutChat(current.harnessChats ?? [], chatId),
-					...(watches && watches.length !== current.prWatches!.length ? { prWatches: watches } : {}),
-				},
-				result: null,
-			};
-		}));
-	} catch (error) {
-		wakeHarnessTask(ids);
-		throw error;
-	}
-	getPushMessage()?.("taskUpdated", { projectId, task: closed });
-	// A message sent while it was closing may have started a turn just before the chat was gone.
-	await stopHarnessTaskTurn(key);
-	return { closed: true, task: closed };
+	return agentPromptLedger.run(taskId, async () => {
+		const owner = await data.getTask(project, taskId);
+		const chat = owner.harnessChats?.find((entry) => entry.id === chatId);
+		// Another window closed it first.
+		if (!chat) return { closed: true, task: owner };
+		if (owner.primaryChatId === chatId) throw new Error(PRIMARY_STAYS);
+		const key = harnessConversationKey(taskId, chatId);
+		const ids = { projectId, taskId: key };
+		const summarizing = chat.handoff?.state === "preparing" ? chat.handoff.ownerPid : undefined;
+		if (summarizing && summarizing !== process.pid && isPidAlive(summarizing)) throw new Error("Another dev3 is still preparing this chat: close it there.");
+		if (!force && preparing.has(key)) return { closed: false };
+		let task = owner;
+		const closed = await closeHarnessConversation(ids, force, async (verify) => {
+			({ task } = await data.updateTaskWith(project, taskId, (current) => {
+				// Another dev3 may have made it primary meanwhile.
+				if (current.primaryChatId === chatId) throw new Error(PRIMARY_STAYS);
+				verify();
+				const watches = current.prWatches?.filter((watch) => watch.chatId !== chatId);
+				return {
+					updates: {
+						harnessChats: withoutChat(current.harnessChats ?? [], chatId),
+						...(watches && watches.length !== current.prWatches!.length ? { prWatches: watches } : {}),
+					},
+					result: null,
+				};
+			}));
+		});
+		if (!closed) return { closed: false };
+		cancelChatHandoff(key);
+		getPushMessage()?.("taskUpdated", { projectId, task });
+		return { closed: true, task };
+	});
 }
 
 export const harnessChatHandlers = {

@@ -8,6 +8,7 @@
  * following focus via `resolveAgentPromptTargetPane`.
  */
 
+import { harnessChatNumbers } from "../shared/harness-chats";
 import { primaryChat, terminalIsSecondary } from "./harness-sender";
 import type { ScheduledMessageAuthor, Task } from "../shared/types";
 import type { PaneRunListing } from "../shared/pane-runs";
@@ -74,8 +75,9 @@ export async function agentPaneRoles(task: Task): Promise<Map<string, AgentPaneR
  */
 export async function withAgentPanes(task: Task, listing: PaneRunListing): Promise<PaneRunListing> {
 	const roles = await agentPaneRoles(task).catch(() => new Map<string, AgentPaneRole>());
+	const numbers = harnessChatNumbers(task.harnessChats ?? []);
 	const chats = task.harnessChats?.length && isOwnHarnessEnabled()
-		? task.harnessChats.map((chat) => ({ agentHandle: chatAgentHandle(chat.id), main: primaryChat(task) === chat.id }))
+		? task.harnessChats.map((chat) => ({ agentHandle: chatAgentHandle(chat.id), main: primaryChat(task) === chat.id, number: numbers.get(chat.id) }))
 		: undefined;
 	if (roles.size === 0 && !chats) return listing;
 	const panes = await Promise.all(listing.panes.map(async (pane) => {

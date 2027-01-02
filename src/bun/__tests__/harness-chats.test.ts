@@ -21,10 +21,13 @@ vi.mock("../harness-turn-status", () => ({ applyHarnessTurnChange: vi.fn(async (
 
 import * as data from "../data";
 import { DEV3_HOME } from "../paths";
+import { withAgentPanes } from "../agent-message-target";
 import { readInboxLog } from "../harness/inbox";
+import { appendLedger } from "../harness/ledger";
 import { markDev3HostThread } from "../harness/lock";
 import { prepareHarnessHandoff } from "../harness-handoff";
 import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../handoff-takeover";
+import { agentName } from "../message-offers/recipient";
 import { pushCliToast } from "../rpc-handlers/shared";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { harnessChatHandlers } from "../rpc-handlers/harness-chats";
@@ -224,10 +227,13 @@ describe("a tmux task's native conversations", () => {
 describe("closing an added chat", () => {
 	const close = (chatId: string, force?: boolean) => harnessChatHandlers.closeHarnessChat({ projectId: project.id, taskId: task.id, chatId, force });
 	const ids = async () => (await stored()).harnessChats?.map(({ id }) => id);
-
-	it("asks before it cuts a turn off, then ends that turn only; the chat takes no more messages and its files stay", async () => {
+	const running = async (id: string) => (await harnessConversationHandlers.getHarnessConversation(request(id))).runningRunId;
+	const send = (id: string, text: string) => harnessConversationHandlers.sendHarnessMessage({ ...request(id), text });
+	/** Turns that run until they are aborted; `slow`: an abort is heard, and `ends` ends the turn. */
+	const liveTurns = (slow = false) => {
 		markDev3HostThread();
 		const ends = new Map<string, () => void>();
+		const abort = vi.fn();
 		_setHarnessConversationDeps({
 			harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "Sample", signedIn: true }], activeId: "qa" }),
 			account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
@@ -236,18 +242,22 @@ describe("closing an added chat", () => {
 				return {
 					piVersion: "1.7.0", models: async () => [],
 					runTurn: (turn: { taskId: string }) => new Promise((resolve) => { end = () => resolve({ outcome: "aborted", lastText: "" }); ends.set(turn.taskId, end); }),
-					abort: () => { end(); return true; },
+					abort: () => { abort(); if (!slow) end(); return true; },
 				} as never;
 			},
 			defaultModel: () => ({ provider: "fake", id: "one" }),
 			liveTask: async () => null, push: () => {}, reconcile: async () => {}, turnStatus: async () => {}, turnContext: async () => ({}),
 		});
+		return { ends, abort };
+	};
+
+	it("asks before it cuts a turn off, then ends that turn only; the chat takes no more messages and its files stay", async () => {
+		const { ends } = liveTurns();
 		const [first, second] = [(await add()).chatId, (await add()).chatId];
 		for (const id of [first, second]) await harnessConversationHandlers.sendHarnessMessage({ ...request(id), text: "work" });
 		await vi.waitFor(() => expect(ends.size).toBe(2));
 		const watch = { id: "w", until: "ci", prNumber: null };
 		await data.updateTask(project, task.id, { prWatches: [{ ...watch, chatId: first }, { ...watch, id: "own" }] as never });
-		const running = async (id: string) => (await harnessConversationHandlers.getHarnessConversation(request(id))).runningRunId;
 
 		await expect(close(first)).resolves.toEqual({ closed: false });
 		expect(await running(first)).toBeTruthy();
@@ -268,6 +278,45 @@ describe("closing an added chat", () => {
 		expect(existsSync(dir(first))).toBe(false);
 	});
 
+	it("takes nothing in while it closes, and settles a promotion first: the chat that won the role keeps its turn", async () => {
+		const { ends, abort } = liveTurns(true);
+		const [first, second] = [(await add()).chatId, (await add()).chatId];
+		for (const id of [first, second]) await send(id, "work");
+		await vi.waitFor(() => expect(ends.size).toBe(2));
+
+		const [promoted, refused] = await Promise.allSettled([promote(first), close(first, true)]);
+		expect(promoted.status).toBe("fulfilled");
+		expect(refused).toMatchObject({ status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/primary/) }) });
+		expect(abort).not.toHaveBeenCalled();
+		expect(await running(first)).toBeTruthy();
+
+		const closing = close(second, true);
+		await vi.waitFor(() => expect(abort).toHaveBeenCalledOnce());
+		const late = promote(second);
+		await expect(send(second, "late")).rejects.toThrow(/stopped or closed/);
+		await expect(enqueueHarnessPrompt(task, "late", { chatId: second })).rejects.toThrow(/stopped or closed/);
+		expect(readInboxLog(dir(second)).size).toBe(0);
+		ends.get(key(second))!();
+		await expect(closing).resolves.toMatchObject({ closed: true });
+		await expect(late).rejects.toThrow(/belong/);
+		expect(await stored()).toMatchObject({ primaryChatId: first, harnessChats: [{ id: first }] });
+		await harnessConversationHandlers.abortHarnessTurn(request(first) as never);
+		ends.get(key(first))!();
+	});
+
+	it("leaves a chat alone whose background command another dev3 runs, even when confirmed, and its own turn goes on", async () => {
+		const { ends, abort } = liveTurns();
+		const { chatId } = await add();
+		await send(chatId, "work");
+		await vi.waitFor(() => expect(ends.size).toBe(1));
+		appendLedger(dir(chatId), { type: "command-started", at: new Date().toISOString(), id: "c", runId: "r", toolCallId: "t", handle: "cmd-c", command: "serve", log: "/none", pid: process.ppid, instance: "other", service: true });
+		await expect(close(chatId, true)).rejects.toThrow(/Another dev3/);
+		expect(abort).not.toHaveBeenCalled();
+		expect(await ids()).toEqual([chatId]);
+		expect(await running(chatId)).toBeTruthy();
+		ends.get(key(chatId))!();
+	});
+
 	it("never closes the primary, closes an idle chat unasked, and keeps the other chats' numbers", async () => {
 		const [first, second] = [(await add()).chatId, (await add()).chatId];
 		await promote(second);
@@ -275,7 +324,12 @@ describe("closing an added chat", () => {
 		await expect(close(first)).resolves.toMatchObject({ closed: true });
 		const third = (await add()).chatId;
 		expect([...harnessChatNumbers((await stored()).harnessChats!)]).toEqual([[second, 2], [third, 3]]);
-		expect((await stored()).primaryChatId).toBe(second);
+		const left = await stored();
+		expect(left.primaryChatId).toBe(second);
+		// A message card and the CLI name the chat the tab shows.
+		expect(agentName(left, { kind: "dev3", conversationId: key(third) } as never)).toMatch(/ 3$/);
+		const listing = await withAgentPanes({ ...left, sessionState: null } as never, { backend: "tmux", screenReadable: true, screenReadableDetail: "", selfPaneId: null, panes: [], runs: [] });
+		expect(listing.chats?.map(({ number }) => number)).toEqual([2, 3]);
 	});
 
 	it("cancels a handoff: a summary that ends late neither brings the chat back nor makes it primary", async () => {

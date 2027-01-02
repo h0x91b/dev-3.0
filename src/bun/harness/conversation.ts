@@ -971,6 +971,8 @@ export class HarnessConversations {
 	private readonly contextWrites = new Map<string, Promise<HarnessContextManifest | null>>();
 	/** Tasks `stopTask` is tearing down: nothing new is queued or sent until `reopen`. */
 	private closing = new Set<string>();
+	/** Chats the user is closing, or closed, for good: unlike `closing`, no send or wake lifts it, only a close that fails. */
+	private shut = new Set<string>();
 	/** Queued messages a starting drain already put in its turn, per task: no longer the user's to take back or edit. */
 	private claimed = new Map<string, Set<string>>();
 	/** Chats a send was refused in because an API key would pay, and whether the user was alerted. */
@@ -1951,7 +1953,7 @@ export class HarnessConversations {
 	 * the running turn. `hold`: their task sleeps, so it only waits.
 	 */
 	private file(project: StorageProject & { id: string }, task: ConversationTask, message: UserMessage, options: { quiet?: true; sent?: boolean; later?: true; hold?: boolean; id?: string } = {}): InboxMessage {
-		if (!options.hold && this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
+		if (this.shut.has(task.id) || (!options.hold && this.closing.has(task.id))) throw new Error(TASK_CLOSING_ERROR);
 		this.waiting(project, task);
 		this.userSpoke(project, task);
 		const filed = enqueueInbox(this.dir(project, task.id), message.prompt, { id: options.id, read: this.readSteers(task.id), user: { images: message.images, pieces: message.pieces, composed: message.composed, sent: options.sent, now: !options.later } });
@@ -2230,7 +2232,7 @@ export class HarnessConversations {
 		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean; id?: string; afterTurn?: { about?: string } } = {},
 	): { id: string } {
 		this.assertEnabled();
-		if (!options.hold && this.closing.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
+		if (this.shut.has(task.id) || (!options.hold && this.closing.has(task.id))) throw new Error(TASK_CLOSING_ERROR);
 		const message = text.trim();
 		if (!message) throw new Error("An empty message is not sent");
 		if (message.length > MAX_INBOX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_INBOX_MESSAGE_CHARS} characters`);
@@ -4641,6 +4643,7 @@ export class HarnessConversations {
 	async send(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: SendOptions = {}): Promise<{ runId: string }> {
 		const { inboxIds, approval, compact, edit } = options;
 		this.assertEnabled();
+		if (this.shut.has(task.id)) throw new Error(TASK_CLOSING_ERROR);
 		const typed = text.trim();
 		const images = checkPromptImages(options.images);
 		const pastes = checkPromptPastes(options.pastes);
@@ -5316,9 +5319,14 @@ export class HarnessConversations {
 		clearTimeout(timer);
 	}
 
-	/** The task runs again (started, reopened, or the user sends to it): its queue drains again. */
+	/** The task runs again (started, reopened, or the user sends to it): its queue drains again. Throws for a chat the user is closing. */
 	reopen(taskId: string): void {
+		if (this.shut.has(taskId)) throw new Error(TASK_CLOSING_ERROR);
 		this.closing.delete(taskId);
+	}
+
+	isShut(taskId: string): boolean {
+		return this.shut.has(taskId);
 	}
 
 	/** Throws while anything of a stopped chat still runs, here or in another dev3. */
@@ -5329,26 +5337,45 @@ export class HarnessConversations {
 		if (this.subagents.elsewhere(dir)) throw new Error("Another dev3 still runs this chat's subagents: stop them there first");
 	}
 
+	/** Throws while another dev3 runs anything of this chat: only that one can stop it. */
+	private assertNotElsewhere(taskId: string, dir: string): void {
+		if (!this.turns.has(taskId) && runLockLive(dir)) throw new Error("This chat still runs in another dev3: close it there, or try again in a moment");
+		if (this.subagents.elsewhere(dir)) throw new Error("Another dev3 still runs this chat's subagents: stop them there first");
+		if (this.commands.active(taskId, dir).some((command) => command.elsewhere)) throw new Error("Another dev3 still runs this chat's background commands: stop them there first");
+	}
+
 	/** Whether closing this chat would cut something off: work under way, a message it has not read, or a card that waits for the user. */
-	holdsWork(project: StorageProject & { id: string }, task: ConversationTask): boolean {
-		const dir = this.dir(project, task.id);
+	private holdsWork(project: StorageProject & { id: string }, task: ConversationTask, dir: string): boolean {
 		const records = readLedger(dir);
-		return this.turns.has(task.id) || runLockLive(dir) || this.longRetries.has(task.id)
-			|| this.subagents.count(task.id) > 0 || this.commands.count(task.id) > 0 || this.subagents.elsewhere(dir)
+		return this.turns.has(task.id) || this.longRetries.has(task.id) || this.subagents.count(task.id) > 0 || this.commands.count(task.id) > 0
 			|| questionState(records).open.length > 0 || !!pendingApproval(records) || this.waiting(project, task).length > 0;
 	}
 
 	/**
-	 * The user closes this chat for good: all it runs ends, and nothing starts here again. The conversation stays on disk.
-	 * Throws, with the chat open as before, when something of it does not stop.
+	 * The user closes this chat for good: all it runs ends, and nothing starts or queues here from the check on. False, with
+	 * nothing stopped: it holds work and the user did not say `force`. `remove` takes it off the task and calls `verify` in
+	 * that same write. Throws, with the chat open as before, when something does not stop. The conversation stays on disk.
 	 */
-	async close(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
-		await this.stopTask(task.id);
+	async close(project: StorageProject & { id: string }, task: ConversationTask, force: boolean, remove: (verify: () => void) => Promise<void>): Promise<boolean> {
 		const dir = this.dir(project, task.id);
+		this.assertNotElsewhere(task.id, dir);
+		if (!force && this.holdsWork(project, task, dir)) return false;
+		this.shut.add(task.id);
+		// Its task may be going to sleep: a close that fails must not lift that hold.
+		const held = this.closing.has(task.id);
 		try {
-			this.assertStopped(task.id, dir);
+			await this.stopTask(task.id);
+			await remove(() => {
+				this.assertNotElsewhere(task.id, dir);
+				this.assertStopped(task.id, dir);
+				if (!force && this.holdsWork(project, task, dir)) throw new Error("Something new arrived in this chat: close it again");
+			});
 		} catch (error) {
-			this.reopen(task.id);
+			this.shut.delete(task.id);
+			if (!held) {
+				this.reopen(task.id);
+				void this.drain(project, task, { respectHold: true });
+			}
 			throw error;
 		}
 		this.longRetries.delete(task.id);
@@ -5357,6 +5384,7 @@ export class HarnessConversations {
 		const records = readLedger(dir);
 		const shared = [...frontedQuestions(records), ...questionState(records).open.filter((each) => each.coordinator).map(({ id }) => id)];
 		for (const id of shared) await this.closeOtherSide(project, task, id, true);
+		return true;
 	}
 
 	/**

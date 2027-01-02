@@ -4,7 +4,7 @@
  */
 import { chatIdFromHandle, decodeAgentHandle } from "../../shared/agent-handle";
 import { isDev3Variant } from "../../shared/dev3-agent";
-import { harnessChatId, harnessConversationKey } from "../../shared/harness-chats";
+import { harnessChatId, harnessChatNumbers, harnessConversationKey } from "../../shared/harness-chats";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import type { OfferBlockReason, OfferChangeReason } from "../../shared/message-offers";
 import { ACTIVE_STATUSES, type Task } from "../../shared/types";
@@ -121,5 +121,5 @@ export function agentName(task: Task, target: OfferTarget): string | null {
 	const chats = task.harnessChats ?? [];
 	if (chats.length === 0) return null;
 	const chatId = harnessChatId(target.conversationId);
-	return chatId ? `${OWN_AGENT_NAME} ${chats.findIndex((chat) => chat.id === chatId) + 1}` : OWN_AGENT_NAME;
+	return chatId ? `${OWN_AGENT_NAME} ${harnessChatNumbers(chats).get(chatId)}` : OWN_AGENT_NAME;
 }

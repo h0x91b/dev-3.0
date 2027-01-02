@@ -5,7 +5,7 @@ import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { isTaskAgentless, isTaskWorking, type Task, type TmuxWindowEntry } from "../../shared/types";
 import { confirm } from "../confirm";
 import { clearTaskTerminalEnded, focusHarnessChat } from "../harness/chat-selection";
-import { hasUnsentDraft } from "../harness/HarnessComposer";
+import { holdsUnsentInput } from "../harness/unsent-drafts";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import { useAgents } from "../hooks/useAgents";
 import { useTaskPaneState } from "../hooks/useTaskPaneState";
@@ -212,8 +212,8 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, onShown, di
 		if (closing) return;
 		setClosing(id);
 		try {
-			const force = hasUnsentDraft(harnessConversationKey(task.id, id));
-			let result = force ? null : await api.request.closeHarnessChat({ ...ids, chatId: id });
+			const unsent = holdsUnsentInput(harnessConversationKey(task.id, id));
+			let result = unsent ? null : await api.request.closeHarnessChat({ ...ids, chatId: id });
 			if (!result?.closed) {
 				if (!await confirm({
 					title: t("harness.closeChatTitle", { name }),

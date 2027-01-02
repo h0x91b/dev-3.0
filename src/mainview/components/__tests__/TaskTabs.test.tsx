@@ -7,6 +7,7 @@ import type { Task, TmuxWindowEntry } from "../../../shared/types";
 import { _resetHarnessChatSelectionForTests, focusHarnessChat } from "../../harness/chat-selection";
 import { _resetComposerMemory } from "../../harness/HarnessComposer";
 import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
+import { _resetUnsentText } from "../../unsent-text";
 import { fetchPaneState } from "../../pane-state-bus";
 import { I18nProvider } from "../../i18n";
 import { activeDockKey, getTaskDock } from "../../task-panels/dock-store";
@@ -113,6 +114,7 @@ beforeEach(async () => {
 	vi.clearAllMocks();
 	sessionStorage.clear();
 	_resetComposerMemory();
+	_resetUnsentText();
 	_resetHarnessChatSelectionForTests();
 	_resetTerminalWidthForTests();
 	terminal.props = null;
@@ -382,6 +384,22 @@ describe("closing a chat tab", () => {
 		confirm.mockResolvedValueOnce(true);
 		await user.click(screen.getByRole("button", { name: `Close ${second}` }));
 		await waitFor(() => expect(request.closeHarnessChat).toHaveBeenCalledExactlyOnceWith({ ...ids, chatId: "second", force: true }));
+	});
+
+	it("asks before it drops a draft set aside with Ctrl+S, and Cancel leaves it there to take back", async () => {
+		const user = userEvent.setup();
+		focusHarnessChat(task.id, "second");
+		mount();
+		await user.type(await composer(), "set aside");
+		await user.keyboard("{Control>}s{/Control}");
+		await waitFor(async () => expect(await composer()).toHaveValue(""));
+		confirm.mockResolvedValueOnce(false);
+		await user.click(screen.getByRole("button", { name: `Close ${second}` }));
+		await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+		expect(request.closeHarnessChat).not.toHaveBeenCalled();
+		await user.click(await composer());
+		await user.keyboard("{Control>}s{/Control}");
+		await waitFor(async () => expect(await composer()).toHaveValue("set aside"));
 	});
 
 	it("offers no close on the primary, and shows it once the chat on screen is closed", async () => {
