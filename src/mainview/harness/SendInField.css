@@ -1,0 +1,9 @@
+/* The scrollbar ends above Send and its hit area, which stand at the field's edge. Where it cannot, there is none. */
+.send-in-field-input::-webkit-scrollbar-track {
+	margin-bottom: max(2.75rem, 44px);
+}
+@supports not selector(::-webkit-scrollbar-track) {
+	.send-in-field-input {
+		scrollbar-width: none;
+	}
+}

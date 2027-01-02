@@ -999,7 +999,7 @@ describe("TaskDiffViewer", () => {
 			await waitFor(() => {
 				expect(screen.getByRole("textbox", { name: "Add to this comment…" })).toHaveValue("");
 			});
-			expect(screen.getByTestId("inline-comment-reply-send")).toHaveTextContent("Add");
+			expect(screen.getByTestId("inline-comment-reply-send")).toHaveAccessibleName("Add");
 			expect(screen.getAllByTestId("inline-comment-reply")[1]).toHaveTextContent("ok, go");
 		});
 
@@ -1016,7 +1016,7 @@ describe("TaskDiffViewer", () => {
 				expect(api.request.sendAgentMessageNow).toHaveBeenCalledTimes(1);
 			});
 			await waitFor(() => {
-				expect(field).not.toBeDisabled();
+				expect(field).not.toHaveAttribute("readonly");
 			});
 			expect(field).toHaveValue("ok");
 			expect(api.request.replyReviewComment).not.toHaveBeenCalled();

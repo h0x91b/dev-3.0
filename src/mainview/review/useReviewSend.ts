@@ -45,9 +45,7 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 			.then((result) => {
 				const marked = review.markSent(part);
 				// Held behind the agent's open prompt: the host's toast says so instead.
-				if (!heldBehindPrompt(result)) toast.success(result?.spilledPath
-					? t("infoPanel.diffReviewSendCommentSuccessFile", { path: result.spilledPath })
-					: t("infoPanel.diffReviewSendCommentSuccess"), { taskId });
+				if (!heldBehindPrompt(result)) toast.success(t("infoPanel.diffReviewSendCommentSuccess"), { taskId });
 				return marked;
 			})
 			.catch((err) => {
@@ -92,20 +90,16 @@ export function useReviewSend(taskId: string, projectId: string | undefined, rev
 				author: null,
 				replies: [...(comment.replies ?? []), { author: "user", body: trimmed }],
 			}]);
-			let spilledPath: string | null = null;
 			let held = false;
 			try {
 				const result = await api.request.sendAgentMessageNow({ taskId, projectId, text, ...(comment.conversation && { conversation: comment.conversation }) });
-				spilledPath = result?.spilledPath ?? null;
 				held = heldBehindPrompt(result);
 			} catch (err) {
 				toast.error(t("infoPanel.diffReviewReplyFailed", { error: String(err) }), { taskId });
 				return false;
 			}
 			await review.reply(comment.id, trimmed);
-			if (!held) toast.success(spilledPath
-				? t("infoPanel.diffReviewSendCommentSuccessFile", { path: spilledPath })
-				: t("infoPanel.diffReviewReplySent"), { taskId });
+			if (!held) toast.success(t("infoPanel.diffReviewReplySent"), { taskId });
 			return true;
 		} finally {
 			replyingIds.current.delete(comment.id);

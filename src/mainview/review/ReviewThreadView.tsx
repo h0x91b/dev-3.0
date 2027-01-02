@@ -1,9 +1,14 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReviewComment } from "../../shared/review";
+import { HarnessIcon } from "../harness/HarnessIcon";
+import { SendInField } from "../harness/SendInField";
+import { useContainerWidth } from "../hooks/useContainerWidth";
 import { useT } from "../i18n";
 import { useCommentText } from "./review-drafts";
 
 const ICON = "'JetBrainsMono Nerd Font Mono'";
+/** The reply field grows with its text up to this, then scrolls inside. */
+const REPLY_FIELD_MAX_PX = 200;
 
 export interface ReviewThreadViewProps {
 	comments: ReviewComment[];
@@ -24,9 +29,16 @@ export interface ReviewThreadViewProps {
 	sendingCommentIds: Record<string, boolean>;
 	/** Answers the agent in the thread; resolves to whether it was sent, so the draft survives a failure. */
 	onReplyComment?: (commentId: string, body: string) => Promise<boolean>;
+	/** For a narrow column: full-width text, with status and icon actions in one row under it. */
+	compactActions?: boolean;
 }
 
-const SECONDARY_BUTTON = "dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-micro font-semibold transition-colors";
+// Grows for a two-line label; `min-h-7` alone would beat the 24px touch floor in index.css.
+const SECONDARY_BUTTON = "dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex min-h-7 [@media(pointer:coarse)]:min-h-[max(1.75rem,24px)] items-center gap-1.5 rounded-md border px-2 py-1 text-micro font-semibold transition-colors";
+// No border, fill or left padding: the check mark lines up with the comment text.
+const PLAIN_SENT_BUTTON = "inline-flex h-7 items-center gap-1.5 rounded-md pr-2 text-micro font-semibold text-success-strong transition-colors enabled:hover:text-fg disabled:cursor-not-allowed disabled:text-fg-muted";
+// Tailwind 3 scales through `transform`; the `after:` box widens the hit area.
+const ICON_BUTTON = "relative grid size-7 place-items-center rounded-md text-fg-3 transition-[background-color,color,transform] duration-150 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-0.5 after:-inset-y-1.5 [@media(pointer:coarse)]:after:-inset-y-2";
 
 /**
  * One review thread — the bubbles under a diff line or beside an artifact pin —
@@ -47,6 +59,7 @@ export function ReviewThreadView({
 	onReopenComment,
 	sendingCommentIds,
 	onReplyComment,
+	compactActions,
 }: ReviewThreadViewProps) {
 	const t = useT();
 
@@ -61,6 +74,43 @@ export function ReviewThreadView({
 			{context}
 			{comments.map((comment) => {
 				const resolved = Boolean(comment.resolvedAt);
+				const statusButton = resolved ? (
+					<button
+						type="button"
+						onClick={() => onReopenComment?.(comment.id)}
+						disabled={!onReopenComment}
+						data-testid="inline-comment-reopen"
+						aria-label={t("infoPanel.diffReviewReopen")}
+						className={`${SECONDARY_BUTTON} border-success/40 bg-success/10 text-success hover:bg-success/15 disabled:cursor-default`}
+					>
+						<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
+						<span>{t("infoPanel.diffReviewResolved")}</span>
+					</button>
+				) : (
+					<button
+						type="button"
+						onClick={() => onSendComment(comment.id)}
+						disabled={sendingCommentIds[comment.id]}
+						data-testid="inline-comment-send"
+						aria-label={t("infoPanel.diffReviewSendComment")}
+						className={compactActions && comment.sentAt ? PLAIN_SENT_BUTTON : `${SECONDARY_BUTTON} ${
+							comment.sentAt
+								? "border-success/40 bg-success/10 text-success"
+								: "secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
+						}`}
+					>
+						{compactActions && comment.sentAt && !sendingCommentIds[comment.id] && (
+							<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
+						)}
+						<span>
+							{sendingCommentIds[comment.id]
+								? t("infoPanel.diffReviewSendCommentSending")
+								: comment.sentAt
+									? t("infoPanel.diffReviewSendCommentSent")
+									: t("infoPanel.diffReviewSendComment")}
+						</span>
+					</button>
+				);
 				return (
 					<div
 						key={comment.id}
@@ -76,66 +126,61 @@ export function ReviewThreadView({
 							onSave={(body) => onSaveEdit(comment.id, body)}
 						>
 							<div className="space-y-2">
-								{/* Wraps: in a narrow panel the action row drops under the text instead of squeezing it to one letter per line. */}
-								<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-									{/* min-w-0, not a floor: a 160px floor clipped the text in a phone-width aside. */}
-									<div className="min-w-0 flex-1 basis-40 text-sm text-fg whitespace-pre-wrap break-words">
-										{comment.body}
-									</div>
-									<div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-										{resolved ? (
+								{compactActions ? (
+									<>
+										<div className="text-sm text-fg whitespace-pre-wrap break-words">{comment.body}</div>
+										<div className="flex flex-wrap items-center gap-2">
+											{statusButton}
+											<div className="ml-auto flex shrink-0 gap-1">
+												<button
+													type="button"
+													onClick={() => onStartEdit(comment.id)}
+													aria-label={t("infoPanel.diffReviewEdit")}
+													title={t("infoPanel.diffReviewEdit")}
+													className={`${ICON_BUTTON} hover:bg-fg/10 hover:text-fg`}
+												>
+													<HarnessIcon name="square-pen" className="size-4" />
+												</button>
+												<button
+													type="button"
+													onClick={() => onDeleteComment(comment.id)}
+													aria-label={t("infoPanel.diffReviewDelete")}
+													title={t("infoPanel.diffReviewDelete")}
+													className={`${ICON_BUTTON} hover:bg-danger/10 hover:text-danger`}
+												>
+													<HarnessIcon name="trash-2" className="size-4" />
+												</button>
+											</div>
+										</div>
+									</>
+								) : (
+									// Wraps: in a narrow panel the action row drops under the text instead of squeezing it to one letter per line.
+									<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+										{/* min-w-0, not a floor: a 160px floor clipped the text in a phone-width aside. */}
+										<div className="min-w-0 flex-1 basis-40 text-sm text-fg whitespace-pre-wrap break-words">
+											{comment.body}
+										</div>
+										<div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+											{statusButton}
 											<button
 												type="button"
-												onClick={() => onReopenComment?.(comment.id)}
-												disabled={!onReopenComment}
-												data-testid="inline-comment-reopen"
-												aria-label={t("infoPanel.diffReviewReopen")}
-												className={`${SECONDARY_BUTTON} border-success/40 bg-success/10 text-success hover:bg-success/15 disabled:cursor-default`}
+												onClick={() => onStartEdit(comment.id)}
+												aria-label={t("infoPanel.diffReviewEdit")}
+												className="inline-flex h-7 items-center justify-center secondary-lift rounded-md border px-2 text-micro font-semibold text-fg-2 transition-colors"
 											>
-												<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
-												<span>{t("infoPanel.diffReviewResolved")}</span>
+												{t("infoPanel.diffReviewEdit")}
 											</button>
-										) : (
 											<button
 												type="button"
-												onClick={() => onSendComment(comment.id)}
-												disabled={sendingCommentIds[comment.id]}
-												data-testid="inline-comment-send"
-												aria-label={t("infoPanel.diffReviewSendComment")}
-												className={`${SECONDARY_BUTTON} ${
-													comment.sentAt
-														? "border-success/40 bg-success/10 text-success"
-														: "secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
-												}`}
+												onClick={() => onDeleteComment(comment.id)}
+												aria-label={t("infoPanel.diffReviewDelete")}
+												className="inline-flex h-7 items-center justify-center rounded-md border border-danger/25 bg-danger/10 px-2 text-micro font-semibold text-danger transition-colors hover:bg-danger/15"
 											>
-												<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
-												<span>
-													{sendingCommentIds[comment.id]
-														? t("infoPanel.diffReviewSendCommentSending")
-														: comment.sentAt
-															? t("infoPanel.diffReviewSendCommentSent")
-															: t("infoPanel.diffReviewSendComment")}
-												</span>
+												{t("infoPanel.diffReviewDelete")}
 											</button>
-										)}
-										<button
-											type="button"
-											onClick={() => onStartEdit(comment.id)}
-											aria-label={t("infoPanel.diffReviewEdit")}
-											className="inline-flex h-7 items-center justify-center secondary-lift rounded-md border px-2 text-micro font-semibold text-fg-2 transition-colors"
-										>
-											{t("infoPanel.diffReviewEdit")}
-										</button>
-										<button
-											type="button"
-											onClick={() => onDeleteComment(comment.id)}
-											aria-label={t("infoPanel.diffReviewDelete")}
-											className="inline-flex h-7 items-center justify-center rounded-md border border-danger/25 bg-danger/10 px-2 text-micro font-semibold text-danger transition-colors hover:bg-danger/15"
-										>
-											{t("infoPanel.diffReviewDelete")}
-										</button>
+										</div>
 									</div>
-								</div>
+								)}
 								{(comment.replies ?? []).map((reply) => (
 									<div
 										key={reply.id}
@@ -229,6 +274,23 @@ function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mo
 	const [value, setValue] = useState(unsent.text ?? "");
 	const [sending, setSending] = useState(false);
 	const trimmed = value.trim();
+	const field = useRef<HTMLTextAreaElement>(null);
+	// A narrower panel wraps the same words into more lines.
+	const width = useContainerWidth(field);
+	useLayoutEffect(() => {
+		const node = field.current;
+		if (!node) return;
+		// The box keeps its height while the field is measured, or a diff scrolled to its end jumps on every key.
+		// A scrollbar at the temporary height would wrap one line more.
+		const box = node.parentElement;
+		if (box) box.style.minHeight = `${box.offsetHeight}px`;
+		node.style.overflowY = "hidden";
+		node.style.height = "auto";
+		// Hidden: nothing has a size yet; the width change measures again once it is shown.
+		if (node.scrollHeight) node.style.height = `${Math.min(node.scrollHeight + node.offsetHeight - node.clientHeight, REPLY_FIELD_MAX_PX)}px`;
+		if (box) box.style.minHeight = "";
+		node.style.overflowY = "";
+	}, [value, width]);
 	const placeholder = mode === "reply" ? t("infoPanel.diffReviewReplyPlaceholder") : t("infoPanel.diffReviewAdditionPlaceholder");
 
 	const submit = () => {
@@ -244,15 +306,9 @@ function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mo
 	};
 
 	return (
-		<form
-			data-testid="inline-comment-reply-form"
-			className="flex items-end gap-2"
-			onSubmit={(event) => {
-				event.preventDefault();
-				submit();
-			}}
-		>
+		<div data-testid="inline-comment-reply-form" className="relative">
 			<textarea
+				ref={field}
 				value={value}
 				onChange={(event) => {
 					setValue(event.target.value);
@@ -265,22 +321,22 @@ function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mo
 					}
 				}}
 				rows={1}
-				disabled={sending}
+				readOnly={sending}
 				aria-label={placeholder}
 				placeholder={placeholder}
-				className="dev3-inline-comment__textarea min-w-0 flex-1 resize-y rounded-md border border-edge bg-base px-2.5 py-1.5 text-sm text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-edge-active focus:bg-elevated disabled:opacity-60"
+				className="dev3-inline-comment__textarea send-in-field-input block w-full min-h-10 [@media(pointer:coarse)]:min-h-[max(2.5rem,44px)] resize-none rounded-md border border-edge bg-base py-[0.5625rem] [@media(pointer:coarse)]:py-[max(0.5625rem,11px)] ps-2.5 pe-[max(3rem,48px)] text-sm [@media(pointer:coarse)]:leading-[max(1.25rem,20px)] text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-edge-active focus:bg-elevated read-only:opacity-60"
 			/>
-			<button
-				type="submit"
-				disabled={!trimmed || sending}
-				data-testid="inline-comment-reply-send"
-				className={`${SECONDARY_BUTTON} shrink-0 secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted`}
-			>
-				<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{"\uf1d8"}</span>
-				<span>{sending
-					? t("infoPanel.diffReviewSendCommentSending")
-					: mode === "reply" ? t("infoPanel.diffReviewReply") : t("infoPanel.diffReviewAddition")}</span>
-			</button>
-		</form>
+			<SendInField
+				label={mode === "reply" ? t("infoPanel.diffReviewReply") : t("infoPanel.diffReviewAddition")}
+				blocked={!trimmed || sending}
+				busy={sending}
+				onSend={submit}
+				fieldRef={field}
+				testId="inline-comment-reply-send"
+				secondary
+				// Centres the button in the 44px row a touch field keeps, so its 44px hit area never reaches Delete above.
+				className="dev3-inline-comment__send [@media(pointer:coarse)]:bottom-[max(1.25rem,22px)] [@media(pointer:coarse)]:translate-y-1/2"
+			/>
+		</div>
 	);
 }

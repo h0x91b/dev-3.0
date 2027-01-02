@@ -1,5 +1,7 @@
 # 198 — Oversized review payloads spill to a file next to the worktree
 
+> Partly superseded on 2026-12-31: the notice after sending a diff comment or a review reply no longer names the file, only that the text was sent. Sending a whole review or a GitHub thread still names it.
+
 ## Context
 
 The diff viewer's "Send review to agent" and the GitHub PR-thread "Send to agent"

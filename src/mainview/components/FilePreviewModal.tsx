@@ -493,7 +493,7 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 	const fitHeight = useFitHeightFloor(trapRef, size === "fit", `${path}:${size}`);
 	const sizeClass = {
 		notice: "w-[calc(100vw-2rem)] sm:w-[calc(100vw-4rem)] max-w-xl",
-		fit: `${showAside ? "w-[min(calc(100vw-2rem),80rem)] sm:w-[min(calc(100vw-4rem),80rem)]" : "w-[min(calc(100vw-2rem),60rem)] sm:w-[min(calc(100vw-4rem),60rem)]"} max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-4rem)]`,
+		fit: `${showAside ? "w-[min(calc(100vw-2rem),100rem)] sm:w-[min(calc(100vw-4rem),100rem)]" : "w-[min(calc(100vw-2rem),60rem)] sm:w-[min(calc(100vw-4rem),60rem)]"} max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-4rem)]`,
 		expanded: "w-[calc(100vw-2rem)] sm:w-[calc(100vw-4rem)] h-[calc(100dvh-2rem)] sm:h-[calc(100dvh-4rem)]",
 	}[size];
 
