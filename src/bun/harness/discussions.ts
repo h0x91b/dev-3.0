@@ -82,7 +82,7 @@ export interface DiscussionThread extends Omit<HarnessDiscussion, "messages" | "
 	/** The id of the last thing that changed the topic. */
 	moved?: string;
 	/** When the user last reopened it, or asked again there. */
-	reopenedAt?: string;
+	userActedAt?: string;
 	/** What only the user can do, while it is open. `since`: when the topic began to wait on it. */
 	action?: { order: number; since: string; reason: string; where: string; todo: string; event?: LedgerTopicEvent };
 	/** The last action that ended: nothing but the finished card reads it. */
@@ -470,7 +470,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			target.taskSeq ??= source.taskSeq;
 			target.absorbed = [...(target.absorbed ?? []), ...(source.absorbed ?? []), from];
 			target.moved = from;
-			if ((source.reopenedAt ?? "") > (target.reopenedAt ?? "")) target.reopenedAt = source.reopenedAt;
+			if ((source.userActedAt ?? "") > (target.userActedAt ?? "")) target.userActedAt = source.userActedAt;
 			if (source.origin && target.origin && source.origin.at < target.origin.at) target.origin = source.origin;
 			if (source.at < target.at) target.at = source.at;
 			threads.delete(from);
@@ -515,7 +515,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				if (message && own(message) && !message.answered) {
 					message.notice = record.notice;
 					delete message.lostAnswer;
-					thread.reopenedAt = record.at;
+					thread.userActedAt = record.at;
 				}
 			} else if (record.type === "discussion-replied") {
 				const id = discussionAnswerId(record.runId, record.toolCallId);
@@ -560,7 +560,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 					// Writing there again opens it, but only the Undo says the close did not happen.
 					if (record.undo) {
 						thread.action ??= thread.undoable;
-						thread.reopenedAt = record.at;
+						thread.userActedAt = record.at;
 					}
 					delete thread.undoable;
 				}
@@ -906,7 +906,7 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
 		const { reason, where, todo } = shown;
 		return { action: { reason, where, todo, ...(action?.event ? { linked: true as const } : {}), ...(over ? { over: true as const } : {}) } };
 	};
-	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, moved: _moved, reopenedAt: _reopenedAt, action, ended, undoable: _undoable, asked: _asked, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
+	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, moved: _moved, userActedAt: _userActedAt, action, ended, undoable: _undoable, asked: _asked, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
 		...thread,
 		...actionFields(thread.id, action, ended),
 		...turnFields(thread.id),
@@ -1194,7 +1194,7 @@ export function claimedTopics(records: readonly LedgerRecord[], live: Discussion
 		const settled = context.settled.get(topicId) ?? [];
 		// An answer of the user's the agent has not read: only the questions' records tell.
 		if (settled.some((question) => question.undelivered)) return [];
-		const userAt = newest([...thread.messages.filter((message) => message.from === "user"), ...settled.filter((question) => question.outcome === "answered"), { at: thread.reopenedAt ?? "" }]);
+		const userAt = newest([...thread.messages.filter((message) => message.from === "user"), ...settled.filter((question) => question.outcome === "answered"), { at: thread.userActedAt ?? "" }]);
 		return [{ topicId, taskSeq, seen, at: newest([...thread.messages, ...settled]), ...(userAt ? { userAt } : {}) }];
 	});
 }
