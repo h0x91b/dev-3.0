@@ -44,9 +44,10 @@ import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
-import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
-import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused, releaseHarnessAutoReservation } from "../../auto-account";
+import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount } from "../../accounts";
+import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../../auto-account";
 import { memorySubscriptions } from "./chat-subscriptions";
+import type { TaskSubscriptions } from "../../../../shared/provider-subscriptions";
 import { _usageReadingsWritten, forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
 import { RestartGate } from "../../../restart-gate";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
@@ -1700,7 +1701,6 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// Loading the launch path arms the email lookup, which would ask the real Anthropic.
 		const { _setHarnessAccountsDeps } = await import("../../../rpc-handlers/harness-accounts");
 		_setHarnessAccountsDeps({}, (async () => new Response("offline", { status: 503 })) as unknown as typeof fetch);
-		const { adoptDev3Launch } = await import("../../../lifecycle/default-dev3-launch");
 		const claude = startFakeAnthropic();
 		const chatgpt = startFakeChatgpt();
 		const [OPUS, GPT] = ["claude-opus-5-6", "gpt-6.2-sol"];
@@ -1736,6 +1736,14 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		type Row = Pick<Task, "id" | "accountId" | "accountLabel" | "configId" | "accountPick" | "harnessPayment"> & { worktreePath: string };
 		const project = { id: "p-gone", path: join(workDir, "gone-project") };
 		const tasks = new Map<string, Row>();
+		/** What each chat keeps per provider, over every host of it. */
+		const kept = new Map<string, TaskSubscriptions>();
+		const keptBy = (taskId: string) => kept.get(taskId) ?? kept.set(taskId, {}).get(taskId);
+		/** This project is on no board, so there is nothing to ask of it. */
+		const noProject: Parameters<typeof memorySubscriptions>[3] = {
+			excluded: async () => false,
+			auto: ({ projectId: _none, ...request }, reserveAs) => (reserveAs === null ? previewHarnessAutoAccount(request) : pickHarnessAutoAccount({ ...request, reservationKey: reserveAs })),
+		};
 		const row = (stored: Partial<Row>): Row => {
 			const task = { id: `t-gone-${tasks.size + 1}`, worktreePath: worktree, configId: null, ...stored } as Row;
 			tasks.set(task.id, task);
@@ -1788,7 +1796,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				dev3Home: join(workDir, "gone-home"),
 				subagentRoutes: {
 					chat: ({ taskId }, extensionSet) => {
-						const chat = { id: taskId, ...memorySubscriptions(taskId, () => harnessComposerAccounts(root).accounts), runsOn: async () => null, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
+						const chat = { id: taskId, ...memorySubscriptions(taskId, () => harnessComposerAccounts(root).accounts, keptBy(taskId), noProject), runsOn: async () => null, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 						return {
 							prepare: (spawn, signal) => own.prepare(chat, spawn, signal), open: (route, role) => own.open(route, role, extensionSet, chat.id),
 							named: (call) => own.named(chat, call), failed: (route, end) => own.failed(route, end), check: (route, role) => own.check(route, role),
@@ -1840,15 +1848,6 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			for (const other of others) signIn(other.id, []);
 			return route("auto", config(provider, model));
 		};
-		/** A start from To Do that opens no dialog: Settings name the agent and model, the registry the account. */
-		const launchDefault = async (kinds: Kind[], configId: string | null, startup?: string) => {
-			setDefaultHarnessAccount(account(kinds, startup), root);
-			mkdirSync(DEV3_HOME, { recursive: true });
-			writeFileSync(join(DEV3_HOME, "settings.json"), JSON.stringify({ defaultLaunchAgentId: "builtin-dev3", ...(configId ? { defaultLaunchConfigId: configId } : {}) }));
-			const todo = { id: "todo", status: "todo", title: "t", description: "d" } as unknown as Task;
-			const { task } = await adoptDev3Launch(todo, { type: "moveRequested", target: { status: "in-progress" }, taskPatch: {} } as unknown as Parameters<typeof adoptDev3Launch>[1]);
-			return send(row({ accountId: task.accountId, accountLabel: task.accountLabel, configId: task.configId, harnessPayment: task.harnessPayment }));
-		};
 		try {
 			const pins = {
 				exact: await pin(["claude", "acmeKey"], config("anthropic")),
@@ -1857,11 +1856,6 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				codexToOpenaiKey: await pin(["openaiKey"], config("openai-codex", GPT)),
 				codexToOpenai: await pin(["chatgpt"], config("openai-codex", GPT)),
 				openaiToCodex: await pin(["codex"], config("openai", GPT)),
-			};
-			const defaults = {
-				settingsModel: await launchDefault(["acmeKey"], config("anthropic")),
-				startupModel: await launchDefault(["acmeKey"], null, "anthropic"),
-				noModel: await launchDefault(["acmeKey"], null),
 			};
 
 			const allowKey = (task: Row) => host().answerPayment(project, task, { accountId: task.accountId as string, provider: "anthropic", useKey: true });
@@ -2118,7 +2112,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			};
 			const cleanups = { onPlan: await cleanup(false), onKey: await cleanup(true) };
 			return {
-				pins, defaults, chats, children, rolePay, midway, cleanups,
+				pins, chats, children, rolePay, midway, cleanups,
 				auto: { first: autoFirst, signedOut, onKey, worker: { outcome: direct.outcome, error: direct.error, sent: sentDirect }, modeKeepsAuto, byHand, codex, codexToOpenai, codexToKey },
 			};
 		} finally {

@@ -10,7 +10,6 @@ describe("a model whose provider the account no longer has", () => {
 	type Paid = string[] | string;
 	const gone = () => (observed as {
 		pins: Record<"exact" | "otherKey" | "otherSubscription" | "codexToOpenaiKey" | "codexToOpenai" | "openaiToCodex", Paid>;
-		defaults: Record<"settingsModel" | "startupModel" | "noModel", Paid>;
 		chats: Record<"first" | "next" | "restarted" | "retried" | "signedInAgain" | "keyOfTheSameProvider" | "keyAllowed", Paid>;
 		auto: { first: Paid; signedOut: Paid; onKey: { send: Paid; retry: Paid; wake: string }; worker: object; modeKeepsAuto: boolean; byHand: object; codex: Paid; codexToOpenai: Paid; codexToKey: Paid };
 		children: Record<string, object>;

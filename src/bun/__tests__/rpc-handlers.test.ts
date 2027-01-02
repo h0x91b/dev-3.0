@@ -2367,11 +2367,11 @@ describe("handlers.spawnVariants", () => {
 	});
 
 	it("starts none of the variants when one dev3 account is gone, and leaves the card in To Do", async () => {
-		vi.spyOn(await import("../harness/accounts"), "harnessComposerAccounts").mockReturnValueOnce({ accounts: [], activeId: null });
+		vi.spyOn(await import("../harness/accounts"), "harnessComposerAccounts").mockReturnValue({ accounts: [{ id: "here", label: "Here", signedIn: true, signIns: [{ provider: "fake", type: "oauth" }] }], activeId: null });
 		vi.mocked(data.getProject).mockResolvedValue(makeProject());
 		vi.mocked(data.getTask).mockResolvedValue(makeTask({ status: "todo", worktreePath: null, branchName: null }));
 		const dev3 = { agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/fake-reasoning" };
-		await expect(handlers.spawnVariants({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", variants: [dev3, { ...dev3, accountId: "gone" }] })).rejects.toThrow(/was removed/);
+		await expect(handlers.spawnVariants({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", variants: [{ ...dev3, accountId: "here" }, { ...dev3, accountId: "gone" }] })).rejects.toThrow(/was removed/);
 		for (const write of [data.updateTask, data.updateTaskWith, data.addTask, git.createWorktree]) expect(write).not.toHaveBeenCalled();
 	});
 
