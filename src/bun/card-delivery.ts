@@ -40,6 +40,8 @@ export interface WantedStatus {
 	questionsBadge?: boolean;
 	/** Stored with the move, also when the status is already right. */
 	usageLimit?: Task["usageLimit"];
+	/** Stored with the move when a turn ended on an error, also when the status is already right. */
+	turnFailure?: Task["turnFailure"];
 }
 
 interface Delivery {
@@ -155,12 +157,18 @@ async function place(taskId: string, delivery: Delivery): Promise<{ wanted: Want
 	if (!card) return { wanted, status: null };
 	const { task } = card;
 	const how = allowed(wanted, task);
-	const there = task.status === wanted.status && (task.customColumnId == null || how?.keepColumn) && !wanted.usageLimit;
+	const there = task.status === wanted.status && (task.customColumnId == null || how?.keepColumn) && !wanted.usageLimit && !wanted.turnFailure;
 	if (!how || there) return { wanted, status: task.status };
 	const updated = await moveTaskIf(
 		{
-			taskId, projectId: wanted.projectId, newStatus: wanted.status, keepCustomColumn: how.keepColumn, ifStatus: task.status,
-			skipQuestionsBadge: !wanted.questionsBadge, ...(wanted.usageLimit ? { usageLimit: wanted.usageLimit } : {}),
+			taskId,
+			projectId: wanted.projectId,
+			newStatus: wanted.status,
+			keepCustomColumn: how.keepColumn,
+			ifStatus: task.status,
+			skipQuestionsBadge: !wanted.questionsBadge,
+			...(wanted.usageLimit ? { usageLimit: wanted.usageLimit } : {}),
+			...(wanted.turnFailure ? { turnFailure: wanted.turnFailure } : {}),
 		},
 		(fresh) => delivery.wanted === wanted && allowed(wanted, fresh)?.keepColumn === how.keepColumn,
 	);

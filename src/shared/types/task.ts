@@ -6,6 +6,7 @@ import type { AccountPickReason } from "../account-routing";
 import type { ReviewComment } from "../review";
 import type { TaskStatus } from "./task-status";
 import type { TaskPriority } from "./task-priority";
+import { isTaskDisconnected } from "./task-type";
 import type { TaskType } from "./task-type";
 import type { Project } from "./project";
 import type { LaunchVariant } from "./agent-launch";
@@ -121,6 +122,8 @@ export interface Task {
 	status: TaskStatus;
 	/** The failed turn hit a usage limit. Only valid while parked in Has Questions. */
 	usageLimit?: { resetsAt?: number };
+	/** The last turn ended on an error (API/connection issue, rate limit, etc.). Only valid while parked in Has Questions. */
+	turnFailure?: TaskTurnFailure;
 	/**
 	 * Task importance {@link TaskPriority}, `P0` (highest) … `P4` (lowest). The
 	 * topmost sort key on the board and sidebar (strict bands). Shared across a
@@ -618,6 +621,35 @@ export const TERMINAL_STATUSES: readonly TaskStatus[] = ["completed", "cancelled
 /** An Operations task whose work dir is a worktree of its attached repo. */
 export function isOpsWorktreeTask(task: Pick<Task, "opsWorktree" | "attachedRepo">): boolean {
 	return task.opsWorktree === true && !!task.attachedRepo;
+}
+
+export type TurnFailureKind = "api" | "rate-limit" | "auth" | "other";
+
+export interface TaskTurnFailure {
+	/** Short human-readable reason (same text as the attention badge). */
+	reason: string;
+	/** ISO timestamp when the turn failed. */
+	at: string;
+	/** Classified failure category; `auth` is excluded from bulk "Resume all". */
+	kind: TurnFailureKind;
+}
+
+/** Whether `task` is currently parked in Has Questions because its last turn failed. */
+export function isTaskStoppedOnFailure(
+	task: Pick<Task, "status" | "customColumnId" | "hibernated" | "turnFailure">,
+): boolean {
+	return task.status === "user-questions" && !task.customColumnId && !task.hibernated && !!task.turnFailure;
+}
+
+/** Whether `task` should be included in bulk "Resume all stopped tasks" (excludes auth/billing failures and unavailable tasks). */
+export function isTaskBulkResumable(
+	task: Pick<Task, "status" | "customColumnId" | "hibernated" | "turnFailure" | "preparing" | "shuttingDown" | "runtimeState" | "worktreePath" | "agentId" | "draft">,
+): boolean {
+	return isTaskStoppedOnFailure(task)
+		&& task.turnFailure!.kind !== "auth"
+		&& !task.preparing
+		&& !task.shuttingDown
+		&& !isTaskDisconnected(task);
 }
 
 /**

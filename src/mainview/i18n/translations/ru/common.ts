@@ -829,6 +829,7 @@ const common = {
 	"command.devServerRestart": "Перезапустить dev-сервер",
 	"command.devServerStatus": "Статус dev-сервера",
 	"command.toggleWatch": "Переключить слежение",
+	"command.resumeAllStopped": "Продолжить все остановленные задачи",
 	"command.openInFinder": "Показать worktree в Finder",
 	"command.copyWorktreePath": "Скопировать путь worktree",
 	"command.runScript": "Запустить скрипт задачи",

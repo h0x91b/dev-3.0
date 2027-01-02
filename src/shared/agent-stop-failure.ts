@@ -7,6 +7,8 @@
  * dev3 turns every such event into a Has Questions move plus an attention badge.
  */
 
+import type { TurnFailureKind } from "./types/task";
+
 /** The `error` values Claude Code can put in a StopFailure payload. */
 export const CLAUDE_STOP_FAILURE_ERRORS = [
 	"rate_limit",
@@ -115,6 +117,22 @@ export function parseClaudeStopFailurePayload(rawInput: string): ClaudeStopFailu
 /** Codex records the error text verbatim; its first line is the readable part. */
 export function describeCodexTurnError(message: string): string {
 	return truncate(firstLine(message) || REASON_BY_ERROR.unknown);
+}
+
+/** Classify a Claude StopFailure error for per-task and bulk resume eligibility. */
+export function claudeStopFailureKind(error: ClaudeStopFailureError): TurnFailureKind {
+	if (error === "rate_limit") return "rate-limit";
+	if (error === "authentication_failed" || error === "billing_error") return "auth";
+	return "api";
+}
+
+const AUTH_ERROR_PATTERN = /\b(auth(?:entication)?|sign[\s-]?in|log[\s-]?in|unauthorized|forbidden|billing|invalid api key|401|403)\b/i;
+
+/** Classify a Codex turn error message for per-task and bulk resume eligibility. */
+export function codexTurnFailureKind(message: string, hasUsageLimit: boolean): TurnFailureKind {
+	if (hasUsageLimit) return "rate-limit";
+	if (AUTH_ERROR_PATTERN.test(message)) return "auth";
+	return "api";
 }
 
 /**

@@ -1,7 +1,14 @@
 import { terminalIsSecondary } from "../harness-sender";
 import { getPrimaryStopTarget } from "../../shared/types";
 import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, hookEventStartsTurn, hookMoveKeepsCustomColumn, type AgentStatusHookEvent } from "../../shared/agent-hooks";
-import { CLAUDE_STOP_FAILURE_ERRORS, describeClaudeStopFailure, describeCodexTurnError, type ClaudeStopFailureError } from "../../shared/agent-stop-failure";
+import {
+	CLAUDE_STOP_FAILURE_ERRORS,
+	claudeStopFailureKind,
+	codexTurnFailureKind,
+	describeClaudeStopFailure,
+	describeCodexTurnError,
+	type ClaudeStopFailureError,
+} from "../../shared/agent-stop-failure";
 import type { Task } from "../../shared/types";
 import { getPushMessage, pushCliAttention } from "../rpc-handlers";
 import { recordTerminalPromptSubmission } from "../agent-terminal-prompt-log";
@@ -79,7 +86,10 @@ async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
 		// A subagent's or `codex exec`'s failed turn says nothing about the user's own conversation.
 		if (!(await isInteractiveCodexConversation(failure.sessionId, await taskCodexHomes(project, task)))) return;
 		log.info("Codex turn ended on an error", { taskId: task.id.slice(0, 8), sessionId: failure.sessionId });
-		const updated = await parkFailedTurn(project, stored, describeCodexTurnError(failure.message), codexUsageLimit(failure.message));
+		const reason = describeCodexTurnError(failure.message);
+		const limit = codexUsageLimit(failure.message);
+		const turnFailure = { reason, at: new Date().toISOString(), kind: codexTurnFailureKind(failure.message, Boolean(limit)) };
+		const updated = await parkFailedTurn(project, stored, reason, limit, turnFailure);
 		if (updated.status === "user-questions") rememberResumeStatus(`${task.id}:${failure.sessionId}`, task.status);
 	});
 }
@@ -658,7 +668,8 @@ export const agentHandlers: Record<string, Handler> = {
 			limit = claudeUsageLimit(failure.lastAssistantMessage ?? "");
 			if (!limit?.resetsAt && failure.errorDetails) limit = claudeUsageLimit(failure.errorDetails) ?? limit;
 		}
-		const updated = await parkFailedTurn(project, stored, reason, limit);
+		const turnFailure = { reason, at: new Date().toISOString(), kind: claudeStopFailureKind(error) };
+		const updated = await parkFailedTurn(project, stored, reason, limit, turnFailure);
 		return { task: updated, moved: updated.status === "user-questions", reason };
 	}),
 };

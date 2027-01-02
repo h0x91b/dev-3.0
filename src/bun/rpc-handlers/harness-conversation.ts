@@ -49,6 +49,8 @@ import type { CoordinatorDev3Block } from "../../shared/coordinator-launch";
 import { BEDROCK_PROVIDER } from "../harness/bedrock-catalog";
 import { bedrockWorkerEnv, harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
+import { harnessTaskDataDir } from "../../shared/project-storage";
+import { latestRun, readLedger } from "../harness/ledger";
 import { type AwsSignInDeps, AwsSignIns } from "../harness/aws-sign-in";
 import { spawn } from "../spawn";
 import { getUserIdleSeconds } from "../user-activity";
@@ -540,6 +542,17 @@ export async function drainHarnessInbox(ids: { projectId: string; taskId: string
 	// A task that woke goes on waiting where it was.
 	if (harnessTaskTakesMessages(task)) conversations.resumeRetryWait(project, task);
 	await conversations.drain(project, task, { respectHold: true });
+}
+
+/** Retries the latest failed harness run for `task` if one is retryable. */
+export async function retryLatestHarnessTurn(project: Project, task: Task): Promise<boolean> {
+	if (!isOwnHarnessEnabled() || !harnessTaskTakesMessages(task)) return false;
+	const chatId = primaryChat(task);
+	const target = chatId ? { ...task, id: harnessConversationKey(task.id, chatId) } : task;
+	const dir = harnessTaskDataDir(DEV3_HOME, project, target.id);
+	const latest = latestRun(readLedger(dir));
+	if (!latest) return false;
+	return conversations.retry(project, target, latest.start.runId);
 }
 
 /** Stops a harness task's running turn before its worktree goes; bounded, and a no-op when none runs. */

@@ -16,6 +16,7 @@ import BoardVisibilitySwitch from "../components/BoardVisibilitySwitch";
 import HiddenByVisibilityNotice from "../components/HiddenByVisibilityNotice";
 import LineageFilterNotice from "../components/LineageFilterNotice";
 import EpicFilterNotice from "../components/EpicFilterNotice";
+import StoppedTasksBanner from "../components/StoppedTasksBanner";
 import { epicFilterToken } from "../utils/taskEpic";
 import { statusFilterValues } from "../utils/taskSearch";
 import CreateTaskModal from "../components/CreateTaskModal";
@@ -501,6 +502,7 @@ function BoardHost(props: BoardHostProps) {
 					onShowAll={() => filter.setVisibility("all")}
 				/>
 			)}
+			<StoppedTasksBanner tasks={tasks} projectIds={filter.boardProjectIds} />
 			{provided && (
 				<SlotHost
 					slot="boardViews"

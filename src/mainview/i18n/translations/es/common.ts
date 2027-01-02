@@ -744,6 +744,7 @@ const common = {
 	"command.devServerRestart": "Reiniciar servidor dev",
 	"command.devServerStatus": "Estado del servidor dev",
 	"command.toggleWatch": "Alternar seguimiento",
+	"command.resumeAllStopped": "Reanudar todas las tareas detenidas",
 	"command.openInFinder": "Mostrar worktree en Finder",
 	"command.copyWorktreePath": "Copiar ruta del worktree",
 	"command.runScript": "Ejecutar script de la tarea",

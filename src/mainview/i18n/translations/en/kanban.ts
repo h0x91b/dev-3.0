@@ -880,6 +880,21 @@ const kanban = {
 	"task.prAuthor": "Author: {author}",
 	"task.prLastCommit": "last commit {ago}",
 	"task.prLastCommitAt": "Last commit {date}",
+	"task.resumeStopped": "Resume",
+	"task.resumingStopped": "Resuming…",
+	"task.resumeStoppedDetail": "Send \"resume\" to continue this stopped task",
+	"task.resumeStoppedFailed": "Could not resume task: {error}",
+	"taskMenu.resumeTurn": "Resume turn",
+	"stoppedTasks.title_one": "{count} task stopped on an error",
+	"stoppedTasks.title_other": "{count} tasks stopped on an error",
+	"stoppedTasks.resumeOne": "Resume",
+	"stoppedTasks.resumeAll": "Resume all",
+	"stoppedTasks.resuming": "Resuming…",
+	"stoppedTasks.resumed_one": "Resumed {count} stopped task",
+	"stoppedTasks.resumed_other": "Resumed {count} stopped tasks",
+	"stoppedTasks.resumedPartial": "Resumed {resumed}, {failed} failed",
+	"stoppedTasks.noneToResume": "No stopped tasks to resume",
+	"stoppedTasks.failed": "Could not resume stopped tasks: {error}",
 } as const;
 
 export default kanban;

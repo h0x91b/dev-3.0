@@ -120,6 +120,7 @@ export type LifecycleEffect =
 	| ({
 		type: "persistColumn";
 		usageLimit?: Task["usageLimit"];
+		turnFailure?: Task["turnFailure"];
 		column: LifecycleColumn;
 		patch: "status" | "statusOnly" | "custom" | "activation" | "preparation";
 		guards?: { ifStatus?: string; ifStatusNot?: string };

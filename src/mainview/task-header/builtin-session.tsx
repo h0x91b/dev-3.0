@@ -1,6 +1,8 @@
 import { useChatSelected } from "../task-panels/dock-store";
-import type { ComponentType } from "react";
-import { ACTIVE_STATUSES, isCoordinatorTask, taskUsesWorktree } from "../../shared/types";
+import { useState, type ComponentType } from "react";
+import { ACTIVE_STATUSES, isCoordinatorTask, isTaskStoppedOnFailure, taskUsesWorktree } from "../../shared/types";
+import { api } from "../rpc";
+import { toast } from "../toast";
 import { DEV3_AGENT_ID, hasDev3Terminal, isChatLed, isDev3Variant } from "../../shared/dev3-agent";
 import { pendingMigration } from "../../shared/harness-chats";
 import { useAgents } from "../hooks/useAgents";
@@ -12,7 +14,7 @@ import Tooltip from "../components/Tooltip";
 import ScheduledMessagesChip from "../components/ScheduledMessagesChip";
 import HeldMessagesChip from "../components/HeldMessagesChip";
 import TaskPaneControls from "../components/task-info-panel/TaskPaneControls";
-import { AddAgentIcon, FindBugsIcon, HibernateIcon, MigrateToDev3Icon, NewTerminalIcon, SendLaterIcon } from "../components/TaskIcons";
+import { AddAgentIcon, FindBugsIcon, HibernateIcon, MigrateToDev3Icon, NewTerminalIcon, PlayIcon, SendLaterIcon } from "../components/TaskIcons";
 import type { SlotItemProps } from "../plugins/SlotItems";
 import type { TaskHeaderItem, TaskHeaderScope } from "./registry";
 import { useTaskHeaderInternals, useTaskHeaderScope, useTaskHeaderSurface } from "./scope";
@@ -39,6 +41,11 @@ function canHuntBugs(scope: TaskHeaderScope): boolean {
 function canHibernate(scope: TaskHeaderScope): boolean {
 	const { task } = scope;
 	return hasLiveSession(scope) && !task.hibernated && !task.preparing && !task.shuttingDown;
+}
+
+function canResumeStopped(scope: TaskHeaderScope): boolean {
+	const { task } = scope;
+	return isTaskStoppedOnFailure(task) && !task.preparing && !task.shuttingDown;
 }
 
 /**
@@ -91,6 +98,70 @@ function ChevronRightIcon() {
 		<svg className="h-4 w-4 shrink-0 text-fg-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
 		</svg>
+	);
+}
+
+function ResumeStoppedItem() {
+	const t = useT();
+	const { task, project, dispatch } = useTaskHeaderScope();
+	const { layout, closeSheet } = useTaskHeaderInternals();
+	const onBar = useOnDesktopBar();
+	const onSheet = useOnSheet();
+	const [resuming, setResuming] = useState(false);
+
+	async function handleResume() {
+		if (resuming) return;
+		setResuming(true);
+		try {
+			const res = await api.request.resumeStoppedTask({ projectId: project.id, taskId: task.id });
+			if (res.task) dispatch({ type: "updateTask", task: res.task });
+			if (!res.resumed) {
+				toast.error(t("task.resumeStoppedFailed", { error: res.reason ?? "" }), { taskId: task.id });
+			}
+		} catch (err) {
+			toast.error(t("task.resumeStoppedFailed", { error: String(err) }), { taskId: task.id });
+		} finally {
+			setResuming(false);
+		}
+	}
+
+	if (onSheet) {
+		return (
+			<button
+				type="button"
+				data-testid="task-actions-resume-stopped"
+				disabled={resuming}
+				aria-busy={resuming}
+				onClick={() => {
+					closeSheet();
+					void handleResume();
+				}}
+				className={`${SHEET_ROW_CLASS} disabled:opacity-50`}
+			>
+				<PlayIcon className="h-5 w-5 shrink-0 text-accent" />
+				<span className="flex-1">
+					<span className="block text-sm font-medium">{resuming ? t("task.resumingStopped") : t("task.resumeStopped")}</span>
+					{task.turnFailure?.reason && <span className="block text-xs text-fg-2 truncate">{task.turnFailure.reason}</span>}
+				</span>
+			</button>
+		);
+	}
+	if (!onBar) return null;
+	return (
+		<Tooltip content={task.turnFailure?.reason ?? t("task.resumeStopped")} detail={t("task.resumeStoppedDetail")}>
+			<button
+				type="button"
+				data-testid="task-header-resume-stopped"
+				onClick={() => void handleResume()}
+				disabled={resuming}
+				aria-busy={resuming}
+				aria-label={t("task.resumeStopped")}
+				className="task-anim flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-fill hover:bg-accent-fill-hover text-white transition-[background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] disabled:cursor-wait disabled:opacity-60"
+			>
+				<PlayIcon className="w-3 h-3" />
+				{!layout.compact && <span className={BAR_LABEL_CLASS}>{resuming ? t("task.resumingStopped") : t("task.resumeStopped")}</span>}
+			</button>
+		</Tooltip>
 	);
 }
 
@@ -350,6 +421,7 @@ function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHe
 
 /** The session bar, left to right; the narrow sheet's session section reads the same order. */
 export const SESSION_ITEMS: readonly TaskHeaderItem[] = [
+	item("resume-stopped", ResumeStoppedItem, canResumeStopped, true),
 	item("migrate", MigrateToDev3Item, canMigrateToDev3),
 	item("bug-hunters", BugHuntersItem, canHuntBugs),
 	item("new-terminal", NewTerminalItem, canOpenTerminal, true),

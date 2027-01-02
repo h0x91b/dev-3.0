@@ -2132,6 +2132,16 @@ export type AppRPCSchema = {
 				params: { id: string };
 				response: void;
 			};
+			/** Resume one stopped task: retries a failed Bobr turn or sends "resume" to a terminal agent. */
+			resumeStoppedTask: {
+				params: { projectId: string; taskId: string };
+				response: { resumed: boolean; task?: Task; reason?: string };
+			};
+			/** Resume every bulk-resumable stopped task across the given projects (or all projects when omitted). */
+			resumeStoppedTasks: {
+				params: { projectIds?: string[] };
+				response: { resumed: number; failed: Array<{ taskId: string; projectId: string; seq: number; reason: string }> };
+			};
 			checkGhAvailable: {
 				params: void;
 				/** `needed` is false, and `gh` is not asked at all, while no project lives on GitHub. */

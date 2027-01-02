@@ -103,6 +103,7 @@ export type LifecycleEvent =
 		/** The move raises no questions badge: the caller raises its own, or the user just acted. */
 		skipQuestionsBadge?: boolean;
 		usageLimit?: Task["usageLimit"];
+		turnFailure?: Task["turnFailure"];
 		launchColumnAgent?: boolean;
 		/**
 		 * The move is a deliberate start from outside the task (quick shell, a
