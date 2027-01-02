@@ -217,6 +217,19 @@ export interface SubagentSetupItem {
 	images?: { model: string; usable: UsableModel[] };
 	/** Only an account is missing. */
 	account?: SubagentAccountQuestion;
+	/** It waits for a limit to pass, and may start now on another model instead. */
+	moves?: SubagentMoves;
+	/** The roles a picked model may be kept for, and where; absent where the call or the user's own subagent named the model. */
+	keeps?: { roles: HarnessSubagentRole[]; scope: SubagentRoleScope };
+}
+
+export interface SubagentMoves {
+	/** The jobs of the item that wait for a limit and may move: never a follow-up, which has a session of its own model. */
+	jobs: string[];
+	/** Accounts that cannot take a provider's work now either. */
+	out: { accountId: string; provider: string }[];
+	/** One of the jobs reads images. */
+	images?: true;
 }
 
 export interface SubagentAccountQuestion {
@@ -228,12 +241,21 @@ export interface SubagentAccountQuestion {
 	waits: boolean;
 }
 
+/** Why an answer changed nothing. `keeping`: only keeping the model fails, so it starts once that is not asked for. */
+export type SubagentSetupProblem = RouteProblem & { keeping?: true };
+
 /** One answer of the sheet; with neither a pick nor an account it cancels that item's jobs only. */
 export interface SubagentSetupAnswer {
 	key: string;
 	pick?: SubagentRolePick;
-	/** For an account item. */
+	/** For an account item; beside a pick, the account that runs it this once. */
 	accountId?: string;
+	/** How that account pays, as the user saw it: without "api" no key is used. */
+	payment?: RoutePayment;
+	/** Keep the picked model for the roles of these jobs, where the card said it would. */
+	keep?: SubagentRoleScope;
+	/** For a move: the jobs the user saw. One that joined since goes on waiting. */
+	jobs?: string[];
 	/** The account is for these jobs alone and is saved nowhere. */
 	once?: true;
 }
