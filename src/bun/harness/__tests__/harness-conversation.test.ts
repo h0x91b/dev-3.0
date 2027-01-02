@@ -1,3 +1,4 @@
+import { newsQuoteText } from "../../../shared/harness-news-quote";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2147,7 +2148,11 @@ describe("a coordinator's topics", () => {
 		takeSteer(steered[2].id);
 		await conversations.steer(project, task, "yes", { pastes: ["a long log"] });
 		takeSteer(steered[3].id);
+		// The agent's own news, quoted with nothing typed beside it.
+		await conversations.steer(project, task, "", { pastes: [newsQuoteText({ id: "news-1", kind: "bad", at: "2027-01-02T12:00:00.000Z", text: "publish with the failing check", task: 4 })] });
+		takeSteer(steered[4].id);
 		const settle = (answer: string) => topicTo({ action: "settle", toolCallId: answer, questionIds: [question.id], answer });
+		expect(await settle("publish with the failing check")).toMatchObject({ ok: false });
 		expect(await settle("you may ship it today")).toMatchObject({ ok: false });
 		expect(await settle("merge this right away")).toMatchObject({ ok: false });
 		expect(await settle("squash every commit")).toMatchObject({ ok: false });

@@ -7,7 +7,7 @@ import type { HarnessUserPart } from "./harness-conversation";
  * The host counts with it and the view marks its rows with it, so both stop at the same messages.
  */
 export function wroteByUser(part: HarnessUserPart): boolean {
-	if (part.kind === "pasted") return true;
+	if (part.kind === "pasted") return !part.news;
 	if (part.kind === "question") return part.event === "answered";
 	if (part.kind !== "text") return false;
 	if (part.images) return true;

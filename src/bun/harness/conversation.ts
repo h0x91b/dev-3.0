@@ -125,6 +125,7 @@ import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type 
 import { returnLostSteers } from "./lost-steers";
 import { requeueUnsentInput } from "./unsent-prompt";
 import { batchParts, lineHasUserWords, pastedTextOf, splitComposedPrompt, userPartsReader, withUserParts } from "./user-parts";
+import { parseNewsQuote } from "../../shared/harness-news-quote";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HARNESS_LOCK_TAKEN_OVER, HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
 import { type Lease, type RestartGate, restartGate, RestartSealedError } from "../restart-gate";
@@ -319,7 +320,7 @@ interface TaskTurn {
 
 type HeardWords = { said: string[]; jobs: Set<string> };
 
-type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; agent?: HarnessQueueItem; notice?: true; users?: true; spend?: HarnessSpend[]; /** The user's own words in it. */ said?: string[] };
+type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; news?: number; agent?: HarnessQueueItem; notice?: true; users?: true; spend?: HarnessSpend[]; /** The user's own words in it. */ said?: string[] };
 
 export const TASK_CLOSING_ERROR = "the task is being stopped or closed. Nothing was sent. If it is still open on the board in a minute, send again; a closed task takes messages only after it is reopened";
 
@@ -364,10 +365,15 @@ function rowText(text: string): string {
 	return clip(shown.map((each) => each.trim()).filter(Boolean).join(" · ") || text, QUEUE_ROW_CHARS);
 }
 
+function pasteCounts(pastes: readonly string[]): { pastes: number; news?: number } {
+	const news = pastes.filter(parseNewsQuote).length;
+	return { pastes: pastes.length, ...(news ? { news } : {}) };
+}
+
 function queueItem(message: InboxMessage, record: InboxLogRecord | undefined): HarnessQueueItem {
 	if (message.from === "user") {
 		const own = ownMessage(message);
-		return { id: message.id, kind: "you", text: rowText(own.text), images: own.images.length, pastes: own.pastes.length, at: message.at };
+		return { id: message.id, kind: "you", text: rowText(own.text), images: own.images.length, ...pasteCounts(own.pastes), at: message.at };
 	}
 	const origin = record?.origin;
 	return {
@@ -513,7 +519,8 @@ const listed = (pieces: readonly string[]) => (pieces.length > 1 ? pieces.map((e
 /** What is kept of a message as the user's own words. `quoted`: what was sent holds none, so nothing is quoted from it. */
 function saidWords(typed: string, pastes: readonly string[], composed?: true): { text: string; quoted?: true; pieces?: string[] } {
 	const words = composed ? [] : userOwnWords(typed);
-	const pasted = composed ? [] : pastes.map(userOwnWords);
+	// Quoted news is the agent's own: it never answers or allows anything in the user's name.
+	const pasted = composed ? [] : pastes.filter((paste) => !parseNewsQuote(paste)).map(userOwnWords);
 	const own = topicText(listed(words), pasted.map(listed).filter(Boolean));
 	const sent = typed || pastes.join("\n\n");
 	if (!own && sent) return { text: rowText(sent), quoted: true };
@@ -1531,7 +1538,7 @@ export class HarnessConversations {
 		const items = this.ordered(project, task).map((message) => queueItem(message, log.get(message.id)));
 		for (const [id, steer] of entry?.steers ?? []) {
 			if (steer.delivered || steer.recalled || steer.notice) continue;
-			items.push(steer.agent ?? { id, kind: "steer", text: rowText(steer.typed), images: steer.images, pastes: steer.pastes, ...(entry?.interrupting ? { interrupting: true as const } : {}) });
+			items.push(steer.agent ?? { id, kind: "steer", text: rowText(steer.typed), images: steer.images, pastes: steer.pastes, ...(steer.news ? { news: steer.news } : {}), ...(entry?.interrupting ? { interrupting: true as const } : {}) });
 		}
 		const view: HarnessQueue = { items, together: readQueueSettings(dir).together, held: idle && !latestRun(ledger)?.planned && !openRetryWait(ledger) && !runLockElsewhere(dir) && lastRunHeld(ledger, dir) && !this.sentWaits(project, task, ledger), waitsFor: null };
 		if (!idle) return view;
@@ -1813,7 +1820,7 @@ export class HarnessConversations {
 	private steerFiled(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, message: InboxMessage): boolean {
 		const own = ownMessage(message);
 		const parts = message.pieces ? splitComposedPrompt(message.text, message.pieces)?.parts : undefined;
-		return this.handSteer(project, task, entry, message, { delivered: false, typed: own.text, ...(parts ? { parts } : {}), images: own.images.length, pastes: own.pastes.length });
+		return this.handSteer(project, task, entry, message, { delivered: false, typed: own.text, ...(parts ? { parts } : {}), images: own.images.length, ...pasteCounts(own.pastes) });
 	}
 
 	/**

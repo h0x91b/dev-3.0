@@ -10,6 +10,7 @@ import { HarnessIcon } from "./HarnessIcon";
 import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
 import { pendingImageUrl } from "./composer-images";
 import { pendingPastedText } from "./composer-pastes";
+import { pastesLabel } from "./MessagePastes";
 import { pendingSourceKey } from "./read-cache";
 
 interface HarnessQueueTrayProps {
@@ -138,7 +139,7 @@ function Attachments({ item, projectId, taskId }: { item: HarnessQueueItem; proj
 	return (
 		<>
 			{item.images > 0 && pill(t.plural("harness.queueImages", item.images), item.pastes, "harness-queue-images")}
-			{item.pastes > 0 && pill(t.plural("harness.queuePastes", item.pastes), 0, "harness-queue-pastes")}
+			{item.pastes > 0 && pill(pastesLabel(t, item.pastes, item.news), 0, "harness-queue-pastes")}
 		</>
 	);
 }

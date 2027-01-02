@@ -55,6 +55,8 @@ import { _resetSkillList, reloadHarnessSkills, type SkillReload, useHarnessSkill
 import { countAttachingTo, isAttachingTo, noteDraftProject } from "./unsent-drafts";
 import { parseUnsentKey, type StoredAttachments, type UnsentSend, unsentKey } from "../../shared/unsent-text";
 import { adoptionsOf, flushUnsent, forgetUnsent, outgoing, registerUnsentKind, saveUnsent, settleOutgoing } from "../unsent-text";
+import { takesNewsQuotes } from "./news-ask";
+import { NEWS_QUOTES_ID } from "./NewsQuote";
 import { BorrowedSignInNotice } from "./BorrowedSignIn";
 import { type Attachments, loadAttachments, NO_STORED, storeAttachments } from "./stored-attachments";
 
@@ -1192,6 +1194,22 @@ function HarnessComposer({ projectId, taskId, handoffPending, recovering = false
 			if (uploadTargets.get(taskId) === target) uploadTargets.delete(taskId);
 		};
 	}, [taskId]);
+	const quoteNews = useRef<(quote: string) => void>(() => {});
+	quoteNews.current = (quote) => {
+		if (!pastesRef.current.some((paste) => paste.text === quote)) {
+			const reason = pasteRefusal(pastesRef.current, textRef.current, quote);
+			const paste = trayPaste(quote);
+			const copy = shownCopy();
+			if (!reason) {
+				if (copy) copy.pasteEdited = true;
+				else if (editing) editedPastes.current.add(paste.key);
+				updatePastes([...pastesRef.current, paste]);
+			}
+			setRefused(reason ? [reason] : []);
+		}
+		inputRef.current?.focus();
+	};
+	useEffect(() => takesNewsQuotes(taskId, (quote) => quoteNews.current(quote)), [taskId]);
 	useEffect(() => subscribeTerminalPaste(harnessOwnerTaskId(taskId), (inserted) => insertPath.current(inserted), "message"), [taskId]);
 
 	const wake = async () => {
@@ -1229,8 +1247,10 @@ function HarnessComposer({ projectId, taskId, handoffPending, recovering = false
 	// Checked again on every model switch: the same draft goes to a model whose context holds it.
 	const tooBig = overLimit ? null : windowRefusal(text, pastes, chosenModel);
 	const overAttachments = overAttachmentLimits({ images, pastes });
+	// Quoted news alone asks nothing, and Enter held on "Ask" must not send it.
+	const saysSomething = text.trim().length > 0 || images.length > 0 || pastes.some((paste) => !paste.news);
 	// An edit rewrites the conversation, which a sleeping task does not do: it waits in the box for the wake.
-	const canSend = !handoffPending && writable && !(editing && hibernated) && !running && !sending && !isAttaching && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0 && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
+	const canSend = !handoffPending && writable && !(editing && hibernated) && !running && !sending && !isAttaching && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0 && saysSomething;
 	// An edit is a message, and so is anything with attachments: `/compact` and the other commands are not offered in its place.
 	const typedCommand = editing ? null : parseComposerCommand(text);
 	// `/reload-skills` never becomes a message: what is attached stays in the tray for the next one.
@@ -1238,7 +1258,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, recovering = false
 	const hasDraft = text.trim().length > 0 || images.length > 0 || pastes.length > 0;
 	// While the agent works a message steers it (Enter) or waits for after this run (Tab).
 	const steering = running && !editing && !command && hasDraft;
-	const canSteer = !handoffPending && steering && writable && !sending && !isAttaching && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0;
+	const canSteer = !handoffPending && steering && saysSomething && writable && !sending && !isAttaching && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0;
 	const ownQueued = queue.items.filter((item) => item.kind === "you");
 	const newestQueued = ownQueued.reduce<HarnessQueueItem | undefined>((newest, item) => (!newest || (item.at ?? "") >= (newest.at ?? "") ? item : newest), undefined);
 	const stashKeys = paletteShortcutKeys("harness-stash", isMac(), isRemote());
@@ -1983,7 +2003,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, recovering = false
 					)}
 					{!editing && <HarnessStashStrip drafts={stashed} busy={hasDraft} keys={stashKeys} onRestore={stashOrRestore} />}
 					<div className="px-1 pt-1 empty:hidden">
-						<AttachmentTray conversation={`${projectId}/${taskId}`} images={images} pastes={pastes} refused={[...new Set([...refused, ...overAttachments, ...(overLimit ? ["messageTotal" as const] : [])])]} tooBig={tooBig} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} onEditPaste={editPaste} />
+						<AttachmentTray projectId={projectId} taskId={taskId} images={images} pastes={pastes} refused={[...new Set([...refused, ...overAttachments, ...(overLimit ? ["messageTotal" as const] : [])])]} tooBig={tooBig} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} onEditPaste={editPaste} />
 					</div>
 					<div className="relative">
 						<ComposerQuoteBackdrop input={inputRef} text={text} />
@@ -2009,7 +2029,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, recovering = false
 							}}
 							onPaste={onPaste}
 							aria-label={t("harness.composerLabel")}
-							aria-describedby={[hibernated ? sleepNoteId : "", editing ? "harness-editing-note" : "", shownError ? "harness-send-error" : ""].filter(Boolean).join(" ") || undefined}
+							aria-describedby={[hibernated ? sleepNoteId : "", editing ? "harness-editing-note" : "", shownError ? "harness-send-error" : "", pastes.some((paste) => paste.news) ? NEWS_QUOTES_ID : ""].filter(Boolean).join(" ") || undefined}
 							aria-autocomplete="list"
 							aria-controls={suggesting ? listId : undefined}
 							aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}

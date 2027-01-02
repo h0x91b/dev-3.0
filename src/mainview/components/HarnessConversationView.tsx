@@ -73,6 +73,7 @@ import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
 import { TopicFoldGroup } from "../harness/TopicFold";
 import { TaskMediaContext, useTaskMedia } from "../harness/reply-media";
+import { NewsQuote } from "../harness/NewsQuote";
 import { useReplyComments } from "../harness/ReplyComments";
 import { DiscussionTrace, flat, ThreadLine, useDiscussions } from "../harness/Discussions";
 import { openTopic, registerTopicReveal, useCoordinatorQuestions } from "../harness/topic-store";
@@ -368,11 +369,13 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 	const t = useT();
 	const foldedPastes = useMemo(() => new Set(folds?.flatMap((fold) => (fold.paste === undefined ? [] : [fold.paste])) ?? []), [folds]);
 	// Pasted chips sit under the typed text, with the images; a message of pastes alone still has its row.
-	const pasted = parts?.filter(isPastedPart) ?? [];
+	const allPasted = parts?.filter(isPastedPart) ?? [];
+	const quotes = allPasted.flatMap(({ news }) => (news ? [news] : []));
+	const pasted = allPasted.filter((part) => !part.news);
 	const total = images?.length || sentImages?.length || imageCount || 0;
 	const { rows, images: imagesOf } = useMemo(() => withImageRows(messageRows(parts ?? [{ kind: "text", text }]), total), [parts, text, total]);
 	const pending = useMemo(() => (pendingInbox ? { inbox: pendingInbox } : pendingRun ? { run: pendingRun } : undefined), [pendingInbox, pendingRun]);
-	const attached = pasted.length > 0 || total > 0 || !!folds?.length;
+	const attached = allPasted.length > 0 || total > 0 || !!folds?.length;
 	const shown: MessageRow[] = rows.length === 0 || (attached && !rows.some((row) => row.kind === "text")) ? [...rows, { kind: "text", text: "" }] : rows;
 	const lastWords = shown.map((part) => part.kind).lastIndexOf("text");
 	// "Edited" trails the user's own last words, as the mockup's " · edited".
@@ -404,6 +407,9 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 							<h3 className="sr-only">{t("harness.you")}</h3>
 							<div className="min-w-0 flex-1">
 								{steered && index === 0 && <SteeredKicker />}
+								{index === lastWords && quotes.length > 0 && (
+									<div className="flex flex-col gap-1.5 pb-2 pt-0.5">{quotes.map((quote) => <NewsQuote key={quote.id} quote={quote} projectId={projectId} taskId={taskId} />)}</div>
+								)}
 								{(part.text || editedHere(index)) && (
 									<UserText
 										text={part.text}
