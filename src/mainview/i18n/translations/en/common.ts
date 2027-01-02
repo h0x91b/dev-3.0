@@ -1276,6 +1276,7 @@ const common = {
 	"contextPanel.mcp.foreign": "This is someone else's code, so MCP servers never start here, even approved ones.",
 	"contextPanel.mcp.help": "Load runs a server as you, for this chat only. The agent finds the tools you leave on by itself, and each call follows your approval settings.",
 	"contextPanel.mcp.none": "No MCP servers yet.",
+	"contextPanel.mcp.noneAnywhere": "No MCP servers yet. Servers you set up in Claude Code, Claude Desktop, Cursor, Codex or pi show here too.",
 	"contextPanel.mcp.loadFailed": "Couldn't read your MCP servers.",
 	"contextPanel.mcp.settings": "MCP server settings",
 	"contextPanel.inherit.skills_one": "{count} skill hidden",

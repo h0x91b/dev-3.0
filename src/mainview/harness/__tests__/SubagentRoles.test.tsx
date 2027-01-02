@@ -110,6 +110,104 @@ describe("SubagentSetupCard", () => {
 	});
 });
 
+describe("a limit another provider can take over", () => {
+	const limited = (): SubagentSetupItem => ({ ...accountItem({ options: [] }), moves: { jobs: ["c1"], out: [{ accountId: "a2", provider: "openai" }, { accountId: "a3", provider: "openai" }] }, keeps: { roles: ["worker"], scope: "shared" } });
+	const pickOpus = async () => {
+		await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+		expect(screen.queryByRole("option", { name: "Terra" })).not.toBeInTheDocument();
+		await userEvent.click(await screen.findByRole("option", { name: "Opus" }));
+	};
+	const sent = () => request.answerHarnessSubagentSetup.mock.calls.map(([call]) => call.answers);
+
+	it("starts on the account shown, and keeps the model only when that is ticked", async () => {
+		card([limited()]);
+		await pickOpus();
+		await userEvent.click(screen.getByTestId("subagent-move-start"));
+		await userEvent.click(screen.getByTestId("subagent-setup-keep"));
+		await userEvent.click(screen.getByTestId("subagent-move-start"));
+		const answer = { key: "account:openai", pick: OPUS, accountId: "a1", payment: "subscription", jobs: ["c1"] };
+		expect(sent()).toEqual([[answer], [{ ...answer, keep: "shared" }]]);
+	});
+
+	it("keeps a restarted one's model only where the ticked box said", async () => {
+		const at = (scope: "chat" | "shared") => <I18nProvider><SubagentSetupCard projectId="p" taskId="t" items={[{ ...items[1], keeps: { roles: ["scout"], scope } }]} /></I18nProvider>;
+		const { rerender } = render(at("chat"));
+		await waitFor(() => expect(start()).toBeEnabled());
+		await userEvent.click(screen.getByTestId("subagent-setup-keep"));
+		rerender(at("shared"));
+		await userEvent.click(start());
+		await userEvent.click(screen.getByTestId("subagent-setup-keep"));
+		await userEvent.click(start());
+		expect(sent()).toEqual([[{ key: "attempt:c9", pick: OPUS }], [{ key: "attempt:c9", pick: OPUS, keep: "shared" }]]);
+	});
+
+	it("does not keep a model that took the place of the one shown when the box was ticked", async () => {
+		const late = Promise.withResolvers<void>();
+		request.listHarnessAccounts.mockResolvedValue({ accounts: [account("late", "Claude", "anthropic"), account("early", "Work", "openai")], defaultId: "late" });
+		request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => {
+			if (accountId !== "late") return [model("openai", "terra", "Terra")];
+			await late.promise;
+			return [model("anthropic", "opus", "Opus")];
+		});
+		card([{ ...items[1], replaces: { problem: { code: "refused", account: "Work" }, current: null }, keeps: { roles: ["scout"], scope: "shared" } }]);
+		await waitFor(() => expect(start()).toBeEnabled());
+		expect(screen.getByLabelText("Model")).toHaveTextContent("Terra");
+		await userEvent.click(screen.getByTestId("subagent-setup-keep"));
+		late.resolve();
+		await waitFor(() => expect(screen.getByLabelText("Model")).toHaveTextContent("Opus"));
+		await userEvent.click(start());
+		expect(sent()).toEqual([[{ key: "attempt:c9", pick: OPUS }]]);
+	});
+
+	it("offers the efforts of the account that pays, and drops one the next account lacks", async () => {
+		request.listHarnessAccounts.mockResolvedValue({ accounts: [account("a1", "One", "anthropic"), account("a4", "Two", "anthropic")], defaultId: "a1" });
+		request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => [{ ...model("anthropic", "opus", "Opus"), thinkingLevels: accountId === "a1" ? ["low", "high"] : ["low"] }]);
+		card([limited()]);
+		await pickOpus();
+		const options = async (field: string) => {
+			await userEvent.click(screen.getByRole("combobox", { name: field }));
+			return screen.findAllByRole("option");
+		};
+		await userEvent.click((await options("Effort"))[2]);
+		await userEvent.click((await options("Account that pays"))[1]);
+		await userEvent.click(screen.getByTestId("subagent-move-start"));
+		expect(sent()).toEqual([[{ key: "account:openai", pick: OPUS, accountId: "a4", payment: "subscription", jobs: ["c1"] }]]);
+		expect(await options("Effort")).toHaveLength(2);
+	});
+
+	it("names the key that pays, not the spent plan beside it, and never turns a plan's button into the key's", async () => {
+		request.listHarnessAccounts.mockResolvedValue({ accounts: [{ ...account("b", "Both", "openai-codex"), signIns: [{ provider: "openai-codex", type: "oauth", email: "plan@example.test" }, { provider: "openai", type: "api_key" }] }], defaultId: "b" });
+		request.listHarnessModels.mockResolvedValue([model("openai-codex", "terra", "Terra"), { ...model("openai", "terra", "Terra"), defaultEffort: "high" }]);
+		const pickTerra = async () => {
+			await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+			await userEvent.click(await screen.findByRole("option", { name: "Terra" }));
+		};
+		const at = (out: { accountId: string; provider: string }[]) => <I18nProvider><SubagentSetupCard projectId="p" taskId="t" items={[{ ...limited(), moves: { jobs: ["c1"], out } }]} /></I18nProvider>;
+		const { rerender } = render(at([]));
+		await pickTerra();
+		expect(screen.getByTestId("subagent-move")).toHaveTextContent("plan@example.test");
+		rerender(at([{ accountId: "b", provider: "openai-codex" }]));
+		expect(screen.queryByTestId("subagent-move-start")).not.toBeInTheDocument();
+		await pickTerra();
+		expect(screen.getByTestId("subagent-move")).not.toHaveTextContent("plan@example.test");
+		// The effort the key will be charged for.
+		expect(screen.getByRole("combobox", { name: "Effort" })).toHaveTextContent("High");
+		await userEvent.click(screen.getByTestId("subagent-move-start"));
+		expect(sent()).toMatchObject([[{ pick: { model: { provider: "openai" } }, accountId: "b", payment: "api" }]]);
+	});
+
+	it("tells two keys apart that would be charged, though each account has a plan too", async () => {
+		request.listHarnessAccounts.mockResolvedValue({ accounts: ["b", "c"].map((id) => ({ ...account(id, id, "openai-codex"), named: "auto", signIns: [{ provider: "openai-codex", type: "oauth", email: `${id}@example.test` }, { provider: "openai", type: "api_key" }] })), defaultId: "b" });
+		request.listHarnessModels.mockResolvedValue([model("openai-codex", "terra", "Terra"), model("openai", "terra", "Terra")]);
+		card([{ ...limited(), moves: { jobs: ["c1"], out: ["b", "c"].map((accountId) => ({ accountId, provider: "openai-codex" })) } }]);
+		await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+		await userEvent.click(await screen.findByRole("option", { name: "Terra" }));
+		await userEvent.click(screen.getByRole("combobox", { name: "Account that pays" }));
+		const rows = (await screen.findAllByRole("option")).map((row) => row.textContent);
+		expect(new Set(rows).size).toBe(2);
+	});
+});
+
 describe("useSubagentSetup", () => {
 	it("follows this chat's pushes and ignores another chat's", async () => {
 		const Probe = () => <p data-testid="probe">{useSubagentSetup("p", "t").map((item) => item.key).join(",")}</p>;

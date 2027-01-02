@@ -38,7 +38,8 @@ function server(patch: Partial<HarnessMcpServerView> = {}): HarnessMcpServerView
 		hash: "hash-1",
 		state: "off",
 		apps: ["claude-code"],
-		source: { kind: "import", app: "claude-code", path: "~/.claude.json", edited: true },
+		source: { kind: "import", app: "claude-code", path: "~/.claude.json" },
+		sourcePath: "~/.claude.json",
 		problems: [],
 		...patch,
 	};
@@ -120,6 +121,13 @@ describe("HarnessMcpSection", () => {
 		expect(within(onRow).getByTestId("harness-mcp-test")).toBeInTheDocument();
 		fireEvent.click(within(onRow).getByTestId("harness-mcp-remove"));
 		await waitFor(() => expect(api.request.removeHarnessMcpServer).toHaveBeenCalledWith({ name: "web" }));
+	});
+
+	it("masks a settings file under home for streamers, where a custom APPDATA can name private folders", async () => {
+		const path = "~\\Contoso\\PrivateProject\\Roaming\\Claude\\claude_desktop_config.json";
+		vi.mocked(api.request.listHarnessMcpServers).mockResolvedValue({ ...overview([]), files: [{ app: "claude-desktop", path }] });
+		render(<HarnessMcpSection t={t} />);
+		expect(await screen.findByText(path)).toHaveClass("streamer-private");
 	});
 
 	it("edits a server without ever sending a masked value back as a value", async () => {

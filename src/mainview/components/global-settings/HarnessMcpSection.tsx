@@ -8,6 +8,7 @@ import { checkMcpServer, forgetMcpCheck, type McpCheck, useMcpChecks } from "../
 import { MCP_SETTINGS_ANCHOR } from "../../harness/mcp-settings";
 import { isRemote } from "../../utils/platform";
 import HarnessMcpConsentModal from "./HarnessMcpConsentModal";
+import HarnessMcpFiles from "./HarnessMcpFiles";
 import HarnessMcpServerModal from "./HarnessMcpServerModal";
 import { MCP_IMPORT_APP_NAMES, mcpSourceLine, mcpTargetClass, mcpTargetLine } from "./harness-mcp-lines";
 import SettingsEntry from "./SettingsEntry";
@@ -91,7 +92,7 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 				<p className="text-fg-3 text-sm mb-3">{t("harness.mcp.desc")}</p>
 				<div className="space-y-3">
 					{servers.length === 0 ? (
-						<p className="text-fg-3 text-sm" data-testid="harness-mcp-empty">{overview ? t("harness.mcp.empty") : null}</p>
+						<p className="text-fg-3 text-sm" data-testid="harness-mcp-empty">{overview ? t(remote ? "contextPanel.mcp.none" : "harness.mcp.empty") : null}</p>
 					) : (
 						<ul className="divide-y divide-edge/50 rounded-xl border border-edge" data-testid="harness-mcp-servers">
 							{servers.map((server) => (
@@ -116,6 +117,7 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 							))}
 						</ul>
 					)}
+					<HarnessMcpFiles files={overview?.files} />
 					{!!overview?.unreadable?.length && <p className="text-fg-3 text-xs text-pretty">{t("contextPanel.mcp.unreadable", { apps: overview.unreadable.map((app) => MCP_IMPORT_APP_NAMES[app]).join(", ") })}</p>}
 					{remote ? (
 						<p className="text-fg-muted text-xs" data-testid="harness-mcp-remote">{t("harness.mcp.remoteNote")}</p>
@@ -190,7 +192,7 @@ function ServerRow({ t, server, check, remote, busy, onToggle, onReview, onTest,
 					<p className="text-fg-2 text-xs font-mono truncate mt-0.5" title={mcpTargetLine(server)}>
 						<span className={mcpTargetClass(server)}>{mcpTargetLine(server)}</span>
 					</p>
-					<p className="text-fg-3 text-xs truncate">{mcpSourceLine(server, t)}</p>
+					<p className="text-fg-3 text-xs text-pretty">{mcpSourceLine(server, t)}</p>
 				</div>
 				<div className="flex items-center gap-1.5">
 					{server.state === "changed" && !remote && !blocked && (

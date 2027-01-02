@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { ChangelogEntry } from "../../shared/types";
-import { buildUpdateChangelog, buildReleaseNotesSections, resolvePrevTag, selectReleaseWindow, MAX_POPOVER_FEATURES } from "../../shared/update-changelog";
+import { buildUpdateChangelog, buildReleaseNotesSections, pullRequestsFromLog, resolvePrevTag, selectReleaseWindow, MAX_POPOVER_FEATURES } from "../../shared/update-changelog";
 
 function entry(partial: Partial<ChangelogEntry> & { type: string }): ChangelogEntry {
 	return { date: "2026-07-21", slug: "s", title: "t", ...partial };
@@ -44,6 +44,24 @@ describe("selectReleaseWindow", () => {
 describe("resolvePrevTag", () => {
 	it("skips tags that point at HEAD (the release being cut)", () => {
 		expect(resolvePrevTag("v2.0.0\nv1.9.0", "v2.0.0")).toBe("v1.9.0");
+	});
+});
+
+describe("pullRequestsFromLog", () => {
+	it("gives each entry the PR of its newest add, and no number when that add had no PR", () => {
+		const log = [
+			"@Restore dark mode, reverted in (#7) (#9)",
+			"",
+			"change-logs/2026/07/21/feature-dark-mode.md",
+			"@Pushed by hand",
+			"",
+			"change-logs/2026/07/21/fix-by-hand.md",
+			"@Add dark mode (#5)",
+			"",
+			"change-logs/2026/07/21/feature-dark-mode.md",
+			"change-logs/2026/07/21/fix-by-hand.md",
+		].join("\n");
+		expect([...pullRequestsFromLog(log)]).toEqual([["2026-07-21|feature|dark-mode", "9"]]);
 	});
 });
 

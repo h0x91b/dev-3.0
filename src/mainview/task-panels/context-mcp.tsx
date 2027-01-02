@@ -4,6 +4,7 @@ import type { HarnessContextItem } from "../../shared/harness-context";
 import { approxTokens } from "../../shared/harness-context";
 import type { HarnessMcpOverview, HarnessMcpServerView } from "../../shared/harness-mcp";
 import HarnessMcpConsentModal from "../components/global-settings/HarnessMcpConsentModal";
+import HarnessMcpFiles from "../components/global-settings/HarnessMcpFiles";
 import { MCP_IMPORT_APP_NAMES, mcpSourceLine, mcpTargetClass, mcpTargetLine } from "../components/global-settings/harness-mcp-lines";
 import { formatTokens } from "../harness/composer-commands";
 import { HarnessIcon } from "../harness/HarnessIcon";
@@ -108,13 +109,14 @@ export function McpCard({ id, projectId, taskId, items, manifestAt, running, cho
 							/>
 						))}
 					</ul>
-					{known.status === "ready" && servers.length === 0 && <p className="text-xs text-fg-3">{t("contextPanel.mcp.none")}</p>}
+					{known.status === "ready" && servers.length === 0 && <p className="text-xs text-fg-3">{t(isRemote() ? "contextPanel.mcp.none" : "contextPanel.mcp.noneAnywhere")}</p>}
 					{known.status === "ready" && !!known.unreadable?.length && (
 						<p className="pt-1 text-xs text-fg-3 text-pretty">{t("contextPanel.mcp.unreadable", { apps: known.unreadable.map((app) => MCP_IMPORT_APP_NAMES[app]).join(", ") })}</p>
 					)}
 				</>
 			)}
 			<div className="mt-2 flex flex-col gap-1 border-t border-edge/60 pt-2 text-xs text-fg-3">
+				{!foreign && known.status === "ready" && <HarnessMcpFiles files={known.files} />}
 				{!foreign && servers.length > 0 && <p className="text-pretty">{t(isRemote() ? "contextPanel.mcp.remote" : "contextPanel.mcp.help")}</p>}
 				<button type="button" onClick={openMcpSettings} className={`flex items-center gap-1 self-start rounded py-0.5 font-medium text-accent hover:text-accent-emphasis ${RING}`} data-testid="context-mcp-settings">
 					{t("contextPanel.mcp.settings")}
@@ -234,7 +236,7 @@ function ServerFacts({ server }: { server: HarnessMcpServerView }) {
 		...(target ? [[server.transport === "http" ? "harness.mcp.consent.url" : "harness.mcp.consent.runs", target, `font-mono ${mcpTargetClass(server)}`] as [TranslationKey, string, string]] : []),
 		...(server.transport === "stdio" && target ? [["harness.mcp.consent.folder", server.cwd ?? t("harness.mcp.consent.home"), "streamer-private"] as [TranslationKey, string, string]] : []),
 		...(fields.length ? [[server.transport === "http" ? "harness.mcp.consent.headers" : "harness.mcp.consent.env", fields.map((field) => `${field.name} = ${field.shown}`).join("\n"), "whitespace-pre-line font-mono streamer-private"] as [TranslationKey, string, string]] : []),
-		...(server.source.kind === "import" ? [["harness.mcp.consent.source", server.source.path, "font-mono streamer-private"] as [TranslationKey, string, string]] : []),
+		...(server.sourcePath ? [["harness.mcp.consent.source", server.sourcePath, "font-mono streamer-private"] as [TranslationKey, string, string]] : []),
 	];
 	return (
 		<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-micro">

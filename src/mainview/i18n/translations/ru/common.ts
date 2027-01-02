@@ -1439,6 +1439,7 @@ const common = {
 	"contextPanel.mcp.foreign": "Это чужой код, поэтому MCP-серверы здесь не запускаются, даже одобренные.",
 	"contextPanel.mcp.help": "«Загрузить» запускает сервер от вашего имени и только для этого чата. Агент сам находит включённые инструменты, а каждый вызов следует вашим настройкам одобрения.",
 	"contextPanel.mcp.none": "MCP-серверов пока нет.",
+	"contextPanel.mcp.noneAnywhere": "MCP-серверов пока нет. Серверы, настроенные в Claude Code, Claude Desktop, Cursor, Codex или pi, тоже появятся здесь.",
 	"contextPanel.mcp.loadFailed": "Не удалось прочитать список MCP-серверов.",
 	"contextPanel.mcp.settings": "Настройки MCP-серверов",
 	"contextPanel.inherit.skills_one": "скрыт {count} скилл",

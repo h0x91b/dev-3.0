@@ -13,6 +13,7 @@ import {
 	type SubagentRoleView,
 	type SubagentSetupAnswer,
 	type SubagentSetupItem,
+	type SubagentSetupProblem,
 	withRoleChoice,
 } from "../../shared/harness-subagent-roles";
 import { harnessTaskDataDir } from "../../shared/project-storage";
@@ -160,15 +161,15 @@ export const harnessSubagentRoleHandlers = {
 		assertEnabled();
 		return subagentRouting.setup((await harnessTask(params)).task.id);
 	},
-	async answerHarnessSubagentSetup(params: ChatIds & { answers: SubagentSetupAnswer[]; scope: SubagentRoleScope }): Promise<{ problems: Record<string, RouteProblem> }> {
+	async answerHarnessSubagentSetup(params: ChatIds & { answers: SubagentSetupAnswer[]; scope: SubagentRoleScope }): Promise<{ problems: Record<string, SubagentSetupProblem> }> {
 		assertEnabled();
 		const { task } = await harnessTask(params);
 		if (!Array.isArray(params.answers) || !isScope(params.scope)) throw new Error("An answer names each role's choice and where to keep it");
 		const answers = params.answers.map((answer): SubagentSetupAnswer => {
 			const pick = answer?.pick === undefined ? undefined : parseRolePick(answer.pick);
-			const { key, accountId, once } = answer ?? {};
+			const { key, accountId, once, payment, keep, jobs } = answer ?? {};
 			if (typeof key !== "string" || pick === null || (accountId !== undefined && (typeof accountId !== "string" || !accountId))) throw new Error("An answer names a model, an account, or neither to cancel");
-			return { key, ...(pick ? { pick } : {}), ...(accountId ? { accountId } : {}), ...(once === true ? { once } : {}) };
+			return { key, ...(pick ? { pick } : {}), ...(accountId ? { accountId } : {}), ...(once === true ? { once } : {}), ...(payment === "api" || payment === "subscription" ? { payment } : {}), ...(isScope(keep) ? { keep } : {}), ...(Array.isArray(jobs) ? { jobs: jobs.filter((id) => typeof id === "string") } : {}) };
 		});
 		return subagentRouting.answer(task.id, answers, params.scope);
 	},

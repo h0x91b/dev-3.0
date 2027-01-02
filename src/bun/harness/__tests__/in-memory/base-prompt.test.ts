@@ -27,7 +27,7 @@ async function offline() {
 	const model = modelRuntime.getModel("anthropic", "claude-opus-5-5")!;
 	let id: string | undefined;
 	const ask = sideQuestions(modelRuntime, () => id);
-	const open = async (name: string) => {
+	const open = async (name: string, readme = pi.getReadmePath()) => {
 		const cwd = join(root, name);
 		const skill = join(cwd, ".agents", "skills", "check");
 		mkdirSync(skill, { recursive: true });
@@ -35,7 +35,7 @@ async function offline() {
 		writeFileSync(join(cwd, "AGENTS.md"), "Protect the invoice");
 		const settingsManager = pi.SettingsManager.inMemory();
 		const resourceLoader = new pi.DefaultResourceLoader({ cwd, agentDir: root, settingsManager, extensionFactories: [
-			{ name: "base", factory: basePromptExtension(pi) },
+			{ name: "base", factory: basePromptExtension({ ...pi, getReadmePath: () => readme }) },
 			{ name: "skills", factory: (api) => {
 				api.registerTool({ name: "skill_load", label: "Load", description: "Load", parameters: { type: "object", properties: {} } as never, execute: async () => ({ content: [], details: {} }) });
 			} },
@@ -61,6 +61,26 @@ it("shares the Anthropic cache prefix across checkouts without sharing their wor
 	expect(a[0]).toEqual(b[0]);
 	expect(a[1].text).toContain(join(root, "first").replaceAll("\\", "/"));
 	expect(b[1].text).toContain(join(root, "second").replaceAll("\\", "/"));
+});
+
+it("omits missing engine docs without caching the checkout path", async () => {
+	const { open, root, requests } = await offline();
+	const readme = join(root, "README.md");
+	for (const name of ["packaged", "partial", "complete"]) {
+		if (name === "partial") writeFileSync(readme, "Pi");
+		if (name === "complete") for (const dir of ["docs", "examples"]) mkdirSync(join(root, dir));
+		const session = await open(name, readme);
+		try { await session.prompt("one"); } finally { session.dispose(); }
+	}
+	const [packaged, partial, complete] = requests.map(({ system }) => system);
+	expect(packaged[0].cache_control).toBeDefined();
+	expect(packaged[0]).toEqual(partial[0]);
+	expect(packaged[1].text).toContain(join(root, "packaged").replaceAll("\\", "/"));
+	for (const system of [packaged, partial]) {
+		expect(system.map(({ text }) => text).join("")).not.toMatch(/dev3_pi_readme|README|docs\/|examples\//);
+	}
+	expect(complete[0].text).not.toContain(readme);
+	expect(complete[1].text).toContain(readme);
 });
 
 it("keeps the same cached system blocks for the side request that files a reply", async () => {

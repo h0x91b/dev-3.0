@@ -1089,7 +1089,9 @@ async function fetchBranches(params: { projectId: string; forkRef?: string }): P
 			const forkOwner = params.forkRef.slice(0, colonIdx);
 			const branchName = params.forkRef.slice(colonIdx + 1);
 			if (forkOwner && branchName) {
-				await git.fetchFork(project.path, forkOwner, branchName);
+				if (!await git.fetchFork(project.path, forkOwner, branchName)) {
+					throw new Error(`Could not fetch ${branchName} from fork ${forkOwner}`);
+				}
 			}
 		}
 	} else {

@@ -172,7 +172,7 @@ interface LiveChild {
 	firstWord: () => void;
 	heard: Promise<void>;
 	tellAgain?: ReturnType<typeof setTimeout>;
-	/** Accounts that refused it before it had begun: it moves on from each once. */
+	/** Accounts, each by provider, that refused it before it had begun: it moves on from each once. */
 	refusedBy: string[];
 	/** Ends the wait for its route, which may be the user's to give. */
 	settingUp: AbortController;
@@ -877,7 +877,8 @@ export class SubagentDesk {
 			}
 			if (!child.spawn.fork && this.refusedAtStart(child, route, result)) {
 				routes.failed(route, { ...result, startedAt: child.turnStartedAt });
-				child.refusedBy.push(route.accountId);
+				// What refused it before the user's pick counts no more.
+				child.refusedBy = [...(isPicked(route) ? [] : child.refusedBy), refusalOf(route)];
 				// It holds only the request nobody answered; the next account writes it anew.
 				if (result.sessionFile) rmSync(result.sessionFile, { force: true });
 				this.routeAgain(child, route);
@@ -931,10 +932,16 @@ export class SubagentDesk {
 		child.chat.changed();
 	}
 
-	/** Its very first request was turned away. Auto may take another subscription from the start; on its chat's account it waits for a limit to pass. */
+	/**
+	 * Its very first request was turned away. Auto may take another subscription from the start; a limit on its chat's account
+	 * brings the card, and so does one on a subscription the user picked for this start, unless another takes over.
+	 */
 	private refusedAtStart(child: LiveChild, route: SubagentRoute, { outcome, failure }: HarnessTurnResult): boolean {
-		const mayTryAgain = !!failure && (route.auto ? ACCOUNT_REFUSALS.has(failure.kind) : followsChat(route.from) && failure.kind === "usage-limit");
-		return outcome === "error" && mayTryAgain && !child.stop && !child.run && !child.resumed && child.toolCalls === 0 && failure?.phase === "before-reply" && failure.session !== "aws-sso" && !child.refusedBy.includes(route.accountId);
+		const picked = isPicked(route);
+		const mayTryAgain = !!failure && (route.auto ? ACCOUNT_REFUSALS.has(failure.kind) : (picked || followsChat(route.from)) && failure.kind === "usage-limit");
+		// The user may move it back to one that refused it earlier; a wait that only ended tries its account once more.
+		const before = picked ? child.refusedBy.slice(-1) : child.refusedBy;
+		return outcome === "error" && mayTryAgain && !child.stop && !child.run && !child.resumed && child.toolCalls === 0 && failure?.phase === "before-reply" && failure.session !== "aws-sso" && !before.includes(refusalOf(route));
 	}
 
 	private commands(child: LiveChild) {
@@ -1274,6 +1281,9 @@ function approvalsOf({ approvals }: HarnessTurnRequest): Int32Array {
 
 const startOf = ({ id, handle, label, role, own, run }: LiveChild) => ({ subagentId: id, handle, label, role, ...(own ? { own } : {}), ...(run ? { run } : {}) });
 const recordFacts = ({ id, fork, toolCallId, label, role, own, run, model, modelLabel, route }: SubagentRecord) => ({ subagentId: id, ...(fork ? { fork: true } : {}), toolCallId, label, role, ...(own ? { own } : {}), ...(run ? { run } : {}), ...(model ? { model } : {}), ...(modelLabel ? { modelLabel } : {}), ...(route ? { route } : {}) });
+/** A subscription it got by the user's pick for this start, not by Auto. */
+const isPicked = ({ auto, from, payment }: SubagentRoute) => !auto && from === "attempt" && payment === "subscription";
+const refusalOf = ({ accountId, model }: SubagentRoute) => `${accountId}\n${model.provider}`;
 const routeNames = ({ model, modelLabel }: SubagentRoute) => ({ model: `${model.provider}/${model.id}`, ...(modelLabel ? { modelLabel } : {}) });
 const shownModel = ({ model, modelLabel }: { model?: string; modelLabel?: string }) => ({ model: model ? visibleSummary(model) : null, modelLabel: modelLabel ? visibleSummary(modelLabel) : null });
 

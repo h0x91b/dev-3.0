@@ -44,7 +44,7 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-24 — Own subagents: listed under the built-in ones in Settings, a form for the rest; one the agent proposes waits in the dock. Record `own-subagent-kinds`.
 
-2026-12-26 — Subagent accounts: Auto by default, one kept account per provider in settings. The dock asks only when no subscription can work or a key would pay; each button says under its label what it does and for how long. Record `subagents-take-auto-by-default`.
+2026-12-26 — Subagent accounts: Auto by default, one kept account per provider in settings. The dock asks only when no subscription can work or a key would pay; each button says under its label what it does and for how long. At a limit it also offers another model and account for this start, with a tick box to keep the model. Record `subagents-take-auto-by-default`.
 
 2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, "Lighter model than the chat" is the default and "Same as the chat" a choice; the dock asks once for a model that reads images, and before a chat's API key pays. `route-subagents-by-role`, `subagent-roles-inherit-the-session`.
 
