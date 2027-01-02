@@ -335,7 +335,7 @@ function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mo
 				testId="inline-comment-reply-send"
 				secondary
 				// Centres the button in the 44px row a touch field keeps, so its 44px hit area never reaches Delete above.
-				className="dev3-inline-comment__send [@media(pointer:coarse)]:bottom-[max(0.25rem,calc(22px-max(1rem,12px)))]"
+				className="dev3-inline-comment__send [@media(pointer:coarse)]:bottom-[max(1.25rem,22px)] [@media(pointer:coarse)]:translate-y-1/2"
 			/>
 		</div>
 	);
