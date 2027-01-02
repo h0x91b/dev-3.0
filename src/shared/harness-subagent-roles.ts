@@ -206,7 +206,7 @@ export type AccountAsk = RouteProblem | ({ code: "key"; session?: true; moved?: 
 
 /** Subagents that wait for the user: for a model that reads images, for an account, or for who replaces a failed one. */
 export interface SubagentSetupItem {
-	/** `role:vision`, `account:<provider>`, `session:<provider>:<account id>:<why>` (`left`: a key the chat runs on no more), or `attempt:<failed subagent id>`. A second open question on the same ends in `:<number>`. */
+	/** `role:vision`, `account:<provider>`, `session:<provider>:<account id>:<why>` (`left`: a key the chat runs on no more), or `attempt:<failed subagent id>`. A second open question on the same, or one in place of a card no longer true, ends in `:<number>`. */
 	key: string;
 	role: HarnessSubagentRole;
 	/** A replacement for one of the user's own subagents. */

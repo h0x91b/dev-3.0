@@ -155,6 +155,8 @@ interface Waiting {
 	role: HarnessSubagentRole;
 	/** Whether its account can do it by now, or never will, so it no longer waits for what the card says. */
 	over?: () => Promise<boolean>;
+	/** Whether what the card says of a key is no longer so: a yes to it is none. */
+	untrue?: () => Promise<boolean>;
 	/** The models that read images and can do this job. */
 	usable?: UsableModel[];
 	/** It waits for a limit, so it may start on another model. Never a follow-up, which goes on in a session of its own model. */
@@ -316,6 +318,7 @@ export class SubagentRouting {
 			let once: SubagentAccountOption | undefined;
 			let settledByUser = false;
 			let open = false;
+			let replaced = false;
 			const tell: Asks = (why) => {
 				open = true;
 				asks?.(why);
@@ -353,14 +356,16 @@ export class SubagentRouting {
 					const now = await this.settle(chat, asked, { once: paid, settledByUser: byUser });
 					return !("ask" in now) || hasMoved(now.ask) !== hasMoved(settled.ask) || (settled.ask.waits && (!now.ask.waits || GONE.has(now.ask.why.code)));
 				} : undefined;
+				const untrue = problem.code !== "key" ? undefined : problem.session ? over : () => this.subscriptionHas(asked);
 				const keep = about.moves || about.replaces ? await this.keepable(chat, spawn) : undefined;
 				// No question about what it no longer runs on.
 				if (await moved()) {
 					wanted = null;
 					continue;
 				}
-				const answer = await this.ask(chat, about, spawn, signal, { asks: tell, over, keep, ...(asked.session && !asked.replaces && followsChat(asked.from) ? { follows: asked.from } : {}), asked: open, why: problem.code === "key" ? (problem.moved ? "it would run on an API key this chat no longer uses, and the user has not said whether that may pay" : problem.session ? "this chat pays with an API key, and the user has not said whether it may too" : "only an API key could pay for it") : problemText(problem) });
+				const answer = await this.ask(chat, about, spawn, signal, { asks: tell, over, untrue, keep, ...(asked.session && !asked.replaces && followsChat(asked.from) ? { follows: asked.from } : {}), asked: open, replaced, why: problem.code === "key" ? (problem.moved ? "it would run on an API key this chat no longer uses, and the user has not said whether that may pay" : problem.session ? "this chat pays with an API key, and the user has not said whether it may too" : "only an API key could pay for it") : problemText(problem) });
 				if (answer === "again") settledByUser = true;
+				replaced = answer === "works";
 				const outcome = answer === "works" ? "again" : answer;
 				if (outcome === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(whoIs(spawn.role, spawn.own)) };
 				if (outcome === "stopped") return STOPPED;
@@ -475,7 +480,7 @@ export class SubagentRouting {
 					}
 					// A yes to what is no longer true is none: its jobs look again, and ask anew.
 					const { why } = item.account;
-					if ("session" in why && (await Promise.all(item.waiting.map((each) => each.over?.()))).some(Boolean)) {
+					if ((await Promise.all(item.waiting.map((each) => each.untrue?.()))).some(Boolean)) {
 						outcomes.push({ item, outcome: "works" });
 						continue;
 					}
@@ -648,6 +653,12 @@ export class SubagentRouting {
 	private async hasLeft(chat: RoutedChat, session: SessionRoute): Promise<boolean> {
 		const now = await chat.runsOn();
 		return !!now && (now.accountId !== session.accountId || (!!now.provider && providerFamily(now.provider) !== familyOf(session.model)) || (!!now.payment && now.payment !== session.payment));
+	}
+
+	/** Whether a subscription has the model, also one at its limit or kept out of Auto: then it is not only a key that can pay. */
+	private async subscriptionHas(wanted: Wanted): Promise<boolean> {
+		const found = await Promise.all((await this.holders(familyOf(wanted.model))).map((holder) => this.on(holder.accountId, wanted, null, { limits: false })));
+		return found.some((each) => !("problem" in each) && each.payment === "subscription");
 	}
 
 	/** Whether the user said "always" to this key for subagents that follow a chat on it, or for all of the provider's. */
@@ -857,6 +868,8 @@ export class SubagentRouting {
 		}
 		if (refused?.why === "no-account") {
 			const key = found.find((each): each is OnAccount => !("problem" in each) && each.payment === "api");
+			// Auto says so too when one it may take lacks the model and one kept out of it has it.
+			if (key && (await this.subscriptionHas(wanted))) return { why: { code: "auto-excluded", model: modelName } };
 			if (key) return { why: { code: "key", account: key.account.label, accountId: key.account.id, provider: key.option.provider } };
 			return { why: problems[0] ?? { code: "no-account", provider } };
 		}
@@ -895,7 +908,7 @@ export class SubagentRouting {
 		return { key: `attempt:${failedId}`, role: spawn.role, ...(own ? { own: { id: own.id, name: own.name } } : {}), replaces: { problem, current: followsChat(current) ? null : pickOf(current) } };
 	}
 
-	private ask(chat: RoutedChat, about: Omit<Setup, "waiting" | "about">, spawn: SubagentSpawn, signal: AbortSignal | undefined, { asks, over, keep, follows, why, asked }: { asks?: Asks; over?: Waiting["over"]; keep?: Waiting["keep"]; follows?: FollowsChat; why: string; asked?: boolean }): Promise<Outcome> {
+	private ask(chat: RoutedChat, about: Omit<Setup, "waiting" | "about">, spawn: SubagentSpawn, signal: AbortSignal | undefined, { asks, over, untrue, keep, follows, why, asked, replaced }: { asks?: Asks; over?: Waiting["over"]; untrue?: Waiting["untrue"]; keep?: Waiting["keep"]; follows?: FollowsChat; why: string; asked?: boolean; replaced?: boolean }): Promise<Outcome> {
 		// A job that was open already, or in line on an "always" since taken back, is not what the user said no to on another card.
 		const inLine = !!spawn.queued?.always && !!about.account && "session" in about.account.why;
 		if (!about.replaces && !asked && !inLine && this.declined.get(chat.id)?.has(about.key)) return Promise.resolve("cancelled");
@@ -906,7 +919,8 @@ export class SubagentRouting {
 			this.setups.set(chat.id, entry);
 			const open = entry.items.filter((each) => each.about === about.key);
 			let item = open.find((each) => !each.answering && sameQuestion(each.account, about.account));
-			if (!item) entry.items.push((item = { ...about, about: about.key, ...(open.length ? { key: `${about.key}:${++this.cards}` } : {}), waiting: [] }));
+			// In place of a card that was no longer true it is another card: a second click on the old one is no answer to it.
+			if (!item) entry.items.push((item = { ...about, about: about.key, ...(open.length || replaced ? { key: `${about.key}:${++this.cards}` } : {}), waiting: [] }));
 			else if (about.moves) item.moves = about.moves;
 			const joined = item;
 			const stop = () => {
@@ -922,6 +936,7 @@ export class SubagentRouting {
 				role: spawn.role,
 				...(spawn.session ? { session: spawn.session } : {}),
 				...(over ? { over } : {}),
+				...(untrue ? { untrue } : {}),
 				...(keep ? { keep } : {}),
 				...(follows ? { follows } : {}),
 				...(about.moves && !spawn.goesOn ? { movable: true as const } : {}),

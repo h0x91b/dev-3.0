@@ -39,10 +39,11 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 		chosen: {} as SubagentAccounts,
 		readings: {} as Record<string, HarnessUsageReading>,
 		chatAccount: null as string | null,
+		excluded: [] as string[],
 		runsOn: null as Awaited<ReturnType<RoutedChat["runsOn"]>>,
 		opened: [] as [string, string][],
 	};
-	_setHarnessAutoDeps({ accounts: async () => ({ accounts: state.accounts }), models: async (id) => state.models[id] ?? [], reading: (id) => state.readings[id] ?? null, subscription: () => null, excluded: async () => new Set() });
+	_setHarnessAutoDeps({ accounts: async () => ({ accounts: state.accounts }), models: async (id) => state.models[id] ?? [], reading: (id) => state.readings[id] ?? null, subscription: (id) => id, excluded: async () => new Set(state.excluded) });
 	const routing = new SubagentRouting({
 		accounts: async () => state.accounts,
 		models: async (id) => {
@@ -702,6 +703,42 @@ describe("a wait for the account the user keeps to", () => {
 		expect(await worker).toMatchObject({ ok: true, route: { accountId: "mine", payment: "subscription" } });
 	});
 
+	it.each([["this time", { once: true as const }, ["gpt"]], ["always, though it is at its limit", {}, ["gpt", "other"]]])("takes no yes to a provider's key once there is a subscription: %s", async (_, answer, added) => {
+		const { routing, routed, state } = setup({ shared: { worker: gpt }, recheckMs: HOUR });
+		state.accounts = [account("paid", "openai", "api_key")];
+		for (const id of ["paid", ...added]) state.models[id] = [terraOption];
+		const job = routing.prepare(routed, spawn("1", "worker"));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "key" } } }]));
+		if (added.length > 1) for (const id of added) noteHarnessAccountRefused(id, "openai", Date.now() + HOUR);
+		state.accounts.push(...added.map((id) => account(id, "openai")));
+		const yes = () => routing.answer("chat-a", [{ key: "account:openai", accountId: "paid", ...answer }], "shared");
+		await yes();
+		expect(state.chosen).toEqual({});
+		if (added.length > 1) {
+			// Both are at a limit: the new card offers the same key, and a second click on the old one does not take it.
+			await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { waits: true, options: [{ accountId: "paid" }] } }]));
+			await yes();
+			expect(routing.setup("chat-a")).toMatchObject([{ jobs: [{ id: "1" }] }]);
+			expect(state.chosen).toEqual({});
+			_resetUsageReadings();
+			await routing.answer("chat-a", [{ key: routing.setup("chat-a")[0].key, pick: { model: TERRA, thinkingLevel: null }, accountId: "gpt", payment: "subscription" }], "shared");
+		}
+		expect(await job).toMatchObject({ ok: true, route: { accountId: "gpt", payment: "subscription" } });
+	});
+
+	it("takes a yes to a key at once when the only subscription with the model is at its limit and kept out of Auto", async () => {
+		const { routing, routed, state } = setup({ shared: { worker: gpt }, recheckMs: HOUR });
+		state.accounts = [account("lacks", "openai"), account("kept", "openai"), account("paid", "openai", "api_key")];
+		state.models.kept = state.models.paid = [terraOption];
+		state.models.lacks = [{ ...terraOption, id: "other" }];
+		state.excluded = ["kept"];
+		noteHarnessAccountRefused("kept", "openai", Date.now() + HOUR);
+		const job = routing.prepare(routed, spawn("1", "worker"));
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { why: { code: "auto-excluded" }, options: [{ accountId: "paid" }] } }]));
+		await routing.answer("chat-a", [{ key: "account:openai", accountId: "paid", once: true }], "shared");
+		expect(await job).toMatchObject({ ok: true, route: { accountId: "paid", payment: "api" } });
+	});
+
 	it("answers only the card that was clicked, and a no to it ends no job of another", async () => {
 		const own = (id: string) => ({ own: { id, name: id, choice: { model: { provider: "openai", id }, thinkingLevel: null } } });
 		const option = (id: string) => ({ ...terraOption, id, name: id });
@@ -1114,7 +1151,7 @@ describe("a subagent whose provider is at its limit", () => {
 		const work = routing.prepare(routed, spawn("1", "worker", { queued }));
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { waits: true, options: [] } }]));
 		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ account: { waits: false, options: [{ accountId: "key", payment: "api" }] } }]));
-		await routing.answer("chat-a", [{ key: "account:anthropic", accountId: "key", once: true }], "shared");
+		await routing.answer("chat-a", [{ key: routing.setup("chat-a")[0].key, accountId: "key", once: true }], "shared");
 		expect(await work).toMatchObject({ ok: true, route: { accountId: "key", payment: "api" } });
 	});
 });
