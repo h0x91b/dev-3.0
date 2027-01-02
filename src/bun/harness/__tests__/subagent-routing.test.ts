@@ -495,6 +495,27 @@ describe("a role that follows its chat", () => {
 		expect(state.chosen).toHaveProperty("session:openai:gpt");
 	});
 
+	it("takes no yes to a chat's key it leaves while a move in the same answer is checked", async () => {
+		const made = setup({ recheckMs: HOUR, shared: { scout: claude } });
+		const { routing, routed, state } = made;
+		state.accounts[1] = account("gpt", "openai", "api_key");
+		state.accounts.push(account("aws", "amazon-bedrock", "api_key"));
+		state.runsOn = { accountId: "gpt", provider: "openai", payment: "api" };
+		void routing.prepare(routed, spawn("1", "worker", { session: KEY }));
+		const { key } = await asks(made);
+		noteHarnessAccountRefused("claude", "anthropic", Date.now() + HOUR);
+		const moves = routing.prepare(routed, spawn("2", "scout"));
+		await vi.waitFor(() => expect(routing.setup("chat-a")[1]?.moves).toBeDefined());
+		Object.defineProperty(state.models, "aws", { get: () => {
+			state.runsOn = { accountId: "claude", provider: "anthropic", payment: "subscription" };
+			return [bedrockOption];
+		} });
+		await routing.answer("chat-a", [{ key, accountId: "gpt" }, { key: "account:anthropic", pick: { model: BEDROCK, thinkingLevel: null }, accountId: "aws", payment: "api" }], "shared");
+		expect(await moves).toMatchObject({ ok: true, route: { accountId: "aws", payment: "api" } });
+		expect(state.chosen).toEqual({});
+		await vi.waitFor(() => expect(routing.setup("chat-a")).toMatchObject([{ jobs: [{ id: "1" }], account: { why: { moved: true } } }]));
+	});
+
 	it("does not ask for a Vision model that was saved while a second job still looked for one", async () => {
 		const { routing, routed, state } = setup();
 		void routing.prepare(routed, spawn("1", "vision", { session: gpt }));
