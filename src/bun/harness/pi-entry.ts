@@ -43,3 +43,7 @@ export { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 // A turn wraps the session's stream to choose the cache lifetime; unmarked, pi would resolve a summary's sign-in itself (`hour-cache.ts`).
 export { markRuntimeStreamFunction } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js";
 export { isVirtualModel } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/virtual-models.js";
+// A subagent's search on a machine without `rg` and `fd` (`file-search.ts`): which of them pi would find, how it reads a path, and its glob matcher.
+export { getToolPath } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/utils/tools-manager.js";
+export { resolveToCwd } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/path-utils.js";
+export { Minimatch } from "minimatch";

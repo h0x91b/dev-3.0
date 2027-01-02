@@ -85,6 +85,9 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["start_job", `<inline:${START_JOB_EXTENSION}>`],
 ]);
 
+/** dev3's own `grep` and `find` (`file-search.ts`): they only read too, and only dev3 passes pi tools with this source. */
+const OWN_SEARCH_TOOLS: ReadonlyMap<string, string> = new Map([["grep", "<sdk:grep>"], ["find", "<sdk:find>"]]);
+
 export const PARKED_REASON =
 	"Not run: it waits for the user's approval. If they approve, dev3 runs it itself and its output arrives as a message: do not call it again.";
 export const PARKED_BATCH_REASON =
@@ -114,7 +117,7 @@ type ToolCallBlock = { type: "toolCall"; id: string; name: string; arguments: un
  * `readOnlyHint` is never trusted: an MCP server sets it for any tool it likes (review 2577 W3).
  */
 export function isGatedTool(name: string, sourcePath: string | undefined): boolean {
-	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
+	return sourcePath === undefined || (UNGATED_TOOLS.get(name) !== sourcePath && OWN_SEARCH_TOOLS.get(name) !== sourcePath);
 }
 
 const OWN_TURN_TOOLS: ReadonlySet<string> = new Set(["context_list", "context_edit", "context_fold", "skill_load", "skill_unload", "skill_status", "ask_user", "withdraw_question", "reply_in_discussion", "manage_topic", "settle_question", "report_decision", "report_news", "answer_task_question", "describe_task", "start_job", TOOL_LOAD_TOOL, TOOL_UNLOAD_TOOL]);

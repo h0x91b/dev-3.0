@@ -12,9 +12,9 @@
  */
 import "./exit-with-parent";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { spawn as spawnChild } from "node:child_process";
+import { execFileSync, spawn as spawnChild } from "node:child_process";
 import { dirname, join, resolve, sep } from "node:path";
 import type { Task } from "../../../../shared/types";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
@@ -2272,6 +2272,150 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 		await worker.terminate();
 		return { between: betweenOut, early: earlyOut, final: finalOut, stopped: { ...stoppedOut, flushedStored }, queued: queuedOut, single: { stored: singleStored } };
+	},
+
+	/** A read-only subagent, which has no shell, on a machine that has git but neither `rg` nor `fd`. */
+	async "search-without-rg-and-fd"() {
+		const bin = join(workDir, "only-git");
+		const folder = join(workDir, "searched");
+		const files = { ".gitignore": "built/\n", "src/deep/a.ts": "one\nconst needle1 = 1;\nthree\n", "src/b.js": "needle2\n", "src/empty.ts": "", "built/c.ts": "needle3\n", "notes.md": "needle4\n", ".gitattributes": "*.lock -diff\n", "marked/x.lock": "needle5\n", "marked/y.bin": "\0needle6\n", "Case.txt": "", "sub/.gitignore": "case.txt\n", "sub/Case.txt": "" };
+		for (const [name, content] of Object.entries(files)) {
+			mkdirSync(dirname(join(folder, name)), { recursive: true });
+			writeFileSync(join(folder, name), content);
+		}
+		symlinkSync("notes.md", join(folder, "link.md"));
+		writeFileSync(join(folder, "locked.txt"), "needle7\n", { mode: 0o000 });
+		execFileSync("git", ["init", "-q", folder]);
+		// Git calls the root of `listed` ignored itself; the rules of `piped` are a pipe nobody writes to, beside a file for search tools only.
+		const [listed, piped] = [join(workDir, "listed"), join(workDir, "piped")];
+		for (const repo of [listed, piped]) {
+			execFileSync("git", ["init", "-q", repo]);
+			for (const name of [".env", "secret.ts", "ok.ts"]) writeFileSync(join(repo, name), "needle\n");
+		}
+		writeFileSync(join(listed, ".gitignore"), "*\n!*/\n!*.ts\nsecret.ts\n!/**.md\n*secret*.ts\n");
+		// Git would name each hidden file it was let near: none of them can be opened.
+		mkdirSync(join(listed, "wide"));
+		for (let i = 0; i < 250; i++) {
+			writeFileSync(join(listed, "wide", `${i}.ts`), "");
+			writeFileSync(join(listed, "wide", `hidden-${i}.md`), "", { mode: 0o000 });
+		}
+		// `/**.md` speaks of the root alone.
+		for (const name of ["secret.ts", "secret.md", "aws-secret.ts"]) writeFileSync(join(listed, "wide", name), "needle\n");
+		writeFileSync(join(piped, ".ignore"), ".*\nsecret.ts\n");
+		execFileSync("mkfifo", [join(piped, ".gitignore")]);
+		// What the user hides everywhere, and in one repository, which has a linked worktree. Both folders in `led` have a `.git` that leads to a stranger's rules.
+		const [settings, kept, linked, led, stranger] = ["settings", "kept", "linked", "led", "stranger"].map((name) => join(workDir, name));
+		execFileSync("git", ["init", "-q", kept]);
+		execFileSync("git", ["-C", kept, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"]);
+		execFileSync("git", ["-C", kept, "worktree", "add", "-q", linked]);
+		for (const [file, content] of Object.entries({
+			[join(settings, "git", "config")]: `[core]\n\texcludesFile = ${join(settings, "mine")}\n`,
+			[join(settings, "mine")]: "everywhere.ts\n",
+			[join(settings, "fd", "ignore")]: "for-fd.ts\n",
+			[join(kept, ".git", "info", "exclude")]: "here.ts\n",
+			[join(kept, "own-list")]: "set-here.ts\n",
+			[join(stranger, "info", "exclude")]: "ok.ts\n",
+			[join(led, "other", "fake", "commondir")]: `${stranger}\n`,
+			[join(led, "other", ".git")]: "gitdir: ./fake\n",
+			[join(led, "inner", ".git")]: `gitdir: ${stranger}\n`,
+		})) {
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, content);
+		}
+		// Whole enough for git to follow `commondir` to the stranger's settings.
+		for (const name of ["objects", "refs"]) mkdirSync(join(led, "other", "fake", name));
+		writeFileSync(join(led, "other", "fake", "HEAD"), "ref: refs/heads/main\n");
+		writeFileSync(join(stranger, "config"), `[core]\n\texcludesFile = ${join(stranger, "info", "exclude")}\n`);
+		for (const dir of [linked, led, join(led, "inner"), join(led, "other")]) for (const name of ["ok.ts", "everywhere.ts", "for-fd.ts", "here.ts", "set-here.ts"]) writeFileSync(join(dir, name), "needle\n");
+		execFileSync("git", ["-C", kept, "config", "core.excludesFile", join(kept, "own-list")]);
+		// Three repositories in one: each tries to undo what its user hides, and `gone` is one git cannot open. The computer's settings hide more in `own` alone.
+		const [outer, computer] = [join(workDir, "outer"), join(workDir, "computer")];
+		const [own, perTree, tree, gone, strays] = ["own", "per-tree", "tree", "gone", "strays"].map((name) => join(outer, name));
+		for (const repo of [outer, own, perTree, tree, gone, strays]) {
+			if (repo !== tree) execFileSync("git", ["init", "-q", repo]);
+			else {
+				execFileSync("git", ["-C", perTree, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"]);
+				execFileSync("git", ["-C", perTree, "worktree", "add", "-q", tree]);
+			}
+			for (const name of ["ok.ts", "everywhere.ts", "conditional.ts", "for-fd.ts", "here.ts", "set-here.ts", "per-tree.ts"]) writeFileSync(join(repo, name), "needle\n");
+			for (const name of [".gitignore", ".ignore", ".rgignore", ".fdignore", "undo"]) writeFileSync(join(repo, name), "!*.ts\n");
+			writeFileSync(join(repo, "set-list"), "!*.ts\nset-here.ts\n");
+			writeFileSync(join(repo, "per-tree-list"), "!*.ts\nper-tree.ts\n");
+			if (repo === tree) continue;
+			writeFileSync(join(repo, ".git", "info", "exclude"), "here.ts\n");
+			writeFileSync(join(repo, ".git", "config.worktree"), "[core]\n\texcludesFile = per-tree-list\n");
+			execFileSync("git", ["-C", repo, "config", "core.excludesFile", "set-list"]);
+		}
+		execFileSync("git", ["-C", perTree, "config", "extensions.worktreeConfig", "true"]);
+		writeFileSync(join(perTree, ".git", "worktrees", "tree", "config.worktree"), "[core]\n\texcludesFile = set-list\n");
+		rmSync(join(gone, ".git", "HEAD"));
+		execFileSync("git", ["-C", strays, "config", "core.excludesFile", stranger]);
+		execFileSync("git", ["-C", own, "config", "extensions.worktreeConfig", "false"]);
+		rmSync(join(own, ".git", "config.worktree"));
+		symlinkSync(join(own, "per-tree-list"), join(own, ".git", "config.worktree"));
+		mkdirSync(computer);
+		writeFileSync(join(computer, "config"), `[core]\n\texcludesFile = ${join(settings, "mine")}\n[includeIf "gitdir:${realpathSync(own)}/"]\n\tpath = more\n`);
+		writeFileSync(join(computer, "more"), `[core]\n\texcludesFile = ${join(computer, "list")}\n`);
+		writeFileSync(join(computer, "list"), "everywhere.ts\nconditional.ts\n");
+		mkdirSync(bin);
+		writeFileSync(join(bin, "git"), `#!/bin/sh\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
+		// Run in memory, pi looks for `rg` and `fd` on this process's own PATH, not on the worker's.
+		const env = { PATH: bin, XDG_CONFIG_HOME: settings, GIT_CONFIG_SYSTEM: join(computer, "config") };
+		const host = Object.keys(env).map((name) => [name, process.env[name]] as const);
+		Object.assign(process.env, env);
+		const worker = spawnWorker(env);
+		const search = async (tool: "grep" | "find", args: object, role = "scout") => {
+			const { outcome, lastText } = await worker.runTurn(request({ cwd: folder, prompt: `${tool} ${JSON.stringify(args)}`, model: { provider: "fake", id: "fake-search" }, approvals: true, subagent: { role } as never }), () => {});
+			return outcome === "settled" ? lastText : outcome;
+		};
+		const both = async (path: string) => [await search("grep", { pattern: "needle", path }), await search("find", { pattern: "*.ts", path })];
+		try {
+			const answers = {
+				userRules: await both(linked),
+				led: await both(led),
+				reviewer: await search("grep", { pattern: "needle", path: "built" }, "reviewer"),
+				text: await search("grep", { pattern: "needle\\d", glob: "src/**/*.{ts,js}" }),
+				context: await search("grep", { pattern: "needle", path: "src/deep", context: 1 }),
+				limited: await search("grep", { pattern: "needle", limit: 1 }),
+				ignoredByName: await search("grep", { pattern: "needle", path: "built" }),
+				badPattern: await search("grep", { pattern: "needle(" }),
+				marked: await search("grep", { pattern: "needle", path: "marked" }),
+				markedByName: await search("grep", { pattern: "needle", path: "marked/y.bin" }),
+				linked: await search("grep", { pattern: "\\A\\<needle4\\>\\z", path: "link.md" }),
+				locked: await search("grep", { pattern: "needle", path: "locked.txt" }),
+				lineBreak: await search("grep", { pattern: "one\\nconst" }),
+				lookAhead: await search("grep", { pattern: "one(?!x)" }),
+				without: await search("grep", { pattern: "needle\\d", glob: "!{src,marked}" }),
+				names: await search("find", { pattern: "*.ts" }),
+				sameLetters: await search("find", { pattern: "case.{txt}" }),
+				path: await search("find", { pattern: "src/*.{ts,js}" }),
+				nothing: await search("find", { pattern: "*.py" }),
+				listed: [await search("grep", { pattern: "needle", path: listed }), await search("find", { pattern: "{.env,ok.ts,secret.ts}", path: listed })],
+				piped: [await search("grep", { pattern: "needle", path: piped }), await search("find", { pattern: "*", path: piped })],
+			};
+			appendFileSync(join(settings, "git", "config"), "[broken\n");
+			const userRulesUnreadByGit = await both(linked);
+			writeFileSync(join(settings, "git", "config"), `[core]\n\texcludesFile = ${join(settings, "mine")}\n`);
+			rmSync(join(kept, ".git", "info", "exclude"));
+			symlinkSync(join(settings, "mine"), join(kept, ".git", "info", "exclude"));
+			const linkedRules = await both(linked);
+			// The user's own file names nothing now, so the computer's counts: first with both in order, then with the user's broken.
+			const nested = async () => ({ outer: await both(outer), own: await both(own), perTree: await both(perTree), tree: await both(tree), gone: await both(gone) });
+			// A list is named, but not in a way git can read.
+			const unreadable = () => {
+				writeFileSync(join(settings, "git", "config"), Buffer.from(`[core]\n\texcludesFile = ${join(settings, "mine")}\n`, "utf16le"));
+				return both(own);
+			};
+			writeFileSync(join(settings, "git", "config"), "");
+			const inOrder = await nested();
+			writeFileSync(join(settings, "git", "config"), "[broken\n");
+			return { ...answers, userRulesUnreadByGit, linkedRules, nested: [inOrder, await nested()], unreadable: await unreadable() };
+		} finally {
+			for (const [name, value] of host) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+		}
 	},
 
 	/** The task's terminal: `read_terminal` exists only in a turn that carries it, comes back after one without, and waits for no approval. */

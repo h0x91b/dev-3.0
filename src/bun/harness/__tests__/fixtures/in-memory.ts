@@ -181,6 +181,7 @@ function nodeSpawn([program, ...args]: string[], { cwd, env, detached, stdin, st
 		stdout: child.stdout && Readable.toWeb(child.stdout),
 		stderr: child.stderr && Readable.toWeb(child.stderr),
 		get signalCode() { return child.signalCode; },
+		kill: () => child.kill(),
 		exited: new Promise<number>((resolve) => child.once("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)))),
 	};
 }
