@@ -16,7 +16,7 @@ A reply carries the anchor, the latest agent reply, the user's own message right
 - The footer stays short on purpose: a terminal agent gets at most 1,000 bytes typed, and a longer one turned even a one-word reply into a file.
 - The new reply has no number in the payload: a message that landed meanwhile may already hold the next one in the file.
 - When the user edited the root comment, or never sent it, the footer says the agent has not been sent its current text: otherwise the agent keeps the old wording. Rejected: blocking the reply until the comment is resent, an extra step for the user.
-- In streamer mode "Show original" blurs absolute paths: any in quotes, and those under the usual roots, up to a space, in plain text. The payload keeps them.
+- In streamer mode "Show original" blurs absolute paths: any in quotes, and those under the usual roots, up to a space, in plain text. A relative path or a web address with such a folder is blurred from it on: the safe side. The payload keeps them.
 
 ## Risks
 
