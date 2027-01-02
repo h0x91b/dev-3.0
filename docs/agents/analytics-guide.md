@@ -10,6 +10,7 @@ How dev3 measures acquisition and retention: the daily report, its definitions, 
 
 - `local.mjs` (template: `local.example.mjs`): the property, the streams and a token with the `analytics.readonly` scope;
 - `analytics.sh`: a hand-installed copy of the launcher;
+- `calendar.json`: holidays, wars and outages, `[{"from","to" or null,"text"}]`. The report names those that touch a compared window. Add one when the maintainer mentions it, close an open one when it ends;
 - history, reports, notes and undelivered messages.
 
 The launcher downloads `origin/main` from GitHub into a temporary folder, runs the self-test without access, and only then starts it with the private folder. The maintainer allowed the newest `main` without a further review. **Nothing else may get the access:** no worktree, branch or PR, so never set `DEV3_ANALYTICS_HOME` yourself and never run the code of a checkout against the private folder. Never wire any of this into the build or CI. Changes to `analytics.sh` and `local.mjs` in the private folder are made by hand, on the maintainer's word.
@@ -57,6 +58,7 @@ Changing one breaks comparison with every earlier report: propose it, do not jus
 | Bobr is hardly used | Releases up to v1.70.0 count only launch dialogs, not Bobr chats | `app_version` |
 | Nearly every Windows install has an error | True in the data, cause unknown, maybe invisible to people | `error_source`, `error_file` |
 | More installs than download clicks | GitHub releases and brew. Site and app are not linked | Never a conversion |
+| People leave or come all at once | A holiday, a war, an outage where most users live | `calendar.json`; whether other countries moved too |
 | The last day or Friday and Saturday collapse | GA completes a day for up to 72 hours; weekend in Israel | The same weekday |
 
 ## GA Data API traps

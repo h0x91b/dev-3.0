@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Daily local analytics of dev3. Usage: node run.mjs [--date YYYY-MM-DD] [--refresh] [--render-only]
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Ga, GaError } from './lib/ga.mjs';
@@ -70,8 +70,8 @@ export async function main({ dir = HOME, local, ga = new Ga(local), date, refres
     }
     const lastDir = store.db.prepare('SELECT dir FROM reports WHERE report_date<? ORDER BY report_date DESC, revision DESC LIMIT 1').get(Y)?.dir;
     const found = checks(data, { previous: lastDir ? readJson(join(dir, lastDir, 'data.json')) : null });
-    const releases = readJson(join(dir, 'data', 'releases.json'), []), notes = readJson(join(dir, 'notes', `${Y}.json`), null);
-    const { doc, metrics, summary } = build(data, { releases, notes, toolVersion: TOOL_VERSION });
+    const releases = readJson(join(dir, 'data', 'releases.json'), []), notes = readJson(join(dir, 'notes', `${Y}.json`), null), calendar = readJson(join(dir, 'calendar.json'), []);
+    const { doc, metrics, summary } = build(data, { releases, notes, calendar, toolVersion: TOOL_VERSION });
     const content = hash(JSON.stringify(doc.blocks));
     if (previous?.content_hash === content) {
       if (!renderOnly) store.commit({ reportDate: Y, startedAt, status: 'unchanged', toolVersion: `${TOOL_VERSION}+${COMMIT}`, stats: data.ga }, run.pending, metrics, null);
@@ -98,7 +98,8 @@ export async function main({ dir = HOME, local, ga = new Ga(local), date, refres
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Real path: the launcher's temporary folder sits behind a symlink on macOS, and a mismatch would exit 0 without a report.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const arg = k => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
   const t = Date.now(), r = await loadLocal().then(local => main({ local, date: arg('--date'), refresh: process.argv.includes('--refresh'), renderOnly: process.argv.includes('--render-only') })).catch(e => ({ ok: false, code: e.code ?? 'INTERNAL' }));
   console.log(JSON.stringify({ ...r, seconds: Math.round((Date.now() - t) / 1000) }, null, 1));
