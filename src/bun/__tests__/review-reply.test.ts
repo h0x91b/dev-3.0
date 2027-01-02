@@ -71,6 +71,7 @@ const thread = (id: string, replies: ReviewReply[] = [], body = ROOT): ReviewCom
 	id,
 	body,
 	createdAt: AT,
+	sentAt: AT,
 	anchor: { kind: "diff-line", fileId: "src/app.ts", filePath: "src/app.ts", side: "newFile", startLine: 1, endLine: 1 },
 	replies,
 });
@@ -117,6 +118,7 @@ describe("a reply in a review thread", () => {
 		expect(given).toContain('<reply author="user">new-words one</reply>');
 		expect(given.match(/<reply /g)).toHaveLength(2);
 		expect(given).not.toContain("ROOT-SENTENCE");
+		expect(given).not.toContain(REVIEW_FOOTER.rootUnsent);
 		expect(given).toContain(`<history src="${historyPath(task, "t-long")}" messages="101"/>`);
 		const before = historyOf(task, "t-long");
 		const positions = [ROOT, ...replies.map((each) => each.body)].map((body) => before.indexOf(body));
@@ -137,8 +139,9 @@ describe("a reply in a review thread", () => {
 		terminalTask([thread("t-long", replies)]);
 		await reply(task, "t-long", "new-words three");
 		expect(historyOf(task, "t-long")).toBe(after);
-		const edited = terminalTask([thread("t-long", replies, "EDITED-ROOT")]);
+		const edited = terminalTask([{ ...thread("t-long", replies, "EDITED-ROOT"), sentAt: undefined }]);
 		await reply(edited, "t-long", "new-words four");
+		expect(vi.mocked(sendPromptToAgentPane).mock.lastCall?.[1]).toContain(REVIEW_FOOTER.rootUnsent);
 		expect(historyOf(edited, "t-long")).toContain("EDITED-ROOT");
 		expect(historyOf(edited, "t-long")).not.toContain(ROOT);
 	});

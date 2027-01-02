@@ -267,7 +267,7 @@ function board(openLine: string, inner: string[], raw: string): BoardEvent | nul
 	return event;
 }
 
-const REVIEW_TEXT_TAG = /&lt;(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
+const REVIEW_TEXT_TAG = /&lt;(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply|history)\b/gi;
 const REVIEW_OPEN = /^<review((?: (?:id|origin|author)="[^"]*")*)>$/;
 const REPLY_OPEN = /^<reply(?: n="\d+")? author="([^"]*)">/;
 const HISTORY_LINE = /^<history(?: src="[^"<]*")? messages="[1-9]\d*"\/>$/;

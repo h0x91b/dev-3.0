@@ -5,7 +5,7 @@
  * never leaves the machine.
  */
 import { describe, it, expect } from "vitest";
-import { redactPaths } from "../../shared/redact-paths";
+import { redactPaths, splitAbsolutePaths } from "../../shared/redact-paths";
 
 describe("redactPaths", () => {
 	it("keeps the basename and drops the directory tree above it", () => {
@@ -47,5 +47,17 @@ describe("redactPaths", () => {
 		expect(redacted).not.toContain("other-client");
 		expect(redacted).toContain("x.ts");
 		expect(redacted).toContain("y.ts");
+	});
+});
+
+describe("splitAbsolutePaths", () => {
+	it.each([
+		['<image src="C:\\Users\\Jane Doe\\shot.png"/>', ["C:\\Users\\Jane Doe\\shot.png"]],
+		["open /Users/arseny/acme/run.log please", ["/Users/arseny/acme/run.log"]],
+		["see https://media.test/acme/clip.mp4 and src/app.ts", []],
+	])("marks only the absolute paths: %s", (text, paths) => {
+		const parts = splitAbsolutePaths(text);
+		expect(parts.filter((part) => part.path).map((part) => part.text)).toEqual(paths);
+		expect(parts.map((part) => part.text).join("")).toBe(text);
 	});
 });

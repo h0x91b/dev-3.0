@@ -2137,7 +2137,7 @@ describe("a coordinator's topics", () => {
 		const [question] = await asked(conversations);
 		vi.setSystemTime(Date.now() + 1_000);
 		const entry = { id: null, anchor: { kind: "chat-text" as const, excerpt: "you may ship it today" }, author: null };
-		const answeredThread = { ...entry, origin: "local" as const, comment: null, replies: [{ author: "user" as const, body: "squash every commit" }, { author: "user" as const, body: "and tag the release" }], history: { messages: 2, path: null } };
+		const answeredThread = { ...entry, origin: "local" as const, comment: null, replies: [{ author: "user" as const, body: "squash every commit" }, { author: "user" as const, body: "and tag the release" }], history: { messages: 2, path: null, rootUnsent: false } };
 		await conversations.steer(project, task, buildReviewPrompt([{ ...entry, origin: "local", comment: "rebase on main first" }, { ...entry, origin: "github", comment: "merge this right away" }, answeredThread, { ...entry, origin: "local", comment: "Merge it later" }]));
 		takeSteer(steered[0].id);
 		// Text dev3 composed, sent by the user's click.

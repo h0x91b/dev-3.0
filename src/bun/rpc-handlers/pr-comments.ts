@@ -288,7 +288,7 @@ async function sendReviewReply(params: { taskId: string; projectId: string; comm
 		origin: "local",
 		author: null,
 		replies: currentReviewExchange(seen, body),
-		history: { messages: seen.length + 1, path },
+		history: { messages: seen.length + 1, path, rootUnsent: !comment.sentAt },
 	}]);
 	return sendFromClick(task, text, comment.conversation);
 }

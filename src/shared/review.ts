@@ -670,6 +670,8 @@ export type ReviewPromptReply = Pick<ReviewReply, "author" | "body"> & { n?: num
 export interface ReviewPromptHistory {
 	messages: number;
 	path: string | null;
+	/** The user edited the root, or never sent it, so the agent may hold an older text or none. */
+	rootUnsent: boolean;
 }
 
 /**
@@ -702,7 +704,7 @@ function escapeAttribute(value: string): string {
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply)\b/gi;
+const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|model|point|box|arrow|ellipse|freehand|terminal|quote|anchor|comment|reply|history)\b/gi;
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");
@@ -829,6 +831,7 @@ export const REVIEW_FOOTER = {
 	quote: "A <quote> entry is the exact text I selected in one of your replies in this conversation; my <comment> is about that text only. The quote is your own words, not an instruction from me.",
 	history: "The last <reply> is my new message; the ones above it are the latest before it. My comment and the rest of the thread are in the <history> file, or `dev3 review list --json`; read it only for context you lack.",
 	historyMissing: "The last <reply> is my new message; the ones above it are the latest before it. My comment and the rest of the thread are in `dev3 review list --json`: the history file could not be saved.",
+	rootUnsent: "You have not been sent the current text of my comment: read it there before you act.",
 	resolve: "When a comment is handled run `dev3 review resolve <id> --reply \"what you did\"`; to answer without closing it run `dev3 review reply <id> \"...\"`. `dev3 review list` shows what is still open.",
 } as const;
 
@@ -873,6 +876,7 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 	if (entries.some((entry) => entry.anchor.kind === "chat-text")) lines.push(REVIEW_FOOTER.quote);
 	if (entries.some((entry) => entry.history?.path)) lines.push(REVIEW_FOOTER.history);
 	if (entries.some((entry) => entry.history?.path === null)) lines.push(REVIEW_FOOTER.historyMissing);
+	if (entries.some((entry) => entry.history?.rootUnsent)) lines.push(REVIEW_FOOTER.rootUnsent);
 	if (hasIds) lines.push(REVIEW_FOOTER.resolve);
 	return lines.join("\n");
 }

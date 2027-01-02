@@ -4,6 +4,7 @@ import { eventToggleKey, useRememberedToggle } from "./event-toggle-memory";
 import type { ArtifactMessageEvent, BoardActivity, BoardEvent, BoardRowView, Dev3Segment, EnvelopeMessageEvent, PrNoticeView, PrStatusEvent, ReviewAnchorView, ReviewsEvent } from "../../shared/dev3-chat-envelopes";
 import { ALL_STATUSES, STATUS_LABELS, type TaskPriority, type TaskStatus } from "../../shared/types";
 import { parseGitHubPullRequestUrl } from "../../shared/pr-status";
+import { splitAbsolutePaths } from "../../shared/redact-paths";
 import { type TranslationKey, statusKey, useLocale, useT } from "../i18n";
 import { useStatusColors } from "../hooks/useStatusColors";
 import PriorityBadge from "../components/PriorityBadge";
@@ -102,7 +103,7 @@ function Original({ raw, taskId }: { raw: string; taskId: string }) {
 			</button>
 			{shown && (
 				<pre id={id} className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md bg-base/60 p-2 font-mono text-xs text-fg-2" data-testid="harness-event-original">
-					{raw}
+					{splitAbsolutePaths(raw).map((part, index) => (part.path ? <span key={index} className="streamer-private">{part.text}</span> : part.text))}
 				</pre>
 			)}
 		</div>
