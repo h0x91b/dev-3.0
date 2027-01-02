@@ -324,7 +324,7 @@ function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mo
 				readOnly={sending}
 				aria-label={placeholder}
 				placeholder={placeholder}
-				className="dev3-inline-comment__textarea send-in-field-input block w-full min-h-10 resize-none rounded-md border border-edge bg-base py-[0.5625rem] ps-2.5 pe-[max(3rem,48px)] text-sm text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-edge-active focus:bg-elevated read-only:opacity-60"
+				className="dev3-inline-comment__textarea send-in-field-input block w-full min-h-10 [@media(pointer:coarse)]:min-h-[max(2.5rem,44px)] resize-none rounded-md border border-edge bg-base py-[0.5625rem] [@media(pointer:coarse)]:py-[max(0.5625rem,11px)] ps-2.5 pe-[max(3rem,48px)] text-sm [@media(pointer:coarse)]:leading-[max(1.25rem,20px)] text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-edge-active focus:bg-elevated read-only:opacity-60"
 			/>
 			<SendInField
 				label={mode === "reply" ? t("infoPanel.diffReviewReply") : t("infoPanel.diffReviewAddition")}
@@ -333,7 +333,9 @@ function ReviewReplyField({ commentId, mode, onSubmit }: { commentId: string; mo
 				onSend={submit}
 				fieldRef={field}
 				testId="inline-comment-reply-send"
-				className="dev3-inline-comment__send"
+				secondary
+				// Centres the button in the 44px row a touch field keeps, so its 44px hit area never reaches Delete above.
+				className="dev3-inline-comment__send [@media(pointer:coarse)]:bottom-[max(0.25rem,calc(22px-max(1rem,12px)))]"
 			/>
 		</div>
 	);

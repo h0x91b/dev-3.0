@@ -64,7 +64,7 @@
 
 .diff-tailwindcss-wrapper .diff-line-extend-wrapper .dev3-inline-comment__send,
 .diff-tailwindcss-wrapper .diff-line-extend-wrapper .dev3-inline-comment__send * {
-	color: theme("colors.white");
+	color: rgb(var(--text-secondary));
 }
 
 /* WKWebView sometimes mispaints git-diff-view rows when sticky cells live
