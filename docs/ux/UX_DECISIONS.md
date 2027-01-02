@@ -16,6 +16,8 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-31 — Windows launch failure before a renderer exists: system message only on an interactive desktop, bible §5.5. Record `windows-webview-launch-failure`.
 
+2026-12-31 — An added Bobr chat closes from its tab like a terminal; the primary has no ×. Rejected: handing the role on by itself. Record `close-an-added-chat`.
+
 2026-12-30 — "While you were away" and "Decided for you" are two lasting buttons at the end of the question row: names while they fit, else icons; pale once read. Rejected: one list, a row of their own, decisions in the message box, hiding routine decisions. Record `decided-for-you-apart`.
 
 2026-12-29 — "While you were away": one tab of the question bar for news, late topic answers and a coordinator's own decisions. Rejected: a line of its own, three open lines, a number on the card. Record `while-you-were-away`.

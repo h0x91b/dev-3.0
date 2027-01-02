@@ -106,6 +106,13 @@ export function useAdoptions(key: UnsentKey): number {
 	return useSyncExternalStore(onUnsentTextChanged, () => adoptionsOf(key));
 }
 
+/** Whether any box of this chat holds something not sent: its message, the stash, a comment, a reply in a topic. */
+export function hasUnsentText(chatKey: string): boolean {
+	for (const [key, slot] of slots) if (parseUnsentKey(key).chatKey === chatKey && (slot.dirty || slot.saving || slot.disk !== "null")) return true;
+	for (const key of early.keys()) if (parseUnsentKey(key).chatKey === chatKey) return true;
+	return false;
+}
+
 /** The user changed this box. `now`: nothing is typed on after this (sent, cleared, set aside), so it is written at once. */
 export function saveUnsent(key: UnsentKey, build: Build, now = false): void {
 	const slot = slotOf(key);

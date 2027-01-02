@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { isDev3Variant } from "../../shared/dev3-agent";
-import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
+import { harnessChatId, harnessChatNumbers, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import type { RestartChat } from "../../shared/restart-wait";
 import { ACTIVE_STATUSES, getTaskTitle, taskSeqLabel, type Project, type Task } from "../../shared/types";
 import { focusHarnessChat } from "../harness/chat-selection";
@@ -142,7 +142,7 @@ export default function RestartBlockerList({ chats, waiting, draftsHeld, tasks, 
 				const projectId = task?.projectId ?? blocker.projectId;
 				const mask = maskClass(projectId);
 				const project = projectId !== currentProjectId ? projects.find((each) => each.id === projectId)?.name : undefined;
-				const number = task && blocker.chatId ? (task.harnessChats ?? []).findIndex((chat) => chat.id === blocker.chatId) + 1 : 0;
+				const number = task && blocker.chatId ? harnessChatNumbers(task.harnessChats ?? []).get(blocker.chatId) ?? 0 : 0;
 				const details = (
 					<span className="flex w-full min-w-0 gap-1 text-micro text-fg-3">
 						<span className="shrink-0">{blocker.reasons.map((reason) => t(reason)).join(" · ")}</span>

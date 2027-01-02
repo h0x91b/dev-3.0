@@ -9,6 +9,8 @@ export interface ChatHandoff {
 
 export interface HarnessChat {
 	id: string;
+	/** Its tab's number, written once a chat before it was closed (see `harnessChatNumbers`). */
+	number?: number;
 	configId: string;
 	/** Null while it waits for the user to pick a model, or for a subscription to open. */
 	accountId: string | null;
@@ -44,6 +46,18 @@ export function withoutPromotion(chat: HarnessChat): HarnessChat {
 export function taskSubscriptions(task: { primaryChatId?: string | null; harnessChats?: HarnessChat[] }): HarnessChat["harnessSubscriptions"] {
 	const chats = task.harnessChats ?? [];
 	return (chats.find(({ id }) => id === task.primaryChatId) ?? chats[0])?.harnessSubscriptions;
+}
+
+/** The number each chat's tab shows: the stored one, else the next after the chat before it. */
+export function harnessChatNumbers(chats: readonly HarnessChat[]): Map<string, number> {
+	let last = 0;
+	return new Map(chats.map((chat) => [chat.id, (last = chat.number ?? last + 1)]));
+}
+
+/** The task's chats once `chatId` is closed. The rest keep the numbers the user knows them by. */
+export function withoutChat(chats: readonly HarnessChat[], chatId: string): HarnessChat[] {
+	const numbers = harnessChatNumbers(chats);
+	return chats.filter((chat) => chat.id !== chatId).map((chat) => ({ ...chat, number: numbers.get(chat.id) }));
 }
 
 type TaskChats = { harnessChats?: HarnessChat[] };

@@ -591,6 +591,12 @@ export function stopHarnessTaskTurn(taskId: string): Promise<void> {
 	return conversations.stopTask(taskId);
 }
 
+/** Ends all an added chat runs, for good; `remove` takes it off its task. See `HarnessConversations.close`. */
+export async function closeHarnessConversation(ids: { projectId: string; taskId: string }, force: boolean, remove: (verify: () => void) => Promise<void>): Promise<boolean> {
+	const { project, task } = await harnessTask(ids);
+	return conversations.close(project, task, force, remove);
+}
+
 /** dev3 Agent was turned off: the background commands of every chat stop. */
 export function stopHarnessCommands(): void {
 	conversations.stopAllCommands();
@@ -598,6 +604,7 @@ export function stopHarnessCommands(): void {
 
 /** The task is activated again: its queue, held since `stopHarnessTaskTurn`, may drain. */
 export function reopenHarnessTask(taskId: string): void {
+	if (conversations.isShut(taskId)) return;
 	conversations.reopen(taskId);
 }
 
@@ -669,6 +676,7 @@ async function sendAwake(params: UserSend): Promise<Sent> {
  * (review 2575 W2). A queue the user stopped stays held.
  */
 export function wakeHarnessTask(ids: { projectId: string; taskId: string }): void {
+	if (conversations.isShut(ids.taskId)) return;
 	conversations.reopen(ids.taskId);
 	// The user's message goes first: draining now could take the turn it is about to start.
 	if (wakingSends.has(ids.taskId)) return;
