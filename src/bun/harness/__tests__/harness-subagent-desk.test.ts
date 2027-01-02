@@ -353,7 +353,7 @@ describe("SubagentDesk routes", () => {
 			chosenAccounts: () => ({ anthropic: { accountId: "key", payment: "api", pinned: true } }),
 			limits: { out: (id: string, provider: string) => (spent.has(`${id} ${provider}`) ? { until: null, spent: true } : null), noteRefused: (id: string, provider: string) => void spent.add(`${id} ${provider}`), release: () => {}, auto: async () => ({ ok: false, why: "no-account" }) },
 		} as unknown as ConstructorParameters<typeof SubagentRouting>[0]);
-		const chat = { id: "chat", account: async () => "both", choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
+		const chat = { id: "chat", account: async () => "both", runsOn: async () => null, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 		const session = { accountId: "both", model: sol, thinkingLevel: null, payment: "subscription" as const };
 		host.launch("a", {}, { routes: {
 			prepare: (spawn, signal, asks) => routing.prepare(chat, { ...spawn, session }, signal, asks),
