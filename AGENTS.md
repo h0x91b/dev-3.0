@@ -9,6 +9,7 @@ dev-3.0 is a terminal-centric project manager for AI agents: a Kanban board wher
 | Processes, RPC, state, board views, spawning, tmux, project scripts, key files | `docs/agents/architecture.md` |
 | `~/.dev3.0/`, updates, external binaries | `docs/agents/data-and-updates.md` |
 | Telemetry, notifications, any egress | `docs/agents/telemetry.md` |
+| Product analytics, GA4 numbers, the daily report | `docs/agents/analytics-guide.md` |
 | Anything visible: skills, tokens, dialogs, shortcuts, screenshots | `docs/agents/ui.md`, `DESIGN.md` |
 | User-facing strings, locales, search tokens | `docs/agents/i18n.md` |
 | Tips and the `ask-dev3` skill | `docs/agents/feature-discovery.md` |
