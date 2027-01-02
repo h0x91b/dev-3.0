@@ -1,6 +1,6 @@
 import { type Dispatch, type ReactNode, useEffect, useRef, useState } from "react";
 import type { FirstStart, FirstStartAi, PickedFolder } from "../../../shared/first-start";
-import { borrowMinutesLeft, harnessProviderName } from "../../../shared/harness-accounts";
+import { borrowMinutesLeft, harnessProviderName, isSubscriptionSignIn } from "../../../shared/harness-accounts";
 import { trackEvent } from "../../analytics";
 import { openFolderPicker } from "../../folder-picker";
 import { HarnessIcon } from "../../harness/HarnessIcon";
@@ -113,11 +113,11 @@ export default function FirstStartScreen({ start, dispatch, navigate, onSkip, on
 			startWith: provider ? { provider, method: "oauth" } : null,
 			onSucceeded: async () => {
 				track("ai");
-				// "Change" means this one from now on; a first account is the default by itself.
+				// "Change" means this subscription from now on. An API key pays only where the user picks it as one.
 				if (ai?.kind === "dev3") {
 					const { accounts } = await api.request.listHarnessAccounts({});
 					const newest = [...accounts].sort((a, b) => b.createdAt - a.createdAt)[0];
-					if (newest) await api.request.setDefaultHarnessAccount({ accountId: newest.id });
+					for (const { provider: signedIn, type } of newest?.signIns ?? []) if (isSubscriptionSignIn(signedIn, type)) await api.request.setHarnessProviderAccount({ provider: signedIn, accountId: newest.id });
 				}
 				await refresh();
 				setChangingAi(false);

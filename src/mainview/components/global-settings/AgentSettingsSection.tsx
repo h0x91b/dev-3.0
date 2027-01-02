@@ -25,7 +25,7 @@ interface AgentSettingsSectionProps {
 	onDefaultAgentChange: (agentId: string) => void;
 	onDefaultConfigChange: (configId: string) => void;
 	/** The dev3 account new launches start on: `"auto"` or an account id. */
-	onDefaultAccountChange: (accountId: string) => void;
+	onDefaultAccountChange: (accountId: string, pays: { provider: string; key: boolean } | null) => void;
 	onCoordinatorDefaultChange: (agentId: string, configId: string | null) => void;
 	onCoordinatorAccountChange: (accountId: string) => void;
 	/** Opens the page of one agent, dev3 Agent's included. */
@@ -118,7 +118,6 @@ export default function AgentSettingsSection({
 					agents={launchAgents}
 					agentId={shownDefault.agentId}
 					configId={shownDefault.configId}
-					accountId={shownDefault.accountId}
 					onDefaultAccountChange={onDefaultAccountChange}
 					{...defaultAwsProfile(shownDefault.agentId)}
 					agentAvailability={availability.results}

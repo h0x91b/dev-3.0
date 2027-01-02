@@ -3,6 +3,7 @@ import { coordinatorDev3Config, dev3Start } from "../../shared/coordinator-launc
 import { isAutoAccountId } from "../../shared/agent-accounts";
 import { paymentNow, type HarnessSignInKind } from "../../shared/harness-accounts";
 import { DEV3_AGENT_ID, foreignBypassFor, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config } from "../../shared/dev3-agent";
+import { subscriptionsAtStart } from "../harness/provider-defaults";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { createLogger } from "../logger";
 import { loadSettingsSync } from "../settings";
@@ -74,47 +75,48 @@ export function stampForeignBypass({ task, event }: Adopted): Adopted {
 }
 
 /**
- * Fixes a starting dev3 variant's account in the same write: the one picked, else the default right now. Unstamped, it
- * would follow every later change of the default, a silent account switch mid-task (review-2582 B1).
+ * Fixes a starting dev3 variant's account in the same write, with the setting of every provider: unstamped, it would
+ * follow every later change of them, a silent account switch mid-task (review-2582 B1).
  */
 export async function stampDev3LaunchAccount(
 	adopted: Adopted,
-	resolve: (pickedId: string | null | undefined) => Promise<{ id: string; label: string | null; signIns?: readonly HarnessSignInKind[] } | null>,
+	resolve: (pickedId: string) => Promise<{ id: string; label: string | null; signIns?: readonly HarnessSignInKind[] } | null>,
 ): Promise<Adopted> {
 	const { task, event } = adopted;
 	if (!startsFromTodo(task, event)) return adopted;
 	// The launch names its agent and account in the patch; the record still holds the To Do values.
 	const starting = { ...task, ...event.taskPatch };
 	if (!isDev3Variant(starting)) return adopted;
-	const picked = typeof starting.accountId === "string" ? starting.accountId : null;
-	const account = await resolve(picked);
-	if (!account) return adopted;
+	const account = typeof starting.accountId === "string" ? await resolve(starting.accountId) : null;
+	// No model yet, or every subscription at its limit: its chat settles it.
+	if (!account) return withPatch(adopted, { harnessSubscriptions: subscriptionsAtStart(starting) });
 	// An account the record already held was chosen earlier: what paid then is not read off its sign-in now.
 	const earlier = task.accountId === account.id && event.taskPatch?.accountId === undefined;
 	const known = starting.harnessPayment?.accountId === account.id ? starting.harnessPayment : null;
 	const payment = known ?? (earlier || starting.harnessPayment === null ? null : paymentNow(account.id, parseDev3ConfigId(starting.configId)?.model?.provider, account.signIns));
-	return withPatch(adopted, { accountId: account.id, accountLabel: account.label, harnessPayment: payment });
+	const patch = { accountId: account.id, accountLabel: account.label, harnessPayment: payment };
+	return withPatch(adopted, { ...patch, harnessSubscriptions: subscriptionsAtStart({ ...starting, ...patch }) });
 }
 
-/** A dev3 start that names no account follows the setting: Auto is written here and settled right after, at this launch. */
+/** A dev3 start that names no model takes the default one, and a coordinator the account picked for coordinators. */
 function adoptDefaultDev3Account(adopted: Adopted): Adopted {
 	const { task, event } = adopted;
 	if (!startsFromTodo(task, event)) return adopted;
 	const { agentId = null, configId = null, accountId } = { ...task, ...event.taskPatch };
 	const named = { agentId, configId, accountId };
 	const variant = onDefaultDev3Account(named, dev3Start(loadSettingsSync(), { coordinator: isCoordinatorTask(task), foreignCode: task.foreignCode }));
-	return variant === named ? adopted : withPatch(adopted, { configId: variant.configId, accountId: variant.accountId });
+	return variant === named ? adopted : withPatch(adopted, { configId: variant.configId, ...(variant.accountId == null ? {} : { accountId: variant.accountId }) });
 }
 
-/** A start that skipped the launch dialogs' own check still holds "auto": it is settled here, or the start is refused. */
-async function settleDev3Auto(adopted: Adopted): Promise<Adopted> {
+/** A start that skipped the launch dialogs' own check still names Auto or no account: it is settled here, or the start is refused. */
+async function settleDev3Account(adopted: Adopted): Promise<Adopted> {
 	const { task, event } = adopted;
 	if (!startsFromTodo(task, event)) return adopted;
 	const { agentId, configId, accountId, harnessThinkingLevel } = { ...task, ...event.taskPatch };
-	if (!isDev3Variant({ agentId }) || !isAutoAccountId(accountId)) return adopted;
+	if (!isDev3Variant({ agentId }) || (accountId != null && !isAutoAccountId(accountId))) return adopted;
 	const { routeDev3Launch } = await import("../dev3-launch-accounts");
 	const { variants: [routed] } = await routeDev3Launch([{ agentId, configId, accountId }], { harnessThinkingLevel, projectId: task.projectId });
-	return withPatch(adopted, { accountId: routed.accountId, accountPick: routed.accountPick });
+	return withPatch(adopted, { configId: routed.configId, accountId: routed.accountId, accountPick: routed.accountPick, harnessPayment: routed.harnessPayment });
 }
 
 /** Asked only for a coordinator that starts with no agent named. */
@@ -129,7 +131,7 @@ async function settleCoordinator(task: Task, event: LifecycleEvent): Promise<boo
 }
 
 export async function adoptDev3Launch(task: Task, event: LifecycleEvent): Promise<Adopted> {
-	const adopted = stampForeignBypass(await settleDev3Auto(adoptDefaultDev3Account(adoptDefaultDev3Launch(task, event, await settleCoordinator(task, event)))));
+	const adopted = stampForeignBypass(await settleDev3Account(adoptDefaultDev3Account(adoptDefaultDev3Launch(task, event, await settleCoordinator(task, event)))));
 	const patchAgent = adopted.event.type === "moveRequested" ? adopted.event.taskPatch?.agentId : undefined;
 	if (!isDev3Variant({ agentId: patchAgent ?? adopted.task.agentId })) return adopted;
 	const { dev3LaunchAccount } = await import("../rpc-handlers/harness-conversation");

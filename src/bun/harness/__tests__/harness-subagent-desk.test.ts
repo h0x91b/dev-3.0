@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HarnessApproval, HarnessConversationEvent } from "../../../shared/harness-conversation";
+import { memorySubscriptions } from "./fixtures/chat-subscriptions";
+import type { HarnessApproval, HarnessComposerAccount, HarnessConversationEvent } from "../../../shared/harness-conversation";
 import type { HarnessAccountWorker } from "../account-worker";
 import { argsHash } from "../approvals";
 import { appendLedger, readLedger, type LedgerRecord } from "../ledger";
@@ -336,7 +337,7 @@ describe("SubagentDesk routes", () => {
 		await vi.waitFor(() => expect(host.ends()).toHaveLength(1));
 	});
 
-	it("brings the card back each time the subscription the user moved it to is at its limit on the first request, and never takes a kept key or work that has begun", async () => {
+	it("brings the card back each time the subscription the user moved it to is at its limit on the first request, also once it has worked, and never takes a kept key", async () => {
 		const host = setup();
 		const [sol, opus] = [{ provider: "openai", id: "sol" }, { provider: "anthropic", id: "opus" }];
 		const option = { contextWindow: 200_000, thinkingLevels: [], images: false };
@@ -353,9 +354,11 @@ describe("SubagentDesk routes", () => {
 			chosenAccounts: () => ({ anthropic: { accountId: "key", payment: "api", pinned: true } }),
 			limits: { out: (id: string, provider: string) => (spent.has(`${id} ${provider}`) ? { until: null, spent: true } : null), noteRefused: (id: string, provider: string) => void spent.add(`${id} ${provider}`), release: () => {}, auto: async () => ({ ok: false, why: "no-account" }) },
 		} as unknown as ConstructorParameters<typeof SubagentRouting>[0]);
-		const chat = { id: "chat", account: async () => "both", runsOn: async () => null, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
+		const accounts = (): HarnessComposerAccount[] => [{ id: "both", label: "Both", signedIn: true, signIns: [{ provider: "openai", type: "oauth" }, { provider: "anthropic", type: "oauth" }] }];
+		const { take, bind } = memorySubscriptions("chat", accounts, { openai: { mode: "picked", accountId: "both" }, anthropic: { mode: "picked", accountId: "both" } });
+		const chat = { id: "chat", take, bind, runsOn: async () => null, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 		const session = { accountId: "both", model: sol, thinkingLevel: null, payment: "subscription" as const };
-		host.launch("a", {}, { routes: {
+		host.launch("a", {}, { from: parent({ cwd: dir }), routes: {
 			prepare: (spawn, signal, asks) => routing.prepare(chat, { ...spawn, session }, signal, asks),
 			open: (route, role) => routing.open(route, role, "", "chat"),
 			failed: (route, end) => routing.failed(route, end),
@@ -380,9 +383,11 @@ describe("SubagentDesk routes", () => {
 		await move(await card("openai"), opus);
 		await vi.waitFor(() => expect(host.turns).toHaveLength(4));
 		host.turns[3].emit({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: {} });
+		host.turns[3].emit({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", result: {} });
 		await refuse(4, "anthropic");
-		await vi.waitFor(() => expect(host.ends()).toMatchObject([{ details: { outcome: "error" } }]));
-		expect([host.turns.map(({ request }) => request.model), routing.setup("chat")]).toEqual([[sol, opus, sol, opus], []]);
+		// It has worked by then, and waits as well: it goes on where it stood.
+		await card("anthropic");
+		expect([host.turns.map(({ request }) => request.model), host.ends()]).toEqual([[sol, opus, sol, opus], []]);
 	});
 
 	it("asks again when Auto takes over from the user's pick on an account that refused the job before that pick", async () => {

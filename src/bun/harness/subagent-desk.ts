@@ -73,6 +73,8 @@ export interface SubagentRoutes {
 	check: (route: SubagentRoute, role: HarnessSubagentRole) => Promise<{ ok: true } | { ok: false; error: string }>;
 	/** Its provider turned a child away, or its turn failed otherwise. */
 	failed: (route: SubagentRoute, end: SubagentFailedEnd) => void;
+	/** Whether its account is known to be out of its limit now. */
+	spent?: (route: SubagentRoute) => boolean;
 	/** The user's context limits of the account a child runs on. */
 	contextLimits: (accountId: string) => HarnessTurnRequest["contextLimits"];
 }
@@ -526,7 +528,10 @@ export class SubagentDesk {
 		child.state = "queued";
 		this.asked(child);
 		// Kept with its route before the record names one: the next dev3 finds both or neither.
-		if (chat.restarting()) this.keep(child);
+		if (child.resumed) {
+			child.resumed = { ...child.resumed, route };
+			this.keepRunning(child);
+		} else if (chat.restarting()) this.keep(child);
 		appendLedger(chat.dir, { type: "subagent-routed", at: new Date(this.deps.now()).toISOString(), id: child.id, route });
 		this.schedule(chat.key);
 		chat.changed();
@@ -795,7 +800,7 @@ export class SubagentDesk {
 		child.messages = child.messages.filter((message) => found.messages.includes(message) || !known.includes(message));
 		child.toolCalls = found.toolCalls;
 		if (found.how === "done") return { end: { ...unstarted(id, "settled"), lastText: found.answer } };
-		child.losses = saved.planned || saved.waits || saved.quit || saved.awsSignIn ? 0 : saved.losses + 1;
+		child.losses = saved.planned || saved.waits || saved.quit || saved.awsSignIn || saved.limit ? 0 : saved.losses + 1;
 		child.wallMs = found.wallMs;
 		return found;
 	}
@@ -838,10 +843,13 @@ export class SubagentDesk {
 				const opened = await routes.open(atWork ? { ...route, always: undefined } : route, role, own);
 				if (child.stop) return this.whole(child, unstarted(child.id, "aborted"));
 				// One that goes on keeps its account, so there is nothing to choose.
-				if (!opened.ok && (opened.code === "unasked" || (opened.routeAgain && !child.spawn.fork && attempt === 1 && !child.run && !child.resumed))) {
+				if (!opened.ok && (opened.code === "unasked" || ((opened.code === "moved" || opened.routeAgain) && !child.spawn.fork && attempt === 1 && !child.run && !child.resumed))) {
 					this.routeAgain(child, opened.code === "unasked" ? route : { ...route, always: undefined });
 					return null;
 				}
+				// It worked already, and its chat is on another account since, or this one is spent: it goes on where it stood.
+				if (!opened.ok && (opened.code === "moved" || (opened.code === "unavailable" && (opened.problem.code === "limit" || opened.problem.code === "refused"))) && route.payment === "subscription" && this.rerouteInSession(child, route)) return null;
+				if (!opened.ok && opened.code === "moved") throw new Error("its chat moved to another account, and this subagent could not follow");
 				if (!opened.ok) {
 					child.problem = opened.problem;
 					return this.whole(child, unstarted(child.id, "error", opened.message));
@@ -886,6 +894,10 @@ export class SubagentDesk {
 				this.routeAgain(child, { ...route, always: undefined });
 				return null;
 			}
+			if (this.limitEnd(child, route, result)) {
+				routes.failed(route, { ...result, startedAt: child.turnStartedAt });
+				if (this.rerouteInSession(child, route)) return null;
+			}
 			const lost = !child.stop && result.outcome === "interrupted" && (result.stopCause === "worker-stopped" || result.stopCause === "unresponsive-worker");
 			// Its worker was being recycled and never took it: a fresh one does.
 			if (lost && result.promptSent === false && attempt === 1) {
@@ -926,6 +938,28 @@ export class SubagentDesk {
 		return true;
 	}
 
+	/** Its subscription is spent. What it did stands, and no call is made again. */
+	private limitEnd(child: LiveChild, route: SubagentRoute, { outcome, stopCause, failure, parked }: HarnessTurnResult): boolean {
+		const spent = failure?.kind === "usage-limit" || (failure?.kind === "rate-limit" && !!child.routes.spent?.(route));
+		return spent && route.payment === "subscription" && outcome === "error" && !stopCause && !child.stop && !child.running.size && !parked?.length && child.wallMs > 0;
+	}
+
+	/** Back to be routed with its session kept: on its chat's next subscription it goes on where it stood. */
+	private rerouteInSession(child: LiveChild, route: SubagentRoute): boolean {
+		const { chat } = child;
+		const saved = { ...this.snapshot(child), format: 1 as const, limit: true as const };
+		if (!saved.worktree) return false;
+		try {
+			keepRunningSubagent(chat.dir, saved);
+		} catch (error) {
+			log.warn("Could not keep a subagent that waits for a subscription", { error: String(error) });
+			return false;
+		}
+		Object.assign(child, { state: "setup", routing: false, route: undefined, resumed: saved, sent: false, worker: undefined, spawn: { ...child.spawn, queued: { ...route, always: undefined } } } satisfies Partial<LiveChild>);
+		chat.changed();
+		return true;
+	}
+
 	/** Its account failed before it did anything, or the "always" for its key was taken back: its route is found anew. */
 	private routeAgain(child: LiveChild, route: SubagentRoute): void {
 		dropRunningSubagent(child.chat.dir, child.request.sessionId);
@@ -942,7 +976,7 @@ export class SubagentDesk {
 	 */
 	private refusedAtStart(child: LiveChild, route: SubagentRoute, { outcome, failure }: HarnessTurnResult): boolean {
 		const picked = isPicked(route);
-		const mayTryAgain = !!failure && (route.auto ? ACCOUNT_REFUSALS.has(failure.kind) : (picked || followsChat(route.from)) && failure.kind === "usage-limit");
+		const mayTryAgain = !!failure && (route.auto ? ACCOUNT_REFUSALS.has(failure.kind) : failure.kind === "usage-limit" && (route.payment === "subscription" || followsChat(route.from)) || (route.payment === "subscription" && failure.kind === "rate-limit" && !!child.routes.spent?.(route)));
 		// The user may move it back to one that refused it earlier; a wait that only ended tries its account once more.
 		const before = picked ? child.refusedBy.slice(-1) : child.refusedBy;
 		return outcome === "error" && mayTryAgain && !child.stop && !child.run && !child.resumed && child.toolCalls === 0 && failure?.phase === "before-reply" && failure.session !== "aws-sso" && !before.includes(refusalOf(route));

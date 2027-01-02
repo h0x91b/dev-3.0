@@ -10,11 +10,14 @@ export interface ChatHandoff {
 export interface HarnessChat {
 	id: string;
 	configId: string;
-	accountId: string;
-	accountLabel: string;
+	/** Null while it waits for the user to pick a model, or for a subscription to open. */
+	accountId: string | null;
+	accountLabel: string | null;
 	harnessThinkingLevel?: string | null;
 	/** What paid when its account was chosen (see `Task.harnessPayment`). */
 	harnessPayment?: import("./harness-accounts").ChatPayment | null;
+	/** What this chat uses per provider (see `Task.harnessSubscriptions`). */
+	harnessSubscriptions?: import("./provider-subscriptions").TaskSubscriptions | null;
 	/** Started in Bypass, or picked, on someone else's code (see `Task.foreignBypass`). */
 	foreignBypass?: boolean;
 	/** This chat's own token limits, over the ones every chat shares. */
@@ -35,6 +38,12 @@ export function withoutPromotion(chat: HarnessChat): HarnessChat {
 	if (!chat.promoteOnHandoff) return chat;
 	const { promoteOnHandoff: _cleared, ...rest } = chat;
 	return rest;
+}
+
+/** What a further chat of a task starts from per provider: what its main chat, else its first one, uses now. */
+export function taskSubscriptions(task: { primaryChatId?: string | null; harnessChats?: HarnessChat[] }): HarnessChat["harnessSubscriptions"] {
+	const chats = task.harnessChats ?? [];
+	return (chats.find(({ id }) => id === task.primaryChatId) ?? chats[0])?.harnessSubscriptions;
 }
 
 type TaskChats = { harnessChats?: HarnessChat[] };

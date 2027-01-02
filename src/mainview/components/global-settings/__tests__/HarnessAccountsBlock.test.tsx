@@ -10,7 +10,7 @@ vi.mock("../../../rpc", () => ({
 		request: {
 			listHarnessAccounts: vi.fn(),
 			renameHarnessAccount: vi.fn(),
-			setDefaultHarnessAccount: vi.fn(),
+			setHarnessProviderAccount: vi.fn(),
 			removeHarnessAccount: vi.fn(),
 			signOutHarnessProvider: vi.fn(),
 			openHarnessSignIn: vi.fn(),
@@ -165,13 +165,28 @@ describe("HarnessSignInModal", () => {
 	});
 });
 
+describe("what new tasks use", () => {
+	it("is set per provider, on Auto until picked, and a key only as a key", async () => {
+		const user = userEvent.setup();
+		const both: HarnessAccountsState = { ...ACCOUNTS, accounts: [...ACCOUNTS.accounts, { id: "a3", label: "Paid", signIns: [{ provider: "anthropic", type: "api_key" }], createdAt: 3 }] };
+		mockedApi.request.listHarnessAccounts.mockResolvedValue(both);
+		mockedApi.request.setHarnessProviderAccount.mockResolvedValue({ ...both, providers: { anthropic: { accountId: "a3", key: true } } });
+		renderBlock();
+		expect(await screen.findByTestId("harness-provider-anthropic-auto")).toBeChecked();
+		await user.click(screen.getByTestId("harness-provider-anthropic-a3:key"));
+		expect(mockedApi.request.setHarnessProviderAccount).toHaveBeenCalledExactlyOnceWith({ provider: "anthropic", accountId: "a3", key: true });
+		await waitFor(() => expect(screen.getByTestId("harness-provider-anthropic-a3:key")).toBeChecked());
+		expect(screen.getByTestId("harness-provider-google-auto")).toBeChecked();
+	});
+});
+
 describe("context limits (H10c)", () => {
 	const openLimits = async (user: ReturnType<typeof userEvent.setup>, id = "a1") => {
 		await user.click(await screen.findByTestId(`context-limits-toggle-${id}`));
 		return screen.findByTestId(`context-limits-${id}`);
 	};
 
-	it("opens from the account row without making it the default, and saves a clamped value with a note", async () => {
+	it("saves a clamped value with a note", async () => {
 		const user = userEvent.setup();
 		renderBlock();
 		const toggle = await screen.findByTestId("context-limits-toggle-a2");
@@ -179,9 +194,6 @@ describe("context limits (H10c)", () => {
 		expect(toggle).toHaveAttribute("aria-expanded", "false");
 		const panel = await openLimits(user, "a2");
 		expect(toggle).toHaveAttribute("aria-expanded", "true");
-		expect(mockedApi.request.setDefaultHarnessAccount).not.toHaveBeenCalled();
-		// The panel sits beside the radio, not inside it.
-		expect(screen.getByTestId("harness-account-a2").contains(panel)).toBe(false);
 		const warn = within(panel).getByLabelText("Warn the agent at");
 		expect(warn).toHaveValue(80);
 		expect(within(panel).getByLabelText("Compact at")).toHaveValue(95);

@@ -28,7 +28,7 @@ import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../han
 import { pushCliToast } from "../rpc-handlers/shared";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { harnessChatHandlers } from "../rpc-handlers/harness-chats";
-import { _setHarnessConversationDeps, enqueueHarnessPrompt, harnessConversationHandlers } from "../rpc-handlers/harness-conversation";
+import { _setHarnessConversationDeps, chatSubscriptions, enqueueHarnessPrompt, harnessConversationHandlers } from "../rpc-handlers/harness-conversation";
 
 let task: Task;
 let project: Project;
@@ -194,6 +194,23 @@ describe("a tmux task's native conversations", () => {
 		expect((await stored()).primaryChatId).toBe(second.chatId);
 	});
 
+	it("starts one more chat on what the task uses now, and keeps a pick made in one chat out of the other", async () => {
+		const signIns = [{ provider: "openai", type: "oauth" as const }];
+		_setHarnessConversationDeps({
+			harnessAccounts: async () => ({ accounts: ["a", "b", "c"].map((id) => ({ id, label: id.toUpperCase(), signedIn: true, signIns })), activeId: "c" }),
+			liveTask: async () => null, push: () => {}, reconcile: async () => {},
+		});
+		const configId = "dev3-never-ask|model=openai/sol";
+		await data.updateTask(project, task.id, { harnessChats: [{ id: "one", configId, accountId: "a", accountLabel: "A", harnessSubscriptions: { openai: { mode: "picked", accountId: "a" }, anthropic: { mode: "picked", accountId: "claude-b" } } }] });
+		const { chatId } = await harnessChatHandlers.addHarnessChat({ projectId: project.id, taskId: task.id, configId, handoff: false });
+		const uses = async () => Object.fromEntries((await stored()).harnessChats!.map((chat) => [chat.id === chatId ? "two" : "one", [chat.accountId, chat.harnessSubscriptions?.openai.accountId, chat.harnessSubscriptions?.anthropic.accountId]]));
+		expect(await uses()).toEqual({ one: ["a", "a", "claude-b"], two: ["a", "a", "claude-b"] });
+		await chatSubscriptions.bind(request(chatId), "openai", { mode: "picked", accountId: "b", label: "B" });
+		expect(await uses()).toEqual({ one: ["a", "a", "claude-b"], two: ["b", "b", "claude-b"] });
+		const taken = async (id: string) => chatSubscriptions.take(request(id), { model: { provider: "openai", id: "sol" } });
+		expect([await taken("one"), await taken(chatId)]).toMatchObject([{ accountId: "a" }, { accountId: "b" }]);
+	});
+
 	it("fails closed on missing, unrelated, or malformed conversations", async () => {
 		await expect(promote("absent")).rejects.toThrow(/belong/);
 		await expect(harnessConversationHandlers.getHarnessConversation(request("unknown"))).rejects.toThrow(/belong/);
@@ -208,7 +225,7 @@ describe("Migrate to dev3", () => {
 	it("makes the chat primary only once its summary is ready, continues once, and keeps the terminal", async () => {
 		const finish = deferHandoff();
 		const [first, again] = await Promise.all([migrate(), migrate()]);
-		expect(again).toEqual({ chatId: first.chatId, existing: true });
+		expect([first, again]).toEqual(expect.arrayContaining([{ chatId: first.chatId }, { chatId: first.chatId, existing: true }]));
 		expect((await stored()).harnessChats).toHaveLength(1);
 		expect((await stored()).primaryChatId).toBeUndefined();
 		finish({ state: "ready", summary: "Brief and progress so far." });

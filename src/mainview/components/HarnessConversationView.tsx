@@ -55,6 +55,7 @@ import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { HarnessAccountsContext, harnessAccountText, RunAccountName } from "../harness/HarnessAccountName";
 import { accountDividers, modelDividers } from "../harness/model-dividers";
 import { modelKey } from "../harness/model-routes";
+import { LimitWaitNote } from "../harness/LimitWaitNote";
 import { RetryWait } from "../harness/RetryWait";
 import { TurnRecovery } from "../harness/TurnRecovery";
 import { failureText } from "../harness/provider-failure";
@@ -1870,7 +1871,7 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
 							<p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyWho")}</p>
-							{composer.choice && <p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyBody", { model })}</p>}
+							{composer.choice && !composer.needsModel && <p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyBody", { model })}</p>}
 							{/* The first message is the likeliest to be refused before it runs: its reason shows here too (review 2595 W2). */}
 							{shownEnd && <div className="mt-3"><TurnEndLine end={shownEnd} /></div>}
 						</div>
@@ -1915,6 +1916,11 @@ function TaskConversation({ projectId, taskId, completion, chat, navigate, hiber
 							{recovery?.wait && !hibernated && (
 								<StreamRow>
 									<RetryWait projectId={projectId} taskId={taskId} recovery={recovery} wait={recovery.wait} blocked={!!activeEdit} refresh={reload} />
+								</StreamRow>
+							)}
+							{composer.limitWait && !recovery && !hibernated && (
+								<StreamRow>
+									<LimitWaitNote taskId={taskId} until={composer.limitWait.until} />
 								</StreamRow>
 							)}
 							{recovery && (!recovery.wait || hibernated) && (

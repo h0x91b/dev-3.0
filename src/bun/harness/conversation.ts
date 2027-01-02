@@ -22,7 +22,10 @@ import { questionOrder } from "../../shared/question-order";
 import type { HarnessContextChange, HarnessContextChoices, HarnessContextChoicesState } from "../../shared/harness-context-choices";
 import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
 import { forgetSessionChoices, markChoicesApplied, readContextChoices, saveContextChange, saveServerLoad } from "./context-choices";
-import { type ChatPayment, dev3FallbackAccount, type HarnessSignIn, type HarnessSignInKind, hasSubscription, isSubscriptionSignIn, type PaymentKind, paymentNow } from "../../shared/harness-accounts";
+import { type ChatPayment, dev3FallbackAccount, type HarnessSignIn, type HarnessSignInKind, hasSubscription, isSubscriptionSignIn, type PaymentKind, paymentNow, providerFamily } from "../../shared/harness-accounts";
+import { isAutoAccountId } from "../../shared/agent-accounts";
+import type { TaskSubscriptions } from "../../shared/provider-subscriptions";
+import type { ChatSubscriptions } from "./chat-subscriptions";
 import { activeBudget, budgetOnModel, budgetProblems, type HarnessContextBudget, type HarnessContextBudgets, type ModelContext, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import { dev3DefaultModel, dev3ModelOrder, sameBedrockModel } from "../../shared/agent-live-models";
@@ -707,6 +710,8 @@ export interface ConversationTask {
 	configId?: string | null;
 	/** Why Auto chose the account, when it did. */
 	accountPick?: import("../../shared/types").Task["accountPick"];
+	/** What it uses per provider; see `Task.harnessSubscriptions`. */
+	harnessSubscriptions?: TaskSubscriptions | null;
 	/** What paid when the account was chosen; see `Task.harnessPayment`. */
 	harnessPayment?: ChatPayment | null;
 	/** See `Task.foreignBypass`. */
@@ -734,6 +739,12 @@ export interface ConversationDeps {
 	harnessAccounts: () => Promise<{ accounts: HarnessComposerAccount[]; activeId: string | null }>;
 	/** The account's context limits (H10c), read at every turn's start. */
 	contextLimits?: (accountId: string) => HarnessContextLimitsSetting | null;
+	/** Which account this chat and its subagents use at each provider; absent: the chat stays on its own. */
+	subscriptions?: ChatSubscriptions<ConversationTask>;
+	/** The provider turned a turn away for its limit. */
+	noteLimit?: (accountId: string, provider: string, untilMs: number | null, turnStartedAt: number) => void;
+	/** The model the user picked where a task had none: the default of later ones, if there is none yet. */
+	modelPicked?: (model: HarnessModelRef) => Promise<boolean>;
 	/** The user's own token limits; absent: none can be set. */
 	contextBudget?: ContextBudgetStore;
 	/** The account's startup model (its settings.json), when set. */
@@ -896,9 +907,17 @@ export class HarnessNoAccountError extends Error {
 
 /** A Claude account that lists neither Opus dev3 may default to: the user picks, dev3 never picks another model. */
 export class HarnessModelChoiceError extends Error {
-	constructor() {
-		super("This account's Claude API lists neither Opus 5.6 nor Opus 5.5, so there is no default: pick a model for this chat");
+	constructor(reason = "This account's Claude API lists neither Opus 5.6 nor Opus 5.5, so there is no default: pick a model for this chat") {
+		super(reason);
 		this.name = "HarnessModelChoiceError";
+	}
+}
+
+/** Every subscription Auto may use is at its limit. Nothing was sent: it goes by itself once one opens. */
+export class HarnessLimitWaitError extends Error {
+	constructor(readonly until: number | null) {
+		super("Every subscription for this model is at its limit. Nothing was sent: dev3 goes on with the first one that opens, or pick another model");
+		this.name = "HarnessLimitWaitError";
 	}
 }
 
@@ -916,6 +935,10 @@ const commandOwner = (projectId: string, key: string): RestartChat => ({ project
 
 /** Batches one drain may try: each window refusal re-batches, and each message too big alone is dropped. */
 const DRAIN_ROUNDS = 32;
+/** How often Auto looks for a subscription that opened while it waits for one. */
+const LIMIT_RECHECK_MS = 60_000;
+/** When a spent subscription is tried again whose provider named no time. */
+const LIMIT_UNKNOWN_MS = 15 * 60_000;
 /** How often a running turn looks for messages another dev3 process filed. */
 const INBOX_WATCH_MS = 1_000;
 
@@ -967,6 +990,11 @@ export class HarnessConversations {
 	private readonly ends: EndCollector;
 	/** The chats dev3 goes on with by itself later, each with a `retry-wait` in its ledger. */
 	private readonly longRetries: LongRetryClock;
+	/** Chats whose queue waits for a subscription to open, and when one is expected to. */
+	private readonly limitWaits = new Map<string, number | null>();
+	/** Chats that hold a message until somebody picks a model, by conversation. */
+	private readonly modelWaits = new Map<string, { project: StorageProject & { id: string }; task: ConversationTask }>();
+	private readonly limitClock: LongRetryClock;
 	/** The roles whose subagents wait for the user's choice, by chat. */
 	private readonly roleSetups = new Map<string, SetupAsk[]>();
 	/** Chats whose user was called to a subagent's AWS sign-in. */
@@ -982,6 +1010,7 @@ export class HarnessConversations {
 			});
 		}
 		this.longRetries = new LongRetryClock({ addresses: deps.networkAddresses });
+		this.limitClock = new LongRetryClock({ addresses: deps.networkAddresses });
 		this.subagents = new SubagentDesk({ push: (event) => this.deps.push(event), now: () => this.deps.now?.() ?? Date.now(), liveConfirmMs: () => this.liveConfirmMs, usageSink: deps.usageSink, limits: deps.subagentLimits });
 		this.ends = new EndCollector(deps.endWindowMs);
 		this.commands = new CommandDesk({ now: () => this.deps.now?.() ?? Date.now(), ...deps.commands });
@@ -1045,7 +1074,7 @@ export class HarnessConversations {
 	 */
 	async composer(project: StorageProject, task: ConversationTask): Promise<HarnessComposerState> {
 		const { accounts, activeId } = await this.deps.harnessAccounts();
-		const permissions: Pick<HarnessComposerState, "mode" | "foreignCode" | "contextBudgets" | "coordinator"> = { ...(this.deps.contextBudget ? { contextBudgets: this.budgets(task) } : {}), mode: this.shownMode(task), ...(task.foreignCode ? { foreignCode: true } : {}), ...(this.deps.coordinatorChat?.(task) ? { coordinator: true as const } : {}) };
+		const permissions: Pick<HarnessComposerState, "mode" | "foreignCode" | "contextBudgets" | "coordinator" | "subscription" | "limitWait" | "needsModel"> = { ...this.subscriptionView(task), ...(this.deps.contextBudget ? { contextBudgets: this.budgets(task) } : {}), mode: this.shownMode(task), ...(task.foreignCode ? { foreignCode: true } : {}), ...(this.deps.coordinatorChat?.(task) ? { coordinator: true as const } : {}) };
 		// Not fixed yet: the account a dev3 launch would pick, so launch, composer and first turn agree (review 2582 N5).
 		const accountId = task.accountId ?? dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id ?? null;
 		if (!accountId) return { ...permissions, account: null, choice: null, accounts };
@@ -1062,6 +1091,58 @@ export class HarnessConversations {
 		const effortDefaults = this.deps.effortDefaults?.(accountId);
 		const payment = this.paymentQuestion(project, task, model, label ?? accountId, found?.signIns);
 		return { ...permissions, account, choice: { accountId, model, thinkingLevel, ...(held ? { heldModel: true as const } : {}), ...(effortDefaults ? { effortDefaults } : {}) }, ...(payment ? { payment } : {}), accounts };
+	}
+
+	/** How the chat came to its account, and what it waits for, for the composer to say. */
+	private subscriptionView(task: ConversationTask): Pick<HarnessComposerState, "subscription" | "limitWait" | "needsModel"> {
+		if (!this.deps.subscriptions) return {};
+		const model = parseDev3ConfigId(task.configId)?.model;
+		const kept = model && task.harnessSubscriptions?.[providerFamily(model.provider)];
+		const mode = onAutoSubscription(task) ? "auto" : kept?.mode;
+		return {
+			...(mode ? { subscription: { mode } } : {}),
+			...(this.limitWaits.has(task.id) ? { limitWait: { until: this.limitWaits.get(task.id) ?? null } } : {}),
+			...(!model && !task.accountId ? { needsModel: true as const } : {}),
+		};
+	}
+
+	/**
+	 * The chat on the account its next request goes to. Auto that lost its subscription moves here, for the chat and all
+	 * its subagents of that provider. Throws when the user has to pick a model, or when every subscription is spent.
+	 */
+	private async subscribe(project: StorageProject & { id: string }, task: ConversationTask): Promise<ConversationTask> {
+		const { subscriptions } = this.deps;
+		if (!subscriptions) return task;
+		const picked = parseDev3ConfigId(task.configId)?.model;
+		if (!picked && !task.accountId) {
+			this.modelWaits.set(task.id, { project, task });
+			throw new HarnessModelChoiceError("Pick a model for this task: dev3 remembers it for the next ones");
+		}
+		this.modelWaits.delete(task.id);
+		const model = picked ?? this.deps.defaultModel(task.accountId as string);
+		if (!model) return task;
+		const taken = await subscriptions.take({ projectId: project.id, taskId: task.id }, { model, thinkingLevel: task.harnessThinkingLevel });
+		if (taken.ok) return taken.task.accountId === taken.accountId ? taken.task : subscriptions.settle({ projectId: project.id, taskId: task.id }, model.provider);
+		throw taken.waits ? new HarnessLimitWaitError(taken.until) : new HarnessAccountUnavailableError(taken.refusal.message);
+	}
+
+	/** What was to be sent waits in the queue, and goes once a subscription opens. Whether `error` is that wait. */
+	private waitsForLimit(project: StorageProject & { id: string }, task: ConversationTask, error: unknown): error is HarnessLimitWaitError {
+		if (!(error instanceof HarnessLimitWaitError)) return false;
+		const before = this.limitWaits.has(task.id);
+		this.limitWaits.set(task.id, error.until);
+		// Another account may open sooner: signed in, or let back into Auto.
+		this.limitClock.set(task.id, { due: Math.min(error.until ?? Infinity, Date.now() + LIMIT_RECHECK_MS) }, () => void this.drain(project, task, { respectHold: true }).catch((failed) => this.waitsForLimit(project, task, failed)));
+		if (!before) {
+			this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.turnStatus(ids, { kind: "ended", outcome: "error", retrying: true }));
+			this.deps.push({ projectId: project.id, taskId: task.id, runId: "", kind: "payment" });
+		}
+		return true;
+	}
+
+	private limitOver(projectId: string, taskId: string): void {
+		this.limitClock.delete(taskId);
+		if (this.limitWaits.delete(taskId)) this.deps.push({ projectId, taskId, runId: "", kind: "payment" });
 	}
 
 	/** The question the chat shows while an API key would pay for what the user gave to a subscription. */
@@ -1236,7 +1317,7 @@ export class HarnessConversations {
 				recovery.goesOn = true;
 				delete recovery.nothingRan;
 				const wait = this.resumeRetryWait(project, task);
-				if (wait) recovery.wait = { due: wait.due, offline: noAnswer(latestRun(ledger)?.end?.error ?? "") };
+				if (wait) recovery.wait = { due: wait.due, ...(wait.limit ? { limit: wait.limit } : {}), offline: noAnswer(latestRun(ledger)?.end?.error ?? "") };
 			}
 			if (recovery && target?.unsentInput && target.plan.checkpoint) {
 				const { typed, images, parts } = userMessage(target.unsentInput.text, target.unsentInput.images, target.unsentInput.pastes);
@@ -1410,7 +1491,7 @@ export class HarnessConversations {
 	}
 
 	/** The model for the variant's next turns, like `/model`: the account stays, and the mode is kept. */
-	async setModel(project: StorageProject & { id: string }, task: ConversationTask, model: HarnessModelRef | null): Promise<HarnessComposerState> {
+	async setModel(project: StorageProject & { id: string }, task: ConversationTask, model: HarnessModelRef | null, { bySettings = false } = {}): Promise<HarnessComposerState> {
 		this.assertEnabled();
 		if (model !== null && !(typeof model?.provider === "string" && model.provider && typeof model.id === "string" && model.id && !model.provider.includes("/"))) {
 			throw new Error("A model needs a provider and an id, or null for the account's default");
@@ -1424,9 +1505,41 @@ export class HarnessConversations {
 			leavesAuto,
 			...(task.accountId ? { harnessPayment: await this.pickedNow(project, task, task.accountId, next, leavesAuto) } : {}),
 		});
+		const moved = next ? await this.followModel(project, task, saved, next, { leavesAuto, bySettings }) : saved;
 		// A first message refused for want of a model waits in the queue: the pick is what it waited for.
-		if (next) void this.drain(project, saved, { quiet: true }).catch(() => {});
-		return this.composer(project, saved);
+		if (next) void this.drain(project, moved, { quiet: true }).catch(() => {});
+		return this.composer(project, moved);
+	}
+
+	/** The first pick is asked for once: every other chat that waits for a model starts on it too. */
+	private firstModel(taskId: string, model: HarnessModelRef): void {
+		this.modelWaits.delete(taskId);
+		void this.deps.modelPicked?.(model).then(async (remembered) => {
+			if (!remembered) return;
+			for (const [id, { project, task }] of [...this.modelWaits]) {
+				this.modelWaits.delete(id);
+				const live = this.deps.reloadTask ? await this.deps.reloadTask({ projectId: project.id, taskId: id }) : task;
+				if (live && !live.accountId && !parseDev3ConfigId(live.configId)?.model) await this.setModel(project, live, model, { bySettings: true }).catch(() => {});
+			}
+		});
+	}
+
+	/**
+	 * A model of another provider runs on what this chat keeps for that one. A model only the account's own API key runs
+	 * was picked with its price beside it: that is the explicit choice of the key.
+	 */
+	private async followModel(project: StorageProject & { id: string }, before: ConversationTask, task: ConversationTask, model: HarnessModelRef, { leavesAuto, bySettings }: { leavesAuto: boolean; bySettings: boolean }): Promise<ConversationTask> {
+		const { subscriptions } = this.deps;
+		if (!subscriptions) return task;
+		const ids = { projectId: project.id, taskId: task.id };
+		if (!parseDev3ConfigId(before.configId)?.model && !before.accountId) this.firstModel(task.id, model);
+		const { accountId, harnessPayment } = task;
+		if (!bySettings && accountId && harnessPayment?.accountId === accountId && harnessPayment.kind === "api" && !hasSubscription(await this.signInsOf(accountId), model.provider)) {
+			const same = parseDev3ConfigId(before.configId)?.model?.provider === model.provider && !leavesAuto;
+			return same ? task : subscriptions.bind(ids, model.provider, { mode: "key", accountId, ...(task.accountLabel ? { label: task.accountLabel } : {}) });
+		}
+		// Every one may be spent: the chat then says so at its next message.
+		return this.subscribe(project, task).then(() => subscriptions.settle(ids, model.provider)).catch(() => task);
 	}
 
 	/** The person's own pick: the only way a chat that already runs in Ask on someone else's code gets Bypass. */
@@ -1466,6 +1579,7 @@ export class HarnessConversations {
 	async setAccount(project: StorageProject & { id: string }, task: ConversationTask, accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null): Promise<HarnessComposerState> {
 		this.assertEnabled();
 		if (level !== null && !isHarnessThinkingLevel(level)) throw new Error("Unknown effort level");
+		if (isAutoAccountId(accountId)) return this.setAutoAccount(project, task, model, level);
 		const { accounts } = await this.deps.harnessAccounts();
 		const target = accounts.find((account) => account.id === accountId);
 		if (!target) throw new HarnessAccountUnavailableError("This account is no longer in Settings → Accounts");
@@ -1483,18 +1597,50 @@ export class HarnessConversations {
 		// The mode is read as it is stored: permissions changed while the models were listed are kept, never loosened.
 		const leavesAuto = await this.leavesAuto(task, accountId, model);
 		const harnessPayment = await this.pickedNow(project, task, accountId, model, leavesAuto);
-		const saved = await this.deps.saveChoice({ projectId: project.id, taskId: task.id }, { accountId, accountLabel: target.label, harnessThinkingLevel: level, harnessPayment }, (current) => dev3ConfigId(this.mode(current), model), { leavesAuto });
-		const turn = this.turns.get(task.id);
-		if (turn) turn.selectedAccountId = accountId;
-		this.commands.accountChanged(task.id, accountId);
-		if (previous !== accountId) {
-			const dir = this.dir(project, task.id);
-			mkdirSync(dir, { recursive: true });
-			appendLedger(dir, { type: "account", at: new Date().toISOString(), accountId, previous });
-		}
-		// A first message refused for want of a model waits in the queue, as in `setModel`.
-		if (model) void this.drain(project, saved, { quiet: true }).catch(() => {});
+		const stored = await this.deps.saveChoice({ projectId: project.id, taskId: task.id }, { accountId, accountLabel: target.label, harnessThinkingLevel: level, harnessPayment }, (current) => dev3ConfigId(this.mode(current), model), { leavesAuto });
+		const saved = (model && await this.deps.subscriptions?.bind({ projectId: project.id, taskId: task.id }, model.provider, { mode: harnessPayment?.kind === "api" ? "key" : "picked", accountId, label: target.label })) || stored;
+		if (model && !task.accountId && !parseDev3ConfigId(task.configId)?.model) this.firstModel(task.id, model);
+		this.accountMoved(project, task.id, previous, accountId);
+		this.accountSettled(project, saved, !!model);
 		return this.composer(project, saved);
+	}
+
+	/** The chat's provider back on Auto: it stays where it is while that subscription works. */
+	private async setAutoAccount(project: StorageProject & { id: string }, task: ConversationTask, picked: HarnessModelRef | null, level: HarnessThinkingLevel | null): Promise<HarnessComposerState> {
+		const { subscriptions, saveThinkingLevel, saveConfigId } = this.deps;
+		const model = picked ?? parseDev3ConfigId(task.configId)?.model ?? (await this.composer(project, task)).choice?.model;
+		if (!subscriptions || !saveThinkingLevel || !saveConfigId) throw new Error("This dev3 cannot store a harness conversation's account");
+		if (!model) throw new HarnessModelChoiceError("Auto needs a model: pick one for this chat");
+		const ids = { projectId: project.id, taskId: task.id };
+		if (level !== (task.harnessThinkingLevel ?? null)) await saveThinkingLevel(ids, level);
+		await saveConfigId(ids, (current) => dev3ConfigId(this.mode(current), model));
+		const held = task.accountId && hasSubscription(await this.signInsOf(task.accountId), model.provider) ? { accountId: task.accountId, ...(task.accountLabel ? { label: task.accountLabel } : {}) } : {};
+		const bound = await subscriptions.bind(ids, model.provider, { mode: "auto", ...held });
+		if (!task.accountId && !parseDev3ConfigId(task.configId)?.model) this.firstModel(task.id, model);
+		const saved = await this.subscribe(project, bound).catch(() => bound);
+		this.accountSettled(project, saved, true);
+		return this.composer(project, saved);
+	}
+
+	/** The chat's account is another one from its next request on, by the user's hand or by Auto: what runs now ends where it began. */
+	accountMoved(project: StorageProject & { id: string }, taskId: string, previous: string | null, accountId: string): void {
+		const turn = this.turns.get(taskId);
+		if (turn) turn.selectedAccountId = accountId;
+		this.commands.accountChanged(taskId, accountId);
+		if (previous === accountId) return;
+		const dir = this.dir(project, taskId);
+		mkdirSync(dir, { recursive: true });
+		appendLedger(dir, { type: "account", at: new Date().toISOString(), accountId, previous });
+	}
+
+	/** The user chose who pays: what waited for that goes now. */
+	private accountSettled(project: StorageProject & { id: string }, task: ConversationTask, drains: boolean): void {
+		const wait = openRetryWait(readLedger(this.dir(project, task.id)));
+		this.limitOver(project.id, task.id);
+		if (wait?.limit) {
+			this.longRetries.delete(task.id);
+			this.setRetryClock(project, task, { ...wait, limit: undefined, due: Date.now() });
+		} else if (drains) void this.drain(project, task, { quiet: true }).catch(() => {});
 	}
 
 	/** The messages waiting in the task's inbox, oldest first; a file that can never be sent is dropped on the way. */
@@ -1595,7 +1741,7 @@ export class HarnessConversations {
 				const { runId } = await this.send(project, task, text, options);
 				return { mode: "sent", runId };
 			} catch (error) {
-				if (error instanceof HarnessPaymentQuestionError) return { mode: "queued", id: this.file(project, task, message, { sent: true }).id };
+				if (error instanceof HarnessPaymentQuestionError || this.waitsForLimit(project, task, error)) return { mode: "queued", id: this.file(project, task, message, { sent: true }).id };
 				if (!(error instanceof RestartSealedError)) throw error;
 				return { mode: "queued", id: this.queueForRestart(project, task, message).id };
 			}
@@ -1769,7 +1915,7 @@ export class HarnessConversations {
 				return taken.mode === "sent" ? { runId: taken.runId } : { queued: taken.id };
 			}
 			// Kept in the queue, which goes once the user answers who pays.
-			if (error instanceof HarnessPaymentQuestionError) return { queued: this.file(project, task, userMessage(text, options.images, options.pastes, options.composed), { sent: true, later }).id };
+			if (error instanceof HarnessPaymentQuestionError || this.waitsForLimit(project, task, error)) return { queued: this.file(project, task, userMessage(text, options.images, options.pastes, options.composed), { sent: true, later }).id };
 			if (!(error instanceof RestartSealedError)) throw error;
 			return { queued: this.queueForRestart(project, task, userMessage(text, options.images, options.pastes, options.composed), later).id };
 		}
@@ -2202,6 +2348,12 @@ export class HarnessConversations {
 			if (batch.length === 0) return;
 			// The chat already asks who pays: taking the messages for a send it refuses would only blink them out of the tray.
 			if (options.quiet && (await this.composer(project, live)).payment) return;
+			// The same for one that waits for a subscription: it looks first, and takes them only when one is open.
+			if (this.limitWaits.has(task.id)) {
+				const waits = await this.subscribe(project, live).then(() => null, (error: unknown) => error);
+				if (this.waitsForLimit(project, task, waits)) return;
+				this.limitOver(project.id, task.id);
+			}
 			const inboxIds = batch.map((message) => message.id);
 			const claimed = this.claimed.get(live.id) ?? new Set<string>();
 			this.claimed.set(live.id, claimed);
@@ -2234,7 +2386,7 @@ export class HarnessConversations {
 					this.drainAfterRestart(project, task);
 					return;
 				}
-				unpaid = error instanceof HarnessPaymentQuestionError;
+				unpaid = error instanceof HarnessPaymentQuestionError || this.waitsForLimit(project, task, error);
 				if (unpaid || error instanceof HarnessTaskBusyError || error instanceof HarnessApprovalHeldError || options.quiet) return;
 				// The messages stay queued; the card says why nothing answers them.
 				const reason = String((error as Error)?.message ?? error);
@@ -4321,10 +4473,31 @@ export class HarnessConversations {
 		const plan = longRetryPlan(records, (await readHarnessTranscript(dir, harnessSessionId(task.id, records))).messages);
 		if (!plan || plan.afterSignIn) return false;
 		const { attempt, notBefore } = plan;
-		appendLedger(dir, { type: "retry-wait", runId, at: new Date().toISOString(), attempt, due: longRetryDue(attempt, Date.now(), notBefore), ...(notBefore ? { notBefore } : {}) });
+		const spent = await this.spentSubscription(project, task, plan);
+		// A failed send may have been waited out meanwhile.
+		if (latestRun(readLedger(dir))?.start.runId !== runId || this.closing.has(task.id)) return false;
+		appendLedger(dir, { type: "retry-wait", runId, at: new Date().toISOString(), attempt, due: spent?.due ?? longRetryDue(attempt, Date.now(), notBefore), ...(spent ? { limit: spent.limit } : notBefore ? { notBefore } : {}) });
 		this.longRetries.delete(task.id);
 		this.resumeRetryWait(project, task);
 		return true;
+	}
+
+	/** When a chat whose subscription is spent goes on: at once where Auto has another one, else as the first opens; picked by hand, as that one does. */
+	private async spentSubscription(project: StorageProject & { id: string }, task: ConversationTask, plan: LongRetryPlan): Promise<{ due: number; limit: "auto" | "picked" } | null> {
+		const { subscriptions, noteLimit } = this.deps;
+		const run = latestRun(readLedger(this.dir(project, task.id)));
+		const { route, at } = run?.start ?? {};
+		const kind = run?.end?.failure?.kind;
+		if (!subscriptions || !route?.model || (!plan.limit && kind !== "rate-limit")) return null;
+		const { model } = route;
+		const until = plan.notBefore ?? null;
+		if (plan.limit) noteLimit?.(route.accountId, model.provider, until, Date.parse(at ?? ""));
+		const taken = await subscriptions.take({ projectId: project.id, taskId: task.id }, { model, thinkingLevel: route.thinkingLevel }).catch(() => null);
+		if (!taken) return null;
+		const limit = taken.entry.mode === "auto" ? "auto" : "picked";
+		if (!taken.ok) return taken.waits ? { limit, due: taken.until ?? Date.now() + LIMIT_RECHECK_MS } : null;
+		if (taken.accountId !== route.accountId) return { limit, due: Date.now() };
+		return plan.limit ? { limit, due: until ?? Date.now() + LIMIT_UNKNOWN_MS } : null;
 	}
 
 	/** The chat's wait, if it is in one, with this dev3's clock on it: after a restart or a hibernation only the ledger knows. */
@@ -4335,12 +4508,15 @@ export class HarnessConversations {
 		return wait;
 	}
 
-	private setRetryClock(project: StorageProject & { id: string }, task: ConversationTask, wait: { runId: string; due: number; notBefore?: number }): void {
-		this.longRetries.set(task.id, wait, (early) => {
+	private setRetryClock(project: StorageProject & { id: string }, task: ConversationTask, wait: { runId: string; due: number; notBefore?: number; limit?: "auto" | "picked" }): void {
+		// Auto may find another subscription open before the one it waits for.
+		const due = wait.limit === "auto" ? Math.min(wait.due, Date.now() + LIMIT_RECHECK_MS) : wait.due;
+		this.longRetries.set(task.id, { ...wait, due, ...(wait.limit ? { notBefore: due } : {}) }, (early) => {
 			this.goOn(project, task, wait.runId, early).catch((error) => {
 				// A restart is on its way: this dev3 tries again if it does not come, the next one reads the ledger.
 				if (error instanceof RestartSealedError) return this.setRetryClock(project, task, { ...wait, due: Date.now() + 30_000 });
 				if (error instanceof HarnessTaskBusyError) return;
+				if (error instanceof HarnessLimitWaitError) return this.setRetryClock(project, task, { ...wait, limit: "auto", due: error.until ?? Date.now() + LIMIT_RECHECK_MS });
 				const reason = String((error as Error)?.message ?? error);
 				log.warn("A chat's long retry could not be sent", { taskId: task.id.slice(0, 8), error: reason });
 				this.endRetryWait(project, task, wait.runId, "dev3", error instanceof HarnessPaymentQuestionError ? null : { kind: "ended", outcome: "error", error: reason });
@@ -4515,10 +4691,11 @@ export class HarnessConversations {
 			settle();
 		};
 		try {
-			const composed = await this.composer(project, task);
-			const { account } = composed;
 			// A retry or planned resume goes where its run went, whatever the composer says by then; a newer pick waits for the next turn.
 			const routeRun = options.retry?.runId ?? options.planned?.runId;
+			if (!routeRun) task = await this.subscribe(project, task);
+			const composed = await this.composer(project, task);
+			const { account } = composed;
 			const choice = routeRun ? await this.retryRoute(project, task, routeRun, composed.choice, options.retryModel) : composed.choice;
 			if (!choice) throw new HarnessNoAccountError();
 			entry.contextBudget = activeBudget(composed.contextBudgets) ?? undefined;
@@ -4944,6 +5121,7 @@ export class HarnessConversations {
 				entry.runId = runId;
 				// Whatever this run is, it takes over from the wait.
 				this.longRetries.delete(task.id);
+				this.limitOver(project.id, task.id);
 				if (entry.planned) {
 					const dir = this.dir(project, task.id);
 					const history = readInboxLog(dir);

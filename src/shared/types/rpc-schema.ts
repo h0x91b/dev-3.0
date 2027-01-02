@@ -1146,8 +1146,8 @@ export type AppRPCSchema = {
 				params: { accountId: string; label: string };
 				response: HarnessAccountsState;
 			};
-			setDefaultHarnessAccount: {
-				params: { accountId: string };
+			setHarnessProviderAccount: {
+				params: { provider: string; accountId: string; key?: boolean };
 				response: HarnessAccountsState;
 			};
 			/** One account's context limits (H10c) and the reserveTokens its own pi settings set, which win. */
@@ -1237,8 +1237,9 @@ export type AppRPCSchema = {
 				response: import("../harness-usage").HarnessAutoPreview;
 			};
 			/** The model for the variant's next turns (null: the account's default); stored in `Task.configId`. */
+			/** `bySettings`: only the model was picked, so what the chat keeps for its provider says who pays, never a key its account happens to have. */
 			setHarnessModel: {
-				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
+				params: { taskId: string; projectId: string; model: HarnessModelRef | null; bySettings?: boolean };
 				response: HarnessComposerState;
 			};
 			setHarnessMode: {
@@ -1284,14 +1285,9 @@ export type AppRPCSchema = {
 				params: { projectId?: string; taskId?: string; scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRoleSelection | null };
 				response: { settings: SubagentRoleView } | { problem: RouteProblem };
 			};
-			/** The one account every subagent on one provider's models keeps to (`providerFamily`), in every chat; "auto" for the roomiest subscription. */
-			setHarnessSubagentAccount: {
-				params: { projectId?: string; taskId?: string; provider: string; accountId: string };
-				response: { settings: SubagentRoleView } | { problem: RouteProblem };
-			};
-			/** Subagents that follow a chat on this key ask again before it pays for them. */
+			/** Subagents that follow a chat on this key ask again before it pays for them; with a task, all of that one chat's. */
 			forgetHarnessChatKey: {
-				params: { provider: string; accountId: string };
+				params: { projectId?: string; taskId?: string; provider: string; accountId: string };
 				response: { settings: SubagentRoleView };
 			};
 			/** The choices the chat's subagents wait for. */

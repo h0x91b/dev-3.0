@@ -1,5 +1,7 @@
 # Bobr has one account default, whichever agent is the default one
 
+> Partly superseded on 2027-01-02 by `decisions/2027/01/02/bobr-subscriptions-per-provider-and-task.md`: the one default of a whole account became a setting per provider, and a task keeps what it started with.
+
 ## Context
 
 Auto for Bobr was saved by the Default agent row only, and only while Bobr was the default agent. Settings → Accounts did not know of it, so its Default badge could name an account no launch used, and another agent picked as the default wiped Auto.

@@ -1140,11 +1140,12 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		[agents, persistSettingChange],
 	);
 
-	/** One default with Settings → Accounts and the header's usage menu: the host writes it and pushes the settings back. */
+	/** The setting of the model's provider, as in Settings → Accounts and the header's usage menu: the host writes it and pushes it back. */
 	const handleDefaultAccountChange = useCallback(
-		async (accountId: string) => {
+		async (accountId: string, pays: { provider: string; key: boolean } | null) => {
+			if (!pays) return;
 			try {
-				await api.request.setDefaultHarnessAccount({ accountId });
+				await api.request.setHarnessProviderAccount({ provider: pays.provider, accountId, ...(pays.key ? { key: true } : {}) });
 			} catch (error) {
 				toast.error(error instanceof Error ? error.message : String(error), { source: "settings" });
 			}

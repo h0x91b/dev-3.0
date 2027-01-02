@@ -25,6 +25,7 @@ import { withBudget } from "./context-limits";
 import type { SaveContextLimits } from "./HarnessContextLimits";
 import { _resetUsageLive, refreshHarnessUsage, useHarnessUsage } from "./usage-live";
 import HarnessAccountName from "./HarnessAccountName";
+import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { noteChatAccount } from "./chat-account";
 import { useComposerMenuRequest } from "./open-composer-menu";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
@@ -568,7 +569,7 @@ interface HarnessComposerProps {
 	terminalAgents?: boolean;
 	onMode: (mode: import("../../shared/dev3-agent").Dev3Mode) => Promise<void>;
 	/** A model for the next turns (null: the account's default). */
-	onModel: (model: HarnessModelRef | null) => Promise<void>;
+	onModel: (model: HarnessModelRef | null, bySettings?: boolean) => Promise<void>;
 	/** Another account for the next turns, with the model and effort it runs there, stored together. */
 	onAccount: (accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null) => Promise<void>;
 	/** An effort for the next turns (null: the account's default). */
@@ -1115,16 +1116,21 @@ function HarnessComposer({ projectId, taskId, handoffPending, recovering = false
 	};
 	const chooseDefaultModel = () => void savePick("harness.modelChangeFailed", () => onModel(null)).catch(() => {});
 	/** The chat's own account keeps its effort pick, as a plain model change does; another one takes account, model and effort in one write. */
-	const chooseRoute = async ({ account: target, option }: ModelRoute): Promise<CarriedEffort["change"]> => {
+	const chooseRoute = async ({ account: target, option, billing }: ModelRoute, bySettings = false): Promise<CarriedEffort["change"]> => {
 		const model = { provider: option.provider, id: option.id };
 		const now = latest.current.choice;
-		if (target.id === now?.accountId) {
-			await savePick("harness.modelChangeFailed", () => onModel(model));
+		if (target.id === now?.accountId || (bySettings && billing === "subscription")) {
+			await savePick("harness.modelChangeFailed", () => onModel(model, bySettings));
 			return null;
 		}
 		const { level, change } = carriedEffort(now?.thinkingLevel ?? null, option);
 		await savePick("harness.accountChangeFailed", () => onAccount(target.id, model, level));
 		return change;
+	};
+	const payer = composer.subscription && {
+		mode: composer.subscription.mode,
+		onAuto: () => savePick("harness.accountChangeFailed", () => onAccount(AUTO_ACCOUNT_ID, nextModel ? { provider: nextModel.provider, id: nextModel.id } : null, latest.current.choice?.thinkingLevel ?? null)),
+		onKeep: () => savePick("harness.accountChangeFailed", () => onAccount(latest.current.choice?.accountId ?? "", nextModel ? { provider: nextModel.provider, id: nextModel.id } : null, latest.current.choice?.thinkingLevel ?? null)),
 	};
 	const chooseThinkingLevel = (level: HarnessThinkingLevel | null) => {
 		onThinkingLevel(level).catch((err) => setError(t("harness.effortChangeFailed", { error: String((err as Error)?.message ?? err) })));
@@ -1228,14 +1234,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, recovering = false
 	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
 	const nextModel = nextModelOf(choice, models, composer.accounts);
 	const limitsReport = useAgentRateLimitsReport();
-	const payer = choice && accounts.find((entry) => entry.id === choice.accountId);
+	const payingAccount = choice && accounts.find((entry) => entry.id === choice.accountId);
 	const paysAt = (nextModel ?? choice?.model)?.provider;
-	const paying = payer && paysAt ? signInOf(payer.signIns, paysAt) : null;
+	const paying = payingAccount && paysAt ? signInOf(payingAccount.signIns, paysAt) : null;
 	const payerTeam = paying?.team?.kind === "team" ? (paying.team.name ?? null) : null;
-	const payerName = paying?.email ?? payer?.label ?? null;
+	const payerName = paying?.email ?? payingAccount?.label ?? null;
 	const payerId = choice?.accountId;
 	const payPerUse = !!paying && !isSubscriptionSignIn(paying.provider, paying.type);
-	useEffect(() => noteChatAccount(taskId, payerId && paysAt ? { accountId: payerId, provider: paysAt, team: payerTeam, name: payerName, payPerUse } : null), [taskId, payerId, paysAt, payerTeam, payerName, payPerUse]);
+	useEffect(() => noteChatAccount(taskId, payerId && paysAt ? { accountId: payerId, provider: paysAt, team: payerTeam, name: payerName, payPerUse, mode: composer.subscription?.mode ?? null } : null), [taskId, payerId, paysAt, payerTeam, payerName, payPerUse, composer.subscription?.mode]);
 	const knownLimits = payPerUse ? null : findDev3AgentLimits(limitsReport, payerId, paysAt);
 	const accountLimits = knownLimits && hasReportedLimits(knownLimits) ? knownLimits : null;
 	const chosenModel = useMemo(() => withBudget(nextModel, composer.contextBudgets), [nextModel, composer.contextBudgets]);
@@ -1927,7 +1933,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, recovering = false
 				)}
 				{hibernated && <HarnessSleepCard id={sleepNoteId} terminalAgents={terminalAgents} waking={waking || sending} onWake={onWake && (() => void wake())} />}
 				{borrowed && !recovering && <BorrowedSignInNotice account={{ id: borrowed.id, label: borrowed.label, named: borrowed.named }} borrowed={borrowed.borrowed!} />}
-				{!choice && !(borrowed && !borrowed.borrowed?.endsAt) && (
+				{!choice && !composer.needsModel && !(borrowed && !borrowed.borrowed?.endsAt) && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-no-account">
 						<span>{t(NO_ACCOUNT_MESSAGE[account?.status ?? "none"])}</span>
 						{/* Settings can sign an account in; another signed-in account is one pick away in the settings chip. */}
@@ -1942,9 +1948,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, recovering = false
 						)}
 					</div>
 				)}
-				{pickModel && !running && (
+				{(pickModel || composer.needsModel) && !running && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-pick-model">
-						<span className="text-pretty">{t("harness.modelMustPick")}</span>
+						<span className="text-pretty">{t(composer.needsModel ? "harness.modelFirst" : "harness.modelMustPick")}</span>
 						<button type="button" className="px-2.5 py-1 text-xs" onClick={() => openChip("model")}>
 							{t("harness.modelChoose")}
 						</button>
@@ -2085,6 +2091,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, recovering = false
 								lists={modelLists}
 								limits={limitsReport}
 								onRoute={chooseRoute}
+								payer={payer}
+								needsModel={composer.needsModel}
 								onDefaultModel={chooseDefaultModel}
 								running={running}
 								disabled={choice ? !writable : newerVersion}

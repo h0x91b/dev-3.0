@@ -29,7 +29,7 @@ markDev3HostThread();
 
 const project = { id: "p1", path: "/projects/app" };
 const harness = (over: Partial<Task> = {}) =>
-	({ id: "t1", projectId: "p1", agentId: "builtin-dev3", status: "in-progress", worktreePath: "/wt/t1", ...over }) as Task;
+	({ id: "t1", projectId: "p1", agentId: "builtin-dev3", accountId: "a1", status: "in-progress", worktreePath: "/wt/t1", ...over }) as Task;
 let dev3Home: string;
 
 // Sending loads the subagent routing without waiting for it: a file that ends first tears that import down half way.

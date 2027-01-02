@@ -108,8 +108,6 @@ export interface SubagentProvider {
 	options: SubagentAccountOption[];
 	/** The one account subagents keep to; null: Auto. Empty: it is gone or pays another way now, so dev3 asks. */
 	chosen: string | null;
-	/** The account chosen before there was Auto, which no longer holds. */
-	before?: { accountId: string; label: string };
 }
 
 /**
@@ -202,7 +200,8 @@ export type RouteProblem =
 	| { code: "auto-limits"; model: string; resetsAt: number | null };
 
 /** Why the user is asked for an account: Auto has none it may take, only a key would pay, or the one they keep to cannot work. `session`: the chat itself pays with that key, whatever else could. `moved`: it did, and a subagent from then goes on. */
-export type AccountAsk = RouteProblem | ({ code: "key"; session?: true; moved?: true } & ProblemAccount);
+/** `conflict`: an account picked for subagents before a chat had one per provider is not the one this chat uses. */
+export type AccountAsk = RouteProblem | ({ code: "conflict" } & ProblemAccount) | ({ code: "key"; session?: true; moved?: true; /** Its model was named, not taken from the chat: an Always for the chat's key does not cover it. */ named?: true } & ProblemAccount);
 
 /** Subagents that wait for the user: for a model that reads images, for an account, or for who replaces a failed one. */
 export interface SubagentSetupItem {

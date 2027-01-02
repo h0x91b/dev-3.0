@@ -2,7 +2,8 @@ import { useMemo } from "react";
 import { isAutoAccountId } from "../../shared/agent-accounts";
 import { type LiveModel, liveSelectorRef, parseLiveModelConfigId } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { dev3FallbackAccount, type HarnessAccountInfo, type HarnessAccountsState } from "../../shared/harness-accounts";
+import type { HarnessAccountInfo, HarnessAccountsState } from "../../shared/harness-accounts";
+import { choiceOf } from "../../shared/provider-subscriptions";
 import type { HarnessComposerAccount, HarnessModelRef } from "../../shared/harness-conversation";
 import type { HarnessAutoPreview } from "../../shared/harness-usage";
 import type { LaunchVariant } from "../../shared/types";
@@ -27,8 +28,10 @@ export function launchModelOf(configId: string | null | undefined): HarnessModel
 	return liveSelectorRef(configId ? parseLiveModelConfigId(configId)?.selector : undefined);
 }
 
-function launchAccount(accounts: readonly HarnessComposerAccount[], state: HarnessAccountsState | null, stored: string | null | undefined): LaunchAccount {
-	return { stored, account: stored ? (accounts.find((account) => account.id === stored) ?? null) : dev3FallbackAccount(accounts, state?.defaultId, (account) => account.signedIn) };
+function launchAccount(accounts: readonly HarnessComposerAccount[], state: HarnessAccountsState | null, stored: string | null | undefined, model: HarnessModelRef | null): LaunchAccount {
+	const choices = state?.providers ?? {};
+	const accountId = stored || (model && state ? choiceOf(choices, model.provider).accountId : null);
+	return { stored, account: accounts.find((account) => account.id === accountId) ?? null, auto: isAutoAccountId(accountId), ...(stored ? {} : { bySettings: choices }) };
 }
 
 /** What one dev3 launch row stands on: its account, that account's models, and how the picked one runs. */
@@ -62,7 +65,7 @@ interface Row {
 
 function launchOf(state: HarnessAccountsState | null, accounts: HarnessComposerAccount[], lists: AccountModelList[], { accountId, configId }: Row): Dev3Launch {
 	const model = launchModelOf(configId);
-	const current = launchAccount(accounts, state, accountId);
+	const current = launchAccount(accounts, state, accountId, model);
 	const entries = modelEntries(lists, current.account ? { accountId: current.account.id, model } : null);
 	const entry = model ? (entries.find((candidate) => candidate.key === modelKey(model)) ?? null) : null;
 	const route = launchRoute(entry, current, model);
@@ -81,7 +84,7 @@ function launchOf(state: HarnessAccountsState | null, accounts: HarnessComposerA
 	};
 	const ownList = lists.find((list) => list.account.id === current.account?.id);
 	const scope = current.account && scopeOf(current.account, model?.provider ?? ownList?.models?.find((option) => option.isDefault)?.provider);
-	const ownEntries = isAutoAccountId(accountId) ? autoEntries(entries) : scope ? modelEntries(modelsForSignIn(lists, scope), { accountId: scope.accountId, model }) : entries;
+	const ownEntries = current.auto ? autoEntries(entries) : scope ? modelEntries(modelsForSignIn(lists, scope), { accountId: scope.accountId, model }) : entries;
 	const rowsOf = (from: ModelEntry[]) => onePerRegionModel(from, entry, current.account?.id ?? null).map(liveModel);
 	const signedIn = lists.filter((list) => list.account.signedIn);
 	const answered = signedIn.some((list) => list.status === "ready");
@@ -116,7 +119,7 @@ export function useDev3LaunchBlocked(rows: ReadonlyArray<Pick<LaunchVariant, "ag
 	const { state, accounts, lists } = useAccountLists(dev3Rows.length > 0);
 	const previews = useAutoPreviews(dev3Rows.map((row) => {
 		const model = launchModelOf(row.configId);
-		return model && isAutoAccountId(row.accountId) ? { model, thinkingLevel: row.harnessThinkingLevel, projectId } : null;
+		return model && launchAccount(accounts, state, row.accountId, model).auto ? { model, thinkingLevel: row.harnessThinkingLevel, projectId } : null;
 	}));
 	return dev3Rows.some((row, index) => dev3LaunchProblem(launchOf(state, accounts, lists, row), previews[index]) !== null);
 }

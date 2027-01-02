@@ -45,7 +45,8 @@ import { type ConversationDeps, HarnessConversations } from "../../conversation"
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
 import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
-import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount, releaseHarnessAutoReservation } from "../../auto-account";
+import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused, releaseHarnessAutoReservation } from "../../auto-account";
+import { memorySubscriptions } from "./chat-subscriptions";
 import { _usageReadingsWritten, forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
 import { RestartGate } from "../../../restart-gate";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
@@ -1593,6 +1594,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const routed = await routeDev3Launch(variants, {}).catch((error: Error) => error.message);
 			if (typeof routed === "string") return routed;
 			return Promise.all(routed.variants.map(async ({ accountId, configId, harnessPayment }) => {
+				// Its chat would wait for a subscription to open: nothing goes out (`long-retry.test.ts`).
+				if (!accountId) return null;
 				const task = { id: `t-auto-${++tasks}`, worktreePath: worktree, accountId, configId, harnessPayment };
 				const { runId } = await conversations.send(project, task, `launch ${task.id}`);
 				await waitFor(() => pushes.some((push) => push.runId === runId && push.kind === "turn-ended"), `the end of ${task.id}`);
@@ -1775,7 +1778,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				worker: async (id) => worker({ id, agentDir: harnessAccountDir(root, id) }),
 				shared: () => roles, saveShared: async () => {},
 				chosenAccounts: () => ({}), saveAccounts: async () => {},
-					limits: { out: harnessAccountOut, noteRefused: noteHarnessAccountRefused, auto: (request, reserveAs) => (reserveAs === null ? previewHarnessAutoAccount(request) : pickHarnessAutoAccount({ ...request, reservationKey: reserveAs })), release: releaseHarnessAutoReservation },
+					limits: { out: harnessAccountOut, noteRefused: noteHarnessAccountRefused, release: releaseHarnessAutoReservation },
 			});
 			routing = own;
 			const restartGate = new RestartGate();
@@ -1785,7 +1788,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				dev3Home: join(workDir, "gone-home"),
 				subagentRoutes: {
 					chat: ({ taskId }, extensionSet) => {
-						const chat = { id: taskId, account: async () => null, runsOn: async () => null, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
+						const chat = { id: taskId, ...memorySubscriptions(taskId, () => harnessComposerAccounts(root).accounts), runsOn: async () => null, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 						return {
 							prepare: (spawn, signal) => own.prepare(chat, spawn, signal), open: (route, role) => own.open(route, role, extensionSet, chat.id),
 							named: (call) => own.named(chat, call), failed: (route, end) => own.failed(route, end), check: (route, role) => own.check(route, role),

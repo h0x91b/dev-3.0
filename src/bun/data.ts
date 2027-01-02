@@ -27,6 +27,7 @@ import { readNewTaskTerminalBackendPreference } from "./terminal-backend-prefere
 import { protectedStateFile, snapshotStateFile, writeHourlySnapshot } from "./state-backup";
 import { projectSlug } from "./git";
 import { isHiddenHarnessTask, isOwnHarnessEnabled, rememberHarnessTaskIds } from "./harness-visibility";
+import { subscriptionsAtStart } from "./harness/provider-defaults";
 import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, type Dev3Mode, isDev3Variant, isUnstartedTask, parseDev3ConfigId } from "../shared/dev3-agent";
 import { listHarnessAccounts } from "./harness/accounts";
 import { coordinatorDev3Config } from "../shared/coordinator-launch";
@@ -1339,6 +1340,8 @@ export async function addTask(
 			...(extras?.harnessThinkingLevel != null ? { harnessThinkingLevel: extras.harnessThinkingLevel } : {}),
 			...(extras?.harnessPayment !== undefined ? { harnessPayment: extras.harnessPayment } : {}),
 			...(extras?.accountPick ? { accountPick: extras.accountPick } : {}),
+			// A variant starts as it is made; a To Do card takes the settings along as it starts.
+			...(isDev3Variant(extras) && status !== "todo" ? { harnessSubscriptions: subscriptionsAtStart(extras ?? {}) } : {}),
 			createdAt: now,
 			updatedAt: now,
 			...(status === "in-progress" ? { lifecycleStartedAt: now } : {}),

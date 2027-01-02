@@ -9,11 +9,13 @@ import { useT, type TFunction } from "../i18n";
 import type { OpenTaskUsage } from "../hooks/useOpenTaskUsage";
 import { notifyAgentAccountsChanged } from "./AgentAccountIndicator";
 import { autoRowEarned } from "./auto-account-ui";
-import { dev3AutoOffered, dev3DefaultChoice, type HarnessAccountInfo, type HarnessAccountsState } from "../../shared/harness-accounts";
+import { harnessProviderName, type HarnessAccountInfo, type HarnessAccountsState } from "../../shared/harness-accounts";
 import { OWN_AGENT_NAME } from "../../shared/own-agent-name";
 import { HarnessAccountIdentity, HarnessAccountLimits } from "../harness/HarnessAccountCard";
 import { harnessAccountText } from "../harness/HarnessAccountName";
 import { accountOrdinal } from "../harness/model-routes";
+import { type ProviderOption, providerSettings } from "../harness/provider-settings";
+import ProviderSettingNote from "../harness/ProviderSettingNote";
 import UsageSessionsStrip from "./UsageSessionsStrip";
 import {
 	ACCOUNT_CARD_CLASS,
@@ -273,48 +275,23 @@ function kimiRows(report: AgentRateLimitsReport): UsageRow[] {
 		}));
 }
 
-/** One choice of the dev3 group: Auto, or an account with every sign-in it holds. */
-interface Dev3Row {
-	key: string;
-	/** What the host stores: `"auto"` or the account's id. */
-	choice: string;
-	account: HarnessAccountInfo | null;
-	isDefault: boolean;
-}
-
-function dev3Rows(state: HarnessAccountsState | null): Dev3Row[] {
-	if (!state?.accounts.length) return [];
-	const chosen = dev3DefaultChoice(state);
-	const row = (choice: string, account: HarnessAccountInfo | null): Dev3Row => ({ key: `dev3:${choice}`, choice, account, isDefault: choice === chosen });
-	return [...(dev3AutoOffered(state) ? [row(AUTO_ACCOUNT_ID, null)] : []), ...state.accounts.map((account) => row(account.id, account))];
-}
-
-/** Auto, or an account of dev3's own agent: each sign-in over its own limits, since one account can spend two subscriptions. */
-function Dev3RowBody({ row: { account, isDefault }, accounts, report }: { row: Dev3Row; accounts: readonly HarnessAccountInfo[]; report: AgentRateLimitsReport }) {
+/** One choice of a dev3 provider group: Auto, a subscription over its limits, or an API key. */
+function Dev3RowBody({ option: { account, signIn }, checked, accounts, report }: { option: ProviderOption; checked: boolean; accounts: readonly HarnessAccountInfo[]; report: AgentRateLimitsReport }) {
 	const t = useT();
-	const line = (identity: ReactNode, first = true) => (
-		<span className="flex items-start gap-1.5">
-			<span className="mt-0.5 flex w-3 shrink-0">{first && <RadioMark checked={isDefault} selectable={!account || account.signIns.length > 0} />}</span>
-			<span className="min-w-0 flex-1">{identity}</span>
-			{first && isDefault && <DefaultChip />}
+	return (
+		<span className="flex flex-col gap-1" data-testid={signIn ? "usage-dev3-sign-in" : undefined}>
+			<span className="flex items-start gap-1.5">
+				<span className="mt-0.5 flex w-3 shrink-0"><RadioMark checked={checked} selectable /></span>
+				<span className="min-w-0 flex-1">
+					{account && signIn
+						? <HarnessAccountIdentity account={account} signIns={[signIn]} provider={signIn.provider} ordinal={accountOrdinal(accounts, account, signIn.provider)} />
+						: <span className="font-medium text-fg-2">{t("launch.accountAuto")}</span>}
+				</span>
+				{checked && <DefaultChip />}
+			</span>
+			{account && <HarnessAccountLimits report={report} accountId={account.id} signIn={signIn} />}
 		</span>
 	);
-	if (!account) return line(<span className="font-medium text-fg-2">{t("launch.accountAuto")}</span>);
-	if (account.signIns.length === 0) {
-		return line(
-			<span className="flex items-center justify-between gap-1.5">
-				<HarnessAccountIdentity account={account} signIns={[]} ordinal={accountOrdinal(accounts, account)} wrap={false} />
-				<span className="shrink-0 text-micro text-fg-muted">{t("harnessAccounts.notSignedIn")}</span>
-			</span>,
-		);
-	}
-	return account.signIns.map((signIn, index) => (
-		<span key={signIn.provider} className={`flex flex-col gap-1 ${index ? "mt-1" : ""}`} data-testid="usage-dev3-sign-in">
-			{/* The user's own name for the account stands once, under its first sign-in. */}
-			{line(<HarnessAccountIdentity account={index ? { ...account, named: "auto" } : account} signIns={[signIn]} provider={signIn.provider} ordinal={index ? null : accountOrdinal(accounts, account, signIn.provider)} />, index === 0)}
-			<HarnessAccountLimits report={report} accountId={account.id} signIn={signIn} />
-		</span>
-	));
 }
 
 interface RadioCardProps {
@@ -463,6 +440,7 @@ function ChatAccountCard({ chat, now }: { chat: OpenTaskUsage; now: number }) {
 				) : (
 					<span className="text-fg-3">{noGaugeText(snap, payPerUse)}</span>
 				)}
+				{chat.mode && <span className="text-fg-2" data-testid="usage-this-chat-mode">{t(chat.mode === "auto" ? "harness.payerAuto" : chat.mode === "key" ? "harness.payerKey" : "harness.payerPicked")}</span>}
 				{snap?.assumed && <span className="text-fg-3">{t("rateLimits.fromCodex")}</span>}
 			</div>
 		</div>
@@ -572,9 +550,8 @@ export default function AgentUsagePanel({
 	// Kimi, and agy until a managed agy account exists, are readings only.
 	const isReadOnly = (kind: UsageSource) => kind === "kimi" || (kind === "agy" && !accounts?.agy.accounts.length);
 	const isInert = (row: UsageRow) => busy || !armed || !row.selectable || row.isDefault;
-	const ownRows = dev3Rows(dev3Accounts);
-	const ownStop = ownRows.find((row) => row.isDefault) ?? ownRows[0];
-	orderedKeys.current = [...ownRows, ...blocks.flatMap((block) => block.rows)].map(({ key, isDefault }) => ({ key, isDefault }));
+	const ownGroups = providerSettings(dev3Accounts).map((setting) => ({ ...setting, rows: setting.options.map((option) => ({ key: `dev3:${setting.family}:${option.id}`, option, isDefault: option === setting.chosen })) }));
+	orderedKeys.current = [...ownGroups.flatMap(({ rows }) => rows), ...blocks.flatMap((block) => block.rows)].map(({ key, isDefault }) => ({ key, isDefault }));
 
 	// Pinning is the moment the panel becomes usable to a KEYBOARD, so it is also
 	// the moment focus belongs inside it: the panel is portaled to <body>, so Tab
@@ -643,31 +620,38 @@ export default function AgentUsagePanel({
 				</button>
 			</div>
 			{chat && <ChatAccountCard chat={chat} now={now} />}
-			{dev3Accounts && ownRows.length > 0 && (
-				<div className="space-y-1" data-testid="usage-dev3">
-					<div className="px-2 text-fg-muted text-micro font-semibold uppercase tracking-wider">{OWN_AGENT_NAME}</div>
-					<div role="radiogroup" aria-label={OWN_AGENT_NAME} className="space-y-1">
-						{ownRows.map((row, index) => {
-							const label = row.account ? harnessAccountText(t, row.account) : t("launch.accountAuto");
-							// A signed-out account is no click away: new launches could not start on it.
-							const selectable = !row.account || row.account.signIns.length > 0;
-							return (
-								<RadioCard
-									key={row.key}
-									label={t("rateLimits.makeDefault", { label })}
-									checked={row.isDefault}
-									inert={busy || !armed || !selectable || row.isDefault}
-									focusable={row.key === ownStop?.key}
-									onSetDefault={() => void save(label, () => api.request.setDefaultHarnessAccount({ accountId: row.choice }))}
-									onKeyDown={onRowKeyDown(ownRows, index)}
-									rowRef={rowRef(row.key)}
-								>
-									<Dev3RowBody row={row} accounts={dev3Accounts.accounts} report={report} />
-								</RadioCard>
-							);
-						})}
-					</div>
-				</div>
+			{dev3Accounts && ownGroups.length > 0 && (
+				<section className="space-y-1" aria-label={OWN_AGENT_NAME} data-testid="usage-dev3">
+					{ownGroups.map(({ family, rows, chosen, keysOnly }) => {
+						const provider = harnessProviderName(family);
+						const stop = rows.find((row) => row.isDefault) ?? rows[0];
+						return (
+							<div key={family} className="space-y-1">
+								<div className="px-2 text-fg-muted text-micro font-semibold uppercase tracking-wider">{OWN_AGENT_NAME} · {provider}</div>
+								<div role="radiogroup" aria-label={`${OWN_AGENT_NAME} · ${provider}`} className="space-y-1" data-testid={`usage-dev3-${family}`}>
+									{rows.map(({ key, option, isDefault }, index) => {
+										const label = option.account ? harnessAccountText(t, option.account) : t("launch.accountAuto");
+										return (
+											<RadioCard
+												key={key}
+												label={t("rateLimits.makeDefault", { label: `${provider}: ${label}` })}
+												checked={isDefault}
+												inert={busy || !armed || isDefault}
+												focusable={key === stop.key}
+												onSetDefault={() => void save(`${provider}: ${label}`, () => api.request.setHarnessProviderAccount({ provider: family, ...option.choice }))}
+												onKeyDown={onRowKeyDown(rows, index)}
+												rowRef={rowRef(key)}
+											>
+												<Dev3RowBody option={option} checked={isDefault} accounts={dev3Accounts.accounts} report={report} />
+											</RadioCard>
+										);
+									})}
+								</div>
+								<ProviderSettingNote chosen={chosen} keysOnly={keysOnly} className="px-2" />
+							</div>
+						);
+					})}
+				</section>
 			)}
 			{blocks.map((block) => {
 				// One tab stop per group: the current default, or the first row.

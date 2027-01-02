@@ -35,9 +35,12 @@ import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../
 import { ACTIVE_STATUSES, getTaskTitle, taskUsesWorktree, type HarnessSkillList, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import { type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
-import { type ChatPayment, dev3FallbackAccount, type HarnessSignInKind } from "../../shared/harness-accounts";
-import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery, TASK_CLOSING_ERROR } from "../harness/conversation";
+import { type Dev3Mode, dev3ConfigId, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { type ChatPayment, type HarnessSignInKind, providerFamily } from "../../shared/harness-accounts";
+import { modelFor, type TaskSubscription, type TaskSubscriptions } from "../../shared/provider-subscriptions";
+import { type ChatIds, ChatSubscriptions } from "../harness/chat-subscriptions";
+import { subscriptionsAtStart } from "../harness/provider-defaults";
+import { type ChatOfferTarget, type ConversationDeps, type ConversationTask, HarnessConversations, type OfferDelivery, TASK_CLOSING_ERROR } from "../harness/conversation";
 import type { ChatOfferContext } from "../harness/offer-context";
 import { primaryChat, provenDev3Agent, sendingChatId, speaksForTask } from "../harness-sender";
 import { taskWatchAllowed, topicsAllowed } from "../harness-task-watch";
@@ -67,7 +70,7 @@ import { mintFileLink } from "../file-links";
 import { getPtyPort } from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
 import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harness-usage";
-import { previewHarnessAutoAccount } from "../harness/auto-account";
+import { harnessAccountExcluded, harnessAccountOut, noteHarnessAccountRefused, pickHarnessAutoAccount, previewHarnessAutoAccount } from "../harness/auto-account";
 import { usageSink } from "../harness/usage-readings";
 import { settingsInMemory } from "../settings-memory";
 import { DEV3_HOME } from "../paths";
@@ -161,6 +164,53 @@ async function changeChoice(ids: { projectId: string; taskId: string }, change: 
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	return task;
 }
+
+/** One provider's account in a chat. When the chat runs on that provider, its own account moves with it in the same write. */
+async function saveSubscription(ids: ChatIds, family: string, entry: TaskSubscription, start: TaskSubscriptions | null): Promise<Task> {
+	const target = (await deps.harnessAccounts()).accounts.find(({ id }) => id === entry.accountId);
+	let previous: string | null = null;
+	let moved = false;
+	const change = (current: Task) => {
+		const config = parseDev3ConfigId(current.configId);
+		const model = config?.model;
+		previous = current.accountId ?? null;
+		const own = entry.accountId && model && providerFamily(model.provider) === family;
+		moved = !!own && previous !== entry.accountId;
+		const named = own ? modelFor(model, target?.signIns, entry.mode === "key") : null;
+		const at = new Date().toISOString();
+		return {
+			harnessSubscriptions: { ...(current.harnessSubscriptions ?? start), [family]: entry },
+			...(moved && named ? { accountId: entry.accountId, accountLabel: target?.label ?? entry.label, harnessPayment: { accountId: entry.accountId as string, provider: named.provider, kind: entry.mode === "key" ? "api" as const : "subscription" as const, at } } : {}),
+			...(config && named ? { configId: dev3ConfigId(config.mode, named) } : {}),
+		};
+	};
+	const { project } = await loadHarnessTask(ids);
+	const chatId = harnessChatId(ids.taskId);
+	let saved: Task;
+	if (chatId) {
+		saved = conversationTask(await updateChat(project, ids.taskId, (chat, task) => ({ ...chat, ...change(conversationTask(task, chatId)) })), chatId);
+	} else {
+		const { task } = await data.updateTaskWith(project, ids.taskId, (current) => {
+			const updates = change(current);
+			return { updates: { ...updates, ...(moved ? { accountPick: null } : {}) }, result: null };
+		});
+		getPushMessage()?.("taskUpdated", { projectId: project.id, task });
+		saved = task;
+	}
+	if (moved) conversations.accountMoved(project, ids.taskId, previous, entry.accountId as string);
+	return saved;
+}
+
+/** Each chat's account per provider, for its own turns and for its subagents alike. */
+export const chatSubscriptions = new ChatSubscriptions<ConversationTask>({
+	task: async (ids) => (await loadHarnessTask(ids)).task,
+	start: (task) => subscriptionsAtStart(task, { early: true }),
+	save: saveSubscription,
+	accounts: async () => (await deps.harnessAccounts()).accounts,
+	out: harnessAccountOut,
+	excluded: harnessAccountExcluded,
+	auto: (request, reserveAs) => (reserveAs === null ? previewHarnessAutoAccount(request) : pickHarnessAutoAccount({ ...request, reservationKey: reserveAs })),
+});
 
 /** Stores a chat's own token limits when they are still `expected`; null when another window changed them first. */
 async function saveChatBudget(ids: { projectId: string; taskId: string }, expected: HarnessContextBudget | null, next: HarnessContextBudget | null): Promise<Task | null> {
@@ -269,6 +319,12 @@ const defaultDeps: ConversationDeps = {
 			pushDev3AgentLimits();
 		},
 	}),
+	subscriptions: chatSubscriptions,
+	noteLimit: (accountId, provider, untilMs, turnStartedAt) => noteHarnessAccountRefused(accountId, provider, untilMs, { turnStartedAt }),
+	modelPicked: (model) => import("./settings-config").then((m) => m.rememberFirstModel(model)).catch((error) => {
+		log.warn("Could not remember the first model", { error: String(error) });
+		return false;
+	}),
 	// Lazy: that module reads this one's accounts and models.
 	subagentRoutes: {
 		chat: (ids, extensionSet, asked) => {
@@ -279,6 +335,7 @@ const defaultDeps: ConversationDeps = {
 				open: async (...args) => (await routes).open(...args),
 				check: async (...args) => (await routes).check(...args),
 				failed: (...args) => void routes.then((each) => each.failed(...args)),
+				spent: ({ accountId, model }) => !!harnessAccountOut(accountId, model.provider),
 			};
 		},
 		userSpoke: (chatId) => {
@@ -407,29 +464,16 @@ export const chatSubagents = (key: string) => conversations.subagentCount(key);
 export const restartCommands = () => conversations.restartCommands();
 export const parkCommandsForQuit = () => conversations.parkCommandsForQuit();
 
-export async function requireChatAccount(picked: string | null | undefined) {
-	const { accounts, activeId } = await deps.harnessAccounts();
-	const account = picked == null ? dev3FallbackAccount(accounts, activeId, (item) => item.signedIn) : accounts.find((item) => item.id === picked);
+export async function requireChatAccount(picked: string) {
+	const { accounts } = await deps.harnessAccounts();
+	const account = accounts.find((item) => item.id === picked);
 	if (!account?.signedIn) throw new Error("Sign in to a dev3 account first.");
 	return account;
 }
 
-/** The account a dev3 launch with no account picked runs on: the registry default, else the first one signed in. */
-export async function defaultDev3LaunchAccountId(): Promise<string | null> {
-	const { accounts, activeId } = await deps.harnessAccounts();
-	return dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id ?? null;
-}
-
-/**
- * The account a dev3 variant is stamped with when it starts: the one picked, else the default at that moment, so a later
- * change of default never moves a running variant. Null when nothing is signed in; a picked id dev3 no longer knows keeps
- * its id but gets no label.
- */
-export async function dev3LaunchAccount(pickedId: string | null | undefined): Promise<{ id: string; label: string | null; signIns?: HarnessSignInKind[] } | null> {
-	const { accounts } = await deps.harnessAccounts();
-	const id = pickedId ?? await defaultDev3LaunchAccountId();
-	if (!id) return null;
-	const account = accounts.find((entry) => entry.id === id);
+/** The account a dev3 variant is stamped with when it starts. An id dev3 no longer knows is kept, with no label. */
+export async function dev3LaunchAccount(id: string): Promise<{ id: string; label: string | null; signIns?: HarnessSignInKind[] }> {
+	const account = (await deps.harnessAccounts()).accounts.find((entry) => entry.id === id);
 	return { id, label: account?.label ?? null, signIns: account?.signIns };
 }
 
@@ -757,10 +801,10 @@ export const harnessConversationHandlers = {
 		if (!isOwnHarnessEnabled()) throw new Error(`${OWN_AGENT_OFF} (Settings → Advanced Experience)`);
 		return previewHarnessAutoAccount(params);
 	},
-	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
+	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null; bySettings?: boolean }) {
 		return inChoiceOrder(params, async () => {
 			const { project, task } = await harnessTask(params);
-			return conversations.setModel(project, task, params.model ?? null);
+			return conversations.setModel(project, task, params.model ?? null, { bySettings: params.bySettings === true });
 		});
 	},
 	async setHarnessMode(params: { projectId: string; taskId: string; mode: Dev3Mode }) {
@@ -784,7 +828,10 @@ export const harnessConversationHandlers = {
 		if (typeof params.accountId !== "string" || !params.accountId) throw new Error("Name the account to switch to");
 		return inChoiceOrder(params, async () => {
 			const { project, task } = await harnessTask(params);
-			return conversations.setAccount(project, task, params.accountId, params.model ?? null, params.level ?? null);
+			const composer = await conversations.setAccount(project, task, params.accountId, params.model ?? null, params.level ?? null);
+			const provider = composer.choice?.model?.provider;
+			if (provider) void import("./harness-subagent-roles").then((m) => m.subagentRouting.chatMoved(task.id, provider)).catch(() => {});
+			return composer;
 		});
 	},
 	async answerHarnessPayment(params: { projectId: string; taskId: string; accountId: string; provider: string | null; useKey: boolean }) {

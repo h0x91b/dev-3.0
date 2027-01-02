@@ -57,6 +57,7 @@ async function prepareHeld(project: Project, task: Task, chat: HarnessChat, sour
 		if (!handoff?.preview.turns) return { state: "failed", error: stage };
 
 		stage = "account";
+		if (!chat.accountId) return { state: "failed", error: stage };
 		const account = await harnessAccount(chat.accountId);
 		const worker = harnessAccountWorker(account);
 		stage = "model";

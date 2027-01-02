@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,7 @@ vi.mock("../harness-turn-status", () => ({ applyHarnessTurnChange: vi.fn(async (
 import * as data from "../data";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { AUTO_ACCOUNT_ID } from "../../shared/agent-accounts";
+import { defaultHarnessAccountsRoot, harnessAccountDir, harnessKeyPrint } from "../harness/accounts";
 import { _setHarnessAutoDeps } from "../harness/auto-account";
 import { subagentRequest } from "../harness/subagents";
 import { appendLedger } from "../harness/ledger";
@@ -168,19 +169,38 @@ describe("who does a subagent role", () => {
 		}
 		afterEach(() => _setHarnessAutoDeps({}));
 
-		it("asks once the account kept to is spent, and offers no key beside a subscription", async () => {
+		it("asks once the account its chat was given is spent, and offers no key beside a subscription", async () => {
 			await withUsage({ busy: 100, free: 10 });
-			expect(await rpc.setHarnessSubagentAccount({ provider: "openai", accountId: "busy" })).toMatchObject({ settings: { providers: [{ chosen: "busy" }] } });
+			await data.updateTask(project, task.id, { harnessSubscriptions: { openai: { mode: "picked", accountId: "busy" } } });
 			const waiting = prepare();
 			await vi.waitFor(async () => expect(await rpc.getHarnessSubagentSetup(main)).toMatchObject([{ account: { why: { code: "limit" }, options: [{ accountId: "free" }] } }]));
 			await rpc.answerHarnessSubagentSetup({ ...main, answers: [{ key: "account:openai" }], scope: "shared" });
 			expect(await waiting).toMatchObject({ ok: false, code: "cancelled" });
 		});
 
-		it("refuses an account that is not signed in to the provider", async () => {
+		it("pays for every subagent by the key the task started on, and asks for another key in its place or once that is taken back", async () => {
 			await withUsage({});
-			expect(await rpc.setHarnessSubagentAccount({ provider: "openai", accountId: "nobody" })).toEqual({ problem: { code: "removed" } });
-			await expect(rpc.setHarnessSubagentAccount({ provider: "openai", accountId: 5 as never })).rejects.toThrow();
+			const dir = harnessAccountDir(defaultHarnessAccountsRoot(), "metered");
+			mkdirSync(dir, { recursive: true });
+			const store = (key: string) => writeFileSync(join(dir, "auth.json"), JSON.stringify({ openai: { type: "api_key", key } }));
+			store("synthetic-one");
+			await data.updateTask(project, task.id, { accountId: "metered", configId: dev3ConfigId(DEV3_MODE_ASK_CHANGES, pick.model), harnessSubscriptions: { openai: { mode: "key", accountId: "metered", helpers: harnessKeyPrint("metered", "openai") ?? "" } } });
+			const session = { accountId: "metered", model: pick.model, thinkingLevel: null, payment: "api" as const };
+			const start = (asked = {}) => subagentRouting.prepare(routedChat(main), { childId: "1", label: "job", role: "worker", session, ...asked });
+			for (const asked of [{}, { asked: { model: pick.model } }]) expect(await start(asked)).toMatchObject({ ok: true, route: { accountId: "metered", payment: "api" } });
+			const asks = async () => {
+				const waiting = start();
+				await vi.waitFor(async () => expect(await rpc.getHarnessSubagentSetup(main)).toMatchObject([{ account: { why: { code: "key" } } }]));
+				await rpc.answerHarnessSubagentSetup({ ...main, answers: [{ key: (await rpc.getHarnessSubagentSetup(main))[0].key }], scope: "shared" });
+				expect(await waiting).toMatchObject({ ok: false });
+				subagentRouting.userSpoke(task.id);
+			};
+			store("synthetic-two");
+			await asks();
+			store("synthetic-one");
+			expect(await start()).toMatchObject({ ok: true });
+			expect((await rpc.forgetHarnessChatKey({ ...main, provider: "openai", accountId: "metered" })).settings.chatKeys).toEqual([]);
+			await asks();
 		});
 	});
 });

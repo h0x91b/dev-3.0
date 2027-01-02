@@ -37,7 +37,7 @@ import { isInsideOpsDir } from "../ops-worktree";
 import { resolveTaskStartRef } from "../task-start-ref";
 import { assertLaunchAgentsInstalled, routableLaunch } from "../agent-launch-availability";
 import { pickedEarlier } from "../../shared/launch-payment";
-import { rememberPayments, type RoutedVariant, routeDev3Launch, withDefaultAccounts, withRoutedDev3Launch } from "../dev3-launch-accounts";
+import { rememberPayments, type RoutedVariant, routeDev3Launch, withRoutedDev3Launch } from "../dev3-launch-accounts";
 import {
 	nativeTerminalAvailability,
 	readTaskTerminalBackendState,
@@ -744,7 +744,7 @@ async function spawnVariants(params: {
 		? await withRoutedDev3Launch(params.variants, sourceTask, (variants) => startVariantGroup({ ...params, variants }, project, sourceTask))
 		: await startVariantGroup(params, project, sourceTask);
 	// By what the user picked: a favorite on Auto is saved under Auto, not under the account Auto chose.
-	void recordFavoriteUsages(withDefaultAccounts(params.variants));
+	void recordFavoriteUsages(params.variants);
 	return tasks;
 }
 
@@ -935,7 +935,7 @@ async function addAttempts(params: {
 	const sourceTask = await data.getTask(project, params.taskId);
 	await assertLaunchAgentsInstalled(params.variants);
 	const tasks = await withRoutedDev3Launch(params.variants, sourceTask, (variants) => startAttempts(variants, project, sourceTask));
-	void recordFavoriteUsages(withDefaultAccounts(params.variants));
+	void recordFavoriteUsages(params.variants);
 	return tasks;
 }
 

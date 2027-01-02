@@ -1,4 +1,4 @@
-import { DEV3_AGENT_ID, type Dev3Start, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefaultDev3Account, parseDev3ConfigId, savedDev3Account, savedDev3Config, storedDev3Config } from "./dev3-agent";
+import { DEV3_AGENT_ID, type Dev3Start, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "./dev3-agent";
 import { findAgentConfig } from "./agent-live-models";
 import { dev3FallbackAccount } from "./harness-accounts";
 import { type HarnessComposerAccount, type HarnessModelOption, modelOnAccount } from "./harness-conversation";
@@ -32,7 +32,7 @@ export function coordinatorFallbackName(agents: readonly CodingAgent[], settings
 	return [agent?.name ?? agentId, agent && findAgentConfig(agent, configId)?.name].filter(Boolean).join(" · ");
 }
 
-type CoordinatorSettings = Pick<GlobalSettings, "coordinatorAgentId" | "coordinatorConfigId" | "coordinatorLaunchAgentId" | "coordinatorLaunchConfigId" | "coordinatorLaunchAccountId" | "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId" | "defaultLaunchAccountId">;
+type CoordinatorSettings = Pick<GlobalSettings, "coordinatorAgentId" | "coordinatorConfigId" | "coordinatorLaunchAgentId" | "coordinatorLaunchConfigId" | "coordinatorLaunchAccountId" | "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId" | "dev3DefaultModel">;
 
 /**
  * Claude presets dev3 itself shipped as the coordinator's or Claude's own default. Saved by a picker that could not offer
@@ -60,21 +60,21 @@ export function coordinatorDev3Default(settings: CoordinatorSettings, foreignCod
 	return foreignCode ? saved : dev3ConfigId(DEV3_MODE_NEVER_ASK, parseDev3ConfigId(saved)?.model ?? null);
 }
 
-/** The dev3 account a coordinator starts on: its own pick, else the default of every dev3 launch. Undefined: the registry's default. */
+/** The dev3 account picked for coordinators alone. Undefined: by the setting of their model's provider, as every dev3 launch. */
 export function coordinatorDev3Account(settings: CoordinatorSettings): string | undefined {
-	return settings.coordinatorLaunchAgentId === DEV3_AGENT_ID ? settings.coordinatorLaunchAccountId : savedDev3Account(settings);
+	return settings.coordinatorLaunchAgentId === DEV3_AGENT_ID ? settings.coordinatorLaunchAccountId : undefined;
 }
 
 /** What a task that lands on dev3 with no account of its own starts on. */
 export function dev3Start(settings: CoordinatorSettings, task: { coordinator: boolean; foreignCode?: boolean }): Dev3Start {
-	const accountId = task.coordinator ? coordinatorDev3Account(settings) : savedDev3Account(settings);
+	const accountId = task.coordinator ? coordinatorDev3Account(settings) : undefined;
 	return { configId: task.coordinator ? coordinatorDev3Default(settings, task.foreignCode) : savedDev3Config(settings), ...(accountId ? { accountId } : {}) };
 }
 
-/** What a launch dialog's switch to dev3 starts on; undefined leaves it to dev3's own preset and the registry's default account. */
+/** What a launch dialog's switch to dev3 starts on; undefined leaves it to dev3's own preset. */
 export function dev3SwitchStart(settings: CoordinatorSettings, task: { coordinator: boolean; foreignCode?: boolean }): Dev3Start | undefined {
 	const start = dev3Start(settings, task);
-	return task.coordinator || task.foreignCode || start.accountId ? start : undefined;
+	return task.coordinator || task.foreignCode || parseDev3ConfigId(start.configId)?.model ? start : undefined;
 }
 
 /** Resolve a new native coordinator's own choice, never a mode for an existing conversation. */

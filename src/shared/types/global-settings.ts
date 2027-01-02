@@ -106,8 +106,12 @@ export interface GlobalSettings {
 	 */
 	defaultLaunchAgentId?: string;
 	defaultLaunchConfigId?: string;
-	/** Only `"auto"`: every new dev3 launch balances its account, whichever agent is the default. The host alone writes it (`setDefaultHarnessAccount`). Absent ⇒ the default of the dev3 account registry. */
+	/** Only `"auto"`, saved before each provider had its own setting; read where `dev3ProviderAccounts` says nothing. */
 	defaultLaunchAccountId?: string;
+	/** dev3 Agent's subscription per provider family, `"auto"` or an account, where the user chose one. The host alone writes it (`setProviderAccount`). */
+	dev3ProviderAccounts?: import("../provider-subscriptions").ProviderChoices;
+	/** The model of every new dev3 Agent task that names none, whichever agent is the default. Asked for once. */
+	dev3DefaultModel?: import("../harness-conversation").HarnessModelRef;
 	/**
 	 * Secondary order inside a priority band, shared by the Kanban board and the
 	 * Active Tasks sidebar. `oldest-first` floats the task whose status changed

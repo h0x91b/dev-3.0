@@ -28,7 +28,6 @@ vi.mock("../rate-limit-monitor", () => ({ pushDev3AgentLimits: () => void monito
 
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { createHarnessAccountDir, registerHarnessAccount } from "../harness/accounts";
-import { dev3Start } from "../../shared/coordinator-launch";
 import { loadSettings } from "../settings";
 import { settingsConfigHandlers } from "../rpc-handlers/settings-config";
 import { _setHarnessAccountsDeps, harnessAccountsHandlers } from "../rpc-handlers/harness-accounts";
@@ -72,7 +71,7 @@ describe("dev3 harness accounts RPC", () => {
 		await expect(harnessAccountsHandlers.signOutHarnessProvider({ accountId: id, providerId: "anthropic" })).rejects.toThrow("Unknown dev3 harness account");
 	});
 
-	it("keeps one default for new launches: Auto or one account, whichever agent is the default, and no older snapshot brings the other back", async () => {
+	it("keeps each provider's own choice, a key only when the key was named, and no older snapshot brings another back", async () => {
 		setOwnHarnessEnabled(true);
 		const write = vi.spyOn(Bun, "write").mockImplementation(async (target, data) => {
 			writeFileSync(String(target), String(data));
@@ -84,23 +83,22 @@ describe("dev3 harness accounts RPC", () => {
 			registerHarnessAccount(id, "Claude", root);
 			return id;
 		};
-		const paid = add({ anthropic: { type: "api_key", key: "k" } });
-		const subscription = add({ anthropic: { type: "oauth", access: "a" } });
-		const startsOn = async () => dev3Start(await loadSettings(), { coordinator: false }).accountId;
+		const key = { type: "api_key", key: "k" };
+		const paid = add({ anthropic: key });
+		const both = add({ anthropic: { type: "oauth", access: "a" }, openai: key });
+		const { setHarnessProviderAccount, listHarnessAccounts } = harnessAccountsHandlers;
+		// An earlier default that is a key is no choice of the key.
+		expect((await listHarnessAccounts()).providers).toEqual({ anthropic: { accountId: "auto" } });
+		const before = await loadSettings();
+		await setHarnessProviderAccount({ provider: "openai", accountId: both, key: true });
+		const { providers, defaultId } = await setHarnessProviderAccount({ provider: "anthropic", accountId: both });
+		expect([providers, defaultId]).toEqual([{ anthropic: { accountId: both }, openai: { accountId: both, key: true } }, paid]);
+		await settingsConfigHandlers.saveGlobalSettings(before);
+		expect((await listHarnessAccounts()).providers).toEqual(providers);
 
-		expect(await harnessAccountsHandlers.setDefaultHarnessAccount({ accountId: "auto" })).toMatchObject({ autoDefault: true, defaultId: paid });
-		expect((await loadSettings()).defaultLaunchAgentId).toBeUndefined();
-		expect(await startsOn()).toBe("auto");
-		const onAuto = await loadSettings();
-
-		const picked = await harnessAccountsHandlers.setDefaultHarnessAccount({ accountId: subscription });
-		expect(picked).toMatchObject({ defaultId: subscription });
-		expect(picked.autoDefault).toBeUndefined();
-		await settingsConfigHandlers.saveGlobalSettings(onAuto);
-		expect(await startsOn()).toBeUndefined();
-
-		await expect(harnessAccountsHandlers.setDefaultHarnessAccount({ accountId: "gone" })).rejects.toThrow("Unknown harness account");
-		expect((await harnessAccountsHandlers.listHarnessAccounts()).defaultId).toBe(subscription);
+		await expect(setHarnessProviderAccount({ provider: "anthropic", accountId: paid })).rejects.toThrow("subscription");
+		await expect(setHarnessProviderAccount({ provider: "anthropic", accountId: "auto", key: true })).rejects.toThrow("never");
+		await expect(setHarnessProviderAccount({ provider: "anthropic", accountId: "gone" })).rejects.toThrow();
 		write.mockRestore();
 	});
 

@@ -177,11 +177,11 @@ async function tickProject(project: Project): Promise<void> {
 
 async function fireScheduled(project: Project, automation: Automation, due: Date): Promise<void> {
 	const waiting = await waitingAutomationTask(project, automation.id);
-	const { run, defaultAccountId } = waiting
-		? { run: blockedRun(due, new AutomationBlockedError({ reason: "earlier-waits", taskId: waiting.id, taskSeq: waiting.seq })), defaultAccountId: undefined }
+	const { run } = waiting
+		? { run: blockedRun(due, new AutomationBlockedError({ reason: "earlier-waits", taskId: waiting.id, taskSeq: waiting.seq })) }
 		: await fireAutomation(project, automation, due);
 	if (run.status !== "blocked") {
-		await recordAutomationRuns(project, automation.id, [run], { defaultAccountId });
+		await recordAutomationRuns(project, automation.id, [run]);
 		return;
 	}
 	log.warn("Automation did not start", { automationId: automation.id.slice(0, 8), reason: run.block?.reason });
@@ -199,10 +199,10 @@ function blockedRun(scheduledFor: Date, error: AutomationBlockedError): Automati
 	return { id: crypto.randomUUID(), scheduledFor: scheduledFor.toISOString(), firedAt: null, status: "blocked", block: error.block, error: error.message };
 }
 
-async function fireAutomation(project: Project, automation: Automation, scheduledFor: Date): Promise<{ run: AutomationRun; defaultAccountId?: string }> {
+async function fireAutomation(project: Project, automation: Automation, scheduledFor: Date): Promise<{ run: AutomationRun }> {
 	const firedAt = new Date().toISOString();
 	try {
-		const { result: task, dev3, defaultAccountId } = await launchAutomation(automation, project.id, (variant) => createAutomationTask(project, automation, variant));
+		const { result: task, dev3 } = await launchAutomation(automation, project.id, (variant) => createAutomationTask(project, automation, variant));
 		log.info("Automation fired", {
 			automationId: automation.id.slice(0, 8),
 			name: automation.name,
@@ -219,7 +219,6 @@ async function fireAutomation(project: Project, automation: Automation, schedule
 				taskSeq: task.seq,
 				...(dev3 ? { outcome: { state: "working" as const } } : {}),
 			},
-			defaultAccountId,
 		};
 	} catch (err) {
 		if (err instanceof AutomationBlockedError) return { run: blockedRun(scheduledFor, err) };
@@ -243,8 +242,8 @@ async function fireAutomation(project: Project, automation: Automation, schedule
  */
 export async function runAutomationNow(project: Project, automation: Automation): Promise<{ taskId: string }> {
 	const now = new Date();
-	const { run, defaultAccountId } = await fireAutomation(project, automation, now);
-	await recordAutomationRuns(project, automation.id, [{ ...run, manual: true }], { defaultAccountId });
+	const { run } = await fireAutomation(project, automation, now);
+	await recordAutomationRuns(project, automation.id, [{ ...run, manual: true }]);
 	getPushMessage()?.("automationsUpdated", { projectId: project.id });
 	if (run.status !== "created") throw new Error(run.error || "Automation run failed");
 	return { taskId: run.taskId! };

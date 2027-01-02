@@ -578,7 +578,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	}, [projectId, taskId, applyMode]);
 
 	const setModel = useCallback(
-		async (model: HarnessModelRef | null) => shareChoice({ projectId, taskId, composer: await api.request.setHarnessModel({ projectId, taskId, model }) }),
+		async (model: HarnessModelRef | null, bySettings = false) => shareChoice({ projectId, taskId, composer: await api.request.setHarnessModel({ projectId, taskId, model, ...(bySettings ? { bySettings } : {}) }) }),
 		[projectId, taskId],
 	);
 

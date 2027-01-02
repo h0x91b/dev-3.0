@@ -1164,6 +1164,9 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 	"defaultLaunchConfigId",
 	// Auto as the default account: the same row, and the account rows of Settings → Accounts and the usage menu.
 	"defaultLaunchAccountId",
+	// Each provider's subscription: the same rows. The default model: asked for once, and the Default agent row.
+	"dev3ProviderAccounts",
+	"dev3DefaultModel",
 	// A new installation's mark that nobody chose the default agent yet; the host owns it.
 	"defaultAgentStock",
 	// The dashboard's own Skip and its way back.
@@ -1228,6 +1231,8 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"defaultLaunchAgentId",
 	"defaultLaunchConfigId",
 	"defaultLaunchAccountId",
+	"dev3ProviderAccounts",
+	"dev3DefaultModel",
 	"defaultAgentStock",
 	"firstStartSkipped",
 	"taskSortOrder",

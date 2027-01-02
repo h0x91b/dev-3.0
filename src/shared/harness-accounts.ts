@@ -3,7 +3,7 @@
  * accounts (pi's included). Registry and dirs live under `~/.dev3.0/harness-accounts/`.
  * See decisions/2026/12/12/dev3-harness-account-kind.md.
  */
-import { AUTO_ACCOUNT_ID, codexPlanLabel } from "./agent-accounts";
+import { codexPlanLabel } from "./agent-accounts";
 
 /** Whose plan a sign-in runs on. A team without a name: the provider told dev3 the plan only. */
 export type SignInTeam = { kind: "personal" } | { kind: "team"; name?: string };
@@ -59,19 +59,8 @@ export interface HarnessAccountsState {
 	accounts: HarnessAccountInfo[];
 	/** The account new harness tasks start on; null picks the first signed-in one. */
 	defaultId: string | null;
-	/** Auto is the default, so no account is. Kept in the settings, never in the registry: `GlobalSettings.defaultLaunchAccountId`. */
-	autoDefault?: true;
-}
-
-/** The one row that is the default for new launches: `"auto"`, or the account a launch with no pick would really run on. */
-export function dev3DefaultChoice(state: HarnessAccountsState): string | null {
-	return state.autoDefault ? AUTO_ACCOUNT_ID : (dev3FallbackAccount(state.accounts, state.defaultId, (account) => account.signIns.length > 0)?.id ?? null);
-}
-
-/** Auto earns its row once two accounts hold a subscription of one provider, and keeps it while it is the default. */
-export function dev3AutoOffered({ accounts, autoDefault }: HarnessAccountsState): boolean {
-	const held = accounts.flatMap(({ signIns }) => signIns.filter(({ provider, type }) => isSubscriptionSignIn(provider, type)).map(({ provider }) => provider));
-	return !!autoDefault || new Set(held).size < held.length;
+	/** The setting of each provider for new tasks: `providerChoices`. */
+	providers?: import("./provider-subscriptions").ProviderChoices;
 }
 
 /** The one rule for the account a dev3 launch with no pick runs on, host and renderer alike: the default while it exists, else the first signed in. */

@@ -60,7 +60,6 @@ function agentChoiceOf(draft: Partial<AutomationDraft>): AutomationAgentChoice |
 		defaultAgent: draft.agentId === null && draft.defaultAgent === "launch" ? "launch" : undefined,
 		launch: draft.agentId !== null && draft.launch?.agentId === draft.agentId ? draft.launch : undefined,
 		apiKeyAccountId: draft.apiKeyAccountId || undefined,
-		defaultAccountId: draft.defaultAccountId || undefined,
 	};
 }
 
@@ -211,7 +210,7 @@ export async function recordAutomationRuns(
 	project: Project,
 	automationId: string,
 	runs: AutomationRun[],
-	updates?: { nextRunAt?: string | null; defaultAccountId?: string },
+	updates?: { nextRunAt?: string | null },
 ): Promise<Automation> {
 	const file = automationsFile(project);
 	return withFileLock(file, async () => {
@@ -223,7 +222,6 @@ export async function recordAutomationRuns(
 			...prev,
 			runs: [...runs, ...prev.runs].slice(0, MAX_AUTOMATION_RUNS_KEPT),
 			...(updates && "nextRunAt" in updates ? { nextRunAt: updates.nextRunAt ?? null } : {}),
-			...(updates?.defaultAccountId ? { defaultAccountId: updates.defaultAccountId } : {}),
 			updatedAt: new Date().toISOString(),
 		};
 		await rawSaveAutomations(project, items);

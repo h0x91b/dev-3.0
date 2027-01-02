@@ -208,6 +208,8 @@ describe("saveSettings", () => {
 			defaultLaunchAgentId: "builtin-dev3",
 			defaultLaunchConfigId: "dev3-ask-changes|model=anthropic/fable-5",
 			defaultLaunchAccountId: "auto",
+			dev3ProviderAccounts: { anthropic: { accountId: "auto" }, openai: { accountId: "acc-1", key: true } },
+			dev3DefaultModel: { provider: "anthropic", id: "fable-5" },
 			coordinatorPrompt: "Coordinate, do not code.",
 			coordinatorAgentId: "builtin-codex",
 			coordinatorConfigId: "codex-default",

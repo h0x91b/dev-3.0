@@ -181,6 +181,8 @@ function AccountQuestion({ id, question, busy, count, jobs, move, onCancel, onPi
 	const byKey = option?.payment === "api";
 	// Nothing to wait for: the choice itself comes first, the reason after it.
 	const asks = !waits && why.code !== "key";
+	// A key offered for a model the call named, or beside a spent subscription, is for this start alone.
+	const lasts = !byKey || (why.code === "key" && !why.named);
 	const cancel = <SetupChoice disabled={busy} onClick={onCancel} aria-describedby={id} label={t.plural("subagentRoles.cancelJobs", count)} effect={t("subagentRoles.cancelEffect")} data-testid="subagent-setup-cancel" />;
 	return (
 		<>
@@ -199,8 +201,9 @@ function AccountQuestion({ id, question, busy, count, jobs, move, onCancel, onPi
 			{(option || !move) && <div className={option ? "mt-1 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))]" : "mt-1 flex"}>
 				{option && <>
 					{/* No main button where the answer costs money. */}
-					<SetupChoice primary={!byKey} disabled={busy} onClick={() => onPick(option.accountId, true)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.onceKey" : "subagentRoles.justOnce")} effect={t(byKey ? "subagentRoles.onceKeyEffect" : "subagentRoles.onceEffect")} data-testid="subagent-account-once" />
-					<SetupChoice disabled={busy} onClick={() => onPick(option.accountId, false)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.useKey" : "subagentRoles.useAccount")} effect={t("session" in why ? "subagentRoles.useSessionEffect" : "subagentRoles.useEffect", { provider: providerName })} data-testid="subagent-account-use" />
+					{byKey && <SetupChoice disabled={busy} onClick={() => onPick(option.accountId, true)} aria-describedby={`${id}-note`} label={t("subagentRoles.onceKey")} effect={t("subagentRoles.onceKeyEffect")} data-testid="subagent-account-once" />}
+					{/* A subscription serves the whole chat, so there is no "just this once". */}
+					{lasts && <SetupChoice primary={!byKey} disabled={busy} onClick={() => onPick(option.accountId, false)} aria-describedby={`${id}-note`} label={t(byKey ? "subagentRoles.useKey" : "subagentRoles.useInChat")} effect={t(!byKey ? "subagentRoles.useInChatEffect" : "session" in why ? "subagentRoles.useSessionEffect" : "subagentRoles.useEffect", { provider: providerName })} data-testid="subagent-account-use" />}
 				</>}
 				{!move && cancel}
 			</div>}

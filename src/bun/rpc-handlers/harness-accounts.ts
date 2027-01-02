@@ -4,11 +4,12 @@
  * sign-in sessions are `harness/sign-in.ts`.
  */
 import type { AwsProfileList } from "../../shared/aws-profiles";
-import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../../shared/harness-accounts";
+import { type HarnessAccountsState, harnessProviderName, type HarnessSignInMethod, type HarnessSignInState, providerFamily } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../../shared/harness-context-limits";
 import type { BedrockAccount } from "../../shared/bedrock-accounts";
 import { isAutoAccountId } from "../../shared/agent-accounts";
-import { savedDev3Account } from "../../shared/dev3-agent";
+import { paysBy } from "../../shared/provider-subscriptions";
+import { providerDefaults } from "../harness/provider-defaults";
 import { listAwsProfiles } from "../aws-profiles";
 import { addBedrockAccount, listBedrockAccounts, type NewBedrockAccount } from "../bedrock-accounts";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -25,7 +26,6 @@ import {
 	readPiCompactionReserve,
 	removeHarnessAccount,
 	renameHarnessAccount,
-	setDefaultHarnessAccount,
 	writeHarnessContextLimits,
 } from "../harness/accounts";
 import { borrowedOf, forgetBorrow } from "../harness/borrowed-codex";
@@ -34,8 +34,7 @@ import { forgetUsageReadings } from "../harness/usage-readings";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
 import { harnessSignInWorker, retireHarnessAccountWorker, stopHarnessAccountWorker } from "../harness/runner";
 import { HarnessSignIns, type SignInDeps } from "../harness/sign-in";
-import { setDev3AutoDefault, settleStockDefaultAgent } from "./settings-config";
-import { loadSettingsSync } from "../settings";
+import { setProviderAccount, settleStockDefaultAgent } from "./settings-config";
 import { getPushMessage } from "./shared";
 import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
@@ -116,9 +115,10 @@ function requireAccount(accountId: string): void {
 	if (!isRegisteredHarnessAccount(accountId, deps.root)) throw new Error(`Unknown dev3 harness account ${accountId}`);
 }
 
-/** The registry's accounts with the default the settings hold over it. */
+/** The registry's accounts with what new tasks use of them. */
 function accountsState(): HarnessAccountsState {
-	return { ...listHarnessAccounts(deps.root), ...(savedDev3Account(loadSettingsSync()) ? { autoDefault: true as const } : {}) };
+	const state = listHarnessAccounts(deps.root);
+	return { ...state, providers: providerDefaults(state.accounts, state.defaultId).choices };
 }
 
 function changed(): HarnessAccountsState {
@@ -157,13 +157,16 @@ export const harnessAccountsHandlers = {
 		const setting = writeHarnessContextLimits(params.accountId, params.setting, deps.root);
 		return { setting, piReserve: readPiCompactionReserve(params.accountId, deps.root) };
 	},
-	/** The default for new launches, from every screen that shows it: an account id or `"auto"`. Running chats keep their account. */
-	async setDefaultHarnessAccount(params: { accountId: string }): Promise<HarnessAccountsState> {
+	/** What new tasks use for one provider, from every screen that shows it. Running tasks keep theirs. Naming a key is the yes to it. */
+	async setHarnessProviderAccount(params: { provider: string; accountId: string; key?: boolean }): Promise<HarnessAccountsState> {
 		requireOn();
-		const auto = isAutoAccountId(params.accountId);
-		// The account first: a write that fails between the two leaves Auto on, which no API key pays for.
-		if (!auto) setDefaultHarnessAccount(params.accountId, deps.root);
-		await setDev3AutoDefault(auto);
+		const family = providerFamily(params.provider);
+		const key = params.key === true;
+		if (!isAutoAccountId(params.accountId)) {
+			const account = listHarnessAccounts(deps.root).accounts.find(({ id }) => id === params.accountId);
+			if (!paysBy(account, family, key)) throw new Error(`That account has no ${harnessProviderName(params.provider)} ${key ? "API key" : "subscription"} now`);
+		} else if (key) throw new Error("Auto never takes an API key");
+		await setProviderAccount(family, { accountId: params.accountId, ...(key ? { key } : {}) });
 		return changed();
 	},
 	/** False: Codex's sign-in can no longer be offered, so nothing was added. */

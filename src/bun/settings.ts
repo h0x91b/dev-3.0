@@ -1,4 +1,5 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { parseProviderChoices } from "../shared/provider-subscriptions";
 import { readFile } from "node:fs/promises";
 import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../shared/agent-accounts";
 import { DEV3_AGENT_ID, parseDev3ConfigId } from "../shared/dev3-agent";
@@ -202,10 +203,18 @@ function normalizeAgentEnvDefaults(val: unknown): Record<string, string> | undef
  * dev3 never stays in `defaultAgentId`, which terminal paths and older builds read: a value an S2 build wrote there
  * moves to the launch default, and the terminal default goes back to the builtin one.
  */
-function normalizeDefaultAgents(d: Record<string, unknown>): Pick<GlobalSettings, "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId" | "defaultLaunchAccountId"> {
+function normalizeDefaultAgents(d: Record<string, unknown>): Pick<GlobalSettings, "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId" | "defaultLaunchAccountId" | "dev3ProviderAccounts" | "dev3DefaultModel"> {
 	const str = (value: unknown) => (typeof value === "string" ? value : undefined);
-	// Every dev3 launch follows it, so it stands while another agent is the default.
-	const account = isAutoAccountId(str(d.defaultLaunchAccountId)) ? { defaultLaunchAccountId: AUTO_ACCOUNT_ID } : {};
+	// Every dev3 launch follows them, so they stand while another agent is the default.
+	const chosen = parseProviderChoices(d.dev3ProviderAccounts);
+	const model = (d.dev3DefaultModel ?? {}) as Record<string, unknown>;
+	const provider = str(model.provider);
+	const id = str(model.id);
+	const account = {
+		...(isAutoAccountId(str(d.defaultLaunchAccountId)) ? { defaultLaunchAccountId: AUTO_ACCOUNT_ID } : {}),
+		...(Object.keys(chosen).length ? { dev3ProviderAccounts: chosen } : {}),
+		...(provider && !provider.includes("/") && id ? { dev3DefaultModel: { provider, id } } : {}),
+	};
 	if (d.defaultAgentId === DEV3_AGENT_ID) {
 		const configId = str(d.defaultConfigId);
 		return {
@@ -519,9 +528,9 @@ function withAutoExclusions(settings: GlobalSettings, text: string | null): Glob
 function withLaunchAccounts(raw: Record<string, unknown>, text: string | null): Record<string, unknown> {
 	if (text === null) return raw;
 	try {
-		const saved = JSON.parse(text) as { version?: unknown; default?: unknown; coordinator?: unknown };
+		const saved = JSON.parse(text) as { version?: unknown; default?: unknown; coordinator?: unknown; providers?: unknown; model?: unknown };
 		if (saved?.version !== LAUNCH_ACCOUNTS_VERSION) return raw;
-		return { ...raw, defaultLaunchAccountId: raw.defaultLaunchAccountId ?? saved.default, coordinatorLaunchAccountId: raw.coordinatorLaunchAccountId ?? saved.coordinator };
+		return { ...raw, defaultLaunchAccountId: raw.defaultLaunchAccountId ?? saved.default, coordinatorLaunchAccountId: raw.coordinatorLaunchAccountId ?? saved.coordinator, dev3ProviderAccounts: raw.dev3ProviderAccounts ?? saved.providers, dev3DefaultModel: raw.dev3DefaultModel ?? saved.model };
 	} catch (err) {
 		log.warn("Failed to read the dev3 launch accounts file", { error: String(err) });
 		return raw;
@@ -603,8 +612,8 @@ export async function saveSettings(
 		writeFileSync(exclusionsTemp, JSON.stringify({ version: AUTO_EXCLUSIONS_VERSION, keys: settings.autoAccountExclusions ?? [] }, null, 2));
 		renameSync(exclusionsTemp, AUTO_EXCLUSIONS_FILE);
 		// Written without a pick too, once it exists: a cleared one must not come back from here.
-		const accounts = { default: settings.defaultLaunchAccountId, coordinator: settings.coordinatorLaunchAccountId };
-		if (accounts.default || accounts.coordinator || existsSync(LAUNCH_ACCOUNTS_FILE)) {
+		const accounts = { default: settings.defaultLaunchAccountId, coordinator: settings.coordinatorLaunchAccountId, providers: settings.dev3ProviderAccounts, model: settings.dev3DefaultModel };
+		if (Object.values(accounts).some(Boolean) || existsSync(LAUNCH_ACCOUNTS_FILE)) {
 			writeFileSync(`${LAUNCH_ACCOUNTS_FILE}.tmp`, JSON.stringify({ version: LAUNCH_ACCOUNTS_VERSION, ...accounts }, null, 2));
 			renameSync(`${LAUNCH_ACCOUNTS_FILE}.tmp`, LAUNCH_ACCOUNTS_FILE);
 		}

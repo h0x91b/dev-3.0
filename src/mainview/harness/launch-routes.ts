@@ -1,7 +1,8 @@
-import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
+import { UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
 import { hasSubscription } from "../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelRef } from "../../shared/harness-conversation";
 import type { HarnessAutoPreview } from "../../shared/harness-usage";
+import { choiceOf, type ProviderChoices } from "../../shared/provider-subscriptions";
 import { directRoute, type ModelEntry, type ModelRoute, usableRoutes } from "./model-routes";
 import type { AccountModelList } from "./model-lists";
 
@@ -14,8 +15,12 @@ export interface LaunchPick {
 /** The account of a dev3 launch row: a real one, Auto, or nothing picked yet. `stored` is what the variant carries. */
 export interface LaunchAccount {
 	stored: string | null | undefined;
-	/** The account it runs on when that is known: the pin, or the default. Null for Auto, a removed pin or no choice yet. */
+	/** The account it runs on when that is known: the pin, or the one set for its model's provider. Null for Auto, a removed account or no choice yet. */
 	account: HarnessComposerAccount | null;
+	/** Picked for this launch, or set for its model's provider. */
+	auto: boolean;
+	/** Nothing was picked for this launch, so each provider's own setting says who runs its models. */
+	bySettings?: ProviderChoices;
 }
 
 const refOf = ({ option }: ModelRoute): HarnessModelRef => ({ provider: option.provider, id: option.id });
@@ -39,10 +44,10 @@ export function autoEntries(entries: readonly ModelEntry[]): ModelEntry[] {
 	});
 }
 
-/** Auto is worth offering once it has two subscriptions to choose between. */
-export function autoOffered(entry: ModelEntry): boolean {
-	const model = autoModel(entry);
-	return !!model && subscriptionRoutes(entry).filter((route) => route.option.provider === model.provider).length > 1;
+/** Whether the setting of the model's provider lets this route run it. An API key does only when it was chosen there. */
+function setToRun(route: ModelRoute, choices: ProviderChoices): boolean {
+	const { accountId, key } = choiceOf(choices, route.option.provider);
+	return route.account.id === accountId && (route.billing !== "subscription") === !!key;
 }
 
 /**
@@ -50,10 +55,12 @@ export function autoOffered(entry: ModelEntry): boolean {
  * otherwise the only other subscription takes over, in sight. Anything else, an API key above all, is the user's to pick.
  */
 export function launchPick(entry: ModelEntry, current: LaunchAccount, model: HarnessModelRef | null): LaunchPick {
-	if (isAutoAccountId(current.stored)) {
-		const auto = autoModel(entry);
-		if (auto) return { model: auto };
+	const auto = autoModel(entry);
+	if (current.bySettings) {
+		const set = usableRoutes(entry).find((route) => setToRun(route, current.bySettings!));
+		return { model: set ? refOf(set) : auto ?? { provider: entry.option.provider, id: entry.option.id } };
 	}
+	if (current.auto && auto) return { model: auto };
 	const direct = current.account && directRoute(entry, { accountId: current.account.id, model });
 	const own = launchRoute(entry, current, null);
 	// Moving onto the same account's subscription costs nothing more, so it needs no asking.
@@ -66,7 +73,7 @@ export function launchPick(entry: ModelEntry, current: LaunchAccount, model: Har
 
 /** The way this launch reaches the model now: its stored provider, else the same model on a subscription, as `modelOnAccount`; null for Auto, or while nothing says the account serves it. */
 export function launchRoute(entry: ModelEntry | null, current: LaunchAccount, model: HarnessModelRef | null): ModelRoute | null {
-	const mine = entry?.routes.filter((route) => route.account.id === current.account?.id && isUsable(route)) ?? [];
+	const mine = entry?.routes.filter((route) => route.account.id === current.account?.id && isUsable(route) && (!current.bySettings || setToRun(route, current.bySettings))) ?? [];
 	return mine.find((route) => route.option.provider === model?.provider) ?? mine.find((route) => route.billing === "subscription") ?? null;
 }
 
@@ -77,7 +84,7 @@ export const listsKnown = (lists: readonly AccountModelList[]): boolean => lists
 export const subscriptionUnread = (lists: readonly AccountModelList[], provider: string): boolean => lists.some((list) => !listsKnown([list]) && hasSubscription(list.account.signIns, provider));
 
 /** Why the launch cannot start as it stands. Null also while that is not known: unknown is not unavailable. */
-export type LaunchProblem = "checking" | "no-account" | "removed" | "signed-out" | "unpicked" | "not-served" | "other-payer" | "nobody-serves" | "auto-model" | "auto";
+export type LaunchProblem = "checking" | "no-account" | "removed" | "signed-out" | "unpicked" | "not-served" | "other-payer" | "nobody-serves" | "needs-model" | "auto-model" | "auto";
 
 export function launchProblem(input: {
 	accounts: readonly HarnessComposerAccount[];
@@ -91,7 +98,9 @@ export function launchProblem(input: {
 	if (!accounts.some((account) => account.signedIn)) return "no-account";
 	const nobody = !!model && listsKnown(lists) && !entry?.routes.some(isUsable);
 	if (nobody) return "nobody-serves";
-	if (isAutoAccountId(current.stored)) return !model ? "auto-model" : preview && !preview.ok ? "auto" : null;
+	if (current.bySettings && !model) return "needs-model";
+	// At a limit it starts anyway: its chat waits for the first subscription that opens.
+	if (current.auto) return !model ? "auto-model" : preview && !preview.ok && preview.why !== "limits" ? "auto" : null;
 	if (current.stored === UNPICKED_ACCOUNT_ID) return "unpicked";
 	if (!current.account) return "removed";
 	if (!current.account.signedIn) return "signed-out";
