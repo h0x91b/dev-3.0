@@ -81,6 +81,7 @@ vi.mock("../../rpc-handlers/shared", () => ({
 	notifyWatchedTaskStatusChange: vi.fn(),
 	pushCliAttention: vi.fn(),
 	dropQueuedQuestionsAttention: vi.fn(),
+	dropQueuedBranchMerged: vi.fn(),
 }));
 
 vi.mock("../../worktree-trust", () => ({ forgetWorktreeTrust: vi.fn(async () => undefined) }));

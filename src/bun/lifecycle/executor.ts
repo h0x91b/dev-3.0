@@ -98,11 +98,13 @@ import {
 	buildGeneratedScriptRunnerCommand,
 	buildScriptRunnerCommand,
 	buildTaskLifecycleEnv,
+	dropQueuedBranchMerged,
 	dropQueuedQuestionsAttention,
 	getPushMessage,
 	log,
 	notifyWatchedTaskEvent,
 	notifyWatchedTaskStatusChange,
+	pushBranchMerged,
 	pushCliAttention,
 	pushCliToast,
 	writeLaunchScript,
@@ -1307,7 +1309,7 @@ function pushEffect(effect: Extract<LifecycleEffect, { type: "push" }>, ctx: Lif
 				subject: buildTaskDialogSubject(ctx.sourceTask, ctx.project),
 				...(noticeOnly ? { shouldPrompt: false, shouldNotify } : {}),
 			};
-			push("branchMerged", payload);
+			pushBranchMerged(payload);
 			return;
 		}
 		case "taskPrStatus":
@@ -1327,6 +1329,7 @@ function pushEffect(effect: Extract<LifecycleEffect, { type: "push" }>, ctx: Lif
 			return;
 		}
 		case "mergePromptResolved": {
+			dropQueuedBranchMerged(ctx.task.id);
 			const resolution = effect.payload;
 			const payload: BunMessagePayload<"mergePromptResolved"> = {
 				taskId: ctx.task.id,
@@ -1760,6 +1763,7 @@ export async function executeLifecycleEffect(
 			// The run is over: no approval asked about it may land on the fresh card —
 			// a late "complete" would otherwise mark it Completed.
 			voidAgentRequestsForTask(ctx.task.id);
+			dropQueuedBranchMerged(ctx.task.id);
 			const outcome = ctx.resetBranchOutcome ?? { deleted: [], kept: [] };
 			resetBranchOutcomes.set(ctx.task.id, outcome);
 			const keptNote = keptBranchesNote(outcome);
@@ -1777,6 +1781,7 @@ export async function executeLifecycleEffect(
 			await data.deleteTask(ctx.project, ctx.task.id);
 			forgetUnsentText(ctx.task.id);
 			voidAgentRequestsForTask(ctx.task.id);
+			dropQueuedBranchMerged(ctx.task.id);
 			return {};
 		case "persistColumn": {
 			let updates: Partial<Task>;
@@ -1853,6 +1858,7 @@ export async function executeLifecycleEffect(
 		}
 		case "persistTerminalTask": {
 			dropQueuedQuestionsAttention(ctx.task.id);
+			dropQueuedBranchMerged(ctx.task.id);
 			const taskUpdates: Partial<Task> = {
 				status: effect.status,
 				customColumnId: null,

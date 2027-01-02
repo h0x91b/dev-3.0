@@ -4,7 +4,7 @@ import { forgetAgyTask } from "../agy-session-state";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { forgetTaskPreparation, markTaskPreparationCancelled } from "../preparation-runtime";
 import { reclaimRefusalFlags } from "./reclaim-refusal";
-import { log } from "../rpc-handlers/shared";
+import { dropQueuedBranchMerged, log } from "../rpc-handlers/shared";
 import { TaskActorRegistry } from "./actor";
 import {
 	executeLifecycleEffect,
@@ -284,6 +284,7 @@ class LifecycleService {
 					codexTurnWatches.forgetTask(id);
 					const runtime = this.actors.runtime(id);
 					delete runtime.mergePromptReservation;
+					dropQueuedBranchMerged(id);
 					runtime.branchChecks?.clear();
 					delete runtime.branchChecks;
 					delete runtime.mergeNextDue;

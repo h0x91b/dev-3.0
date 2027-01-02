@@ -104,6 +104,7 @@ vi.mock("../../rpc-handlers/shared", () => ({
 	notifyWatchedTaskStatusChange: vi.fn(),
 	pushCliAttention: vi.fn(),
 	dropQueuedQuestionsAttention: vi.fn(),
+	dropQueuedBranchMerged: vi.fn(),
 }));
 
 import { requestGracefulAgentExit } from "../../agent-graceful-exit";

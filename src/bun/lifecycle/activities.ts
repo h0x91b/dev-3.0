@@ -16,7 +16,7 @@ import * as git from "../git";
 import * as github from "../github";
 import type { GitHubPullRequestSummary } from "../github-pr-status";
 import { loadSettings } from "../settings";
-import { getActiveContext, getPushMessage, isAppForeground, log } from "../rpc-handlers/shared";
+import { dropQueuedBranchMerged, getActiveContext, getPushMessage, isAppForeground, isNotificationSuppressed, isProjectSilenced, log, pushBranchMerged } from "../rpc-handlers/shared";
 import {
 	ACTIVE_PROJECT_MERGE_INTERVAL_MS,
 	ACTIVE_PROJECT_PENDING_PR_INTERVAL_MS,
@@ -38,7 +38,7 @@ import {
 } from "./merge-prompt";
 import { getMergeCompletionFingerprint } from "./merge-fingerprint";
 import { judgeReviewMerge } from "./reviewed-pr-merge";
-import { mergeFollowsReviewedPr } from "../../shared/reviewed-pr-merge";
+import { mergedSubjectLabel, mergeFollowsReviewedPr } from "../../shared/reviewed-pr-merge";
 import {
 	computeSignalKey,
 	normalizeChecks,
@@ -108,13 +108,27 @@ export async function prepareMergeCompletionPrompt(params: { taskId: string; pro
 	const noticeOnly = manualCompletion || !suggestCompletion;
 	if (noticeOnly) {
 		const reservation = lifecycleActorRuntime(task.id).mergePromptReservation;
+		const shouldNotify = !manualCompletion
+			&& reservation !== previousReservation
+			&& reservation?.fingerprint === fingerprint.fingerprint
+			&& reservation.reservedAt === Date.parse(promptedAt);
+		if (shouldNotify && params.force !== true && isNotificationSuppressed()) {
+			pushBranchMerged({
+				taskId: updated.id,
+				projectId: project.id,
+				taskTitle: getTaskTitle(updated),
+				branchName: mergedSubjectLabel(updated, updated.branchName ?? ""),
+				fingerprint: fingerprint.fingerprint,
+				subject: buildTaskDialogSubject(updated, project),
+				shouldPrompt: false,
+				shouldNotify: true,
+			});
+			return { shouldPrompt: false, fingerprint: fingerprint.fingerprint, shouldNotify: false };
+		}
 		return {
 			shouldPrompt: false,
 			fingerprint: fingerprint.fingerprint,
-			shouldNotify: !manualCompletion
-				&& reservation !== previousReservation
-				&& reservation?.fingerprint === fingerprint.fingerprint
-				&& reservation.reservedAt === Date.parse(promptedAt),
+			shouldNotify,
 		};
 	}
 	const shouldPrompt = updated.mergeCompletionPrompt?.fingerprint === fingerprint.fingerprint
@@ -122,6 +136,17 @@ export async function prepareMergeCompletionPrompt(params: { taskId: string; pro
 		&& updated.mergeCompletionPrompt.dismissedAt == null
 		// Saved above, so the agent's answer can settle it; the agent's ask is the one dialog.
 		&& !completionAskAbsorbsMergeOffer(task.id);
+	if (shouldPrompt && params.force !== true && isNotificationSuppressed()) {
+		pushBranchMerged({
+			taskId: updated.id,
+			projectId: project.id,
+			taskTitle: getTaskTitle(updated),
+			branchName: mergedSubjectLabel(updated, updated.branchName ?? ""),
+			fingerprint: fingerprint.fingerprint,
+			subject: buildTaskDialogSubject(updated, project),
+		});
+		return { shouldPrompt: false, fingerprint: fingerprint.fingerprint };
+	}
 	return { shouldPrompt, fingerprint: fingerprint.fingerprint };
 }
 
@@ -232,10 +257,12 @@ export async function dismissMergeCompletionPrompt(params: { taskId: string; pro
  * counts only while the branch head is still the one that merged.
  */
 export async function listPendingMergeOffers(): Promise<PendingMergeOffer[]> {
+	if (isNotificationSuppressed()) return [];
 	const settings = await loadSettings();
 	if (settings.suggestCompletingTasksAfterMerge === false) return [];
 	const candidates: { project: Project; task: Task; prompt: MergeCompletionPromptState; branchName: string }[] = [];
 	for (const project of await data.loadProjects()) {
+		if (isProjectSilenced(project.id)) continue;
 		let tasks: Task[];
 		try {
 			tasks = await data.loadTasks(project);
@@ -471,6 +498,7 @@ async function checkMergedBranches(): Promise<void> {
 
 export function clearMergeNotification(taskId: string): void {
 	delete lifecycleActorRuntime(taskId).mergePromptReservation;
+	dropQueuedBranchMerged(taskId);
 }
 
 export function _resetMergePollerState(): void {

@@ -31,10 +31,11 @@ export { getSystemRequirements } from "../../shared/system-requirements";
 import type { UserProfileNotice } from "../../shared/user-profile";
 import { Utils } from "../electrobun-platform";
 import { dlopen, FFIType } from "bun:ffi";
-import type { CliToastMessageKey, RendererLogLevel, SharedArtifact, SharedImage, Task } from "../../shared/types";
+import type { AppRPCSchema, CliToastMessageKey, RendererLogLevel, SharedArtifact, SharedImage, Task } from "../../shared/types";
 import { type AttentionWords, sayAttention, statusReason } from "../../shared/attention-reasons";
 import { getTaskTitle } from "../../shared/types";
 import { plainRefs } from "../../shared/task-refs";
+import { completionAskAbsorbsMergeOffer } from "../agent-requests";
 import { createLogger } from "../logger";
 import { postNativeTaskNotification } from "../native-notifications";
 import { outboundNotify } from "../notification-transports";
@@ -220,10 +221,13 @@ export interface AgentMessagePayload {
 	preview: string;
 }
 
+export type BranchMergedPayload = AppRPCSchema["bun"]["messages"]["branchMerged"];
+
 type QueuedTerminalNotification =
 	| { kind: "task"; task: Task; body: string; projectName?: string }
 	| { kind: "agentMessage"; payload: AgentMessagePayload }
 	| { kind: "agentClosedTask"; payload: AgentClosedTaskPayload }
+	| { kind: "branchMerged"; payload: BranchMergedPayload }
 	| { kind: "userProfile"; payload: UserProfileNotice }
 	| { kind: "toast"; payload: TerminalFocusToastPayload }
 	| { kind: "attention"; payload: TerminalFocusAttentionPayload }
@@ -268,6 +272,10 @@ function flushQueuedNotifications(): void {
 			if (showAgentMessages) getPushMessage()?.("agentMessage", notification.payload);
 		} else if (notification.kind === "agentClosedTask") {
 			getPushMessage()?.("agentClosedTask", notification.payload);
+		} else if (notification.kind === "branchMerged") {
+			if (isProjectSilenced(notification.payload.projectId)) continue;
+			if (notification.payload.shouldPrompt !== false && completionAskAbsorbsMergeOffer(notification.payload.taskId)) continue;
+			getPushMessage()?.("branchMerged", notification.payload);
 		} else if (notification.kind === "userProfile") {
 			getPushMessage()?.("userProfileNotice", notification.payload);
 		} else if (notification.kind === "toast") {
@@ -378,6 +386,26 @@ export function pushAgentClosedTask(payload: AgentClosedTaskPayload): void {
 /** Drop a task's queued questions badges once it left User questions, so a Focus Mode flush cannot raise a stale one. */
 export function dropQueuedQuestionsAttention(taskId: string): void {
 	removeQueuedNotifications((queued) => queued.kind === "attention" && queued.payload.kind === "questions" && queued.payload.taskId === taskId);
+}
+
+/** Drop any queued branch-merged notice or offer for a task that closed, was deleted, reset, or settled meanwhile. */
+export function dropQueuedBranchMerged(taskId: string): void {
+	removeQueuedNotifications((queued) => queued.kind === "branchMerged" && queued.payload.taskId === taskId);
+}
+
+/**
+ * Announce that a task's branch merged (passive notice or completion offer).
+ * Dropped (never queued) for a sensitive project on camera, and queued while
+ * Focus Mode or immersive fullscreen holds notifications back (one entry per task).
+ */
+export function pushBranchMerged(payload: BranchMergedPayload): void {
+	if (isProjectSilenced(payload.projectId)) return;
+	if (isNotificationSuppressed()) {
+		removeQueuedNotifications((queued) => queued.kind === "branchMerged" && queued.payload.taskId === payload.taskId);
+		queuedTerminalNotifications.push({ kind: "branchMerged", payload });
+		return;
+	}
+	getPushMessage()?.("branchMerged", payload);
 }
 
 export function pushCliAttention(payload: TerminalFocusAttentionPayload): void {

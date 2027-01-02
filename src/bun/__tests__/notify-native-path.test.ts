@@ -44,6 +44,8 @@ const {
 	setTerminalFocus,
 	setFocusMode,
 	pushAgentClosedTask,
+	pushBranchMerged,
+	dropQueuedBranchMerged,
 	pushCliAttention,
 	setAttentionWords,
 	setStreamerPrivacy,
@@ -164,6 +166,70 @@ describe("a task closed without an approval dialog", () => {
 			setStreamerPrivacy({ streamerMode: true, sensitiveProjectIds: [sensitive] });
 			pushAgentClosedTask(closed);
 		}
+		expect(push).not.toHaveBeenCalled();
+	});
+});
+
+describe("branchMerged notifications under Focus Mode, immersive fullscreen and silencing", () => {
+	const merged = {
+		taskId: "task-1",
+		projectId: "proj-1",
+		taskTitle: "Fix bug",
+		branchName: "fix/bug",
+		fingerprint: "v1:fix/bug:abc123",
+		subject: { seqLabel: "1", projectName: "MyProject", priority: "P3" as const, labels: [], overview: null },
+		shouldPrompt: false,
+		shouldNotify: true,
+	};
+
+	it("pushes immediately when unsuppressed, and holds until Focus Mode or terminal focus ends", () => {
+		const push = vi.fn();
+		setPushMessage(push);
+
+		pushBranchMerged(merged);
+		expect(push).toHaveBeenCalledTimes(1);
+		expect(push).toHaveBeenCalledWith("branchMerged", merged);
+
+		for (const [name, suppress] of [["terminal focus", setTerminalFocus], ["Focus Mode", setFocusMode]] as const) {
+			push.mockClear();
+			suppress(true);
+
+			pushBranchMerged(merged);
+			expect(push, name).not.toHaveBeenCalled();
+
+			suppress(false);
+			expect(push, name).toHaveBeenCalledTimes(1);
+			expect(push, name).toHaveBeenCalledWith("branchMerged", merged);
+		}
+	});
+
+	it("stays silent for a sensitive project both at enqueue and at flush", () => {
+		const push = vi.fn();
+		setPushMessage(push);
+
+		setStreamerPrivacy({ streamerMode: true, sensitiveProjectIds: ["proj-1"] });
+		setFocusMode(true);
+		pushBranchMerged(merged);
+		setStreamerPrivacy({ streamerMode: false, sensitiveProjectIds: ["proj-1"] });
+		setFocusMode(false);
+		expect(push).not.toHaveBeenCalled();
+
+		setFocusMode(true);
+		pushBranchMerged(merged);
+		setStreamerPrivacy({ streamerMode: true, sensitiveProjectIds: ["proj-1"] });
+		setFocusMode(false);
+		expect(push).not.toHaveBeenCalled();
+	});
+
+	it("drops a held notice when dropQueuedBranchMerged runs before flush", () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		setFocusMode(true);
+
+		pushBranchMerged(merged);
+		dropQueuedBranchMerged(merged.taskId);
+		setFocusMode(false);
+
 		expect(push).not.toHaveBeenCalled();
 	});
 });
