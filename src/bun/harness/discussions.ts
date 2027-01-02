@@ -81,6 +81,8 @@ export interface DiscussionThread extends Omit<HarnessDiscussion, "messages" | "
 	latest?: { order: number; at: string; next?: TopicTurn; byUser?: true };
 	/** The id of the last thing that changed the topic. */
 	moved?: string;
+	/** When the user last reopened it, or asked again there. */
+	reopenedAt?: string;
 	/** What only the user can do, while it is open. `since`: when the topic began to wait on it. */
 	action?: { order: number; since: string; reason: string; where: string; todo: string; event?: LedgerTopicEvent };
 	/** The last action that ended: nothing but the finished card reads it. */
@@ -468,6 +470,7 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 			target.taskSeq ??= source.taskSeq;
 			target.absorbed = [...(target.absorbed ?? []), ...(source.absorbed ?? []), from];
 			target.moved = from;
+			if ((source.reopenedAt ?? "") > (target.reopenedAt ?? "")) target.reopenedAt = source.reopenedAt;
 			if (source.origin && target.origin && source.origin.at < target.origin.at) target.origin = source.origin;
 			if (source.at < target.at) target.at = source.at;
 			threads.delete(from);
@@ -507,10 +510,13 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				}
 				say(record.id, { id: record.notice, notice: record.notice, at: record.at, from: "user", text: record.text });
 			} else if (record.type === "discussion-notice") {
-				const message = writable(found.id).messages.find((each) => each.id === record.messageId);
+				const thread = writable(found.id);
+				const message = thread.messages.find((each) => each.id === record.messageId);
 				if (message && own(message) && !message.answered) {
 					message.notice = record.notice;
 					delete message.lostAnswer;
+					// Ask again on a closed topic writes the reopening just before, at this time.
+					if (thread.moved === record.at) thread.reopenedAt = record.at;
 				}
 			} else if (record.type === "discussion-replied") {
 				const id = discussionAnswerId(record.runId, record.toolCallId);
@@ -553,7 +559,10 @@ function stepThreads(base: ThreadState | null, records: readonly LedgerRecord[])
 				} else {
 					delete thread.resolvedAt;
 					// Writing there again opens it, but only the Undo says the close did not happen.
-					if (record.undo) thread.action ??= thread.undoable;
+					if (record.undo) {
+						thread.action ??= thread.undoable;
+						thread.reopenedAt = record.at;
+					}
 					delete thread.undoable;
 				}
 			}
@@ -751,19 +760,17 @@ interface Side {
 	turn: TopicTurn;
 	at?: string;
 	ended?: string;
-	/** Set whenever `turn` is `agent`. */
+	/** With `turn` `agent`: absent while a message of the user's is there and no run is on it. */
 	work?: TopicWork;
 }
 
 /** Whose turn `thread` is, the Topics panel's rule. An answer not yet with its task, or a lost reply, keeps it on the agent. */
 function turnOf(thread: DiscussionThread, context: ReturnType<typeof threadContext>): Side {
 	const side = ruledTurn(thread, context);
-	if (side.turn !== "none" && side.work !== "said") return side;
-	const work: TopicWork | undefined = context.settled.get(thread.id)?.some(handOverOwed) ? "answer" : thread.messages.some((message) => own(message) && message.lostAnswer) ? "message" : undefined;
-	if (!work) return side;
-	if (side.turn !== "none") return { ...side, work };
+	const owed = context.settled.get(thread.id)?.some(handOverOwed);
+	if ((side.turn !== "none" && side.work !== "said") || !(owed || thread.messages.some((message) => own(message) && message.lostAnswer))) return side;
 	// The user's own close, with nothing since, stays.
-	return thread.resolvedAt && !thread.resolvedBy && side.at === thread.resolvedAt ? side : { turn: "agent", work };
+	return thread.resolvedAt && !thread.resolvedBy && side.at === thread.resolvedAt ? side : { turn: "agent", ...(owed ? { work: "answer" as const } : {}) };
 }
 
 /** The agent wrote it about questions that all ended unanswered: it went with them. */
@@ -805,7 +812,8 @@ function ruledTurn(thread: DiscussionThread, context: ReturnType<typeof threadCo
 			const taken = own(said) ? (context.runs.get(said.notice) ?? starts[starts.length - 1]?.runId) : (said as ChatMessage).run;
 			const run = taken && lastRun(taken);
 			const agents = state === "sending" || state === "approval" || state === "answering";
-			return { turn: agents ? "agent" : "user", ...(agents ? { work: "message" as const } : {}), ...(run && state !== "sending" ? { ended: ends.get(run)?.at } : {}) };
+			// On its way or held for approval, no run is on it yet.
+			return { turn: agents ? "agent" : "user", ...(state === "answering" ? { work: "message" as const } : {}), ...(run && state !== "sending" ? { ended: ends.get(run)?.at } : {}) };
 		}
 	}
 	if (open.length) return { turn: "user" };
@@ -899,7 +907,7 @@ function foldViews(records: readonly LedgerRecord[], live: DiscussionLive, topic
 		const { reason, where, todo } = shown;
 		return { action: { reason, where, todo, ...(action?.event ? { linked: true as const } : {}), ...(over ? { over: true as const } : {}) } };
 	};
-	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, moved: _moved, action, ended, undoable: _undoable, asked: _asked, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
+	const view = ({ anchorAt: _anchorAt, origin: _origin, latest: _latest, moved: _moved, reopenedAt: _reopenedAt, action, ended, undoable: _undoable, asked: _asked, messages, ...thread }: DiscussionThread): HarnessDiscussion => ({
 		...thread,
 		...actionFields(thread.id, action, ended),
 		...turnFields(thread.id),
@@ -1187,7 +1195,7 @@ export function claimedTopics(records: readonly LedgerRecord[], live: Discussion
 		const settled = context.settled.get(topicId) ?? [];
 		// An answer of the user's the agent has not read: only the questions' records tell.
 		if (settled.some((question) => question.undelivered)) return [];
-		const userAt = newest([...thread.messages.filter((message) => message.from === "user"), ...settled.filter((question) => question.outcome === "answered")]);
+		const userAt = newest([...thread.messages.filter((message) => message.from === "user"), ...settled.filter((question) => question.outcome === "answered"), { at: thread.reopenedAt ?? "" }]);
 		return [{ topicId, taskSeq, seen, at: newest([...thread.messages, ...settled]), ...(userAt ? { userAt } : {}) }];
 	});
 }

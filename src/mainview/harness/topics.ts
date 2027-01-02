@@ -61,7 +61,7 @@ export function topicPlace({ discussion, open }: Topic): TopicPlace {
 
 /** Why a topic is on the agent, as its card says it; `number`: the open PR it waits for. `prs`: their live state. */
 export function topicWorkReason({ discussion }: Pick<Topic, "discussion">, tasks: readonly Task[], projectId: string, prs: ReadonlyMap<string, TaskPRBadgeInfo>): { key: TranslationKey; number?: number } {
-	// An older host says no reason, and the user's own act has none until the host answers.
+	// No reason: no run is on the user's message, the host has not answered their act yet, or it is an older one.
 	if (discussion?.turn !== "agent" || !discussion.work) return { key: "topics.waitsAgent" };
 	if (discussion.work !== "said") return { key: discussion.work === "message" ? "topics.workMessage" : "topics.workAnswer" };
 	const open = tasks.filter((task) => task.projectId === projectId && task.seq === discussion.taskSeq && !TERMINAL_STATUSES.includes(task.status));

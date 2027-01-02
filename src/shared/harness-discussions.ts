@@ -67,7 +67,7 @@ export const discussionAnswerId = (runId: string, toolCallId: string): string =>
  */
 export type TopicTurn = "user" | "agent" | "none";
 
-/** Why a topic is on the agent: a message or an answer of the user's is in its hands, or only its own word says so. */
+/** Why a topic is on the agent: a run is on the user's message, their answer is in its hands, or only its own word says so. */
 export type TopicWork = "message" | "answer" | "said";
 
 export const MAX_TOPIC_TITLE_CHARS = 120;
@@ -108,7 +108,7 @@ export interface HarnessDiscussion {
 	turn?: TopicTurn;
 	/** Since when the topic is on `turn`'s side, set with it. With `none` it dates its place in the Archive. */
 	turnAt?: string;
-	/** Only with turn `agent`. */
+	/** Only with turn `agent`; absent while a message of the user's is there and no run is on it. */
 	work?: TopicWork;
 	/** The ids of the topics merged into this one: what a view kept under them is now this one's. */
 	absorbed?: string[];

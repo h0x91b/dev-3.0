@@ -787,4 +787,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-12-31 — My messages and Latest end the decision row: below the composer the arrows went unnoticed. `message-jumps-share-the-chat-edge`.
 
-2027-01-01 — A topic only the coordinator's word keeps in progress is archived once its task is closed, and an In progress card names why it is there in place of the words "In progress". Rejected: a second label or a tooltip. `a-closed-task-ends-the-agents-word`.
+2027-01-01 — A topic only the coordinator's word keeps in progress is archived once its task is closed, and an In progress card names why it is there, when dev3 can tell, in place of the words "In progress". Rejected: a second label or a tooltip. `a-closed-task-ends-the-agents-word`.

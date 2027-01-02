@@ -2276,6 +2276,35 @@ describe("a coordinator's topics", () => {
 		expect(requests).toEqual([]);
 	});
 
+	it("takes the user's Undo after the close as their word, and an earlier one as nothing", async () => {
+		const { topicEvents, close } = boardOf(1);
+		const { conversations } = coordinator(undefined, true, { topicEvents });
+		await conversations.send(project, task, "work");
+		const early = await claimTopic("Early");
+		const late = await claimTopic("Late");
+		release();
+		await ended(1);
+		const resolve = async (id: string, resolved: boolean) => {
+			vi.setSystemTime(Date.now() + 1_000);
+			await conversations.resolveDiscussion(project, task, id, resolved);
+		};
+		await resolve(early, true);
+		await resolve(early, false);
+		await resolve(late, true);
+		vi.setSystemTime(Date.now() + 1_000);
+		close(1);
+		await resolve(late, false);
+		await vi.waitFor(() => expect(dev3Closes()).toBe(1));
+		// The board changes again: the reopened topic is looked at, and stays.
+		close();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(await thread(conversations, early)).toMatchObject({ resolvedBy: "dev3" });
+		const kept = await thread(conversations, late);
+		expect(kept).toMatchObject({ turn: "agent" });
+		expect(kept?.resolvedAt).toBeUndefined();
+		expect(dev3Closes()).toBe(1);
+	});
+
 	it("keeps a topic that still holds work after its task closed", async () => {
 		const { topicEvents, close } = boardOf(1);
 		const { conversations } = coordinator(undefined, true, { topicEvents });

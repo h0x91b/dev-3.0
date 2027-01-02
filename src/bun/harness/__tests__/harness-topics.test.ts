@@ -233,6 +233,17 @@ describe("whose turn a topic is", () => {
 		expect({ turn: thread.turn, ...(thread.turn === "none" || "turnAt" in expected ? { turnAt: thread.turnAt } : {}) }).toEqual(expected);
 	});
 
+	const typed = [news("agent"), wrote("d-1", 2, "And?")];
+	const takenBy = start("r1", 3, [], { inbox: ["n-2"] });
+	it.each<[string, LedgerRecord[], DiscussionLive, object]>([
+		["on its way", typed, running, { turn: "agent" }],
+		["held for approval", [...typed, takenBy, end("r1", { parked: { calls: [], head: null, worktree: "/wt" } })], idle, { turn: "agent" }],
+		["a run has taken it", [...typed, takenBy], running, { turn: "agent", work: "message" }],
+	])("says the agent is on a message only while a run is: %s", (_row, records, live, expected) => {
+		const [thread] = shownDiscussions(records, live, true).discussions;
+		expect({ turn: thread.turn, ...(thread.work ? { work: thread.work } : {}) }).toEqual(expected);
+	});
+
 	it("leaves the user's message without an answer when the reply to it went with a dismissed question", () => {
 		const typed = [news("agent"), wrote("d-1", 2, "And?"), start("r2", 2, [], { inbox: ["n-2"] }), end("r2")];
 		const reply = (second: number, next: string, answers = ["n-2"]) => ({ type: "discussion-replied", at: at(second), id: "d-1", runId: "r2", toolCallId: `t-${second}`, text: "Which one?", answers, next }) as LedgerRecord;
