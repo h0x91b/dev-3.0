@@ -1,6 +1,13 @@
 /** Shared recipient-project log store for the header and live traffic surface. */
 
-import { isUserOrigin, type AgentMessageLogPage, type AgentMessageLogRow } from "../shared/agent-message-log";
+import {
+	foldFirstContact,
+	isUserOrigin,
+	mergeFirstContacts,
+	type AgentFirstContactMap,
+	type AgentMessageLogPage,
+	type AgentMessageLogRow,
+} from "../shared/agent-message-log";
 import type { AgentPromptDeliveryStatus } from "../shared/agent-prompt-delivery";
 import { DEFAULT_LOG_RETENTION_DAYS } from "../shared/log-retention";
 import { api } from "./rpc";
@@ -109,6 +116,8 @@ export interface TrafficPair {
 
 export interface TrafficState {
 	rows: AgentMessageLogRow[];
+	/** Durable earliest `toTaskId -> fromTaskId` timestamps, preserved across page eviction/expansion. */
+	firstContacts: AgentFirstContactMap;
 	/** Oldest day still on disk, `YYYY-MM-DD`, or null when there is no history. */
 	oldestDay: string | null;
 	/** Days of history kept; null when everything is kept. */
@@ -122,6 +131,7 @@ export interface TrafficState {
 
 const EMPTY: TrafficState = {
 	rows: [],
+	firstContacts: {},
 	oldestDay: null,
 	retentionDays: DEFAULT_LOG_RETENTION_DAYS,
 	hasMore: false,
@@ -221,8 +231,15 @@ export async function loadTraffic(projectId: string, limit = 500): Promise<void>
 	try {
 		const page: AgentMessageLogPage = await api.request.readAgentMessageLog({ projectId, limit: retainedLimit });
 		if (loadVersions.get(projectId) !== version) return;
+		const existing = getTrafficState(projectId).firstContacts;
+		let merged = mergeFirstContacts(existing, page.firstContacts);
+		// Fold returned rows too so mocks or older hosts without `firstContacts` still stay monotonic across eviction.
+		const rowContacts: AgentFirstContactMap = {};
+		for (const row of page.rows) foldFirstContact(rowContacts, row);
+		merged = mergeFirstContacts(merged, rowContacts);
 		patch(projectId, {
 			rows: page.rows,
+			firstContacts: merged,
 			oldestDay: page.oldestDay,
 			retentionDays: page.retentionDays,
 			hasMore: page.hasMore,

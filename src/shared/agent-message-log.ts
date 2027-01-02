@@ -146,6 +146,56 @@ export interface AgentMessageLogReceipt {
 /** Everything needed to write a row, minus the version and the clock. */
 export type AgentMessageLogInput = Omit<AgentMessageLogRow, "v">;
 
+/**
+ * Earliest recorded message timestamp (epoch ms) per same-project recipient -> sender
+ * task pair (`toTaskId -> fromTaskId -> earliestAtMs`). Backed by a durable sidecar
+ * file beside the day logs so paging, eviction, and retention pruning never change
+ * which coordinator first wrote to a task.
+ */
+export type AgentFirstContactMap = Record<string, Record<string, number>>;
+
+/** Fold one message row into `target`, mutating it and returning true when an earlier contact was recorded. */
+export function foldFirstContact(
+	target: AgentFirstContactMap,
+	row: Pick<AgentMessageLogRow, "fromTaskId" | "fromProjectId" | "toTaskId" | "toProjectId" | "at">,
+): boolean {
+	if (!row.fromTaskId || row.fromTaskId === row.toTaskId) return false;
+	if (row.fromProjectId && row.fromProjectId !== row.toProjectId) return false;
+	const at = Date.parse(row.at);
+	if (!Number.isFinite(at)) return false;
+	const senders = target[row.toTaskId];
+	if (senders) {
+		const prev = senders[row.fromTaskId];
+		if (prev !== undefined && prev <= at) return false;
+		senders[row.fromTaskId] = at;
+		return true;
+	}
+	target[row.toTaskId] = { [row.fromTaskId]: at };
+	return true;
+}
+
+/** Merge two first-contact maps, keeping the earliest timestamp for every `(to, from)` pair. */
+export function mergeFirstContacts(
+	base: AgentFirstContactMap,
+	incoming?: AgentFirstContactMap,
+): AgentFirstContactMap {
+	if (!incoming) return base;
+	let result = base;
+	for (const [toId, senders] of Object.entries(incoming)) {
+		for (const [fromId, at] of Object.entries(senders)) {
+			if (!Number.isFinite(at)) continue;
+			const prev = result[toId]?.[fromId];
+			if (prev !== undefined && prev <= at) continue;
+			if (result === base) {
+				result = {};
+				for (const [k, v] of Object.entries(base)) result[k] = { ...v };
+			}
+			(result[toId] ??= {})[fromId] = at;
+		}
+	}
+	return result;
+}
+
 /** One page of history, as the reader returns it and the renderer receives it. */
 export interface AgentMessageLogPage {
 	/** Newest first. */
@@ -160,6 +210,8 @@ export interface AgentMessageLogPage {
 	retentionDays: number | null;
 	/** True when `limit` cut the answer short and older rows still exist on disk. */
 	hasMore: boolean;
+	/** Durable earliest `toTaskId -> fromTaskId` timestamps across the full log, independent of `limit`. */
+	firstContacts?: AgentFirstContactMap;
 }
 
 function utf8Bytes(text: string): number {

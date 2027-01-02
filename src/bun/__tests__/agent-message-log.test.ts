@@ -47,7 +47,7 @@ function makeRow(overrides: Partial<AgentMessageLogInput> = {}): AgentMessageLog
 beforeEach(() => {
 	resetAgentMessageLogPruneState();
 	push.mockReset();
-	rmSync(messageLogDir(project), { recursive: true, force: true });
+	rmSync(`${home}/data`, { recursive: true, force: true });
 });
 
 afterEach(() => {
@@ -156,6 +156,44 @@ describe("retention", () => {
 		} finally {
 			rmSync(`${home}/settings.json`, { force: true });
 		}
+	});
+});
+
+describe("first-contact index", () => {
+	it("backfills from pre-existing day files and stays stable across page eviction and expansion", () => {
+		const day1 = new Date("2026-08-20T10:00:00.000Z");
+		const day2 = new Date("2026-08-21T10:00:00.000Z");
+		mkdirSync(messageLogDir(project), { recursive: true });
+		// Pre-existing day files written before the index existed: alpha wrote to worker first.
+		writeFileSync(
+			`${messageLogDir(project)}/2026-08-20.jsonl`,
+			[
+				serializeAgentMessageLogRow(makeRow({ at: "2026-08-20T10:00:00.000Z", fromTaskId: "alpha", toTaskId: "worker" })),
+				serializeAgentMessageLogRow(makeRow({ at: "2026-08-20T10:01:00.000Z", fromTaskId: "beta", toTaskId: "worker" })),
+			].join(""),
+		);
+		writeFileSync(
+			`${messageLogDir(project)}/2026-08-21.jsonl`,
+			[
+				serializeAgentMessageLogRow(makeRow({ at: "2026-08-21T10:00:00.000Z", fromTaskId: "alpha", toTaskId: "api" })),
+				serializeAgentMessageLogRow(makeRow({ at: "2026-08-21T10:01:00.000Z", fromTaskId: "alpha", toTaskId: "api" })),
+			].join(""),
+		);
+
+		// Reading only the latest 2 rows (evicting both worker rows) still backfills alpha -> worker.
+		const evicted = readAgentMessageLog(project, 2);
+		expect(evicted.hasMore).toBe(true);
+		expect(evicted.firstContacts?.worker?.alpha).toBe(Date.parse("2026-08-20T10:00:00.000Z"));
+		expect(evicted.firstContacts?.worker?.beta).toBe(Date.parse("2026-08-20T10:01:00.000Z"));
+		// Sidecar lives beside `messages/`, leaving day-files untouched.
+		expect(readdirSync(messageLogDir(project)).sort()).toEqual(["2026-08-20.jsonl", "2026-08-21.jsonl"]);
+
+		// Appending a newer message shifts the 2-row page again; expanding to 10 rows keeps the exact same first contacts.
+		appendAgentMessageLog(project, makeRow({ at: "2026-08-21T10:02:00.000Z", fromTaskId: "beta", toTaskId: "worker" }), day2);
+		const afterEvict = readAgentMessageLog(project, 2);
+		const afterExpand = readAgentMessageLog(project, 10);
+		expect(afterEvict.firstContacts?.worker?.alpha).toBe(Date.parse(day1.toISOString()));
+		expect(afterExpand.firstContacts?.worker?.alpha).toBe(Date.parse(day1.toISOString()));
 	});
 });
 

@@ -459,6 +459,7 @@ const common = {
 	"traffic.nodes.quietCount_other": "{count} tareas sin mensajes",
 	"traffic.nodes.parkedCount_one": "{count} hibernada",
 	"traffic.nodes.parkedCount_other": "{count} hibernadas",
+	"traffic.nodes.coordinatorTrees": "Árboles por coordinador",
 	"traffic.calendar.title": "Elegir fecha",
 	"traffic.calendar.today": "Hoy",
 	"traffic.calendar.yesterday": "Ayer",

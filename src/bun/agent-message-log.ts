@@ -25,13 +25,15 @@
  */
 
 import { liveProjectDataDir } from "./project-storage-live";
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Project } from "../shared/types";
 import {
+	type AgentFirstContactMap,
 	type AgentMessageLogInput,
 	type AgentMessageLogPage,
 	type AgentMessageLogReceipt,
 	type AgentMessageLogRow,
+	foldFirstContact,
 	parseAgentMessageLogReceipt,
 	parseAgentMessageLogRow,
 	serializeAgentMessageLogReceipt,
@@ -58,6 +60,89 @@ export function messageLogDir(project: Project): string {
 
 function dayFile(project: Project, at: Date): string {
 	return `${messageLogDir(project)}/${dayStamp(at)}.jsonl`;
+}
+
+const FIRST_CONTACTS_FILE = "message-first-contacts.json";
+
+function firstContactsPath(project: Project): string {
+	return `${liveProjectDataDir(project)}/${FIRST_CONTACTS_FILE}`;
+}
+
+function parseFirstContacts(raw: string): AgentFirstContactMap | null {
+	try {
+		const parsed = JSON.parse(raw) as { v?: unknown; contacts?: unknown };
+		if (!parsed || typeof parsed !== "object" || parsed.v !== 1 || !parsed.contacts || typeof parsed.contacts !== "object") {
+			return null;
+		}
+		const contacts: AgentFirstContactMap = {};
+		for (const [toId, senders] of Object.entries(parsed.contacts as Record<string, unknown>)) {
+			if (!senders || typeof senders !== "object") continue;
+			const clean: Record<string, number> = {};
+			for (const [fromId, at] of Object.entries(senders as Record<string, unknown>)) {
+				if (typeof at === "number" && Number.isFinite(at)) clean[fromId] = at;
+			}
+			if (Object.keys(clean).length > 0) contacts[toId] = clean;
+		}
+		return contacts;
+	} catch {
+		return null;
+	}
+}
+
+function writeFirstContacts(project: Project, contacts: AgentFirstContactMap): void {
+	const file = firstContactsPath(project);
+	const tmp = `${file}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
+	try {
+		mkdirSync(liveProjectDataDir(project), { recursive: true });
+		writeFileSync(tmp, JSON.stringify({ v: 1, contacts }), { mode: 0o600 });
+		renameSync(tmp, file);
+	} catch (err) {
+		try { unlinkSync(tmp); } catch { /* best-effort cleanup */ }
+		log.warn("Failed to persist first-contact index", { projectId: project.id, error: String(err) });
+	}
+}
+
+function backfillFirstContacts(dir: string, days: string[]): AgentFirstContactMap {
+	const contacts: AgentFirstContactMap = {};
+	for (const name of days) {
+		let content: string;
+		try {
+			content = readFileSync(`${dir}/${name}`, "utf8");
+		} catch {
+			continue;
+		}
+		for (const line of content.split("\n")) {
+			const row = parseAgentMessageLogRow(line);
+			if (row) foldFirstContact(contacts, row);
+		}
+	}
+	return contacts;
+}
+
+function loadOrBackfillFirstContacts(project: Project, dir: string, days: string[]): { contacts: AgentFirstContactMap; backfilled: boolean } {
+	try {
+		const parsed = parseFirstContacts(readFileSync(firstContactsPath(project), "utf8"));
+		if (parsed) return { contacts: parsed, backfilled: false };
+	} catch {
+		// Absent or unreadable — backfill from existing day files.
+	}
+	const contacts = backfillFirstContacts(dir, days);
+	return { contacts, backfilled: true };
+}
+
+function recordFirstContact(project: Project, input: AgentMessageLogInput): void {
+	if (!input.fromTaskId || input.fromTaskId === input.toTaskId) return;
+	if (input.fromProjectId && input.fromProjectId !== input.toProjectId) return;
+	const dir = messageLogDir(project);
+	let days: string[] = [];
+	try {
+		days = readdirSync(dir).filter((name) => parseDay(name) !== null).sort();
+	} catch {
+		// Directory just created by appendLogLine.
+	}
+	const { contacts, backfilled } = loadOrBackfillFirstContacts(project, dir, days);
+	const changed = foldFirstContact(contacts, input);
+	if (changed || backfilled) writeFirstContacts(project, contacts);
 }
 
 /**
@@ -110,6 +195,7 @@ export function resetAgentMessageLogPruneState(): void {
  */
 export function appendAgentMessageLog(project: Project, input: AgentMessageLogInput, now: Date = new Date()): void {
 	appendLogLine(project, serializeAgentMessageLogRow(input), now);
+	recordFirstContact(project, input);
 }
 
 /** Append a delivery receipt, which the reader folds into the row of the message it confirms. Never throws. */
@@ -155,7 +241,20 @@ export function readAgentMessageLog(project: Project, limit = 500): AgentMessage
 	try {
 		days = readdirSync(dir).filter((name) => parseDay(name) !== null).sort();
 	} catch {
-		return { rows: [], oldestDay: null, retentionDays: configuredLogRetentionDays(), hasMore: false };
+		let persisted: AgentFirstContactMap | null = null;
+		try {
+			persisted = parseFirstContacts(readFileSync(firstContactsPath(project), "utf8"));
+		} catch {
+			// No history and no index yet.
+		}
+		const hasPersisted = persisted !== null && Object.keys(persisted).length > 0;
+		return {
+			rows: [],
+			oldestDay: null,
+			retentionDays: configuredLogRetentionDays(),
+			hasMore: false,
+			...(hasPersisted ? { firstContacts: persisted! } : {}),
+		};
 	}
 	const oldestDay = days[0] ? days[0].slice(0, -".jsonl".length) : null;
 	const rows: AgentMessageLogRow[] = [];
@@ -190,5 +289,18 @@ export function readAgentMessageLog(project: Project, limit = 500): AgentMessage
 			rows.push(withReceipt(row, receipts));
 		}
 	}
-	return { rows, oldestDay, retentionDays: configuredLogRetentionDays(), hasMore };
+	const { contacts, backfilled } = loadOrBackfillFirstContacts(project, dir, days);
+	let dirty = backfilled;
+	for (const row of rows) {
+		if (foldFirstContact(contacts, row)) dirty = true;
+	}
+	const hasContacts = Object.keys(contacts).length > 0;
+	if (dirty && hasContacts) writeFirstContacts(project, contacts);
+	return {
+		rows,
+		oldestDay,
+		retentionDays: configuredLogRetentionDays(),
+		hasMore,
+		...(hasContacts ? { firstContacts: contacts } : {}),
+	};
 }

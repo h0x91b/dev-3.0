@@ -527,6 +527,7 @@ const common = {
 	"traffic.nodes.parkedCount_few": "{count} в спячке",
 	"traffic.nodes.parkedCount_many": "{count} в спячке",
 	"traffic.nodes.parkedCount_other": "{count} в спячке",
+	"traffic.nodes.coordinatorTrees": "Деревья координаторов",
 	"traffic.calendar.title": "Выбрать дату",
 	"traffic.calendar.today": "Сегодня",
 	"traffic.calendar.yesterday": "Вчера",

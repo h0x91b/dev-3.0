@@ -77,6 +77,8 @@ interface Props {
 	nodes: TrafficNode[];
 	records: TrafficRecord[];
 	layoutRecords: TrafficRecord[];
+	/** Durable earliest `toKey -> fromKey -> ms` index across the full on-disk log. */
+	firstContacts?: ReadonlyMap<string, ReadonlyMap<string, number>>;
 	selected: string | null;
 	onSelect: (key: string) => void;
 	/** Double-click on a card. Centring it lives on the inspector's Focus button. */
@@ -135,10 +137,21 @@ function lastMessageRecord(
 	return undefined;
 }
 
+const SPLIT_COORDINATORS_KEY = "dev3:traffic-coordinator-trees";
+
+function readSplitByCoordinator(): boolean {
+	try {
+		return window.localStorage.getItem(SPLIT_COORDINATORS_KEY) !== "false";
+	} catch {
+		return true;
+	}
+}
+
 export default function TrafficNodes({
 	nodes,
 	records,
 	layoutRecords,
+	firstContacts,
 	selected,
 	onSelect,
 	onOpen,
@@ -157,6 +170,18 @@ export default function TrafficNodes({
 	const frame = useRef<HTMLDivElement>(null);
 	const [showQuiet, setShowQuiet] = useState(false);
 	const [showParked, setShowParked] = useState(false);
+	const [splitByCoordinator, setSplitByCoordinator] = useState(readSplitByCoordinator);
+	const toggleSplitByCoordinator = useCallback(() => {
+		setSplitByCoordinator((value) => {
+			const next = !value;
+			try {
+				window.localStorage.setItem(SPLIT_COORDINATORS_KEY, String(next));
+			} catch {
+				// Ignore storage errors in restricted contexts.
+			}
+			return next;
+		});
+	}, []);
 	const [follow, setFollow] = useState(true);
 	const [pendingFocus, setPendingFocus] = useState<string | null>(null);
 	const replaying = !!playback && playback.index >= 0;
@@ -219,9 +244,11 @@ export default function TrafficNodes({
 			layoutTraffic(nodes, layoutRecords, {
 				showQuiet,
 				showParked: showParked || replayParked,
+				splitByCoordinator,
+				firstContacts,
 				board,
 			}),
-		[nodes, layoutRecords, showQuiet, showParked, replayParked, board],
+		[nodes, layoutRecords, firstContacts, showQuiet, showParked, replayParked, splitByCoordinator, board],
 	);
 	const sliding = useSceneShift(scene);
 	const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
@@ -363,13 +390,15 @@ export default function TrafficNodes({
 	const fitRef = useRef(fit);
 	fitRef.current = fit;
 	const previousScope = useRef(scope);
+	const previousSplit = useRef(splitByCoordinator);
 	useLayoutEffect(() => {
-		if (scope !== previousScope.current) {
+		if (scope !== previousScope.current || splitByCoordinator !== previousSplit.current) {
 			previousScope.current = scope;
+			previousSplit.current = splitByCoordinator;
 			overviewMode.current = true;
 		}
 		if (ready && overviewMode.current) fitRef.current(true);
-	}, [ready, scope, scene.placed, showQuiet, showParked]);
+	}, [ready, scope, scene.placed, showQuiet, showParked, splitByCoordinator]);
 	useLayoutEffect(() => {
 		if (!frame.current) return;
 		const observer = new ResizeObserver(() => {
@@ -1044,6 +1073,16 @@ export default function TrafficNodes({
 				</p>
 			)}
 			<div className="traffic-nodes-bands">
+				{scene.hasMultipleCoordinators && (
+					<button
+						type="button"
+						aria-pressed={splitByCoordinator}
+						data-testid="traffic-nodes-coordinator-trees-toggle"
+						onClick={toggleSplitByCoordinator}
+					>
+						{t("traffic.nodes.coordinatorTrees")}
+					</button>
+				)}
 				{scene.quietCount > 0 && (
 					<button
 						type="button"

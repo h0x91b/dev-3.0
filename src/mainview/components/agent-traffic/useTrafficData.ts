@@ -91,17 +91,36 @@ export function useTrafficData(cutoff?: number) {
 		};
 	}, [revision, limit, isLocked, reload, requestedCutoff]);
 	const visibleProjects = useMemo(() => projects.filter(project => !isLocked(project.id) && !isLocked(project)), [projects, isLocked]);
-	const pages = useMemo(() => visibleProjects.map(project => getTrafficState(project.id)), [visibleProjects, tick]);
-	const rows = useMemo(() => pages.flatMap(page => page.rows).filter(row => !isLocked(row.fromProjectId) && !isLocked(row.toProjectId)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)), [pages, isLocked]);
+	const pages = useMemo(() => visibleProjects.map(project => ({ projectId: project.id, page: getTrafficState(project.id) })), [visibleProjects, tick]);
+	const rows = useMemo(() => pages.flatMap(({ page }) => page.rows).filter(row => !isLocked(row.fromProjectId) && !isLocked(row.toProjectId)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)), [pages, isLocked]);
+	const firstContacts = useMemo(() => {
+		const map = new Map<string, Map<string, number>>();
+		for (const { projectId, page } of pages) {
+			for (const [toId, senders] of Object.entries(page.firstContacts)) {
+				const to = endpointKey(projectId, toId);
+				let bucket = map.get(to);
+				if (!bucket) {
+					bucket = new Map();
+					map.set(to, bucket);
+				}
+				for (const [fromId, at] of Object.entries(senders)) {
+					const from = endpointKey(projectId, fromId);
+					const prev = bucket.get(from);
+					if (prev === undefined || at < prev) bucket.set(from, at);
+				}
+			}
+		}
+		return map;
+	}, [pages]);
 	const projectIds = new Set(visibleProjects.map(project => project.id));
-	const retentionPage = pages.find(page => page.loaded);
-	return { projects: visibleProjects, tasks: tasks.filter(task => projectIds.has(task.projectId)), rows, loading, historyLoading, tasksLoading,
-		error: error || pages.some(page => page.error), hasMore: pages.some(page => page.hasMore), limit,
-		oldestDay: pages.map(page => page.oldestDay).filter((day): day is string => !!day).sort()[0],
+	const retentionPage = pages.find(({ page }) => page.loaded)?.page;
+	return { projects: visibleProjects, tasks: tasks.filter(task => projectIds.has(task.projectId)), rows, firstContacts, loading, historyLoading, tasksLoading,
+		error: error || pages.some(({ page }) => page.error), hasMore: pages.some(({ page }) => page.hasMore), limit,
+		oldestDay: pages.map(({ page }) => page.oldestDay).filter((day): day is string => !!day).sort()[0],
 		// True only when every visible project's archive read has answered; a pending or failed one leaves its bound unknown.
-		archiveBoundsKnown: !loading && pages.every(page => page.loaded && !page.error),
+		archiveBoundsKnown: !loading && pages.every(({ page }) => page.loaded && !page.error),
 		// Until a first page has loaded the stored default says nothing about this install.
 		retentionLoaded: !!retentionPage,
 		retentionDays: retentionPage ? retentionPage.retentionDays : DEFAULT_LOG_RETENTION_DAYS,
-		reload, loadMore: () => setLimit(value => pages.reduce((maximum, page) => Math.max(maximum, page.rows.length), value) + 500) };
+		reload, loadMore: () => setLimit(value => pages.reduce((maximum, { page }) => Math.max(maximum, page.rows.length), value) + 500) };
 }

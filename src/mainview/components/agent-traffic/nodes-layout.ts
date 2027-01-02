@@ -1,7 +1,8 @@
+import { taskOrigin } from "../../../shared/types";
 import type { KanbanOrder } from "./kanban-order";
 import { createTrafficRouter } from "./nodes-routing";
 import { baseBus, laneGridLines, planLanes, type LanePlan } from "./wire-lanes";
-import { fromKey, toKey, type TrafficNode, type TrafficRecord } from "./traffic-model";
+import { endpointKey, fromKey, toKey, type TrafficNode, type TrafficRecord } from "./traffic-model";
 
 /** Card footprint and the gaps between cards, in scene units (= CSS px at scale 1). */
 export const CARD_WIDTH = 300;
@@ -13,6 +14,10 @@ const COORDINATOR_HEIGHT = CARD_HEIGHT;
 const GAP_X = 52;
 const ROW_STEP = 360;
 const COORDINATOR_STEP = 340;
+/** Horizontal corridor between side-by-side coordinator trees (wide enough for cross-tree wires). */
+const TREE_GAP_X = 160;
+/** Wrap coordinator trees to a new row past this width so 5+ coordinators stay readable. */
+const MAX_TREE_ROW_WIDTH = 4400;
 /** What a node occupies on the stage. */
 function footprint(node: TrafficNode): { width: number; height: number } {
 	return node.task?.taskType === "coordinator"
@@ -61,6 +66,8 @@ export interface TrafficScene {
 	/** How many tasks each collapsible band holds, shown or not. */
 	quietCount: number;
 	parkedCount: number;
+	/** True when any visible band has 2+ coordinators, so splitting changes the layout. */
+	hasMultipleCoordinators: boolean;
 }
 
 export interface SceneOptions {
@@ -68,6 +75,17 @@ export interface SceneOptions {
 	showQuiet?: boolean;
 	/** Draw the hibernated band. Off by default. */
 	showParked?: boolean;
+	/**
+	 * Lay out multiple coordinators in a project as separate side-by-side trees.
+	 * Defaults to true; false restores the single stacked-coordinator layout.
+	 */
+	splitByCoordinator?: boolean;
+	/**
+	 * Durable earliest `toKey -> fromKey -> atMs` index across the project's full
+	 * on-disk log, independent of the loaded page and time window. Merged with
+	 * `records` when omitted or partial.
+	 */
+	firstContacts?: ReadonlyMap<string, ReadonlyMap<string, number>>;
 	/**
 	 * Board column order, from [[kanbanOrder]]. Absent = plain seq order, which is
 	 * what a caller with no project list (and the layout's own unit tests) gets.
@@ -121,9 +139,274 @@ function pairs(records: TrafficRecord[]): Map<string, PairState> {
 /** Cards that go in the grid, as opposed to the coordinator above it. */
 const isWorker = (node: TrafficNode) => node.task?.taskType !== "coordinator";
 
+interface CoordinatorTree {
+	coordinator: TrafficNode | null;
+	workers: TrafficNode[];
+}
+
+interface MeasuredTree extends CoordinatorTree {
+	cols: number;
+	width: number;
+	height: number;
+	workerOffsetX: number;
+	workerStartY: number;
+}
+
+interface TreeRow {
+	trees: MeasuredTree[];
+	width: number;
+	height: number;
+}
+
+function originParentKey(node: TrafficNode): string | null {
+	if (!node.task) return null;
+	const origin = taskOrigin(node.task);
+	return origin.kind === "task" ? endpointKey(origin.projectId, origin.taskId) : null;
+}
+
 /**
- * Message volume never moves a card: the order is the board's column order (when
- * `options.board` is given) and then seq, so a busy task cannot climb the stage.
+ * Assigns every worker in a project to its coordinator key using the project's
+ * full task set and durable first-contact index, before splitting into visible
+ * bands. A recorded coordinator parent (`task.origin`) wins; without one, a card
+ * goes to the first coordinator that wrote to it (`coordinator -> card`), then
+ * propagates through assigned workers by recorded parent or earliest incoming
+ * message. Quiet or parked intermediate tasks stay in the graph so hiding them
+ * never shifts a downstream worker between trees.
+ */
+function resolveProjectTrees(
+	projectId: string,
+	projectNodes: TrafficNode[],
+	allByKey: Map<string, TrafficNode>,
+	firstContacts: ReadonlyMap<string, ReadonlyMap<string, number>> | undefined,
+	records: TrafficRecord[],
+): Map<string, string> {
+	const coordinators = projectNodes
+		.filter((node) => node.task?.taskType === "coordinator")
+		.sort(
+			(a, b) =>
+				(a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER) ||
+				a.key.localeCompare(b.key),
+		);
+	const assigned = new Map<string, string>();
+	if (coordinators.length < 2) return assigned;
+
+	const coordRank = new Map(coordinators.map((node, index) => [node.key, index]));
+	const projectPrefix = `[${JSON.stringify(projectId)},`;
+	const incoming = new Map<string, Map<string, number>>();
+	const addContact = (from: string, to: string, at: number) => {
+		if (from === to || !Number.isFinite(at)) return;
+		let senders = incoming.get(to);
+		if (!senders) {
+			senders = new Map();
+			incoming.set(to, senders);
+		}
+		const prev = senders.get(from);
+		if (prev === undefined || at < prev) senders.set(from, at);
+	};
+
+	if (firstContacts) {
+		for (const [to, senders] of firstContacts) {
+			if (!to.startsWith(projectPrefix)) continue;
+			for (const [from, at] of senders) {
+				if (!from.startsWith(projectPrefix)) continue;
+				addContact(from, to, at);
+			}
+		}
+	}
+	for (const { row } of records) {
+		if (row.toProjectId !== projectId) continue;
+		if (row.fromProjectId && row.fromProjectId !== projectId) continue;
+		const from = fromKey(row);
+		if (!from) continue;
+		const to = toKey(row);
+		const parsed = Date.parse(row.at);
+		if (Number.isFinite(parsed)) addContact(from, to, parsed);
+	}
+
+	const workerKeys = new Set<string>();
+	for (const node of projectNodes) {
+		if (isWorker(node)) workerKeys.add(node.key);
+	}
+	for (const [to, senders] of incoming) {
+		if (!coordRank.has(to)) workerKeys.add(to);
+		for (const from of senders.keys()) {
+			if (!coordRank.has(from)) workerKeys.add(from);
+		}
+	}
+
+	// 1. Walk task lineage (`task.origin`) up to the nearest coordinator in this project.
+	for (const key of workerKeys) {
+		const node = allByKey.get(key);
+		if (!node) continue;
+		const visited = new Set<string>([key]);
+		let parentKey = originParentKey(node);
+		while (parentKey && !visited.has(parentKey)) {
+			visited.add(parentKey);
+			if (coordRank.has(parentKey)) {
+				assigned.set(key, parentKey);
+				break;
+			}
+			const parent = allByKey.get(parentKey);
+			parentKey = parent ? originParentKey(parent) : null;
+		}
+	}
+
+	// 2. First coordinator that wrote to this card (`coordinator -> card` only).
+	for (const key of workerKeys) {
+		if (assigned.has(key)) continue;
+		const senders = incoming.get(key);
+		if (!senders) continue;
+		let bestCoord: string | null = null;
+		let bestRank = Infinity;
+		let earliest = Infinity;
+		for (const [from, at] of senders) {
+			const rank = coordRank.get(from);
+			if (rank === undefined) continue;
+			if (at < earliest || (at === earliest && rank < bestRank)) {
+				bestCoord = from;
+				bestRank = rank;
+				earliest = at;
+			}
+		}
+		if (bestCoord) assigned.set(key, bestCoord);
+	}
+
+	// 3. Propagate through assigned workers: recorded parent first, then globally
+	//    earliest incoming message from an assigned worker (`sender -> card`).
+	const propagateParents = () => {
+		let moved = true;
+		while (moved) {
+			moved = false;
+			for (const key of workerKeys) {
+				if (assigned.has(key)) continue;
+				const node = allByKey.get(key);
+				const parentKey = node ? originParentKey(node) : null;
+				if (parentKey && assigned.has(parentKey)) {
+					assigned.set(key, assigned.get(parentKey)!);
+					moved = true;
+				}
+			}
+		}
+	};
+	propagateParents();
+	while (true) {
+		let nextKey: string | null = null;
+		let nextCoord: string | null = null;
+		let nextRank = Infinity;
+		let earliest = Infinity;
+		for (const key of workerKeys) {
+			if (assigned.has(key)) continue;
+			const senders = incoming.get(key);
+			if (!senders) continue;
+			for (const [from, at] of senders) {
+				const coord = assigned.get(from);
+				if (!coord) continue;
+				const rank = coordRank.get(coord) ?? Infinity;
+				if (
+					at < earliest ||
+					(at === earliest && (rank < nextRank || (rank === nextRank && (nextKey === null || key < nextKey))))
+				) {
+					nextKey = key;
+					nextCoord = coord;
+					nextRank = rank;
+					earliest = at;
+				}
+			}
+		}
+		if (!nextKey || !nextCoord) break;
+		assigned.set(nextKey, nextCoord);
+		propagateParents();
+	}
+
+	return assigned;
+}
+
+/** Buckets one visible band into per-coordinator trees using project-level assignments. */
+function partitionTrees(
+	members: TrafficNode[],
+	projectAssignments: ReadonlyMap<string, string>,
+): CoordinatorTree[] {
+	const coordinators = members.filter((node) => node.task?.taskType === "coordinator");
+	const normal = members.filter(isWorker);
+	if (coordinators.length <= 1) {
+		return coordinators.length === 0 && normal.length === 0
+			? []
+			: [{ coordinator: coordinators[0] ?? null, workers: normal }];
+	}
+
+	const coordIndex = new Map(coordinators.map((node, index) => [node.key, index]));
+	const trees: CoordinatorTree[] = coordinators.map((coordinator) => ({ coordinator, workers: [] }));
+	const unassigned: TrafficNode[] = [];
+	for (const worker of normal) {
+		const coordKey = projectAssignments.get(worker.key);
+		const index = coordKey !== undefined ? coordIndex.get(coordKey) : undefined;
+		if (index !== undefined) trees[index].workers.push(worker);
+		else unassigned.push(worker);
+	}
+	if (unassigned.length > 0) trees.push({ coordinator: null, workers: unassigned });
+	return trees;
+}
+
+function measureBand(
+	members: TrafficNode[],
+	projectAssignments: ReadonlyMap<string, string>,
+	grouped: boolean,
+): { rows: TreeRow[]; width: number } {
+	const trees = partitionTrees(members, projectAssignments);
+	if (trees.length === 0) return { rows: [], width: 0 };
+
+	const singleTree = trees.length === 1;
+	const hasAnyCoordinator = trees.some((tree) => tree.coordinator !== null);
+	const measured: MeasuredTree[] = trees.map((tree) => {
+		const count = tree.workers.length;
+		if (singleTree) {
+			const cols = count > 24 ? 6 : 5;
+			const occupiedCols = grouped ? Math.min(cols, count) : cols;
+			const workerWidth = occupiedCols ? occupiedCols * (CARD_WIDTH + GAP_X) - GAP_X : 0;
+			const width = Math.max(workerWidth, tree.coordinator ? COORDINATOR_WIDTH : 0);
+			const workerOffsetX = grouped ? (width - workerWidth) / 2 : 0;
+			const workerStartY = tree.coordinator ? COORDINATOR_STEP : 0;
+			const rows = count ? Math.ceil(count / cols) : 0;
+			return { ...tree, cols, width, height: workerStartY + rows * ROW_STEP, workerOffsetX, workerStartY };
+		}
+		const cols = count === 0 ? 0 : count <= 3 ? count : Math.min(5, Math.ceil(Math.sqrt(count)));
+		const workerWidth = cols > 0 ? cols * (CARD_WIDTH + GAP_X) - GAP_X : 0;
+		const width = Math.max(workerWidth, tree.coordinator ? COORDINATOR_WIDTH : 0);
+		const workerOffsetX = (width - workerWidth) / 2;
+		const workerStartY = tree.coordinator || hasAnyCoordinator ? COORDINATOR_STEP : 0;
+		const rows = cols > 0 ? Math.ceil(count / cols) : 0;
+		return { ...tree, cols, width, height: workerStartY + rows * ROW_STEP, workerOffsetX, workerStartY };
+	});
+
+	const rows: TreeRow[] = [];
+	let current: MeasuredTree[] = [];
+	let currentWidth = 0;
+	let currentHeight = 0;
+	for (const tree of measured) {
+		const nextWidth = current.length === 0 ? tree.width : currentWidth + TREE_GAP_X + tree.width;
+		if (current.length > 0 && nextWidth > MAX_TREE_ROW_WIDTH) {
+			rows.push({ trees: current, width: currentWidth, height: currentHeight });
+			current = [tree];
+			currentWidth = tree.width;
+			currentHeight = tree.height;
+		} else {
+			current.push(tree);
+			currentWidth = nextWidth;
+			currentHeight = Math.max(currentHeight, tree.height);
+		}
+	}
+	if (current.length > 0) rows.push({ trees: current, width: currentWidth, height: currentHeight });
+	return { rows, width: Math.max(0, ...rows.map((row) => row.width)) };
+}
+
+/**
+ * Message volume never moves a card: inside each tree (or single grid) the order
+ * is the board's column order (when `options.board` is given) and then seq. When
+ * `splitByCoordinator` splits 2+ coordinators into separate trees, a card's tree
+ * is resolved once across the project's full task set from its recorded
+ * coordinator parent (`task.origin`) or, without one, the first coordinator that
+ * wrote to it in `options.firstContacts` — never from message counts, later
+ * traffic, paging, quiet intermediate senders, or the selected time window.
  * The board column is read at the replay cursor, so scrubbing back does move a
  * card that has since been completed back to where it actually was.
  */
@@ -185,6 +468,8 @@ export function layoutTraffic(
 	const visible = [...active, ...(options.showQuiet ? quiet : []), ...(options.showParked ? parked : [])];
 	const projectIds = [...new Set(visible.map(node => node.projectId))].sort();
 	const grouped = projectIds.length > 1;
+	const splitByCoordinator = options.splitByCoordinator ?? true;
+	let hasMultipleCoordinators = false;
 	let width = 0;
 	let height = 0;
 	let groupX = 0;
@@ -209,16 +494,12 @@ export function layoutTraffic(
 		const projectActive = active.filter(node => node.projectId === projectId);
 		const projectQuiet = quiet.filter(node => node.projectId === projectId);
 		const projectParked = parked.filter(node => node.projectId === projectId);
-		const normalCount = projectActive.filter(isWorker).length;
-		const columns = normalCount > 24 ? 6 : 5;
 		const bands = [projectActive, ...(options.showQuiet ? [projectQuiet] : []), ...(options.showParked ? [projectParked] : [])];
-		const occupiedColumns = grouped
-			? Math.min(columns, Math.max(...bands.map(members => members.filter(isWorker).length)))
-			: columns;
-		const workerWidth = occupiedColumns ? occupiedColumns * (CARD_WIDTH + GAP_X) - GAP_X : 0;
-		const hasCoordinator = bands.some(members => members.some(node => node.task?.taskType === "coordinator"));
-		const gridWidth = Math.max(workerWidth, hasCoordinator ? COORDINATOR_WIDTH : 0);
-		const workerOffset = grouped ? (gridWidth - workerWidth) / 2 : 0;
+		for (const members of bands) {
+			if (members.filter(node => node.task?.taskType === "coordinator").length >= 2) {
+				hasMultipleCoordinators = true;
+			}
+		}
 		const offsetX = grouped ? groupX + 32 : 0;
 		const offsetY = grouped ? groupY + 96 : 0;
 		let cursorY = 0;
@@ -227,19 +508,60 @@ export function layoutTraffic(
 			place(node, offsetX + x, offsetY + y);
 			contentHeight = Math.max(contentHeight, y + footprint(node).height + 28);
 		};
-		const band = (members: TrafficNode[]) => {
-			const coordinators = members.filter(node => node.task?.taskType === "coordinator");
-			const normal = members.filter(isWorker);
-			for (const node of coordinators) {
-				add(node, (gridWidth - COORDINATOR_WIDTH) / 2, cursorY);
-				cursorY += COORDINATOR_STEP;
+		let gridWidth = 0;
+		if (splitByCoordinator) {
+			const projectNodes = nodes.filter(node => node.projectId === projectId);
+			const projectAssignments = resolveProjectTrees(
+				projectId,
+				projectNodes,
+				byKey,
+				options.firstContacts,
+				records,
+			);
+			const measuredBands = bands.map(members => measureBand(members, projectAssignments, grouped));
+			gridWidth = Math.max(0, ...measuredBands.map(measured => measured.width));
+			for (const measured of measuredBands) {
+				for (const row of measured.rows) {
+					let treeX = (gridWidth - row.width) / 2;
+					for (const tree of row.trees) {
+						if (tree.coordinator) {
+							add(tree.coordinator, treeX + (tree.width - COORDINATOR_WIDTH) / 2, cursorY);
+						}
+						tree.workers.forEach((node, index) => {
+							add(
+								node,
+								treeX + tree.workerOffsetX + (index % tree.cols) * (CARD_WIDTH + GAP_X),
+								cursorY + tree.workerStartY + Math.floor(index / tree.cols) * ROW_STEP,
+							);
+						});
+						treeX += tree.width + TREE_GAP_X;
+					}
+					cursorY += row.height;
+				}
 			}
-			normal.forEach((node, index) => {
-				add(node, workerOffset + (index % columns) * (CARD_WIDTH + GAP_X), cursorY + Math.floor(index / columns) * ROW_STEP);
-			});
-			cursorY += Math.ceil(normal.length / columns) * ROW_STEP;
-		};
-		for (const members of bands) band(members);
+		} else {
+			const normalCount = projectActive.filter(isWorker).length;
+			const columns = normalCount > 24 ? 6 : 5;
+			const occupiedColumns = grouped
+				? Math.min(columns, Math.max(...bands.map(members => members.filter(isWorker).length)))
+				: columns;
+			const workerWidth = occupiedColumns ? occupiedColumns * (CARD_WIDTH + GAP_X) - GAP_X : 0;
+			const hasCoordinator = bands.some(members => members.some(node => node.task?.taskType === "coordinator"));
+			gridWidth = Math.max(workerWidth, hasCoordinator ? COORDINATOR_WIDTH : 0);
+			const workerOffset = grouped ? (gridWidth - workerWidth) / 2 : 0;
+			for (const members of bands) {
+				const coordinators = members.filter(node => node.task?.taskType === "coordinator");
+				const normal = members.filter(isWorker);
+				for (const node of coordinators) {
+					add(node, (gridWidth - COORDINATOR_WIDTH) / 2, cursorY);
+					cursorY += COORDINATOR_STEP;
+				}
+				normal.forEach((node, index) => {
+					add(node, workerOffset + (index % columns) * (CARD_WIDTH + GAP_X), cursorY + Math.floor(index / columns) * ROW_STEP);
+				});
+				cursorY += Math.ceil(normal.length / columns) * ROW_STEP;
+			}
+		}
 		if (grouped) {
 			const group = { projectId, x: groupX, y: groupY, width: gridWidth + 64, height: contentHeight + 128 };
 			groups.push(group);
@@ -279,6 +601,7 @@ export function layoutTraffic(
 		height: Math.max(height, CARD_HEIGHT),
 		quietCount: quiet.length,
 		parkedCount: parked.length,
+		hasMultipleCoordinators,
 	};
 }
 
