@@ -31,6 +31,7 @@ import { RESTORE_STAGGER_MS, restoreTaskSessions, tasksToRestore, type RestoreOu
 import { createTmuxServerNotice } from "../tmux-server-notice";
 import { setTmuxBeigeTone, setTmuxPaneDimming, setTmuxPaneTitles, tmuxThemeFor, writeTmuxConfigs, type TmuxTheme } from "../tmux/config";
 import { clampBeigeTone } from "../../shared/beige-palette";
+import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../../shared/agent-accounts";
 import { loadSettings, readSettingsFileStrict, saveSettings } from "../settings";
 import { collectLogRetentionUsage, pruneAllLogs } from "../log-retention";
 import { isRetentionDayCount, isShorterRetention, resolveLogRetentionDays, storedLogRetention, type LogRetentionUsage, type LogRetentionValue } from "../../shared/log-retention";
@@ -479,6 +480,8 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		simplifiedModeSource: stored.simplifiedModeSource,
 		defaultAgentStock: stored.defaultAgentStock && sameDefaultAgent(stored, params) ? true : undefined,
 		firstStartSkipped: stored.firstStartSkipped,
+		// Only `setDev3AutoDefault` changes it: a window's older snapshot must not move who pays for new launches.
+		defaultLaunchAccountId: stored.defaultLaunchAccountId,
 		analyticsDistinctId: stored.analyticsDistinctId ?? params.analyticsDistinctId,
 		// The payload's own toggles win; a snapshot from before the split carries only the
 		// legacy key, so the stored toggles stand in for it rather than being reseeded.
@@ -1234,7 +1237,7 @@ async function checkAgentAvailability(): Promise<AgentCheckResult[]> {
 	return results;
 }
 
-const DEFAULT_AGENT_FIELDS = ["defaultAgentId", "defaultConfigId", "defaultLaunchAgentId", "defaultLaunchConfigId", "defaultLaunchAccountId"] as const;
+const DEFAULT_AGENT_FIELDS = ["defaultAgentId", "defaultConfigId", "defaultLaunchAgentId", "defaultLaunchConfigId"] as const;
 
 function sameDefaultAgent(a: GlobalSettings, b: GlobalSettings): boolean {
 	return DEFAULT_AGENT_FIELDS.every((field) => (a[field] ?? undefined) === (b[field] ?? undefined));
@@ -1290,6 +1293,19 @@ async function checkHarnessReadiness(): Promise<HarnessReadinessReport> {
 
 async function getFirstStart(): Promise<FirstStart> {
 	return readFirstStart(await settleStockDefaultAgent(), checkHarnessReadiness);
+}
+
+/** Auto as the default account of every new dev3 launch, on or off. An older build ignores it and uses the registry's default account. */
+export function setDev3AutoDefault(on: boolean): Promise<void> {
+	return serializeSettingsWrite(async () => {
+		// A corrupt settings.json loads as defaults; saving those would erase it.
+		if (!readSettingsFileStrict()) throw new Error("settings.json is unreadable; not overwriting it");
+		const stored = await loadSettings();
+		if (isAutoAccountId(stored.defaultLaunchAccountId) === on) return;
+		const next: GlobalSettings = { ...stored, defaultLaunchAccountId: on ? AUTO_ACCOUNT_ID : undefined };
+		await saveSettings(next);
+		getPushMessage()?.("globalSettingsUpdated", next);
+	});
 }
 
 function setFirstStartSkipped(params: { skipped: boolean }): Promise<void> {

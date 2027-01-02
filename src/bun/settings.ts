@@ -204,6 +204,8 @@ function normalizeAgentEnvDefaults(val: unknown): Record<string, string> | undef
  */
 function normalizeDefaultAgents(d: Record<string, unknown>): Pick<GlobalSettings, "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId" | "defaultLaunchAccountId"> {
 	const str = (value: unknown) => (typeof value === "string" ? value : undefined);
+	// Every dev3 launch follows it, so it stands while another agent is the default.
+	const account = isAutoAccountId(str(d.defaultLaunchAccountId)) ? { defaultLaunchAccountId: AUTO_ACCOUNT_ID } : {};
 	if (d.defaultAgentId === DEV3_AGENT_ID) {
 		const configId = str(d.defaultConfigId);
 		return {
@@ -211,6 +213,7 @@ function normalizeDefaultAgents(d: Record<string, unknown>): Pick<GlobalSettings
 			defaultConfigId: resolveDefaultConfigId(undefined),
 			defaultLaunchAgentId: DEV3_AGENT_ID,
 			...(configId && parseDev3ConfigId(configId) ? { defaultLaunchConfigId: configId } : {}),
+			...account,
 		};
 	}
 	const launchConfigId = str(d.defaultLaunchConfigId);
@@ -219,7 +222,7 @@ function normalizeDefaultAgents(d: Record<string, unknown>): Pick<GlobalSettings
 		defaultConfigId: resolveDefaultConfigId(d.defaultConfigId as string | undefined),
 		...(d.defaultLaunchAgentId === DEV3_AGENT_ID ? { defaultLaunchAgentId: DEV3_AGENT_ID } : {}),
 		...(d.defaultLaunchAgentId === DEV3_AGENT_ID && launchConfigId && parseDev3ConfigId(launchConfigId) ? { defaultLaunchConfigId: launchConfigId } : {}),
-		...(d.defaultLaunchAgentId === DEV3_AGENT_ID && isAutoAccountId(str(d.defaultLaunchAccountId)) ? { defaultLaunchAccountId: AUTO_ACCOUNT_ID } : {}),
+		...account,
 	};
 }
 
@@ -512,7 +515,7 @@ function withAutoExclusions(settings: GlobalSettings, text: string | null): Glob
 	return keys === null ? settings : { ...settings, autoAccountExclusions: keys.length ? keys : undefined };
 }
 
-/** What settings.json lost to an older build comes back, while its dev3 pick still stands (`normalizeSettings` drops the rest). */
+/** What settings.json lost to an older build comes back; `normalizeSettings` drops a coordinator's account whose dev3 pick is gone. */
 function withLaunchAccounts(raw: Record<string, unknown>, text: string | null): Record<string, unknown> {
 	if (text === null) return raw;
 	try {

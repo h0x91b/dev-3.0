@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useState } from "react";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState } from "../../../shared/harness-accounts";
+import { type KeyboardEvent, useCallback, useEffect, useId, useState } from "react";
+import { AUTO_ACCOUNT_ID } from "../../../shared/agent-accounts";
+import { dev3AutoOffered, dev3DefaultChoice, type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState } from "../../../shared/harness-accounts";
 import { accountOwnName, signInFacts } from "../../../shared/harness-account-label";
 import { confirm } from "../../confirm";
 import { accountLabelWords, harnessAccountText, harnessSignInKindText } from "../../harness/HarnessAccountName";
@@ -45,6 +46,50 @@ function SignInChip({ signIn, onSignOut, t }: { signIn: HarnessSignIn; onSignOut
 				<HarnessIcon name="log-out" className="size-3" />
 			</button>
 		</span>
+	);
+}
+
+const rowClass = (isDefault: boolean) => `flex flex-wrap items-center gap-2.5 px-3 py-2 bg-glass-card border rounded-lg transition-colors ${isDefault ? "border-accent/50" : "border-edge cursor-pointer hover:bg-elevated-hover"}`;
+
+/** What makes a row one radio of the list: a click or Enter makes it the default, the arrows only move. */
+const radioProps = (isDefault: boolean, onDefault: () => void) => ({
+	role: "radio",
+	"aria-checked": isDefault,
+	tabIndex: isDefault ? 0 : -1,
+	onClick: isDefault ? undefined : onDefault,
+	onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+		if (event.target !== event.currentTarget) return;
+		if ((event.key === "Enter" || event.key === " ") && !isDefault) {
+			event.preventDefault();
+			onDefault();
+		}
+		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+		event.preventDefault();
+		const radios = Array.from(event.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []);
+		const idx = radios.indexOf(event.currentTarget);
+		radios[(idx + (event.key === "ArrowDown" ? 1 : -1) + radios.length) % radios.length]?.focus();
+	},
+});
+
+function RadioMark({ isDefault }: { isDefault: boolean }) {
+	return <span aria-hidden className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${isDefault ? "border-accent bg-accent" : "border-fg-muted/50"}`} />;
+}
+
+function DefaultBadge({ t }: { t: TFunction }) {
+	return <span className="text-success text-xs px-1.5 py-0.5 bg-success/15 rounded">{t("harnessAccounts.default")}</span>;
+}
+
+/** Auto beside the accounts, as one more default. */
+function AutoRow({ isDefault, onDefault, t }: { isDefault: boolean; onDefault: () => void; t: TFunction }) {
+	return (
+		<div {...radioProps(isDefault, onDefault)} data-testid="harness-account-auto" className={rowClass(isDefault)}>
+			<RadioMark isDefault={isDefault} />
+			<div className="basis-40 min-w-0 flex-1 flex flex-wrap items-center gap-2">
+				<span className="text-fg text-sm font-medium">{t("launch.accountAuto")}</span>
+				<span className="text-fg-muted text-xs">{t("harnessAccounts.autoHint")}</span>
+			</div>
+			{isDefault ? <DefaultBadge t={t} /> : null}
+		</div>
 	);
 }
 
@@ -108,26 +153,11 @@ function AccountRow({
 	return (
 		<div className="flex flex-col gap-1.5">
 		<div
-			role="radio"
-			aria-checked={isDefault}
-			tabIndex={isDefault ? 0 : -1}
-			onClick={isDefault ? undefined : onDefault}
-			onKeyDown={(event) => {
-				if (event.target !== event.currentTarget) return;
-				if ((event.key === "Enter" || event.key === " ") && !isDefault) {
-					event.preventDefault();
-					onDefault();
-				}
-				if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-				event.preventDefault();
-				const radios = Array.from(event.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []);
-				const idx = radios.indexOf(event.currentTarget);
-				radios[(idx + (event.key === "ArrowDown" ? 1 : -1) + radios.length) % radios.length]?.focus();
-			}}
+			{...radioProps(isDefault, onDefault)}
 			data-testid={`harness-account-${account.id}`}
-			className={`flex flex-wrap items-center gap-2.5 px-3 py-2 bg-glass-card border rounded-lg transition-colors ${isDefault ? "border-accent/50" : "border-edge cursor-pointer hover:bg-elevated-hover"}`}
+			className={rowClass(isDefault)}
 		>
-			<span aria-hidden className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${isDefault ? "border-accent bg-accent" : "border-fg-muted/50"}`} />
+			<RadioMark isDefault={isDefault} />
 			<div className="basis-40 min-w-0 flex-1 flex flex-wrap items-center gap-2">
 				{editing ? (
 					<input
@@ -159,7 +189,7 @@ function AccountRow({
 				{borrowEnded ? <span className="text-warning-strong text-xs">{t("harness.borrowedEnded")}</span> : account.signIns.length === 0 ? <span className="text-fg-muted text-xs">{t("harnessAccounts.notSignedIn")}</span> : null}
 			</div>
 			<div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-				{isDefault ? <span className="text-success text-xs px-1.5 py-0.5 bg-success/15 rounded">{t("harnessAccounts.default")}</span> : null}
+				{isDefault ? <DefaultBadge t={t} /> : null}
 				<button
 					type="button"
 					onClick={(event) => {
@@ -278,6 +308,8 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 	}
 
 	const title = t("harnessAccounts.title");
+	const chosen = state && dev3DefaultChoice(state);
+	const setDefault = (accountId: string) => void run(() => api.request.setDefaultHarnessAccount({ accountId }));
 	return (
 		<div className="bg-glass-card border border-edge rounded-xl p-4 space-y-2.5" data-testid="harness-accounts-block">
 			<div className="flex items-center gap-2">
@@ -289,12 +321,13 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 			<p className="text-fg-3 text-xs text-pretty">{t("harnessAccounts.desc")}</p>
 			{state && state.accounts.length > 0 ? (
 				<div role="radiogroup" aria-label={title} className="space-y-1.5">
+					{dev3AutoOffered(state) && <AutoRow isDefault={chosen === AUTO_ACCOUNT_ID} onDefault={() => setDefault(AUTO_ACCOUNT_ID)} t={t} />}
 					{state.accounts.map((account) => (
 						<AccountRow
 							key={account.id}
 							account={account}
-							isDefault={account.id === state.defaultId}
-							onDefault={() => void run(() => api.request.setDefaultHarnessAccount({ accountId: account.id }))}
+							isDefault={account.id === chosen}
+							onDefault={() => setDefault(account.id)}
 							onRename={(label) => void run(() => api.request.renameHarnessAccount({ accountId: account.id, label }))}
 							onAddSignIn={() => openSignIn(account)}
 							onReplaceBorrowed={() => own.open(account, ownChatgptSignIn())}

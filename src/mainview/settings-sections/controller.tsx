@@ -1,5 +1,4 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { isAutoAccountId } from "../../shared/agent-accounts";
 import { coordinatorDev3Account, coordinatorDev3Default, coordinatorPrefersDev3 } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, launchDefault, withDev3Agent, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useLocale, useT, type Locale } from "../i18n";
@@ -1110,7 +1109,7 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 	const handleDefaultAgentChange = useCallback(
 		(agentId: string) => {
 			if (agentId === DEV3_AGENT_ID) {
-				persistSettingChange({ defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK, defaultLaunchAccountId: undefined });
+				persistSettingChange({ defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK });
 				return;
 			}
 			const agent = agents.find((item) => item.id === agentId);
@@ -1121,7 +1120,6 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 				defaultConfigId: configId,
 				defaultLaunchAgentId: undefined,
 				defaultLaunchConfigId: undefined,
-				defaultLaunchAccountId: undefined,
 			});
 		},
 		[agents, persistSettingChange],
@@ -1142,18 +1140,16 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		[agents, persistSettingChange],
 	);
 
-	/** A fixed account is the registry's own default, which Settings → Accounts shows too; only Auto lives in the settings. */
+	/** One default with Settings → Accounts and the header's usage menu: the host writes it and pushes the settings back. */
 	const handleDefaultAccountChange = useCallback(
 		async (accountId: string) => {
-			if (isAutoAccountId(accountId)) return persistSettingChange({ defaultLaunchAccountId: accountId });
 			try {
 				await api.request.setDefaultHarnessAccount({ accountId });
-				persistSettingChange({ defaultLaunchAccountId: undefined });
 			} catch (error) {
 				toast.error(error instanceof Error ? error.message : String(error), { source: "settings" });
 			}
 		},
-		[persistSettingChange],
+		[],
 	);
 
 	const handleCoordinatorAccountChange = useCallback(

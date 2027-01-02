@@ -159,11 +159,17 @@ export interface Dev3Start {
 	accountId?: string;
 }
 
+/** The account default of every new dev3 launch, whichever agent is the default one: Auto, or undefined for the registry's default account. */
+export function savedDev3Account(settings: Pick<LaunchDefaultSettings, "defaultLaunchAccountId">): string | undefined {
+	return isAutoAccountId(settings.defaultLaunchAccountId) ? AUTO_ACCOUNT_ID : undefined;
+}
+
 /** The agent, preset and dev3 account a launch starts on when nothing is picked: dev3 only while Own harness is on, else the terminal default. */
 export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boolean): { agentId: string; configId: string; accountId?: string } {
 	if (ownHarnessOn && settings.defaultLaunchAgentId === DEV3_AGENT_ID) {
 		const configId = settings.defaultLaunchConfigId && parseDev3ConfigId(settings.defaultLaunchConfigId) ? settings.defaultLaunchConfigId : DEV3_MODE_NEVER_ASK;
-		return { agentId: DEV3_AGENT_ID, configId, ...(isAutoAccountId(settings.defaultLaunchAccountId) ? { accountId: AUTO_ACCOUNT_ID } : {}) };
+		const accountId = savedDev3Account(settings);
+		return { agentId: DEV3_AGENT_ID, configId, ...(accountId ? { accountId } : {}) };
 	}
 	return { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
 }

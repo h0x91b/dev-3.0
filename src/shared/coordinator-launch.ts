@@ -1,4 +1,4 @@
-import { DEV3_AGENT_ID, type Dev3Start, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, launchDefault, onDefaultDev3Account, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "./dev3-agent";
+import { DEV3_AGENT_ID, type Dev3Start, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, onDefaultDev3Account, parseDev3ConfigId, savedDev3Account, savedDev3Config, storedDev3Config } from "./dev3-agent";
 import { findAgentConfig } from "./agent-live-models";
 import { dev3FallbackAccount } from "./harness-accounts";
 import { type HarnessComposerAccount, type HarnessModelOption, modelOnAccount } from "./harness-conversation";
@@ -60,14 +60,14 @@ export function coordinatorDev3Default(settings: CoordinatorSettings, foreignCod
 	return foreignCode ? saved : dev3ConfigId(DEV3_MODE_NEVER_ASK, parseDev3ConfigId(saved)?.model ?? null);
 }
 
-/** The dev3 account a coordinator starts on: its own pick, else the one its model comes from, the default agent's. Undefined: the registry's default. */
+/** The dev3 account a coordinator starts on: its own pick, else the default of every dev3 launch. Undefined: the registry's default. */
 export function coordinatorDev3Account(settings: CoordinatorSettings): string | undefined {
-	return settings.coordinatorLaunchAgentId === DEV3_AGENT_ID ? settings.coordinatorLaunchAccountId : launchDefault(settings, true).accountId;
+	return settings.coordinatorLaunchAgentId === DEV3_AGENT_ID ? settings.coordinatorLaunchAccountId : savedDev3Account(settings);
 }
 
 /** What a task that lands on dev3 with no account of its own starts on. */
 export function dev3Start(settings: CoordinatorSettings, task: { coordinator: boolean; foreignCode?: boolean }): Dev3Start {
-	const accountId = task.coordinator ? coordinatorDev3Account(settings) : launchDefault(settings, true).accountId;
+	const accountId = task.coordinator ? coordinatorDev3Account(settings) : savedDev3Account(settings);
 	return { configId: task.coordinator ? coordinatorDev3Default(settings, task.foreignCode) : savedDev3Config(settings), ...(accountId ? { accountId } : {}) };
 }
 

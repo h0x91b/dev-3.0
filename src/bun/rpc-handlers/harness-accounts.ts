@@ -7,6 +7,8 @@ import type { AwsProfileList } from "../../shared/aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../../shared/harness-context-limits";
 import type { BedrockAccount } from "../../shared/bedrock-accounts";
+import { isAutoAccountId } from "../../shared/agent-accounts";
+import { savedDev3Account } from "../../shared/dev3-agent";
 import { listAwsProfiles } from "../aws-profiles";
 import { addBedrockAccount, listBedrockAccounts, type NewBedrockAccount } from "../bedrock-accounts";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -32,7 +34,8 @@ import { forgetUsageReadings } from "../harness/usage-readings";
 import { pushDev3AgentLimits } from "../rate-limit-monitor";
 import { harnessSignInWorker, retireHarnessAccountWorker, stopHarnessAccountWorker } from "../harness/runner";
 import { HarnessSignIns, type SignInDeps } from "../harness/sign-in";
-import { settleStockDefaultAgent } from "./settings-config";
+import { setDev3AutoDefault, settleStockDefaultAgent } from "./settings-config";
+import { loadSettingsSync } from "../settings";
 import { getPushMessage } from "./shared";
 import { OWN_AGENT_OFF } from "../../shared/own-agent-name";
 
@@ -113,9 +116,14 @@ function requireAccount(accountId: string): void {
 	if (!isRegisteredHarnessAccount(accountId, deps.root)) throw new Error(`Unknown dev3 harness account ${accountId}`);
 }
 
+/** The registry's accounts with the default the settings hold over it. */
+function accountsState(): HarnessAccountsState {
+	return { ...listHarnessAccounts(deps.root), ...(savedDev3Account(loadSettingsSync()) ? { autoDefault: true as const } : {}) };
+}
+
 function changed(): HarnessAccountsState {
 	getPushMessage()?.("harnessAccountsChanged", {});
-	return listHarnessAccounts(deps.root);
+	return accountsState();
 }
 
 async function dropAccount(accountId: string): Promise<void> {
@@ -130,7 +138,7 @@ export const harnessAccountsHandlers = {
 	async listHarnessAccounts(): Promise<HarnessAccountsState> {
 		requireOn();
 		void lookUpHarnessOwners();
-		return listHarnessAccounts(deps.root);
+		return accountsState();
 	},
 	async renameHarnessAccount(params: { accountId: string; label: string }): Promise<HarnessAccountsState> {
 		requireOn();
@@ -149,9 +157,13 @@ export const harnessAccountsHandlers = {
 		const setting = writeHarnessContextLimits(params.accountId, params.setting, deps.root);
 		return { setting, piReserve: readPiCompactionReserve(params.accountId, deps.root) };
 	},
+	/** The default for new launches, from every screen that shows it: an account id or `"auto"`. Running chats keep their account. */
 	async setDefaultHarnessAccount(params: { accountId: string }): Promise<HarnessAccountsState> {
 		requireOn();
-		setDefaultHarnessAccount(params.accountId, deps.root);
+		const auto = isAutoAccountId(params.accountId);
+		// The account first: a write that fails between the two leaves Auto on, which no API key pays for.
+		if (!auto) setDefaultHarnessAccount(params.accountId, deps.root);
+		await setDev3AutoDefault(auto);
 		return changed();
 	},
 	/** False: Codex's sign-in can no longer be offered, so nothing was added. */
@@ -194,7 +206,7 @@ export const harnessAccountsHandlers = {
 			pushDev3AgentLimits();
 			changed();
 		}
-		return listHarnessAccounts(deps.root);
+		return accountsState();
 	},
 	async openHarnessSignIn(params: { accountId: string | null }): Promise<HarnessSignInState> {
 		requireOn();

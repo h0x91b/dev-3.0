@@ -106,7 +106,7 @@ export interface GlobalSettings {
 	 */
 	defaultLaunchAgentId?: string;
 	defaultLaunchConfigId?: string;
-	/** Only `"auto"`: a dev3 default balances its account at every launch. Absent ⇒ the default of the dev3 account registry. */
+	/** Only `"auto"`: every new dev3 launch balances its account, whichever agent is the default. The host alone writes it (`setDefaultHarnessAccount`). Absent ⇒ the default of the dev3 account registry. */
 	defaultLaunchAccountId?: string;
 	/**
 	 * Secondary order inside a priority band, shared by the Kanban board and the

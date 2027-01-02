@@ -430,9 +430,9 @@ describe("Auto settings survive an older build's save", () => {
 		olderBuildSaves(dev3);
 		expect(accounts(await loadSettings())).toEqual(["auto", "acc-1"]);
 		expect(accounts(loadSettingsSync())).toEqual(["auto", "acc-1"]);
-		// Another agent picked there wins over the remembered account.
+		// Another agent picked there ends the coordinator's own account; the default of every dev3 launch stands.
 		olderBuildSaves(makeSettings({}));
-		expect(accounts(await loadSettings())).toEqual([undefined, undefined]);
+		expect(accounts(await loadSettings())).toEqual(["auto", undefined]);
 		await saveSettings(dev3);
 		expect(accounts(await loadSettings())).toEqual([undefined, undefined]);
 	});

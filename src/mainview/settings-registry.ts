@@ -1162,6 +1162,7 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 	// Written by the Default agent row when it picks dev3; that row is registered under defaultAgentId.
 	"defaultLaunchAgentId",
 	"defaultLaunchConfigId",
+	// Auto as the default account: the same row, and the account rows of Settings → Accounts and the usage menu.
 	"defaultLaunchAccountId",
 	// A new installation's mark that nobody chose the default agent yet; the host owns it.
 	"defaultAgentStock",
